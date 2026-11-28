@@ -180,6 +180,7 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .session-row:hover { background: var(--bg-elev); border-color: var(--border); }
 .session-main { flex: 1; min-width: 0; }
 .session-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-title .suggestion-icon { margin-left: 4px; }
 .session-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--text-muted); margin-top: 3px; }
 .session-meta .dot { opacity: .5; }
 .session-id { font-family: "Cascadia Code", Consolas, monospace; opacity: .5; margin-left: auto; user-select: text; }

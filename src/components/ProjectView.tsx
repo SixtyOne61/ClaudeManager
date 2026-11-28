@@ -75,6 +75,7 @@ import { useActivities, type Activity } from "../activity";
 import { handoffBlocker, useHandoffState } from "../handoff";
 import { hubHint, hubOf } from "../hubs";
 import { HubLinkIcon } from "./Hubs";
+import { ConversationSuggestionIcon } from "./Suggestions";
 
 interface Props {
   project: ProjectInfo;
@@ -931,6 +932,7 @@ function SessionRow(props: {
         <div className="session-title" title={s.firstPrompt ?? s.title}>
           {s.title}
           <HubLinkIcon config={props.config} sessionId={s.id} />
+          <ConversationSuggestionIcon sessionId={s.id} />
         </div>
         {s.provisional ? (
           <div className="session-meta">
