@@ -14,7 +14,7 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Config, type Review, type ReviewStopReason } from "../../api";
-import { startReviewerTerminal } from "../../pty";
+import { ptyApi, startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
 import { readWithRetry, talk } from "./turns";
 
@@ -42,11 +42,18 @@ function ensureReviews() {
       for (const r of list) if (!next.has(r.authorId)) next.set(r.authorId, r);
       reviews = next;
       reviewListeners.forEach((f) => f());
-      // Boucle d'une session précédente de l'app (fermée en pleine boucle) : elle ne tourne
-      // plus, la review passe à la relecture.
-      for (const r of list) if (r.phase === "loop" && !runs.has(r.authorId)) api.reviewStopLoop(r.authorId, "failed").then(setReview, () => {});
     })
     .catch(() => {});
+}
+
+/**
+ * Au démarrage de la fenêtre principale (elle seule fait tourner les boucles) : une review
+ * restée « en boucle » vient d'une session précédente de l'app, fermée en pleine boucle. Elle
+ * ne tourne plus : elle passe à la relecture.
+ */
+export async function recoverOrphanLoops(): Promise<void> {
+  const list = await api.reviewList().catch(() => []);
+  for (const r of list) if (r.phase === "loop" && !runs.has(r.authorId)) await api.reviewStopLoop(r.authorId, "failed").then(setReview, () => {});
 }
 
 function subscribeReviews(f: () => void) {
@@ -160,14 +167,33 @@ async function finish(authorId: string, reason: ReviewStopReason) {
   finishedListeners.forEach((f) => f(authorId, reason));
 }
 
+/** Évènement : « Repasser par le reviewer » dans une fenêtre de diff (charge utile : l'auteur). */
+export const EVT_REVIEW_RESUME = "review-resume";
+
+/**
+ * « Repasser par le reviewer » : la boucle reprend avec les fils encore ouverts. Appelée par la
+ * fenêtre principale (voir `EVT_REVIEW_RESUME`).
+ */
+export async function resumeReview(authorId: string): Promise<void> {
+  if (runs.has(authorId)) return;
+  const prompt = await api.reviewResumeLoop(authorId);
+  const review = await api.reviewGet(authorId);
+  if (!review) return;
+  setReview(review);
+  setRun(authorId, { step: "reviewer", iteration: 0, interrupting: false });
+  runLoop(review, prompt).catch(() => finish(authorId, "failed"));
+}
+
 async function runLoop(review: Review, firstMessage: string): Promise<void> {
   const { authorId, reviewerId, cwd } = review;
   const interrupted = () => runs.get(authorId)?.interrupting ?? false;
   const exchange = (id: string, prompt: string, first = false) => talk(id, cwd, prompt, first);
-  await startReviewerTerminal(reviewerId, cwd, authorId);
+  // Le reviewer est (re)lancé avec ses options (lecture seule, modèle) s'il ne tourne pas.
+  const reviewerUp = (await ptyApi.list().catch(() => [])).some((p) => p.key === reviewerId && p.running);
+  if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId);
 
   let prompt = firstMessage;
-  if (!(await exchange(reviewerId, prompt, true))) return finish(authorId, "failed");
+  if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, "failed");
   let reformatted = false;
   for (;;) {
     const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, prompt), (t) => t.kind !== "noReply");

@@ -357,6 +357,8 @@ export interface ReviewThread {
   messages: ReviewThreadMessage[];
   pendingForAuthor: boolean;
   pendingForReviewer: boolean;
+  /** Texte des lignes commentées à la création (ré-ancrage). */
+  anchor?: string[];
 }
 
 export interface Review {
@@ -502,6 +504,19 @@ export const api = {
   reviewCommitRequest: (authorId: string) => invoke<string>("review_commit_request", { authorId }),
   /** Lit la réponse de l'auteur à la demande de message de commit (null : pas encore écrite). */
   reviewCommitRead: (authorId: string, prompt: string) => invoke<Review | null>("review_commit_read", { authorId, prompt }),
+  /** Nouveau commentaire de l'utilisateur ; `lines` : lignes du nouveau fichier (null : fichier entier). */
+  reviewAddComment: (authorId: string, file: string, lines: [number, number] | null, text: string) =>
+    invoke<{ review: Review; threadId: string }>("review_add_comment", { authorId, file, lines, text }),
+  reviewReply: (authorId: string, threadId: string, text: string) => invoke<Review>("review_reply", { authorId, threadId, text }),
+  reviewThreadPrompt: (authorId: string, threadId: string) => invoke<string>("review_thread_prompt", { authorId, threadId }),
+  reviewThreadReplyRead: (authorId: string, threadId: string, prompt: string) =>
+    invoke<boolean>("review_thread_reply_read", { authorId, threadId, prompt }),
+  reviewSetResolved: (authorId: string, threadId: string, resolved: boolean) =>
+    invoke<Review>("review_set_resolved", { authorId, threadId, resolved }),
+  /** Ré-ancre les fils sur le code actuel ; `files` : chemins de la changelist cible. */
+  reviewReanchor: (authorId: string, files: string[]) => invoke<Review>("review_reanchor", { authorId, files }),
+  /** « Repasser par le reviewer » : renvoie le message de suite à taper au reviewer. */
+  reviewResumeLoop: (authorId: string) => invoke<string>("review_resume_loop", { authorId }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),

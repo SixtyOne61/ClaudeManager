@@ -4,6 +4,7 @@
 
 pub mod exchange;
 pub mod state;
+pub mod threads;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -105,8 +106,8 @@ pub fn place_after(cfg: &mut crate::config::Config, author: &str, reviewer: &str
 }
 
 pub mod commands {
-    use super::exchange;
     use super::state::{self, Phase, Review, StopReason};
+    use super::{exchange, threads};
     use crate::ui_error::ui_err;
     use crate::vcs::{self, Kind};
     use serde::Serialize;
@@ -247,6 +248,8 @@ pub mod commands {
         let Some(reply) = last_reply(&app, &r.reviewer_id, &r.cwd, &prompt) else { return Ok(ReviewerTurn::NoReply) };
         let Some(v) = exchange::parse_verdict(&reply) else { return Ok(ReviewerTurn::Invalid) };
         exchange::apply_verdict(&mut r, &v, now());
+        let base = root(&app, &r);
+        threads::fill_anchors(&mut r, |p| threads::file_lines(&base, p));
         let open = r.open_count();
         let review = save(&app, r)?;
         Ok(ReviewerTurn::Verdict { approved: v.approved(), open, review })
@@ -336,6 +339,99 @@ pub mod commands {
         let Some(reply) = last_reply(&app, &r.author_id, &r.cwd, &prompt) else { return Ok(None) };
         r.commit_message = Some(exchange::clean_commit_message(&reply)).filter(|m| !m.is_empty());
         save(&app, r).map(Some)
+    }
+
+    /// Racine des chemins de la changelist cible (racine git, ou dossier du projet en p4).
+    fn root(app: &AppHandle, r: &Review) -> std::path::PathBuf {
+        vcs::commands::repo(app, &r.cwd).root
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Commented {
+        pub review: Review,
+        pub thread_id: String,
+    }
+
+    /// Nouveau commentaire de l'utilisateur sur `file` (lignes du nouveau fichier, ou le fichier
+    /// entier). Le message à taper chez l'auteur s'obtient avec `review_thread_prompt`.
+    #[tauri::command]
+    pub fn review_add_comment(app: AppHandle, author_id: String, file: String, lines: Option<(u32, u32)>, text: String) -> Result<Commented, String> {
+        let mut r = load(&app, &author_id)?;
+        let id = threads::add_comment(&mut r, &file, lines, &text, now());
+        let base = root(&app, &r);
+        threads::fill_anchors(&mut r, |p| threads::file_lines(&base, p));
+        Ok(Commented { review: save(&app, r)?, thread_id: id })
+    }
+
+    /// Réponse de l'utilisateur dans un fil.
+    #[tauri::command]
+    pub fn review_reply(app: AppHandle, author_id: String, thread_id: String, text: String) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        if !threads::reply(&mut r, &thread_id, &text, now()) {
+            return Err(ui_err("review.threadNotFound", json!({})));
+        }
+        save(&app, r)
+    }
+
+    /// Message à taper chez l'auteur pour un fil.
+    #[tauri::command]
+    pub fn review_thread_prompt(app: AppHandle, author_id: String, thread_id: String) -> Result<String, String> {
+        let mut r = load(&app, &author_id)?;
+        let t = r.thread_mut(&thread_id).ok_or_else(|| ui_err("review.threadNotFound", json!({})))?;
+        Ok(threads::author_prompt(t))
+    }
+
+    /// Fin du tour de l'auteur pour un fil : enregistre sa réponse. `false` : pas encore écrite.
+    #[tauri::command(async)]
+    pub fn review_thread_reply_read(app: AppHandle, author_id: String, thread_id: String, prompt: String) -> Result<bool, String> {
+        let mut r = load(&app, &author_id)?;
+        let Some(reply) = last_reply(&app, &r.author_id, &r.cwd, &prompt) else { return Ok(false) };
+        threads::record_author_reply(&mut r, &thread_id, &reply, now());
+        save(&app, r)?;
+        Ok(true)
+    }
+
+    /// Résout ou rouvre un fil.
+    #[tauri::command]
+    pub fn review_set_resolved(app: AppHandle, author_id: String, thread_id: String, resolved: bool) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        threads::set_resolved(&mut r, &thread_id, resolved);
+        save(&app, r)
+    }
+
+    /// Ré-ancre les fils sur le code actuel (après une correction de l'auteur). `files` : chemins
+    /// de la changelist cible.
+    #[tauri::command(async)]
+    pub fn review_reanchor(app: AppHandle, author_id: String, files: Vec<String>) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        let base = root(&app, &r);
+        threads::fill_anchors(&mut r, |p| threads::file_lines(&base, p));
+        if threads::reanchor(&mut r, &files, |p| threads::file_lines(&base, p)) {
+            return save(&app, r);
+        }
+        Ok(r)
+    }
+
+    /// « Repasser par le reviewer » : la boucle reprend avec les fils encore ouverts (réponses
+    /// de l'auteur, commentaires de l'utilisateur). Renvoie le message de suite au reviewer.
+    #[tauri::command(async)]
+    pub fn review_resume_loop(app: AppHandle, author_id: String) -> Result<String, String> {
+        let mut r = load(&app, &author_id)?;
+        if r.phase != Phase::Diff {
+            return Err(ui_err("review.notInDiff", json!({})));
+        }
+        for t in &mut r.threads {
+            t.pending_for_reviewer = t.status == state::ThreadStatus::Open && t.messages.last().is_some_and(|m| m.speaker != state::Speaker::Reviewer);
+        }
+        r.phase = Phase::Loop;
+        r.stop_reason = None;
+        r.iteration = 0;
+        r.max_iterations = settings(&app).max_iterations.max(1);
+        let (diff_path, _, _) = write_diff(&app, &r, 1)?;
+        let msg = exchange::reviewer_followup(&r, &diff_path);
+        save(&app, r)?;
+        Ok(msg)
     }
 
     /// Arguments de lancement du reviewer de la review de `author_id` (voir

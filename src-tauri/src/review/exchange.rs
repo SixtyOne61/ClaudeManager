@@ -43,15 +43,20 @@ pub fn reviewer_first(pitch: &str, root: &str, diff_path: &str, binaries: &[Stri
 /// Message de suite au reviewer : réponses de l'auteur aux fils, puis le nouveau diff.
 pub fn reviewer_followup(review: &Review, diff_path: &str) -> String {
     let mut s = format!(
-        "[Review] L'auteur a répondu et corrigé (itération {}). Le nouveau diff complet est dans `{diff_path}` : relis-le.\n",
+        "[Review] L'auteur a répondu et corrigé (itération {}). Le nouveau diff complet est dans `{diff_path}` : relis-le. Les commentaires de l'utilisateur (`#cN`) sont des fils comme les tiens : donne aussi ton avis dessus.\n",
         review.iteration
     );
     let pending: Vec<&Thread> = review.threads.iter().filter(|t| t.pending_for_reviewer).collect();
     if !pending.is_empty() {
-        s.push_str("\nRéponses de l'auteur :\n");
+        s.push_str("\nÉchanges depuis ta dernière relecture :\n");
         for t in pending {
-            let reply = t.messages.iter().rev().find(|m| m.speaker == Speaker::Author).map(|m| m.text.as_str()).unwrap_or("(pas de réponse)");
-            s.push_str(&format!("\n[Review #{}] {}\n{}\n", t.id, t.location(), quote(reply)));
+            // Messages après la dernière intervention du reviewer (tous, pour un fil de l'utilisateur).
+            let since = t.messages.iter().rposition(|m| m.speaker == Speaker::Reviewer).map_or(0, |i| i + 1);
+            s.push_str(&format!("\n[Review #{}] {}\n", t.id, t.location()));
+            for m in &t.messages[since..] {
+                let who = if m.speaker == Speaker::User { "Utilisateur" } else { "Auteur" };
+                s.push_str(&format!("{who} :\n{}\n", quote(&m.text)));
+            }
         }
     }
     s.push_str("\n");
@@ -357,7 +362,7 @@ mod tests {
         assert!(r.threads.iter().all(|t| t.pending_for_reviewer && !t.pending_for_author));
         r.iteration = 1;
         let f = reviewer_followup(&r, "C:/d/diff-2.diff");
-        assert!(f.contains("[Review #r1] src/a.rs:7\n> Corrigé, merci."));
+        assert!(f.contains("[Review #r1] src/a.rs:7\nAuteur :\n> Corrigé, merci."));
         // Le reviewer résout r1, maintient r2 : seul r2 repart chez l'auteur.
         let v = parse_verdict("{\"verdict\":\"changes_requested\",\"threads\":[{\"id\":\"r1\",\"status\":\"résolu\"},{\"id\":\"#r2\",\"status\":\"maintenu\",\"reply\":\"Non.\"},{\"id\":\"r9\",\"status\":\"résolu\"}]}").unwrap();
         apply_verdict(&mut r, &v, 3);

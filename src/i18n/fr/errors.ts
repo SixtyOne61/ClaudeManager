@@ -60,6 +60,8 @@ export default {
   "error.review.alreadyOpen": "Une review attend déjà ta relecture pour cette conversation : ouvre-la, ou abandonne-la.",
   "error.review.nothingToReview": "Rien à relire : aucune modification en attente d'être poussée.",
   "error.review.notFound": "Review introuvable.",
+  "error.review.threadNotFound": "Fil de commentaire introuvable.",
+  "error.review.notInDiff": "La review n'est pas en relecture : la boucle tourne déjà, ou la review est close.",
   "error.vcs.launchFailed": "Lancement de « {program} » impossible : {detail}",
   "error.vcs.commandFailed": "{detail}",
   "error.vcs.detachedHead": "HEAD détachée : placez-vous sur une branche avant de pousser.",

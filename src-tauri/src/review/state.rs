@@ -86,6 +86,10 @@ pub struct Thread {
     /// L'auteur ou le reviewer propose de le résoudre (seul l'utilisateur résout).
     pub resolution_proposed: bool,
     pub messages: Vec<ThreadMessage>,
+    /// Texte des lignes commentées à la création, pour suivre le fil quand le code bouge
+    /// (voir threads.rs, `reanchor`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub anchor: Vec<String>,
     /// À transmettre à l'auteur (nouveau message du reviewer ou de l'utilisateur).
     pub pending_for_author: bool,
     /// À transmettre au reviewer (nouvelle réponse de l'auteur).

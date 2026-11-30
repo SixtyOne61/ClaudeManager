@@ -1,17 +1,34 @@
-// Fenêtre de diff d'une review (spec, « Fenêtre de diff ») : liste des fichiers de la
-// changelist cible, diff de chacun (unifié ou côte à côte), fichiers hors changelist (p4),
-// message de commit ou description de changelist proposé par l'auteur puis modifiable.
-// Le diff se rafraîchit à chaque fin de tour de l'auteur, sans perdre la position de lecture.
+// Fenêtre de diff d'une review (spec, « Fenêtre de diff » et « Fils de commentaire ») : liste
+// des fichiers de la changelist cible, diff de chacun (unifié ou côte à côte) avec ses fils de
+// commentaire sur place, fichiers hors changelist (p4), message de commit ou description de
+// changelist proposé par l'auteur puis modifiable.
+//
+// Commenter : « + » dans la marge d'une ligne (Maj+clic sur une autre ligne du même fichier
+// pour une plage), ou « Commenter le fichier ». Le commentaire part tout de suite chez
+// l'auteur, par sa file d'attente ; sa réponse s'affiche dans le fil.
+// Le diff se rafraîchit (et les fils se ré-ancrent) à chaque fin de tour de l'auteur, sans
+// perdre la position de lecture.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, RefreshCw, Columns2, Rows3 } from "lucide-react";
-import { api, errorMessage, type Review, type VcsChangelist, type VcsFileDiff, type VcsLooseFile, type VcsStatus } from "../../api";
+import { emit } from "@tauri-apps/api/event";
+import { FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, MessageSquarePlus, Plus, RefreshCw, Columns2, Rows3, Repeat } from "lucide-react";
+import {
+  api,
+  errorMessage,
+  type Review,
+  type ReviewThread,
+  type VcsChangelist,
+  type VcsFileDiff,
+  type VcsLooseFile,
+  type VcsStatus,
+} from "../../api";
 import { subscribeActivity } from "../../activity";
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { parseUnified, toSplit, type DiffRow } from "./diff";
-import { reviewOfAuthor, useReviews } from "./loop";
+import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
+import { CommentComposer, ThreadView, sendThreadToAuthor } from "./ThreadView";
 
 type Mode = "unified" | "split";
 const MODE_PREF = "claudeManager.reviewDiffMode";
@@ -44,13 +61,21 @@ export function ReviewWindow({ authorId }: { authorId: string }) {
   return <ReviewScreen review={review} />;
 }
 
+/** Commentaire en cours de rédaction : fichier et plage (null : le fichier entier). */
+interface Draft {
+  file: string;
+  lines: [number, number] | null;
+}
+
 function ReviewScreen({ review }: { review: Review }) {
   const { authorId, cwd } = review;
   const [files, setFiles] = useState<VcsFileDiff[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>(loadMode);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const isP4 = review.change !== null;
+  const locked = review.phase !== "diff";
 
   const reload = useCallback(() => {
     setLoading(true);
@@ -59,10 +84,12 @@ function ReviewScreen({ review }: { review: Review }) {
       .then((f) => {
         setFiles(f);
         setError(null);
+        // Le code a pu bouger : les fils suivent leurs lignes.
+        return api.reviewReanchor(authorId, f.map((x) => x.path));
       })
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setLoading(false));
-  }, [cwd, review.change]);
+  }, [cwd, review.change, authorId]);
   useEffect(reload, [reload]);
 
   // Fin de chaque tour de l'auteur : le diff se rafraîchit.
@@ -89,18 +116,58 @@ function ReviewScreen({ review }: { review: Review }) {
   const fileRefs = useRef(new Map<string, HTMLElement>());
   const scrollTo = (path: string) => fileRefs.current.get(path)?.scrollIntoView({ block: "start", behavior: "smooth" });
 
+  /** « + » dans la marge : nouvelle ligne, ou (Maj) extension de la plage en cours. */
+  const onGutter = (file: string, line: number, extend: boolean) => {
+    setDraft((d) => {
+      if (extend && d?.file === file && d.lines) return { file, lines: [Math.min(d.lines[0], line), Math.max(d.lines[1], line)] };
+      return { file, lines: [line, line] };
+    });
+  };
+
+  const submit = async (text: string) => {
+    if (!draft) return;
+    try {
+      const { review: r, threadId } = await api.reviewAddComment(authorId, draft.file, draft.lines, text);
+      setDraft(null);
+      void sendThreadToAuthor(r, threadId);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
+  const threadsByFile = useMemo(() => {
+    const m = new Map<string, ReviewThread[]>();
+    for (const th of review.threads) m.set(th.file, [...(m.get(th.file) ?? []), th]);
+    return m;
+  }, [review.threads]);
+  const orphanThreads = review.threads.filter((th) => !files?.some((f) => f.path === th.file));
+  const unresolved = review.threads.filter((th) => th.status === "open").length;
+
+  const ctx: FileCtx = { review, draft, locked, onGutter, onDraft: setDraft, onSubmit: submit, onError: setError };
+
   return (
     <div className="review-window">
       <header className="review-header">
         <FileDiffIcon size={16} />
         <strong className="review-header-title">{t("review.window.heading", { folder: folderName(cwd) })}</strong>
         {isP4 && <ChangelistPicker review={review} />}
+        <span className="review-tag">{t("review.window.openThreads", { count: unresolved })}</span>
         <span className="review-header-spacer" />
+        {review.phase === "loop" && (
+          <span className="review-thread-state">
+            <Loader2 size={12} className="spin" /> {t("review.window.loopRunning")}
+          </span>
+        )}
+        {review.phase === "diff" && (
+          <button className="btn small" onClick={() => void emit(EVT_REVIEW_RESUME, authorId)} title={t("review.window.resumeTitle")}>
+            <Repeat size={13} /> {t("review.window.resume")}
+          </button>
+        )}
         <div className="review-mode" role="group" aria-label={t("review.window.modeLabel")}>
-          <button className={"btn small" + (mode === "unified" ? " active" : "")} onClick={() => chooseMode("unified")} title={t("review.window.unified")}>
+          <button className={"btn small" + (mode === "unified" ? " active" : "")} onClick={() => chooseMode("unified")}>
             <Rows3 size={13} /> {t("review.window.unified")}
           </button>
-          <button className={"btn small" + (mode === "split" ? " active" : "")} onClick={() => chooseMode("split")} title={t("review.window.split")}>
+          <button className={"btn small" + (mode === "split" ? " active" : "")} onClick={() => chooseMode("split")}>
             <Columns2 size={13} /> {t("review.window.split")}
           </button>
         </div>
@@ -111,17 +178,35 @@ function ReviewScreen({ review }: { review: Review }) {
       <div className="review-body">
         <aside className="review-files">
           <div className="review-files-title">{t("review.window.files", { count: files?.length ?? 0 })}</div>
-          {files?.map((f) => (
-            <button key={f.path} className="review-file-item" onClick={() => scrollTo(f.path)} title={f.path}>
-              <StatusIcon status={f.status} />
-              <span className="review-file-name">{f.path}</span>
-              {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
-            </button>
-          ))}
+          {files?.map((f) => {
+            const open = (threadsByFile.get(f.path) ?? []).filter((th) => th.status === "open").length;
+            return (
+              <button key={f.path} className="review-file-item" onClick={() => scrollTo(f.path)} title={f.path}>
+                <StatusIcon status={f.status} />
+                <span className="review-file-name">{f.path}</span>
+                {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
+                {open > 0 && <span className="review-tag count">{open}</span>}
+              </button>
+            );
+          })}
           {isP4 && <LooseFiles review={review} onAdded={reload} />}
         </aside>
         <main className="review-diff">
-          {error && <div className="banner warn">{error}</div>}
+          {error && (
+            <div className="banner warn" onClick={() => setError(null)}>
+              {error}
+            </div>
+          )}
+          {orphanThreads.length > 0 && files && (
+            <section className="review-file">
+              <div className="review-file-header">{t("review.window.otherThreads")}</div>
+              <div className="review-threads">
+                {orphanThreads.map((th) => (
+                  <ThreadView key={th.id} review={review} thread={th} onError={setError} />
+                ))}
+              </div>
+            </section>
+          )}
           {files && files.length === 0 && !error && <div className="review-empty">{t("review.window.noFiles")}</div>}
           {files?.map((f) => (
             <section
@@ -136,12 +221,13 @@ function ReviewScreen({ review }: { review: Review }) {
                 <StatusIcon status={f.status} />
                 <span className="review-file-path">{f.path}</span>
                 <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
+                {!locked && (
+                  <button className="link-btn" onClick={() => setDraft({ file: f.path, lines: null })}>
+                    <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
+                  </button>
+                )}
               </div>
-              {f.binary ? (
-                <div className="review-binary">{t("review.window.binaryHelp")}</div>
-              ) : (
-                <FileDiffBody diff={f.diff} mode={mode} />
-              )}
+              <FileBody file={f} threads={threadsByFile.get(f.path) ?? []} mode={mode} ctx={ctx} />
             </section>
           ))}
         </main>
@@ -166,15 +252,101 @@ function folderName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
-// ---- Diff d'un fichier --------------------------------------------------------------------
+// ---- Diff d'un fichier, avec ses fils -----------------------------------------------------
 
-function FileDiffBody({ diff, mode }: { diff?: string; mode: Mode }) {
-  const rows = useMemo(() => parseUnified(diff), [diff]);
-  if (rows.length === 0) return <div className="review-binary">{t("review.window.noChange")}</div>;
-  return mode === "split" ? <SplitDiff rows={rows} /> : <UnifiedDiff rows={rows} />;
+interface FileCtx {
+  review: Review;
+  draft: Draft | null;
+  locked: boolean;
+  onGutter: (file: string, line: number, extend: boolean) => void;
+  onDraft: (d: Draft | null) => void;
+  onSubmit: (text: string) => void;
+  onError: (m: string) => void;
 }
 
-function UnifiedDiff({ rows }: { rows: DiffRow[] }) {
+function location(d: Draft): string {
+  if (!d.lines) return d.file;
+  return d.lines[0] === d.lines[1] ? `${d.file}:${d.lines[0]}` : `${d.file}:${d.lines[0]}-${d.lines[1]}`;
+}
+
+function FileBody({ file, threads, mode, ctx }: { file: VcsFileDiff; threads: ReviewThread[]; mode: Mode; ctx: FileCtx }) {
+  const rows = useMemo(() => parseUnified(file.diff), [file.diff]);
+  const draft = ctx.draft?.file === file.path ? ctx.draft : null;
+  const shown = useMemo(() => new Set(rows.flatMap((r) => (r.new !== null ? [r.new] : []))), [rows]);
+
+  // Fils par dernière ligne commentée ; les autres (fichier entier, lignes hors du diff,
+  // obsolètes) vont en tête ou en fin de fichier.
+  const byEnd = new Map<number, ReviewThread[]>();
+  const top: ReviewThread[] = [];
+  const bottom: ReviewThread[] = [];
+  for (const th of threads) {
+    if (!th.lines) top.push(th);
+    else if (th.status === "obsolete" || !shown.has(th.lines[1])) bottom.push(th);
+    else byEnd.set(th.lines[1], [...(byEnd.get(th.lines[1]) ?? []), th]);
+  }
+
+  const after = (line: number | null) => {
+    if (line === null) return null;
+    const list = byEnd.get(line) ?? [];
+    const composer = draft?.lines && draft.lines[1] === line;
+    if (!list.length && !composer) return null;
+    return (
+      <div className="review-threads">
+        {list.map((th) => (
+          <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
+        ))}
+        {composer && <CommentComposer location={location(draft)} onSubmit={ctx.onSubmit} onCancel={() => ctx.onDraft(null)} />}
+      </div>
+    );
+  };
+  const selected = (line: number | null) => line !== null && !!draft?.lines && line >= draft.lines[0] && line <= draft.lines[1];
+  const gutter = (line: number | null) =>
+    line !== null && !ctx.locked ? (
+      <button className="review-gutter-btn" onClick={(e) => ctx.onGutter(file.path, line, e.shiftKey)} title={t("review.window.commentLine")}>
+        <Plus size={11} />
+      </button>
+    ) : null;
+
+  return (
+    <>
+      {(top.length > 0 || (draft && !draft.lines)) && (
+        <div className="review-threads">
+          {top.map((th) => (
+            <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
+          ))}
+          {draft && !draft.lines && <CommentComposer location={location(draft)} onSubmit={ctx.onSubmit} onCancel={() => ctx.onDraft(null)} />}
+        </div>
+      )}
+      {file.binary ? (
+        <div className="review-binary">{t("review.window.binaryHelp")}</div>
+      ) : rows.length === 0 ? (
+        <div className="review-binary">{t("review.window.noChange")}</div>
+      ) : mode === "split" ? (
+        <SplitDiff rows={rows} after={after} selected={selected} gutter={gutter} />
+      ) : (
+        <UnifiedDiff rows={rows} after={after} selected={selected} gutter={gutter} />
+      )}
+      {bottom.length > 0 && (
+        <div className="review-threads">
+          <div className="review-threads-title">{t("review.window.detachedThreads")}</div>
+          {bottom.map((th) => (
+            <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+interface TableProps {
+  rows: DiffRow[];
+  /** Fils (et formulaire) à placer après la ligne `line` du nouveau fichier. */
+  after: (line: number | null) => React.ReactNode;
+  selected: (line: number | null) => boolean;
+  gutter: (line: number | null) => React.ReactNode;
+}
+
+function UnifiedDiff({ rows, after, selected, gutter }: TableProps) {
   return (
     <table className="review-table unified">
       <colgroup>
@@ -183,35 +355,42 @@ function UnifiedDiff({ rows }: { rows: DiffRow[] }) {
         <col />
       </colgroup>
       <tbody>
-        {rows.map((r, i) =>
-          r.kind === "hunk" ? (
-            <tr key={i} className="review-hunk">
-              <td colSpan={3}>{r.text}</td>
-            </tr>
-          ) : (
-            <tr key={i} className={"review-row " + r.kind}>
-              <td className="review-ln">{r.old ?? ""}</td>
-              <td className="review-ln">{r.new ?? ""}</td>
-              <td className="review-code">
-                <span className="review-op">{r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}</span>
-                {r.text}
-              </td>
-            </tr>
-          ),
-        )}
+        {rows.map((r, i) => {
+          if (r.kind === "hunk")
+            return (
+              <tr key={i} className="review-hunk">
+                <td colSpan={3}>{r.text}</td>
+              </tr>
+            );
+          const extra = after(r.new);
+          return (
+            <Fragment key={i}>
+              <tr className={"review-row " + r.kind + (selected(r.new) ? " selected" : "")}>
+                <td className="review-ln">{r.old ?? ""}</td>
+                <td className="review-ln review-ln-new">
+                  {gutter(r.new)}
+                  {r.new ?? ""}
+                </td>
+                <td className="review-code">
+                  <span className="review-op">{r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}</span>
+                  {r.text}
+                </td>
+              </tr>
+              {extra && (
+                <tr className="review-thread-row">
+                  <td colSpan={3}>{extra}</td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
   );
 }
 
-function SplitDiff({ rows }: { rows: DiffRow[] }) {
+function SplitDiff({ rows, after, selected, gutter }: TableProps) {
   const split = useMemo(() => toSplit(rows), [rows]);
-  const cell = (r: DiffRow | null, side: "old" | "new") => (
-    <Fragment>
-      <td className={"review-ln" + (r ? "" : " empty")}>{r ? (side === "old" ? r.old : r.new) : ""}</td>
-      <td className={"review-code" + (r ? " " + r.kind : " empty")}>{r?.text ?? ""}</td>
-    </Fragment>
-  );
   return (
     <table className="review-table split">
       <colgroup>
@@ -221,18 +400,34 @@ function SplitDiff({ rows }: { rows: DiffRow[] }) {
         <col />
       </colgroup>
       <tbody>
-        {split.map((s, i) =>
-          s.hunk ? (
-            <tr key={i} className="review-hunk">
-              <td colSpan={4}>{s.hunk.text}</td>
-            </tr>
-          ) : (
-            <tr key={i} className="review-row">
-              {cell(s.left, "old")}
-              {cell(s.right, "new")}
-            </tr>
-          ),
-        )}
+        {split.map((s, i) => {
+          if (s.hunk)
+            return (
+              <tr key={i} className="review-hunk">
+                <td colSpan={4}>{s.hunk.text}</td>
+              </tr>
+            );
+          const right = s.right?.new ?? null;
+          const extra = after(right);
+          return (
+            <Fragment key={i}>
+              <tr className={"review-row" + (selected(right) ? " selected" : "")}>
+                <td className={"review-ln" + (s.left ? "" : " empty")}>{s.left?.old ?? ""}</td>
+                <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left?.text ?? ""}</td>
+                <td className={"review-ln review-ln-new" + (s.right ? "" : " empty")}>
+                  {gutter(right)}
+                  {right ?? ""}
+                </td>
+                <td className={"review-code" + (s.right ? " " + s.right.kind : " empty")}>{s.right?.text ?? ""}</td>
+              </tr>
+              {extra && (
+                <tr className="review-thread-row">
+                  <td colSpan={4}>{extra}</td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
   );
