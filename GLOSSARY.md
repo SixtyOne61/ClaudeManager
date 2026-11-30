@@ -60,6 +60,42 @@ _Éviter_ : analyse de skill, détection
 Un groupe de demandes semblables repérées par les analyses de fin de conversation, avec ses occurrences (date, projet, résumé) et son statut (en attente, refusée, créée). Proposée à l'utilisateur quand elle revient assez souvent sur la période choisie.
 _Éviter_ : candidat, suggestion de skill (une *Suggestion* est le 💡 d'une conversation)
 
+## Modules
+
+**Module** :
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés.
+_Éviter_ : plugin, extension, add-on
+
+## Review
+
+**Review** :
+La relecture du travail d'une conversation avant de le pousser, lancée par `/review`. D'abord une boucle automatique entre le reviewer et l'auteur, puis la relecture de l'utilisateur dans la fenêtre de diff, jusqu'à **Approuver**.
+_Éviter_ : relecture de code, code review, revue
+
+**Auteur** :
+La conversation dont on relit le travail. C'est elle seule qui corrige.
+_Éviter_ : développeur, agent principal, conversation d'origine
+
+**Reviewer** :
+La conversation lancée par `/review` pour relire le travail de l'auteur, en lecture seule, avec le pitch du module et l'ajout du projet. Elle est rangée comme enfant de l'auteur.
+_Éviter_ : relecteur, agent de review, critique
+
+**Fil de commentaire** :
+Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer ou par l'utilisateur. Chaque message porte la couleur de son émetteur (reviewer, auteur ou humain). Il est *ouvert*, *résolu* (seul l'utilisateur résout) ou *obsolète* (son code n'existe plus).
+_Éviter_ : remarque (seul), thread, annotation
+
+**Changelist de conversation** :
+La changelist Perforce en attente que l'app crée pour une conversation, et dans laquelle elle ouvre d'elle-même chaque fichier que l'agent modifie. L'agent ne lance jamais de commande p4.
+_Éviter_ : CL par défaut, changelist (seul, quand on parle de celle-ci)
+
+**Changelist cible** :
+Ce que relit une review et ce que pousse **Approuver**. En p4, c'est une changelist en attente (par défaut, la changelist de conversation). En git, c'est tout le travail non poussé de la branche.
+_Éviter_ : diff, modifications, scope
+
+**Approuver** :
+Valider une review dans la fenêtre de diff. L'app commit et push (git) ou soumet (p4) la changelist cible, sans passer par l'agent.
+_Éviter_ : valider, merger, publier
+
 ## Hubs
 
 **Hub** :
