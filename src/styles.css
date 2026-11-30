@@ -874,6 +874,14 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-reply { display: flex; gap: 8px; align-items: flex-end; padding: 6px 10px 8px; border-top: 1px solid var(--border); }
 .review-reply textarea { flex: 1; min-height: 40px; }
 .review-reply-actions { display: flex; flex-direction: column; gap: 4px; }
+.review-approve { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.review-approve.done { flex-direction: row; align-items: center; gap: 10px; font-size: 13px; }
+.review-approve-row { display: flex; align-items: center; gap: 10px; }
+.review-approve-text { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.review-approve-text.muted { color: var(--text-muted); }
+.review-approve-text.warn { color: var(--warn); }
+.review-approve-error { display: flex; align-items: flex-start; gap: 8px; color: #ff7b72; }
+.review-approve-output { flex: 1; margin: 0; max-height: 140px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: var(--bg); color: var(--text); font-size: 11.5px; white-space: pre-wrap; }
 
 /* ---------- Hand off (voir src/handoff.ts) ---------- */
 .handoff-banner { flex: none; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }

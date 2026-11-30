@@ -517,6 +517,9 @@ export const api = {
   reviewReanchor: (authorId: string, files: string[]) => invoke<Review>("review_reanchor", { authorId, files }),
   /** « Repasser par le reviewer » : renvoie le message de suite à taper au reviewer. */
   reviewResumeLoop: (authorId: string) => invoke<string>("review_resume_loop", { authorId }),
+  /** « Approuver » : commit et push (git) ou submit (p4), puis clôt la review. */
+  reviewApprove: (authorId: string, message: string) => invoke<{ review: Review; output: string }>("review_approve", { authorId, message }),
+  reviewPushErrorPrompt: (authorId: string, output: string) => invoke<string>("review_push_error_prompt", { authorId, output }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),

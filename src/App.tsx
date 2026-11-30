@@ -49,6 +49,7 @@ import { SettingsDialog } from "./components/Settings";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, onLoopFinished, recoverOrphanLoops, resumeReview, startReview } from "./modules/review/loop";
 import { openReviewWindow } from "./modules/review/window";
+import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
 import { activeHubs, coordinatorOf, defaultRole, executorBlocker, executorFirstMessage, hubOf } from "./hubs";
 import {
@@ -305,6 +306,25 @@ export default function App() {
     if (!config) return;
     setSelection((sel) => (sel?.kind === "hub" && !activeHubs(config).some((h) => h.id === sel.id) ? null : sel));
   }, [config]);
+
+  // ---- Module Review ----------------------------------------------------------------------
+  // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre.
+  useEffect(() => onLoopFinished((authorId) => void openReviewWindow(authorId).catch(showError)), [showError]);
+  // Boucles d'une session précédente, et « Repasser par le reviewer » demandé depuis une
+  // fenêtre de diff (la boucle tourne dans la fenêtre principale, qui verrouille la saisie).
+  useEffect(() => {
+    void recoverOrphanLoops();
+    const off = listen<string>(EVT_REVIEW_RESUME, (e) => void resumeReview(e.payload).catch(showError));
+    return () => void off.then((f) => f());
+  }, [showError]);
+  // Review approuvée (poussée ou soumise) : archivage du reviewer, défini plus bas.
+  const archiveReviewerRef = useRef<(reviewerId: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    const off = listen<{ authorId: string; reviewerId: string }>(EVT_REVIEW_APPROVED, (e) =>
+      void archiveReviewerRef.current(e.payload.reviewerId).catch(showError),
+    );
+    return () => void off.then((f) => f());
+  }, [showError]);
 
   if (!config || !scan) {
     return <div className="loading-screen">{t("app.loading")}</div>;
@@ -643,15 +663,17 @@ export default function App() {
     return { parent: link(parentOf(config, id)), successor: link(successorOf(config, id)) };
   };
 
-  // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre.
-  useEffect(() => onLoopFinished((authorId) => void openReviewWindow(authorId).catch(showError)), [showError]);
-  // Reviews : boucles d'une session précédente, et « Repasser par le reviewer » demandé depuis
-  // une fenêtre de diff (la boucle tourne dans la fenêtre principale, qui verrouille la saisie).
-  useEffect(() => {
-    void recoverOrphanLoops();
-    const off = listen<string>(EVT_REVIEW_RESUME, (e) => void resumeReview(e.payload).catch(showError));
-    return () => void off.then((f) => f());
-  }, [showError]);
+  // Review approuvée : la conversation du reviewer est fermée et archivée (voir l'abonnement
+  // plus haut, avant le premier rendu).
+  archiveReviewerRef.current = async (reviewerId: string) => {
+    await killTerminal(reviewerId).catch(() => {});
+    setTerminals((ts) => ts.filter((x) => x.sessionId !== reviewerId));
+    setActiveTerminal((a) => (a === reviewerId ? null : a));
+    const found = findSession(reviewerId);
+    if (found) setConfig(await api.archiveSession(found.s.projectKey, reviewerId, true));
+    toast(t("review.approve.done"));
+    refresh();
+  };
 
   /** `/review` dans une conversation : lance la review de son travail (module Review). */
   const runReview = (term: OpenTerminal) => {

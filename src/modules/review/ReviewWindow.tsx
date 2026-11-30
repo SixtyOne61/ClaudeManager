@@ -29,6 +29,7 @@ import { parseUnified, toSplit, type DiffRow } from "./diff";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentComposer, ThreadView, sendThreadToAuthor } from "./ThreadView";
+import { ApproveBar } from "./ApproveBar";
 
 type Mode = "unified" | "split";
 const MODE_PREF = "claudeManager.reviewDiffMode";
@@ -538,6 +539,9 @@ function CommitMessage({ review }: { review: Review }) {
   }, [review.commitMessage, review.phase, ask]);
 
   const label = review.change !== null ? t("review.window.description") : t("review.window.commitMessage");
+  const persist = () => {
+    if (text !== saved) api.reviewSetCommitMessage(authorId, text).catch(() => {});
+  };
   return (
     <div className="review-commit">
       <div className="review-commit-head">
@@ -557,9 +561,11 @@ function CommitMessage({ review }: { review: Review }) {
         rows={3}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        onBlur={() => text !== saved && api.reviewSetCommitMessage(authorId, text).catch(() => {})}
+        onBlur={persist}
+        disabled={review.phase === "approved"}
         aria-label={label}
       />
+      <ApproveBar review={review} message={text} onBeforeApprove={persist} />
     </div>
   );
 }

@@ -80,6 +80,15 @@ pub fn clean_commit_message(reply: &str) -> String {
     t.trim().to_string()
 }
 
+/// Erreur de push ou de submit envoyée à l'auteur (« Demander à l'auteur »).
+pub fn push_error(p4: bool, output: &str) -> String {
+    let what = if p4 { "Le submit Perforce" } else { "Le push git" };
+    format!(
+        "[Review] {what} de ce travail a échoué. Voici la sortie :\n\n```\n{}\n```\n\nExplique la cause et ce qu'il faut faire. Si la correction est dans ton périmètre (conflit, fichier oublié…), fais-la, mais ne pousse et ne soumets rien toi-même : c'est l'utilisateur qui approuvera à nouveau.",
+        output.trim()
+    )
+}
+
 /// Demande de reformatage, quand le bloc JSON est absent ou invalide.
 pub const REFORMAT: &str = "[Review] Je n'ai pas pu lire ta conclusion. Réponds uniquement par le bloc ```json demandé (verdict, remarks, threads), sans rien d'autre.";
 
@@ -383,6 +392,13 @@ mod tests {
     fn split_ignores_unknown_ids() {
         let parts = split_author_reply("#r1 ok voir #r7 et #c2 fait", &["r1".into(), "c2".into()]);
         assert_eq!(parts, vec![("r1".into(), "ok voir #r7 et".into()), ("c2".into(), "fait".into())]);
+    }
+
+    #[test]
+    fn push_error_quotes_output() {
+        let m = push_error(false, "  ! [rejected] main -> main (fetch first)\n");
+        assert!(m.starts_with("[Review] Le push git"));
+        assert!(m.contains("```\n! [rejected] main -> main (fetch first)\n```"));
     }
 
     #[test]

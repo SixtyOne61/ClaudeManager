@@ -83,7 +83,6 @@ pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
 
 /// Oublie la changelist d'une conversation (soumise) : la modification suivante en crée une
 /// nouvelle.
-#[allow(dead_code)] // utilisé par « Approuver » (ticket 07)
 pub fn forget(app_dir: &Path, session_id: &str) {
     if let Some(mut s) = load(app_dir, session_id) {
         s.change = None;
