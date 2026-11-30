@@ -206,16 +206,27 @@ async function runLoop(review: Review, firstMessage: string): Promise<void> {
       continue;
     }
     reformatted = false;
-    if (turn.approved) return finish(authorId, "approved");
+    // Tour de l'auteur : il répond aux remarques en attente et corrige. `false` : tour en échec.
+    const authorTurn = async (toAuthor: string) => {
+      patchRun(authorId, { step: "author" });
+      if (!(await exchange(authorId, toAuthor))) return false;
+      await readWithRetry(() => api.reviewAuthorTurn(authorId, toAuthor), (ok) => ok);
+      return true;
+    };
+    if (turn.approved) {
+      // Approuvé avec des remarques non bloquantes : l'auteur les traite quand même, une fois,
+      // sans repasser par le reviewer (rien de bloquant) ; l'utilisateur juge dans le diff.
+      const toAuthor = interrupted() ? null : await api.reviewAuthorMessage(authorId);
+      if (toAuthor && !(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
+      return finish(authorId, "approved");
+    }
     if (turn.review.iteration >= turn.review.maxIterations) return finish(authorId, "maxIterations");
     if (interrupted()) return finish(authorId, "interrupted");
     const toAuthor = await api.reviewAuthorMessage(authorId);
     // « Changements demandés » sans rien à transmettre : la boucle ne peut pas avancer.
     if (!toAuthor) return finish(authorId, turn.open > 0 ? "maxIterations" : "approved");
 
-    patchRun(authorId, { step: "author" });
-    if (!(await exchange(authorId, toAuthor))) return finish(authorId, "authorTurn");
-    await readWithRetry(() => api.reviewAuthorTurn(authorId, toAuthor), (ok) => ok);
+    if (!(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
     if (interrupted()) return finish(authorId, "interrupted");
 
     prompt = await api.reviewReviewerFollowup(authorId);

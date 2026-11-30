@@ -101,7 +101,7 @@ export default {
   "review.banner.openReviewerTitle": "Ouvrir la conversation du reviewer",
   "review.banner.interrupt": "Interrompre",
   "review.banner.interruptTitle": "Arrêter la boucle après le tour en cours, puis passer à ta relecture",
-  "review.banner.stoppedApproved": "Le reviewer a approuvé ({remarks, plural, =0 {aucune remarque} one {# remarque} other {# remarques}}, {turns, plural, =0 {sans aller-retour avec l'auteur} one {# aller-retour avec l'auteur} other {# allers-retours avec l'auteur}}). À toi de relire le diff puis d'approuver.",
+  "review.banner.stoppedApproved": "Le reviewer a approuvé ({remarks, plural, =0 {aucune remarque} one {# remarque, à laquelle l'auteur a répondu} other {# remarques, auxquelles l'auteur a répondu}}). À toi de relire le diff et les fils puis d'approuver.",
   "review.banner.stoppedReviewerStart": "Review arrêtée : le reviewer n'a pas démarré (Claude Code ne s'est pas lancé dans sa conversation). Rien n'a été relu.",
   "review.banner.stoppedAuthorTurn": "Review arrêtée pendant que l'auteur répondait : son tour a échoué ou son terminal s'est fermé. {open, plural, =0 {Aucune remarque ouverte.} one {# remarque reste ouverte.} other {# remarques restent ouvertes.}}",
   "review.banner.stoppedMax": "Review : nombre maximum d'allers-retours atteint, {open, plural, one {# remarque reste ouverte} other {# remarques restent ouvertes}}. À toi de trancher.",

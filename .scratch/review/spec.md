@@ -78,7 +78,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 4. Chaque remarque devient un **fil de commentaire** (id `r1`, `r2`…). L'app tape chez l'auteur un message `[Review]` qui liste les remarques avec leur id (`[Review #r3] src/foo.rs:12-18 — …`). L'auteur répond point par point en reprenant les id, et corrige ce qu'il juge utile.
 5. À la fin du tour de l'auteur, l'app recalcule le diff et renvoie au reviewer les réponses de l'auteur et le nouveau diff. On revient alors à l'étape 3.
 6. La boucle s'arrête :
-   - sur `approved` ;
+   - sur `approved` : s'il reste des remarques non bloquantes, l'auteur les reçoit quand même et y répond une fois, sans nouveau passage du reviewer ;
    - après N itérations ;
    - sur « Interrompre » ;
    - si une conversation passe en *action requise* (une permission ou une question) : c'est une pause, et l'utilisateur prend la main.
