@@ -497,6 +497,11 @@ export const api = {
   reviewReviewerFollowup: (authorId: string) => invoke<string>("review_reviewer_followup", { authorId }),
   reviewStopLoop: (authorId: string, reason: ReviewStopReason) => invoke<Review>("review_stop_loop", { authorId, reason }),
   reviewCancel: (authorId: string) => invoke<Review>("review_cancel", { authorId }),
+  reviewSetChange: (authorId: string, change: string) => invoke<Review>("review_set_change", { authorId, change }),
+  reviewSetCommitMessage: (authorId: string, message: string) => invoke<Review>("review_set_commit_message", { authorId, message }),
+  reviewCommitRequest: (authorId: string) => invoke<string>("review_commit_request", { authorId }),
+  /** Lit la réponse de l'auteur à la demande de message de commit (null : pas encore écrite). */
+  reviewCommitRead: (authorId: string, prompt: string) => invoke<Review | null>("review_commit_read", { authorId, prompt }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),

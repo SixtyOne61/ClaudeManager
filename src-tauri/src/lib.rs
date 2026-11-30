@@ -1059,6 +1059,10 @@ pub fn run() {
             review::commands::review_reviewer_followup,
             review::commands::review_stop_loop,
             review::commands::review_cancel,
+            review::commands::review_set_change,
+            review::commands::review_set_commit_message,
+            review::commands::review_commit_request,
+            review::commands::review_commit_read,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

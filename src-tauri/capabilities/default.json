@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Capability for the main window and the review windows",
   "windows": [
-    "main"
+    "main",
+    "review-*"
   ],
   "permissions": [
     "core:default",
@@ -12,6 +13,11 @@
     "dialog:allow-message",
     "updater:default",
     "opener:allow-open-url",
-    "opener:allow-default-urls"
+    "opener:allow-default-urls",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:window:allow-show",
+    "core:window:allow-close"
   ]
 }

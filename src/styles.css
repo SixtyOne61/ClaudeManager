@@ -798,6 +798,48 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-banner .btn { height: 24px; padding: 0 8px; }
 .review-banner-reviewer { color: var(--text-muted); }
 
+/* Fenêtre de diff (voir src/modules/review/ReviewWindow.tsx) */
+.review-window { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); }
+.review-empty { padding: 24px; color: var(--text-muted); }
+.review-header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }
+.review-header-title { font-size: 13.5px; }
+.review-header-spacer { flex: 1; }
+.review-mode { display: flex; gap: 4px; }
+.review-mode .btn.active { border-color: var(--accent); color: var(--accent); }
+.review-cl { max-width: 360px; font-size: 12px; }
+.review-body { flex: 1; min-height: 0; display: flex; }
+.review-files { width: 280px; flex: none; overflow: auto; border-right: 1px solid var(--border); padding: 8px 6px; }
+.review-files-title { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); padding: 4px 6px; }
+.review-file-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.review-file-item:hover { background: var(--bg-elev-2); }
+.review-file-item.loose { cursor: default; }
+.review-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.review-tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--bg-elev-2); color: var(--text-muted); }
+.review-status.added { color: #3fb950; }
+.review-status.deleted { color: #e5534b; }
+.review-status.modified { color: #d29922; }
+.review-loose { margin-top: 14px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.review-loose-wait, .review-loose-error { font-size: 11.5px; color: var(--text-muted); padding: 2px 6px; display: flex; gap: 6px; align-items: center; }
+.review-loose-error { color: #e5534b; }
+.review-diff { flex: 1; min-width: 0; overflow: auto; padding: 10px 14px 40px; }
+.review-file { margin-bottom: 18px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.review-file-header { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; background: var(--bg-elev-2); border-bottom: 1px solid var(--border); }
+.review-file-path { flex: 1; min-width: 0; font-family: "Cascadia Mono", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-binary { padding: 10px 12px; font-size: 12px; color: var(--text-muted); }
+.review-table { width: 100%; border-collapse: collapse; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; table-layout: fixed; }
+.review-col-ln { width: 52px; }
+.review-ln { padding: 0 8px; text-align: right; color: var(--text-muted); user-select: none; vertical-align: top; border-right: 1px solid var(--border); }
+.review-ln.empty, .review-code.empty { background: rgba(127,127,127,.06); }
+.review-code { padding: 0 10px; white-space: pre-wrap; word-break: break-all; }
+.review-op { display: inline-block; width: 14px; color: var(--text-muted); user-select: none; }
+.review-row.add .review-code, .review-code.add { background: rgba(46,160,67,.15); }
+.review-row.del .review-code, .review-code.del { background: rgba(248,81,73,.15); }
+.review-hunk td { padding: 3px 10px; color: var(--text-muted); background: rgba(56,139,253,.08); font-size: 11.5px; }
+.review-footer { flex: none; border-top: 1px solid var(--border); padding: 8px 14px; background: var(--bg-elev); }
+.review-commit-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin-bottom: 4px; }
+.review-commit-wait { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
+.review-commit-text { min-height: 56px; font-family: "Cascadia Mono", Consolas, monospace; }
+
 /* ---------- Hand off (voir src/handoff.ts) ---------- */
 .handoff-banner { flex: none; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }
 .handoff-banner-text { flex: 1; min-width: 0; }

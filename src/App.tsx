@@ -47,7 +47,8 @@ import {
 } from "./suggestions";
 import { SettingsDialog } from "./components/Settings";
 import { reviewEnabled } from "./modules/review/settings";
-import { startReview } from "./modules/review/loop";
+import { onLoopFinished, startReview } from "./modules/review/loop";
+import { openReviewWindow } from "./modules/review/window";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
 import { activeHubs, coordinatorOf, defaultRole, executorBlocker, executorFirstMessage, hubOf } from "./hubs";
 import {
@@ -642,6 +643,9 @@ export default function App() {
     return { parent: link(parentOf(config, id)), successor: link(successorOf(config, id)) };
   };
 
+  // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre.
+  useEffect(() => onLoopFinished((authorId) => void openReviewWindow(authorId).catch(showError)), [showError]);
+
   /** `/review` dans une conversation : lance la review de son travail (module Review). */
   const runReview = (term: OpenTerminal) => {
     const found = findSession(term.sessionId);
@@ -1196,6 +1200,7 @@ export default function App() {
         lineageOf={lineageOf}
         onOpenConversation={openConversationById}
         onReview={reviewEnabled(config) ? runReview : undefined}
+        onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch

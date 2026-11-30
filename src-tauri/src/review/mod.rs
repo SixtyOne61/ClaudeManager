@@ -305,6 +305,39 @@ pub mod commands {
         save(&app, r)
     }
 
+    /// Change la changelist relue (p4).
+    #[tauri::command]
+    pub fn review_set_change(app: AppHandle, author_id: String, change: String) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        r.change = Some(change);
+        save(&app, r)
+    }
+
+    /// Message de commit ou description de changelist, modifié par l'utilisateur.
+    #[tauri::command]
+    pub fn review_set_commit_message(app: AppHandle, author_id: String, message: String) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        r.commit_message = Some(message).filter(|m| !m.trim().is_empty());
+        save(&app, r)
+    }
+
+    /// Demande du message de commit à taper chez l'auteur.
+    #[tauri::command]
+    pub fn review_commit_request(app: AppHandle, author_id: String) -> Result<String, String> {
+        let r = load(&app, &author_id)?;
+        Ok(exchange::commit_request(r.change.is_some()))
+    }
+
+    /// Lit la réponse de l'auteur à la demande de message de commit et l'enregistre. `None` :
+    /// réponse pas encore écrite.
+    #[tauri::command(async)]
+    pub fn review_commit_read(app: AppHandle, author_id: String, prompt: String) -> Result<Option<Review>, String> {
+        let mut r = load(&app, &author_id)?;
+        let Some(reply) = last_reply(&app, &r.author_id, &r.cwd, &prompt) else { return Ok(None) };
+        r.commit_message = Some(exchange::clean_commit_message(&reply)).filter(|m| !m.is_empty());
+        save(&app, r).map(Some)
+    }
+
     /// Arguments de lancement du reviewer de la review de `author_id` (voir
     /// [`super::reviewer_args`]).
     pub fn launch_args(app: &AppHandle, author_id: &str) -> Result<Vec<String>, String> {

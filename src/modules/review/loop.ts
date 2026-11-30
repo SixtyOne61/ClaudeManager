@@ -14,10 +14,9 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Config, type Review, type ReviewStopReason } from "../../api";
-import { sendMessage } from "../../conversation";
-import { sendWhenReady, sleep, waitForTurnEnd } from "../../handoff";
 import { startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
+import { readWithRetry, talk } from "./turns";
 
 // ---- Reviews connues ----------------------------------------------------------------------
 
@@ -130,10 +129,6 @@ export function interruptReview(authorId: string) {
   patchRun(authorId, { interrupting: true });
 }
 
-/** Relectures du `.jsonl` après la fin d'un tour (la dernière ligne peut arriver juste après). */
-const READ_ATTEMPTS = 6;
-const READ_RETRY_MS = 400;
-
 export interface StartRequest {
   authorId: string;
   cwd: string;
@@ -165,32 +160,10 @@ async function finish(authorId: string, reason: ReviewStopReason) {
   finishedListeners.forEach((f) => f(authorId, reason));
 }
 
-/** Tape `prompt` dans `sessionId` et attend la fin du tour qu'il lance. */
-async function exchange(sessionId: string, prompt: string, firstMessage = false): Promise<boolean> {
-  const abort = new AbortController();
-  // Abonnement avant l'envoi : le passage « en cours » ne doit pas être manqué.
-  const turn = waitForTurnEnd(sessionId, abort.signal);
-  const sent = firstMessage ? await sendWhenReady(sessionId, prompt) : await sendMessage(sessionId, prompt).then(() => true, () => false);
-  if (!sent) {
-    abort.abort();
-    return false;
-  }
-  return (await turn) === "done";
-}
-
-/** Relit le `.jsonl` jusqu'à trouver la réponse (la dernière ligne peut arriver après le hook). */
-async function readWithRetry<T>(read: () => Promise<T>, ready: (t: T) => boolean): Promise<T> {
-  let last = await read();
-  for (let i = 1; i < READ_ATTEMPTS && !ready(last); i++) {
-    await sleep(READ_RETRY_MS);
-    last = await read();
-  }
-  return last;
-}
-
 async function runLoop(review: Review, firstMessage: string): Promise<void> {
   const { authorId, reviewerId, cwd } = review;
   const interrupted = () => runs.get(authorId)?.interrupting ?? false;
+  const exchange = (id: string, prompt: string, first = false) => talk(id, cwd, prompt, first);
   await startReviewerTerminal(reviewerId, cwd, authorId);
 
   let prompt = firstMessage;
