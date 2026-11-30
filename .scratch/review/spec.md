@@ -18,7 +18,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 - **La gestion de versions est dans le cœur** (ADR 0005). Le module Review l'utilise.
 - **Ce qu'on relit, c'est ce qu'on pousse** : la changelist cible (p4) ou tout le travail non poussé de la branche (git).
 - **Le reviewer est une vraie conversation `claude`** dans le terminal intégré (ADR 0001), en lecture seule.
-- **La boucle automatique est permise par `/review`, bornée, visible, interruptible, et ne touche jamais aux permissions** (ADR 0004).
+- **La boucle automatique est permise par `/pair-review`, bornée, visible, interruptible, et ne touche jamais aux permissions** (ADR 0004).
 
 ## Couche gestion de versions (cœur)
 
@@ -40,7 +40,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
   - ajouter un fichier à la changelist ;
   - commit et push (git), submit (p4).
 - **Jamais** de force-push, de rebase ou de merge automatique, ni de saisie de mot de passe. Une erreur affiche la sortie brute.
-- **Sans gestion de versions** : `/review` reste possible, mais « Approuver » ne pousse rien. Il clôt simplement la review.
+- **Sans gestion de versions** : `/pair-review` reste possible, mais « Approuver » ne pousse rien. Il clôt simplement la review.
 
 ## Module Review : réglages
 
@@ -51,11 +51,11 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
   - le modèle du reviewer (par défaut, celui de l'auteur) ;
   - un sélecteur de projet, puis pour ce projet l'**ajout de pitch** et la surcharge du modèle.
 - Tout est stocké dans `config.json`, sous `modules.review` : `{ enabled, basePitch, maxIterations, model, projects: { <clé projet>: { pitchAddition, model } } }`.
-- Quand le module est désactivé, l'onglet disparaît mais les données sont conservées, et `/review` passe tel quel à Claude Code.
+- Quand le module est désactivé, l'onglet disparaît mais les données sont conservées, et `/pair-review` passe tel quel à Claude Code.
 
-## Déclenchement : `/review`
+## Déclenchement : `/pair-review`
 
-- Quand le module est activé, l'app intercepte `/review` tapé dans la saisie d'une conversation. La commande n'est pas envoyée à Claude Code, ce qui masque sa commande `/review` intégrée.
+- Quand le module est activé, l'app intercepte `/pair-review` tapé dans la saisie d'une conversation. La commande n'est pas envoyée à Claude Code. Son nom évite de masquer une commande de Claude Code (comme `/review`).
 - Elle n'est acceptée que dans l'état *à toi*.
 - S'il n'y a rien à relire (changelist vide, aucun travail non poussé), on affiche un message et rien n'est lancé.
 
@@ -128,7 +128,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 - L'état d'une review (fils, messages, statut, itération, changelist cible) est enregistré par conversation dans `%APPDATA%\claude-manager\reviews\<conversation>.json`, écrit de façon atomique.
 - Fermer la fenêtre de diff ne perd rien : on peut la rouvrir depuis la conversation.
 - La conversation du reviewer reste visible comme enfant jusqu'à l'approbation.
-- Un nouveau `/review` après une approbation repart de zéro.
+- Un nouveau `/pair-review` après une approbation repart de zéro.
 
 ## Hors périmètre (pour l'instant)
 

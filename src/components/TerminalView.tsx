@@ -67,7 +67,7 @@ interface Props {
   onOpenConversation?: (sessionId: string) => void;
   /** L'utilisateur tape dans le terminal ou la zone de saisie (règle « conversation ancienne »). */
   onTyping?: () => void;
-  /** Module Review activé : `/review` tapé dans la zone de saisie lance une review au lieu
+  /** Module Review activé : `/pair-review` tapé dans la zone de saisie lance une review au lieu
    *  d'être envoyé à Claude Code. */
   onReview?: () => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
@@ -298,7 +298,7 @@ export function TerminalView({
 
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
   const send = async (text: string, opts?: { quiet?: boolean }) => {
-    if (onReview && /^\/review\s*$/.test(text.trim())) {
+    if (onReview && /^\/pair-review\s*$/.test(text.trim())) {
       onReview();
       return;
     }

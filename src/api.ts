@@ -487,7 +487,7 @@ export const api = {
   /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
   /** Pitch de base du reviewer par défaut (module Review). */
   reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
-  /** `/review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
+  /** `/pair-review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
   reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string) =>
     invoke<{ review: Review; firstMessage: string; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),
   reviewGet: (authorId: string) => invoke<Review | null>("review_get", { authorId }),

@@ -1,8 +1,8 @@
-# La commande `/review` autorise l'app à taper seule dans deux conversations, le temps d'une boucle bornée
+# La commande `/pair-review` autorise l'app à taper seule dans deux conversations, le temps d'une boucle bornée
 
 L'ADR 0002 pose que l'app ne tape dans un terminal intégré qu'après un clic de l'utilisateur. La review demande un relais : la conversation du **reviewer** produit des remarques, l'app les tape chez l'**auteur**, attend sa réponse et ses corrections, puis renvoie le nouveau diff au reviewer, et ainsi de suite jusqu'à l'approbation. Exiger un clic à chaque aller-retour enlèverait tout l'intérêt de la boucle.
 
-On décide donc que **taper `/review` vaut consentement pour toute la boucle**, à quatre conditions :
+On décide donc que **taper `/pair-review` vaut consentement pour toute la boucle**, à quatre conditions :
 
 - **Elle est bornée.** Elle compte au plus N itérations (3 par défaut, réglable). Au-delà, la fenêtre de diff s'ouvre avec les remarques non résolues.
 - **Elle est visible.** La conversation du reviewer apparaît comme enfant de celle de l'auteur, et les messages tapés par l'app sont marqués `[Review]`.

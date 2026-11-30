@@ -69,7 +69,7 @@ _Éviter_ : plugin, extension, add-on
 ## Review
 
 **Review** :
-La relecture du travail d'une conversation avant de le pousser, lancée par `/review`. D'abord une boucle automatique entre le reviewer et l'auteur, puis la relecture de l'utilisateur dans la fenêtre de diff, jusqu'à **Approuver**.
+La relecture du travail d'une conversation avant de le pousser, lancée par `/pair-review`. D'abord une boucle automatique entre le reviewer et l'auteur, puis la relecture de l'utilisateur dans la fenêtre de diff, jusqu'à **Approuver**.
 _Éviter_ : relecture de code, code review, revue
 
 **Auteur** :
@@ -77,7 +77,7 @@ La conversation dont on relit le travail. C'est elle seule qui corrige.
 _Éviter_ : développeur, agent principal, conversation d'origine
 
 **Reviewer** :
-La conversation lancée par `/review` pour relire le travail de l'auteur, en lecture seule, avec le pitch du module et l'ajout du projet. Elle est rangée comme enfant de l'auteur.
+La conversation lancée par `/pair-review` pour relire le travail de l'auteur, en lecture seule, avec le pitch du module et l'ajout du projet. Elle est rangée comme enfant de l'auteur.
 _Éviter_ : relecteur, agent de review, critique
 
 **Fil de commentaire** :

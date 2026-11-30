@@ -690,7 +690,7 @@ export default function App() {
     setActiveTerminal(reviewerId);
   };
 
-  /** `/review` dans une conversation : lance la review de son travail (module Review). */
+  /** `/pair-review` dans une conversation : lance la review de son travail (module Review). */
   const runReview = (term: OpenTerminal) => {
     const found = findSession(term.sessionId);
     const projectKey = found?.p.key ?? pending.find((s) => s.id === term.sessionId)?.projectKey ?? "";

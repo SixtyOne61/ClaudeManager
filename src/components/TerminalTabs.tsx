@@ -123,7 +123,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
 
 interface StackProps {
   terminals: OpenTerminal[];
-  /** Module Review activé : `/review` dans une conversation (absent : module désactivé). */
+  /** Module Review activé : `/pair-review` dans une conversation (absent : module désactivé). */
   onReview?: (t: OpenTerminal) => void;
   /** Ouvre la fenêtre de diff de la review d'un auteur. */
   onOpenReview?: (authorId: string) => void;

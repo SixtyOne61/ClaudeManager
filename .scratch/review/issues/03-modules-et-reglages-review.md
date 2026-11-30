@@ -33,5 +33,5 @@ Fait :
   - `src/modules/review/ReviewSettings.tsx` : le panneau Review ;
   - `src/i18n/fr/review.ts` : les textes.
 - **Onglets** : « Modules » s'ajoute aux réglages, et l'onglet « Review » n'apparaît que si le module est activé.
-- **Module désactivé par défaut**, pour ne pas masquer d'office la commande `/review` de Claude Code.
+- **Module désactivé par défaut**, (il intercepte une commande tapée dans la saisie).
 - **Ajout au panneau de projet** : le choix du gestionnaire de versions (détection automatique, git, Perforce ou aucune), avec ce qui a été détecté et un bouton « Redétecter ». C'est un réglage du cœur de l'app, placé ici faute d'écran de réglages par projet.
