@@ -4,6 +4,7 @@
 
 export default {
   "review.module.label": "Review",
+  "review.command.description": "Faire relire le travail de cette conversation par un reviewer",
   "review.module.description": "Faire relire le code écrit par l'agent avant de le pousser : /pair-review lance un reviewer qui en discute avec l'auteur, puis tu relis le diff, commentes et approuves (commit et push, ou submit p4).",
   "review.settings.title": "Review",
   "review.settings.help": "Le reviewer est une conversation en lecture seule lancée par /pair-review. Son pitch de base vaut pour tous les projets ; chaque projet peut y ajouter ses propres consignes.",

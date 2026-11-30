@@ -5,11 +5,13 @@
 // garde la suite du message et n'envoie rien.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type SyntheticEvent } from "react";
-import { applySlashPick, cachedSlashCommands, filterSlashCommands, loadSlashCommands, slashArgumentHint, slashDescription, slashQuery, sourceLabel, type SlashEntry } from "../slashCommands";
+import { applySlashPick, cachedSlashCommands, filterSlashCommands, loadSlashCommands, slashArgumentHint, slashDescription, slashQuery, sourceLabel, withAppCommands, type SlashEntry } from "../slashCommands";
 import { t } from "../i18n";
 
 /** Au-delà, la liste est coupée (le filtrage reste possible). */
 const MAX_SHOWN = 200;
+
+const NO_APP_COMMANDS: SlashEntry[] = [];
 
 interface Options {
   text: string;
@@ -18,6 +20,8 @@ interface Options {
   sessionId: string | null;
   /** Zone de saisie : position du curseur, replacé après un choix. */
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  /** Commandes de l'app (interceptées avant Claude Code), ajoutées à la liste. */
+  appCommands?: SlashEntry[];
 }
 
 /**
@@ -25,7 +29,7 @@ interface Options {
  * gestionnaire de touches de la zone : il renvoie true quand le menu a consommé la touche.
  * `onSelect` est à brancher sur la zone (suivi du curseur).
  */
-export function useSlashMenu({ text, setText, cwd, sessionId, inputRef }: Options) {
+export function useSlashMenu({ text, setText, cwd, sessionId, inputRef, appCommands = NO_APP_COMMANDS }: Options) {
   /** Position du curseur (null : sélection d'un bloc de texte, menu fermé). */
   const [caret, setCaret] = useState<number | null>(text.length);
   const query = caret === null ? null : slashQuery(text, Math.min(caret, text.length));
@@ -58,7 +62,10 @@ export function useSlashMenu({ text, setText, cwd, sessionId, inputRef }: Option
     };
   }, [open, cwd, sessionId]);
 
-  const matches = useMemo(() => (open ? filterSlashCommands(entries, query ?? "").slice(0, MAX_SHOWN) : []), [open, entries, query]);
+  const matches = useMemo(
+    () => (open ? filterSlashCommands(withAppCommands(entries, appCommands), query ?? "").slice(0, MAX_SHOWN) : []),
+    [open, entries, appCommands, query],
+  );
 
   // La sélection revient en tête quand le filtre change.
   useEffect(() => setSelected(0), [query]);

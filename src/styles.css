@@ -572,6 +572,7 @@ pre.viewer-text { font-family: "Cascadia Mono", Consolas, monospace; }
 .slash-source.user { color: #93c5fd; border-color: #93c5fd55; }
 .slash-source.project { color: #86efac; border-color: #86efac55; }
 .slash-source.plugin { color: #c4b5fd; border-color: #c4b5fd55; }
+.slash-source.app { color: #fcd34d; border-color: #fcd34d55; }
 .slash-empty { padding: 8px 10px; color: var(--text-muted); }
 .slash-help { flex: none; padding: 4px 10px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); }
 

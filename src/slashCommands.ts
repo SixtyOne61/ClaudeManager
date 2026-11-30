@@ -4,7 +4,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { hasKey, t } from "./i18n";
 
-export type SlashSource = "builtin" | "user" | "project" | "plugin";
+/** `app` : commande de Claude Manager, interceptée avant d'arriver à Claude Code (ex. `/pair-review`). */
+export type SlashSource = "builtin" | "user" | "project" | "plugin" | "app";
 
 export interface SlashEntry {
   /** Sans la barre oblique : `compact`, `mon-plugin:revue`. */
@@ -25,6 +26,8 @@ export function sourceLabel(source: SlashSource): string {
       return t("slash.source.project");
     case "plugin":
       return t("slash.source.plugin");
+    case "app":
+      return t("slash.source.app");
   }
 }
 
@@ -54,6 +57,13 @@ export async function loadSlashCommands(cwd: string | null, sessionId: string | 
   const list = await invoke<SlashEntry[]>("list_slash_commands", { cwd, sessionId });
   cache.set(key(cwd, sessionId), list);
   return list;
+}
+
+/** Ajoute les commandes de l'app à la liste de Claude Code ; une homonyme de Claude Code est masquée. */
+export function withAppCommands(entries: SlashEntry[], app: SlashEntry[]): SlashEntry[] {
+  if (app.length === 0) return entries;
+  const names = new Set(app.map((e) => e.name));
+  return [...app, ...entries.filter((e) => !names.has(e.name))];
 }
 
 /**

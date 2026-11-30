@@ -29,6 +29,7 @@ import { GrillAnswers, grillHtml, isGrillAnswer } from "./Grill";
 import { ActionGroup } from "./ConversationActions";
 import type { SearchFocus } from "./GlobalSearch";
 import { useSlashMenu } from "./SlashMenu";
+import type { SlashEntry } from "../slashCommands";
 import { AttachmentViewer } from "./AttachmentViewer";
 import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
 import { isRunnableLang } from "../runner";
@@ -374,16 +375,18 @@ interface InputProps {
   onCancelEdit?: () => void;
   /** L'utilisateur tape un message (règle « conversation ancienne », voir src/suggestions.ts). */
   onTyping?: () => void;
+  /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
+  appCommands?: SlashEntry[];
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping }: InputProps) {
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const slash = useSlashMenu({ text, setText, cwd, sessionId, inputRef: ref });
+  const slash = useSlashMenu({ text, setText, cwd, sessionId, inputRef: ref, appCommands });
   /** Brouillon en cours quand la modification a commencé. */
   const draft = useRef<{ text: string; attachments: Attachment[] } | null>(null);
 

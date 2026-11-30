@@ -37,6 +37,7 @@ import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage 
 import { parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
 import { t } from "../i18n";
+import type { SlashEntry } from "../slashCommands";
 import { tSplit } from "../i18n/rich";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { useReviewRun } from "../modules/review/loop";
@@ -86,6 +87,11 @@ type TerminalUp = null | "manual" | "permission" | "question" | "command" | "lau
 
 /** Question de confiance du dossier posée par Claude Code au démarrage (selon les versions :
  *  « Do you trust the files in this folder? », « …one you trust? », « Yes, I trust this folder »). */
+/** `/pair-review` dans le menu `/…` quand le module Review est activé (intercepté par `send`). */
+function pairReviewCommands(): SlashEntry[] {
+  return [{ name: "pair-review", description: t("review.command.description"), source: "app", argumentHint: null }];
+}
+
 const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
 /** Entre le lancement et le hook `SessionStart`, l'écran du terminal est relu à cet intervalle… */
 const TRUST_POLL_MS = 400;
@@ -572,6 +578,7 @@ export function TerminalView({
         editing={editing}
         onCancelEdit={() => setEditing(null)}
         onTyping={onTyping}
+        appCommands={onReview ? pairReviewCommands() : undefined}
       />
       </div>
       <ConversationFooter

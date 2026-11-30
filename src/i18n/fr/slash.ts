@@ -12,6 +12,7 @@ export default {
   "slash.source.user": "utilisateur",
   "slash.source.project": "projet",
   "slash.source.plugin": "plugin",
+  "slash.source.app": "Claude Manager",
 
   // Commandes intégrées de Claude Code (copie de src-tauri/src/commands_list.rs, clé = nom
   // de la commande ; lues à l'exécution, voir builtinDescription).
