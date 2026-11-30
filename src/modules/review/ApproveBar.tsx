@@ -31,6 +31,10 @@ export function ApproveBar({ review, message, onBeforeApprove }: { review: Revie
   const [failure, setFailure] = useState<string | null>(null);
   const [output, setOutput] = useState<string | null>(null);
   const unresolved = review.threads.filter((th) => th.status === "open").length;
+  // Tous les fils résolus pendant la confirmation : plus rien à confirmer.
+  useEffect(() => {
+    if (unresolved === 0) setConfirming(false);
+  }, [unresolved]);
 
   if (review.phase === "approved") {
     return (
