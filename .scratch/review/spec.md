@@ -31,7 +31,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
   - Le lien conversation → CL est stocké par l'app.
   - Après un submit, la prochaine modification crée une nouvelle changelist.
 - **Changelist cible** :
-  - en p4, c'est la changelist de conversation par défaut, avec un sélecteur parmi les changelists en attente ;
+  - en p4, c'est la changelist de conversation par défaut, avec un sélecteur parmi les changelists en attente. Si la conversation n'en a pas (commencée avant le module, ou changelist faite à la main), c'est la changelist où sont ouverts les fichiers qu'elle a modifiés (outils Edit et Write de son `.jsonl`, puis `p4 opened`), qui devient sa changelist de conversation ;
   - en git, c'est le travail non poussé de la branche (modifications non commitées, fichiers non suivis et non ignorés, commits en avance sur le distant).
 - **Opérations** :
   - lister les fichiers (état : modifié, ajouté, supprimé, binaire) ;
@@ -63,8 +63,9 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 
 1. L'app calcule le diff de la changelist cible et l'écrit dans un fichier temporaire. Les fichiers binaires ne sont pas inclus, seulement listés.
 2. Elle lance une **conversation reviewer**, enfant de celle de l'auteur :
-   - commande : `claude --session-id <uuid> --model <modèle> --disallowedTools Edit,Write,MultiEdit,NotebookEdit,…`, en interdisant aussi les commandes git et p4 qui écrivent ;
-   - premier message : le pitch de base, l'ajout du projet, le chemin du diff, la liste des binaires et le contrat de réponse.
+   - commande : `claude --session-id <uuid> --model <modèle> --disallowedTools Bash,PowerShell,Edit,Write,NotebookEdit` (lecture seule, sans shell) ;
+   - le terminal tourne sans affichage : l'app répond elle-même à la question de position du curseur que la console Windows pose au démarrage ;
+   - premier message : le pitch de base, l'ajout du projet, le diff lui-même (coupé au-delà de 60 000 caractères, avec la liste des autres fichiers), la liste des binaires et le contrat de réponse. Il n'y a pas de fichier de diff hors du dépôt : `--add-dir` ferait poser une question de confiance.
 3. Le reviewer peut lire tout le dépôt pour avoir le contexte. Il termine chaque tour par un bloc JSON :
 
    ```json

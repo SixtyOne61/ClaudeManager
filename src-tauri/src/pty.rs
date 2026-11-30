@@ -26,7 +26,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
@@ -75,6 +75,10 @@ pub struct LaunchSpec {
     pub program: Program,
     pub cols: u16,
     pub rows: u16,
+    /// Lancé sans terminal affiché (conversation reviewer, conversation relancée par une
+    /// review) : l'app répond elle-même aux questions que la console pose au terminal, jusqu'à
+    /// ce qu'un terminal affiché le reprenne (voir [`read_loop`]).
+    pub headless: bool,
 }
 
 /// Arguments pour reprendre une conversation existante.
@@ -312,6 +316,8 @@ struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     writer: Option<Box<dyn Write + Send>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Aucun terminal affiché (xterm) ne lit ce terminal : voir [`LaunchSpec::headless`].
+    headless: Arc<AtomicBool>,
 }
 
 impl PtySession {
@@ -337,6 +343,10 @@ impl PtyManager {
         }
         let mut sessions = self.sessions.lock().unwrap();
         if let Some(s) = sessions.get(&spec.key).filter(|s| s.running()) {
+            // Un terminal affiché reprend un terminal lancé sans affichage : xterm répond désormais.
+            if !spec.headless {
+                s.headless.store(false, Ordering::Relaxed);
+            }
             return Ok(PtyInfo { key: spec.key.clone(), cwd: s.cwd.clone(), running: true });
         }
         // Suivi de l'état de la conversation (hooks), pour tout lancement de `claude` : reprise ou nouvelle.
@@ -385,10 +395,18 @@ impl PtyManager {
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
         let exit_code: Arc<Mutex<Option<u32>>> = Arc::default();
+        let headless = Arc::new(AtomicBool::new(spec.headless));
 
         sessions.insert(
             spec.key.clone(),
-            PtySession { generation, cwd: cwd.clone(), master: Some(pair.master), writer: Some(writer), killer: child.clone_killer() },
+            PtySession {
+                generation,
+                cwd: cwd.clone(),
+                master: Some(pair.master),
+                writer: Some(writer),
+                killer: child.clone_killer(),
+                headless: headless.clone(),
+            },
         );
         drop(sessions);
         if is_claude {
@@ -399,7 +417,7 @@ impl PtyManager {
         // annonce la fin de `claude`.
         {
             let (app, key, exit_code) = (app.clone(), spec.key.clone(), exit_code.clone());
-            std::thread::spawn(move || read_loop(app, key, reader, exit_code, is_claude));
+            std::thread::spawn(move || read_loop(app, key, reader, exit_code, is_claude, headless));
         }
         // Attente de la fin du processus, puis fermeture du pseudo-terminal (ConPTY ne
         // termine le flux de sortie qu'à ce moment-là).
@@ -465,7 +483,14 @@ impl PtyManager {
     }
 }
 
-fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit_code: Arc<Mutex<Option<u32>>>, is_claude: bool) {
+/// Question « position du curseur ? » (DSR) que la console Windows pose au démarrage, et qui
+/// bloque le programme tant que personne n'y répond.
+const CURSOR_QUERY: &str = "\x1b[6n";
+/// Réponse donnée à la place d'un terminal affiché.
+const CURSOR_REPLY: &str = "\x1b[1;1R";
+
+fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit_code: Arc<Mutex<Option<u32>>>, is_claude: bool, headless: Arc<AtomicBool>) {
+    use tauri::Manager;
     let mut buf = [0u8; 16 * 1024];
     let mut utf8 = Utf8Stream::default();
     loop {
@@ -473,6 +498,12 @@ fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let data = utf8.push(&buf[..n]);
+                // Sans terminal affiché, personne ne répondrait : l'app répond.
+                if headless.load(Ordering::Relaxed) {
+                    for _ in 0..data.matches(CURSOR_QUERY).count() {
+                        let _ = app.state::<PtyManager>().write(&key, CURSOR_REPLY);
+                    }
+                }
                 if !data.is_empty() {
                     let _ = app.emit(EVT_OUTPUT, PtyOutput { key: key.clone(), data });
                 }
@@ -483,7 +514,6 @@ fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit
     let _ = app.emit(EVT_EXIT, PtyExit { key: key.clone(), code });
     // Conversation terminée (sauf si un nouveau terminal a déjà pris le relais).
     if is_claude {
-        use tauri::Manager;
         if !app.state::<PtyManager>().is_running(&key) {
             crate::activity::emit(&app, &key, None);
         }
@@ -623,9 +653,18 @@ pub mod commands {
 
     /// Ouvre (ou retrouve) le terminal d'une conversation et y lance `claude --resume <id>`.
     #[tauri::command]
-    pub fn pty_resume(app: AppHandle, ptys: State<PtyManager>, session_id: String, cwd: String, cols: u16, rows: u16) -> Result<PtyInfo, String> {
+    pub fn pty_resume(
+        app: AppHandle,
+        ptys: State<PtyManager>,
+        session_id: String,
+        cwd: String,
+        cols: u16,
+        rows: u16,
+        headless: Option<bool>,
+    ) -> Result<PtyInfo, String> {
         let args = resume_args(&session_id)?;
-        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows })
+        let headless = headless.unwrap_or(false);
+        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })
     }
 
     /// Nouvelle conversation créée par l'app : lance `claude --session-id <id>` (identifiant
@@ -649,10 +688,13 @@ pub mod commands {
         let exists = session_file_exists(state.scanner.root(), &session_id);
         let mut args = new_or_resume_worktree_args(&session_id, exists, worktree.as_deref())?;
         // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
+        let review_of_set = review_of.is_some();
         if let Some(author) = review_of {
             args.extend(crate::review::commands::launch_args(&app, &author)?);
         }
-        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows })
+        // Le reviewer tourne sans terminal affiché.
+        let headless = review_of_set;
+        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })
     }
 
     #[tauri::command]

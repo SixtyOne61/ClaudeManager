@@ -127,6 +127,8 @@ interface StackProps {
   onReview?: (t: OpenTerminal) => void;
   /** Ouvre la fenêtre de diff de la review d'un auteur. */
   onOpenReview?: (authorId: string) => void;
+  /** Ouvre la conversation reviewer d'une review. */
+  onOpenReviewer?: (reviewerId: string, cwd: string) => void;
   active: string | null;
   onClose: (t: OpenTerminal) => void;
   /** `claude` a démarré dans le terminal de cette conversation. */
@@ -164,6 +166,7 @@ export function TerminalStack({
   onTyping,
   onReview,
   onOpenReview,
+  onOpenReviewer,
 }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
@@ -186,6 +189,7 @@ export function TerminalStack({
           onTyping={onTyping && (() => onTyping(t.sessionId))}
           onReview={onReview && (() => onReview(t))}
           onOpenReview={onOpenReview}
+          onOpenReviewer={onOpenReviewer}
         />
       ))}
     </div>

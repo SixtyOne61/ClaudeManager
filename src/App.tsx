@@ -675,6 +675,21 @@ export default function App() {
     refresh();
   };
 
+  /**
+   * Ouvre la conversation reviewer d'une review. Elle tourne déjà, sans affichage : son onglet
+   * reprend ce terminal, même si son fichier n'est pas encore apparu dans la liste.
+   */
+  const openReviewer = (reviewerId: string, cwd: string) => {
+    const found = findSession(reviewerId);
+    if (found && !isTerminalRunning(reviewerId)) {
+      void openInTerminal(found.s, found.p.path);
+      return;
+    }
+    const title = found?.s.title ?? t("review.thread.reviewer");
+    setTerminals((ts) => (ts.some((x) => x.sessionId === reviewerId) ? ts : [...ts, { sessionId: reviewerId, cwd, title }]));
+    setActiveTerminal(reviewerId);
+  };
+
   /** `/review` dans une conversation : lance la review de son travail (module Review). */
   const runReview = (term: OpenTerminal) => {
     const found = findSession(term.sessionId);
@@ -1230,6 +1245,7 @@ export default function App() {
         onOpenConversation={openConversationById}
         onReview={reviewEnabled(config) ? runReview : undefined}
         onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
+        onOpenReviewer={openReviewer}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch

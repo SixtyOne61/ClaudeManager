@@ -72,6 +72,8 @@ interface Props {
   onReview?: () => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   onOpenReview?: (authorId: string) => void;
+  /** Ouvre la conversation reviewer d'une review. */
+  onOpenReviewer?: (reviewerId: string, cwd: string) => void;
 }
 
 type RunState = { kind: "starting" } | { kind: "running" } | { kind: "exited"; code: number | null } | { kind: "error"; message: string };
@@ -134,6 +136,7 @@ export function TerminalView({
   onTyping,
   onReview,
   onOpenReview,
+  onOpenReviewer,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
@@ -527,7 +530,7 @@ export function TerminalView({
           )}
         </div>
       )}
-      <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} />
+      <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} onOpenReviewer={onOpenReviewer} />
       {onDismissSuggestion && <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />}
       <div className={"conv-stage" + (formVisible ? " collapsed" : "")}>
         <div className="terminal-host" ref={hostRef} />

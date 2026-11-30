@@ -25,9 +25,10 @@ const CONTRACT: &str = r#"Termine TOUJOURS ta réponse par un unique bloc ```jso
 - `approved` seulement s'il ne reste rien de bloquant."#;
 
 /// Premier message du reviewer.
-pub fn reviewer_first(pitch: &str, root: &str, diff_path: &str, binaries: &[String]) -> String {
+pub fn reviewer_first(pitch: &str, root: &str, diff: &str, binaries: &[String]) -> String {
     let mut s = format!(
-        "[Review] {pitch}\n\n---\n\nLe dépôt est dans `{root}`. Le diff à relire (tout ce qui sera poussé) est dans le fichier `{diff_path}` : lis-le avec l'outil Read, puis lis le code autour dans le dépôt si besoin. Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera."
+        "[Review] {pitch}\n\n---\n\nLe dépôt est dans `{root}` (chemins du diff relatifs à ce dossier). Voici le diff à relire, tout ce qui sera poussé ; lis le code autour dans le dépôt si besoin. Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera.\n\n{}",
+        inline_diff(diff)
     );
     if !binaries.is_empty() {
         s.push_str("\n\nFichiers binaires modifiés (non comparables, pour information) :\n");
@@ -41,9 +42,9 @@ pub fn reviewer_first(pitch: &str, root: &str, diff_path: &str, binaries: &[Stri
 }
 
 /// Message de suite au reviewer : réponses de l'auteur aux fils, puis le nouveau diff.
-pub fn reviewer_followup(review: &Review, diff_path: &str) -> String {
+pub fn reviewer_followup(review: &Review, diff: &str) -> String {
     let mut s = format!(
-        "[Review] L'auteur a répondu et corrigé (itération {}). Le nouveau diff complet est dans `{diff_path}` : relis-le. Les commentaires de l'utilisateur (`#cN`) sont des fils comme les tiens : donne aussi ton avis dessus.\n",
+        "[Review] L'auteur a répondu et corrigé (itération {}). Les commentaires de l'utilisateur (`#cN`) sont des fils comme les tiens : donne aussi ton avis dessus.\n",
         review.iteration
     );
     let pending: Vec<&Thread> = review.threads.iter().filter(|t| t.pending_for_reviewer).collect();
@@ -59,8 +60,32 @@ pub fn reviewer_followup(review: &Review, diff_path: &str) -> String {
             }
         }
     }
-    s.push_str("\n");
+    s.push_str(&format!("\nNouveau diff complet :\n\n{}\n\n", inline_diff(diff)));
     s.push_str(CONTRACT);
+    s
+}
+
+/// Taille maximale du diff tapé dans un message ; au-delà, la fin est remplacée par la liste
+/// des fichiers restants, que le reviewer lit lui-même dans le dépôt.
+const MAX_INLINE_DIFF: usize = 60_000;
+
+/// Diff dans un bloc de code (clôture de quatre accents graves : le diff peut en contenir trois).
+fn inline_diff(diff: &str) -> String {
+    let diff = diff.trim_end();
+    if diff.len() <= MAX_INLINE_DIFF {
+        return format!("````diff\n{diff}\n````");
+    }
+    // Coupe au début du dernier fichier qui tient en entier.
+    let mut end = MAX_INLINE_DIFF;
+    while !diff.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = diff[..end].rfind("\n--- ").unwrap_or(0);
+    let rest: Vec<&str> = diff[cut..].lines().filter_map(|l| l.strip_prefix("+++ b/")).collect();
+    let mut s = format!("````diff\n{}\n````\n\nDiff trop long : lis directement dans le dépôt ces autres fichiers modifiés :\n", &diff[..cut]);
+    for f in rest {
+        s.push_str(&format!("- {f}\n"));
+    }
     s
 }
 
@@ -370,7 +395,8 @@ mod tests {
         assert_eq!(r.threads[1].messages.last().unwrap().text, "je préfère garder ça.");
         assert!(r.threads.iter().all(|t| t.pending_for_reviewer && !t.pending_for_author));
         r.iteration = 1;
-        let f = reviewer_followup(&r, "C:/d/diff-2.diff");
+        let f = reviewer_followup(&r, "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n");
+        assert!(f.contains("````diff\n--- a/x"));
         assert!(f.contains("[Review #r1] src/a.rs:7\nAuteur :\n> Corrigé, merci."));
         // Le reviewer résout r1, maintient r2 : seul r2 repart chez l'auteur.
         let v = parse_verdict("{\"verdict\":\"changes_requested\",\"threads\":[{\"id\":\"r1\",\"status\":\"résolu\"},{\"id\":\"#r2\",\"status\":\"maintenu\",\"reply\":\"Non.\"},{\"id\":\"r9\",\"status\":\"résolu\"}]}").unwrap();
@@ -395,6 +421,17 @@ mod tests {
     }
 
     #[test]
+    fn long_diff_is_cut_at_a_file() {
+        let one = |n: usize| format!("--- a/f{n}\n+++ b/f{n}\n@@ -1 +1 @@\n+{}\n", "x".repeat(20_000));
+        let diff: String = (0..5).map(one).collect();
+        let s = inline_diff(&diff);
+        assert!(s.len() < MAX_INLINE_DIFF + 2_000);
+        assert!(s.contains("+++ b/f1\n"));
+        assert!(!s.contains("+++ b/f3\n"));
+        assert!(s.contains("- f2\n- f3\n- f4\n"));
+    }
+
+    #[test]
     fn push_error_quotes_output() {
         let m = push_error(false, "  ! [rejected] main -> main (fetch first)\n");
         assert!(m.starts_with("[Review] Le push git"));
@@ -410,7 +447,8 @@ mod tests {
 
     #[test]
     fn first_message_has_contract_and_binaries() {
-        let m = reviewer_first("Pitch", "C:/w", "C:/d/diff-1.diff", &["a.uasset".into()]);
+        let m = reviewer_first("Pitch", "C:/w", "--- a/x\n+++ b/x\n", &["a.uasset".into()]);
+        assert!(m.contains("````diff\n--- a/x\n+++ b/x\n````"));
         assert!(m.starts_with("[Review] Pitch"));
         assert!(m.contains("- a.uasset"));
         assert!(m.contains("\"verdict\""));

@@ -376,7 +376,7 @@ pub mod commands {
     ) -> Result<PtyInfo, String> {
         let (shell, script, cwd) = prepare(&run_id, &lang, &code, &cwd, false)?;
         let argv = argv_for(shell, &script, false)?;
-        ptys.launch(&app, LaunchSpec { key: format!("run-{run_id}"), cwd, program: Program::Raw(argv), cols, rows })
+        ptys.launch(&app, LaunchSpec { key: format!("run-{run_id}"), cwd, program: Program::Raw(argv), cols, rows, headless: false })
     }
 
     /// Exécute un bloc dans une nouvelle fenêtre de terminal, qui reste ouverte ensuite.

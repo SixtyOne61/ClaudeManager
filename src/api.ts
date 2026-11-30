@@ -334,7 +334,7 @@ export interface Modules {
 /** Où en est une review (voir src-tauri/src/review/state.rs). */
 export type ReviewPhase = "loop" | "diff" | "approved" | "cancelled";
 /** Pourquoi la boucle automatique s'est arrêtée. */
-export type ReviewStopReason = "approved" | "maxIterations" | "interrupted" | "invalidVerdict" | "failed";
+export type ReviewStopReason = "approved" | "maxIterations" | "interrupted" | "invalidVerdict" | "reviewerStart" | "authorTurn" | "failed";
 /** Émetteur d'un message de fil. */
 export type ReviewSpeaker = "reviewer" | "author" | "user";
 export type ReviewThreadStatus = "open" | "resolved" | "obsolete";

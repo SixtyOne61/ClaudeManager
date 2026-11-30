@@ -55,7 +55,8 @@ function waitIdle(sessionId: string): Promise<void> {
 export async function talk(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<boolean> {
   let starting = firstMessage;
   if (!starting && !(await isRunning(sessionId))) {
-    await resumeInTerminal(sessionId, cwd, 120, 40);
+    // Sans terminal affiché (fenêtre de diff) : l'app répond elle-même à la console.
+    await resumeInTerminal(sessionId, cwd, 120, 40, true);
     starting = true;
   }
   if (!starting) await waitIdle(sessionId);

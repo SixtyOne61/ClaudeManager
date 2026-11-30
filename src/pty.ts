@@ -21,8 +21,9 @@ export interface PtyInfo {
 }
 
 export const ptyApi = {
-  resume: (sessionId: string, cwd: string, cols: number, rows: number) =>
-    invoke<PtyInfo>("pty_resume", { sessionId, cwd, cols, rows }),
+  /** `headless` : lancé sans terminal affiché (l'app répond elle-même à la console). */
+  resume: (sessionId: string, cwd: string, cols: number, rows: number, headless = false) =>
+    invoke<PtyInfo>("pty_resume", { sessionId, cwd, cols, rows, headless }),
   /**
    * `claude --session-id <id>` (ou `--resume` si le fichier existe déjà). `worktree` : nom du
    * nouveau worktree (`claude --worktree [nom] --session-id <id>`, vide = nom choisi par Claude Code).
@@ -87,9 +88,9 @@ export async function subscribePty(key: string, h: PtyHandlers): Promise<() => v
 }
 
 /** Lance (ou retrouve) le terminal d'une conversation à reprendre. */
-export async function resumeInTerminal(sessionId: string, cwd: string, cols: number, rows: number): Promise<PtyInfo> {
+export async function resumeInTerminal(sessionId: string, cwd: string, cols: number, rows: number, headless = false): Promise<PtyInfo> {
   await ensureListening();
-  const info = await ptyApi.resume(sessionId, cwd, cols, rows);
+  const info = await ptyApi.resume(sessionId, cwd, cols, rows, headless);
   running.add(info.key);
   return info;
 }

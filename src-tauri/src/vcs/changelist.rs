@@ -76,6 +76,40 @@ fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
     }
 }
 
+/// Rattache une changelist existante à la conversation (retrouvée par les fichiers qu'elle a
+/// modifiés, voir [`edited_files`]) : le hook y ouvrira les prochaines modifications.
+pub fn adopt(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, change: &str) {
+    let mut s = load(app_dir, session_id).unwrap_or(ConvState {
+        cwd: cwd.to_string(),
+        kind: Kind::P4,
+        client: repo.client.clone(),
+        user: repo.user.clone(),
+        change: None,
+        last_error: None,
+    });
+    s.change = Some(change.to_string());
+    save(app_dir, session_id, &s);
+}
+
+/// Fichiers modifiés par une conversation : chemins des appels d'outils Edit, MultiEdit, Write
+/// et NotebookEdit de son `.jsonl` (tout le fichier, dans l'ordre, sans doublon).
+pub fn edited_files(transcript: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().filter(|l| l.contains("\"tool_use\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(items) = v["message"]["content"].as_array() else { continue };
+        for item in items.iter().filter(|i| i["type"] == "tool_use") {
+            if let Some(p) = file_of(item["name"].as_str().unwrap_or(""), &item["input"]) {
+                if !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Changelist de conversation, si elle existe.
 pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
     load(app_dir, session_id).and_then(|s| s.change)
@@ -350,6 +384,23 @@ mod tests {
         forget(tmp.path(), ID);
         assert_eq!(changelist_of(tmp.path(), ID), None);
         assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn edited_files_from_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("t.jsonl");
+        std::fs::write(
+            &p,
+            [
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\w\\a.cpp"}},{"type":"tool_use","name":"Read","input":{"file_path":"C:\\w\\r.cpp"}}]}}"#,
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"C:\\w\\b.h"}}]}}"#,
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\w\\a.cpp"}}]}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(edited_files(&p), vec!["C:\\w\\a.cpp".to_string(), "C:\\w\\b.h".to_string()]);
     }
 
     #[test]

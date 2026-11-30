@@ -36,7 +36,11 @@ pub enum StopReason {
     Interrupted,
     /// Réponse du reviewer illisible deux fois de suite.
     InvalidVerdict,
-    /// Terminal fermé ou tour en erreur.
+    /// Claude Code n'a pas démarré dans la conversation reviewer : rien n'a été relu.
+    ReviewerStart,
+    /// Tour de l'auteur en erreur, ou son terminal fermé.
+    AuthorTurn,
+    /// Tour du reviewer en erreur, son terminal fermé, ou boucle d'une session précédente.
     Failed,
 }
 

@@ -17,6 +17,8 @@ const STOPPED: Record<ReviewStopReason, MessageKey> = {
   maxIterations: "review.banner.stoppedMax",
   interrupted: "review.banner.stoppedInterrupted",
   invalidVerdict: "review.banner.stoppedInvalid",
+  reviewerStart: "review.banner.stoppedReviewerStart",
+  authorTurn: "review.banner.stoppedAuthorTurn",
   failed: "review.banner.stoppedFailed",
 };
 
@@ -25,9 +27,11 @@ interface Props {
   onOpenConversation?: (sessionId: string) => void;
   /** Ouvre la fenêtre de diff de la review de cet auteur. */
   onOpenReview?: (authorId: string) => void;
+  /** Ouvre la conversation du reviewer (même avant que son fichier existe). */
+  onOpenReviewer?: (reviewerId: string, cwd: string) => void;
 }
 
-export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview }: Props) {
+export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOpenReviewer }: Props) {
   const reviews = useReviews();
   const run = useReviewRun(sessionId);
   const activities = useActivities();
@@ -53,7 +57,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview }: Pr
                 ? t("review.banner.interrupting")
                 : t(run.step === "reviewer" ? "review.banner.reviewerTurn" : "review.banner.authorTurn", vars)}
         </span>
-        <button className="link-btn" onClick={() => onOpenConversation?.(asAuthor.reviewerId)} title={t("review.banner.openReviewerTitle")}>
+        <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />
         </button>
         <button className="btn small ghost" disabled={run.interrupting} onClick={() => interruptReview(sessionId)} title={t("review.banner.interruptTitle")}>
@@ -65,12 +69,17 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview }: Pr
 
   if (asAuthor?.phase === "diff") {
     const open = asAuthor.threads.filter((th) => th.status === "open" && !th.resolutionProposed).length;
+    const remarks = asAuthor.threads.filter((th) => th.id.startsWith("r")).length;
+    const turns = asAuthor.iteration;
     return (
       <div className="banner review-banner" role="status">
         <FileDiff size={14} />
         <span className="review-banner-text">
-          {t(STOPPED[asAuthor.stopReason ?? "approved"], { open })}
+          {t(STOPPED[asAuthor.stopReason ?? "approved"], { open, remarks, turns })}
         </span>
+        <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
+          {t("review.banner.openReviewer")} <ArrowRight size={12} />
+        </button>
         {onOpenReview && (
           <button className="btn small primary" onClick={() => onOpenReview(sessionId)}>
             {t("review.banner.openReview")}

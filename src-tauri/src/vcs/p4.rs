@@ -283,6 +283,46 @@ fn set_description(form: &str, message: &str) -> String {
     out
 }
 
+/// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux) : `default` si aucun
+/// n'est dans une changelist numérotée, `None` si aucun n'est ouvert.
+pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
+    // Seulement les fichiers du projet (pas les fichiers temporaires de l'agent) ; une erreur
+    // sur un fichier n'empêche pas de lire les autres.
+    let root = repo.root.to_string_lossy().replace('/', "\\").to_lowercase();
+    let inside: Vec<&str> = files.iter().map(String::as_str).filter(|f| f.replace('/', "\\").to_lowercase().starts_with(&root)).collect();
+    if inside.is_empty() {
+        return None;
+    }
+    let out = run("p4", &["-Mj", "-ztag", "-x", "-", "opened"], &repo.root, Some(&inside.join("\n"))).ok()?;
+    let recs: Vec<Record> = out
+        .stdout
+        .lines()
+        .filter_map(|l| match serde_json::from_str::<Value>(l) {
+            Ok(Value::Object(r)) if !r.contains_key("severity") => Some(r),
+            _ => None,
+        })
+        .collect();
+    most_common_change(recs.iter().map(|r| field(r, "change")))
+}
+
+/// Changelist numérotée la plus fréquente, sinon `default` s'il y en a.
+fn most_common_change<'a>(changes: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut any_default = false;
+    for c in changes {
+        if c == "default" {
+            any_default = true;
+        } else if !c.is_empty() {
+            *counts.entry(c).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+        .map(|(c, _)| c.to_string())
+        .or_else(|| any_default.then(|| "default".to_string()))
+}
+
 /// Texte brut d'une erreur p4 (message du serveur), pour la changelist de conversation.
 fn raw_error(e: &str) -> String {
     serde_json::from_str::<Value>(e)
@@ -373,6 +413,13 @@ mod tests {
     }
 
     #[test]
+    fn most_common_changelist() {
+        assert_eq!(most_common_change(["12", "default", "12", "13"].into_iter()).as_deref(), Some("12"));
+        assert_eq!(most_common_change(["default"].into_iter()).as_deref(), Some("default"));
+        assert_eq!(most_common_change([].into_iter()), None);
+    }
+
+    #[test]
     fn statuses_and_types() {
         assert_eq!(status_of("edit"), Status::Modified);
         assert_eq!(status_of("move/add"), Status::Added);
@@ -420,5 +467,18 @@ mod tests {
         assert!(out.contains("Description:\n\tNouveau titre\n\t\n\tCorps\n\nFiles:\n\t//depot/a.cpp"));
         assert!(!out.contains("ancien"));
         assert!(out.starts_with("Change:\t42"));
+    }
+}
+
+#[cfg(test)]
+mod live_cl {
+    #[test]
+    #[ignore]
+    fn p4_live_changelist_of_files() {
+        let dir = std::env::var("CM_P4_TEST_DIR").unwrap();
+        let repo = super::detect(std::path::Path::new(&dir)).unwrap();
+        let t = std::env::var("CM_TRANSCRIPT").unwrap();
+        let files = crate::vcs::changelist::edited_files(std::path::Path::new(&t));
+        println!("{} fichiers -> {:?}", files.len(), super::changelist_of_files(&repo, &files));
     }
 }

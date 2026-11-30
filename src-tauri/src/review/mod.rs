@@ -78,17 +78,17 @@ pub struct Modules {
 }
 
 /// Outils retirés au reviewer : il ne modifie rien et ne lance aucune commande (lecture seule).
-pub const REVIEWER_DISALLOWED_TOOLS: &str = "Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit";
+pub const REVIEWER_DISALLOWED_TOOLS: &str = "Bash,PowerShell,Edit,Write,NotebookEdit";
 
-/// Arguments ajoutés au lancement de la conversation reviewer : modèle, outils interdits, et
-/// accès en lecture au dossier des diffs (hors du dépôt).
-pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review, work_dir: &std::path::Path) -> Vec<String> {
+/// Arguments ajoutés au lancement de la conversation reviewer : modèle et outils interdits. Le
+/// diff lui est donné dans ses messages : pas de `--add-dir` vers un dossier hors du dépôt, qui
+/// ferait poser à Claude Code une question de confiance à chaque lancement.
+pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(m) = settings.model_for(&review.project_key) {
         args.extend(["--model".to_string(), m]);
     }
     args.extend(["--disallowedTools".to_string(), REVIEWER_DISALLOWED_TOOLS.to_string()]);
-    args.extend(["--add-dir".to_string(), work_dir.to_string_lossy().to_string()]);
     args
 }
 
@@ -146,17 +146,40 @@ pub mod commands {
         Ok(r)
     }
 
-    /// Calcule la changelist cible et écrit son diff dans `diff-<n>.diff`. Renvoie le chemin
-    /// du fichier, la liste des binaires et le nombre de fichiers.
+    /// Calcule la changelist cible ; une copie de son diff est gardée dans `diff-<n>.diff` (pour
+    /// relire ce que le reviewer a reçu). Renvoie le diff, la liste des binaires et le nombre de
+    /// fichiers.
     fn write_diff(app: &AppHandle, r: &Review, n: u32) -> Result<(String, Vec<String>, usize), String> {
         let repo = vcs::commands::repo(app, &r.cwd);
         let files = vcs::files(&repo, r.change.as_deref())?;
         let dir = state::work_dir(&app_dir(app), &r.author_id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join(format!("diff-{n}.diff"));
-        std::fs::write(&path, vcs::full_diff(&files)).map_err(|e| e.to_string())?;
+        let text = vcs::full_diff(&files);
+        let _ = std::fs::write(&path, &text);
         let binaries = files.iter().filter(|f| f.binary).map(|f| f.path.clone()).collect();
-        Ok((path.to_string_lossy().to_string(), binaries, files.len()))
+        Ok((text, binaries, files.len()))
+    }
+
+    /// Changelist relue en p4 : la changelist de conversation ; à défaut (conversation commencée
+    /// avant le module, changelist faite à la main), celle où sont ouverts les fichiers que la
+    /// conversation a modifiés, qui devient sa changelist de conversation ; à défaut `default`.
+    fn target_changelist(app: &AppHandle, author_id: &str, cwd: &str, repo: &vcs::Repo) -> String {
+        let dir = app_dir(app);
+        if let Some(c) = vcs::changelist::changelist_of(&dir, author_id) {
+            return c;
+        }
+        let state = app.state::<crate::AppState>();
+        let found = crate::conversation::locate(state.scanner.root(), author_id, Some(cwd))
+            .map(|t| vcs::changelist::edited_files(&t))
+            .and_then(|files| vcs::p4::changelist_of_files(repo, &files));
+        match found {
+            Some(c) if c != "default" => {
+                vcs::changelist::adopt(&dir, author_id, cwd, repo, &c);
+                c
+            }
+            _ => "default".into(),
+        }
     }
 
     #[derive(Serialize)]
@@ -181,8 +204,7 @@ pub mod commands {
             return Err(ui_err(if existing.phase == Phase::Loop { "review.alreadyRunning" } else { "review.alreadyOpen" }, json!({})));
         }
         let repo = vcs::commands::repo(&app, &cwd);
-        let change = (repo.kind == Kind::P4)
-            .then(|| vcs::changelist::changelist_of(&app_dir(&app), &author_id).unwrap_or_else(|| "default".into()));
+        let change = (repo.kind == Kind::P4).then(|| target_changelist(&app, &author_id, &cwd, &repo));
         let review = Review {
             author_id: author_id.clone(),
             reviewer_id: reviewer_id.clone(),
@@ -194,12 +216,12 @@ pub mod commands {
             started_at: now(),
             ..Default::default()
         };
-        let (diff_path, binaries, count) = write_diff(&app, &review, 1)?;
+        let (diff, binaries, count) = write_diff(&app, &review, 1)?;
         if count == 0 {
             return Err(ui_err("review.nothingToReview", json!({})));
         }
         let root = repo.root.to_string_lossy().to_string();
-        let first_message = exchange::reviewer_first(&settings.pitch_for(&project_key), &root, &diff_path, &binaries);
+        let first_message = exchange::reviewer_first(&settings.pitch_for(&project_key), &root, &diff, &binaries);
         let review = save(&app, review)?;
         let state = app.state::<crate::AppState>();
         let config = {
@@ -283,8 +305,8 @@ pub mod commands {
     pub fn review_reviewer_followup(app: AppHandle, author_id: String) -> Result<String, String> {
         let mut r = load(&app, &author_id)?;
         r.iteration += 1;
-        let (diff_path, _, _) = write_diff(&app, &r, r.iteration + 1)?;
-        let msg = exchange::reviewer_followup(&r, &diff_path);
+        let (diff, _, _) = write_diff(&app, &r, r.iteration + 1)?;
+        let msg = exchange::reviewer_followup(&r, &diff);
         save(&app, r)?;
         Ok(msg)
     }
@@ -428,8 +450,8 @@ pub mod commands {
         r.stop_reason = None;
         r.iteration = 0;
         r.max_iterations = settings(&app).max_iterations.max(1);
-        let (diff_path, _, _) = write_diff(&app, &r, 1)?;
-        let msg = exchange::reviewer_followup(&r, &diff_path);
+        let (diff, _, _) = write_diff(&app, &r, 1)?;
+        let msg = exchange::reviewer_followup(&r, &diff);
         save(&app, r)?;
         Ok(msg)
     }
@@ -473,9 +495,7 @@ pub mod commands {
     /// [`super::reviewer_args`]).
     pub fn launch_args(app: &AppHandle, author_id: &str) -> Result<Vec<String>, String> {
         let r = load(app, author_id)?;
-        let dir = state::work_dir(&app_dir(app), author_id)?;
-        let _ = std::fs::create_dir_all(&dir);
-        Ok(super::reviewer_args(&settings(app), &r, &dir))
+        Ok(super::reviewer_args(&settings(app), &r))
     }
 }
 
@@ -509,3 +529,4 @@ mod tests {
         assert_eq!(s.model_for("q").as_deref(), Some("sonnet"));
     }
 }
+

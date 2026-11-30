@@ -193,7 +193,7 @@ async function runLoop(review: Review, firstMessage: string): Promise<void> {
   if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId);
 
   let prompt = firstMessage;
-  if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, "failed");
+  if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, reviewerUp ? "failed" : "reviewerStart");
   let reformatted = false;
   for (;;) {
     const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, prompt), (t) => t.kind !== "noReply");
@@ -214,7 +214,7 @@ async function runLoop(review: Review, firstMessage: string): Promise<void> {
     if (!toAuthor) return finish(authorId, turn.open > 0 ? "maxIterations" : "approved");
 
     patchRun(authorId, { step: "author" });
-    if (!(await exchange(authorId, toAuthor))) return finish(authorId, "failed");
+    if (!(await exchange(authorId, toAuthor))) return finish(authorId, "authorTurn");
     await readWithRetry(() => api.reviewAuthorTurn(authorId, toAuthor), (ok) => ok);
     if (interrupted()) return finish(authorId, "interrupted");
 
