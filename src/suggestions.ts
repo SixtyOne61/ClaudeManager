@@ -104,6 +104,10 @@ export const ACTION_HAND_OFF = "handoff";
 /** Règle « Conversation ancienne » : détectée ici, à la première frappe (voir noteTyping). */
 export const RULE_STALE = "stale";
 
+/** Règle « Perforce » : la changelist de conversation n'a pas pu ouvrir un fichier (voir
+ *  src-tauri/src/vcs/changelist.rs). Donnée `message` : texte brut de p4. */
+export const RULE_P4 = "p4";
+
 /** Règle « Conversations qui ont échangé » : les regrouper dans un hub. */
 export const RULE_HUB = "hub";
 /** Identifiant de l'action « Créer un hub » / « Ajouter au hub » (règle « hub »). */
@@ -204,6 +208,19 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
     },
     get dismissHint() {
       return t("suggestions.hub.dismissHint");
+    },
+  },
+  [RULE_P4]: {
+    get label() {
+      return t("suggestions.p4.label");
+    },
+    get description() {
+      return t("suggestions.p4.description");
+    },
+    text: (s) => t("suggestions.p4.text", { message: String(s.data.message ?? "") }),
+    hint: () => t("suggestions.p4.hint"),
+    get dismissHint() {
+      return t("suggestions.p4.dismissHint");
     },
   },
   // Sans bandeau : fenêtre à la création d'une conversation (App.tsx, `newConversation`).

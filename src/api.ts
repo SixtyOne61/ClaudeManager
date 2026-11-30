@@ -441,6 +441,8 @@ export const api = {
   vcsAddToChangelist: (path: string, change: string, files: string[]) =>
     invoke<void>("vcs_add_to_changelist", { path, change, files }),
   /** « Approuver » : commit et push (git) ou submit (p4). Renvoie la sortie des commandes. */
+  /** Changelist de conversation (p4), si elle existe. */
+  vcsConversationChangelist: (sessionId: string) => invoke<string | null>("vcs_conversation_changelist", { sessionId }),
   vcsApprove: (path: string, change: string | null, message: string) =>
     invoke<string>("vcs_approve", { path, change, message }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>

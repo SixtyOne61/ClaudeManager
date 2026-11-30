@@ -247,6 +247,8 @@ pub fn run_hook() {
     if let Some(a) = activity_from_hook(&input, now_ms()) {
         let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
     }
+    // Changelist de conversation (p4) : ouvre le fichier que l'agent modifie.
+    crate::vcs::changelist::on_hook(&input, now_ms());
 }
 
 /// Prépare un lancement de `claude` dans le terminal intégré : écrit le fichier de

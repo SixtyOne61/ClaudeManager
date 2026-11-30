@@ -1,0 +1,383 @@
+//! **Changelist de conversation** (p4) : l'app crée une changelist en attente
+//! `[Claude] <titre>` pour une conversation, et y ouvre d'elle-même chaque fichier que l'agent
+//! modifie (ADR 0005). L'agent ne lance jamais de commande p4.
+//!
+//! Le travail se fait dans la sous-commande `hook` (voir activity.rs), lancée par Claude Code :
+//! - `PreToolUse` sur Edit, MultiEdit, Write, NotebookEdit d'un fichier qui existe :
+//!   `p4 edit -c <CL>` (le fichier est en lecture seule tant qu'il n'est pas ouvert) ;
+//! - `PostToolUse` sur Write : `p4 add -c <CL>` (nouveau fichier ; sans effet sur un fichier
+//!   déjà suivi).
+//!
+//! L'état de chaque conversation est dans `%APPDATA%\claude-manager\changelists\<id>.json`
+//! ([`ConvState`]) : gestionnaire de versions du dossier (détecté une fois), changelist, et
+//! dernière erreur p4 (montrée comme suggestion 💡, règle `p4`). Un fichier par conversation :
+//! deux hooks de conversations différentes n'écrivent jamais le même fichier.
+//!
+//! Un échec ne bloque jamais l'outil : le hook se termine toujours avec succès.
+
+use super::{p4, Kind, Repo};
+use crate::config::AppPaths;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// Dernière erreur p4 d'une conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VcsError {
+    pub message: String,
+    /// ms depuis 1970.
+    pub at: u64,
+}
+
+/// État de gestion de versions d'une conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvState {
+    /// Dossier pour lequel `kind` a été détecté.
+    pub cwd: String,
+    pub kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Changelist de conversation (numéro), une fois créée.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<VcsError>,
+}
+
+impl ConvState {
+    fn repo(&self) -> Repo {
+        Repo { kind: self.kind, root: PathBuf::from(&self.cwd), client: self.client.clone(), user: self.user.clone() }
+    }
+}
+
+pub fn dir(app_dir: &Path) -> PathBuf {
+    app_dir.join("changelists")
+}
+
+fn file(app_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    crate::actions::validate_session_id(session_id).ok()?;
+    Some(dir(app_dir).join(format!("{session_id}.json")))
+}
+
+pub fn load(app_dir: &Path, session_id: &str) -> Option<ConvState> {
+    let text = std::fs::read_to_string(file(app_dir, session_id)?).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
+    let Some(path) = file(app_dir, session_id) else { return };
+    let _ = std::fs::create_dir_all(dir(app_dir));
+    if let Ok(data) = serde_json::to_vec_pretty(s) {
+        let _ = crate::activity::write_atomic(&path, &data);
+    }
+}
+
+/// Changelist de conversation, si elle existe.
+pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
+    load(app_dir, session_id).and_then(|s| s.change)
+}
+
+/// Oublie la changelist d'une conversation (soumise) : la modification suivante en crée une
+/// nouvelle.
+#[allow(dead_code)] // utilisé par « Approuver » (ticket 07)
+pub fn forget(app_dir: &Path, session_id: &str) {
+    if let Some(mut s) = load(app_dir, session_id) {
+        s.change = None;
+        s.last_error = None;
+        save(app_dir, session_id, &s);
+    }
+}
+
+/// Dernière erreur p4 de chaque conversation : `(conversation, erreur)`.
+pub fn errors(app_dir: &Path) -> Vec<(String, VcsError)> {
+    let Ok(entries) = std::fs::read_dir(dir(app_dir)) else { return Vec::new() };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let id = e.path().file_stem()?.to_string_lossy().to_string();
+            let s = load(app_dir, &id)?;
+            Some((id, s.last_error?))
+        })
+        .collect()
+}
+
+/// Observe le dossier des états et appelle `on_change` quand l'un d'eux change (les
+/// suggestions de la règle `p4` sont alors recalculées).
+pub fn start_watcher(app: tauri::AppHandle, app_dir: &Path, on_change: fn(&tauri::AppHandle)) {
+    use notify::{RecursiveMode, Watcher};
+    let d = dir(app_dir);
+    if std::fs::create_dir_all(&d).is_err() {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if res.is_ok_and(|e| e.paths.iter().any(|p| p.extension().is_some_and(|x| x == "json"))) {
+            let _ = tx.send(());
+        }
+    });
+    let Ok(mut watcher) = watcher else { return };
+    if watcher.watch(&d, RecursiveMode::NonRecursive).is_err() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _watcher = watcher;
+        while rx.recv().is_ok() {
+            // Regroupe les évènements d'une même écriture.
+            while rx.recv_timeout(std::time::Duration::from_millis(100)).is_ok() {}
+            on_change(&app);
+        }
+    });
+}
+
+/// Ce que le hook doit faire pour un appel d'outil.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// `p4 edit` : le fichier existe et va être modifié.
+    Edit(String),
+    /// `p4 add` : le fichier vient d'être écrit (peut-être créé).
+    Add(String),
+}
+
+/// Outils qui modifient un fichier, et leur champ de chemin.
+fn file_of(tool: &str, input: &Value) -> Option<String> {
+    let key = match tool {
+        "Edit" | "MultiEdit" | "Write" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        _ => return None,
+    };
+    input.get(key).and_then(Value::as_str).map(str::to_string).filter(|p| !p.is_empty())
+}
+
+/// Action pour un évènement de hook. `exists` : le fichier existe-t-il sur le disque ?
+pub fn action(event: &str, tool: &str, tool_input: &Value, exists: impl Fn(&str) -> bool) -> Option<Action> {
+    let path = file_of(tool, tool_input)?;
+    match event {
+        "PreToolUse" if exists(&path) => Some(Action::Edit(path)),
+        "PostToolUse" if matches!(tool, "Write" | "NotebookEdit") && exists(&path) => Some(Action::Add(path)),
+        _ => None,
+    }
+}
+
+/// Messages p4 qui ne sont pas des erreurs à montrer : fichier hors du workspace, déjà ouvert
+/// (dans une autre changelist : on ne le déplace pas), déjà suivi.
+fn ignorable(message: &str) -> bool {
+    let m = message.to_lowercase();
+    [
+        "not under client's root",
+        "not in client view",
+        "not on client",
+        "already opened",
+        "currently opened",
+        "can't add existing file",
+        "can't add (already opened",
+        "ignored file can't be added",
+    ]
+    .iter()
+    .any(|p| m.contains(p))
+}
+
+/// La changelist n'existe plus (soumise ou supprimée) ?
+fn change_gone(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("unknown") && m.contains("change") || m.contains("submitted") || m.contains("doesn't exist")
+}
+
+/// Titre de la conversation pour la description de la changelist : début du premier message de
+/// l'utilisateur dans le `.jsonl`.
+fn conversation_title(transcript: Option<&str>, session_id: &str) -> String {
+    let fallback = || format!("conversation {}", &session_id[..session_id.len().min(8)]);
+    let Some(text) = transcript.and_then(|p| std::fs::read_to_string(p).ok()) else { return fallback() };
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        if v.get("type").and_then(Value::as_str) != Some("user") || v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let content = &v["message"]["content"];
+        let s = match content {
+            Value::String(s) => s.clone(),
+            Value::Array(parts) => parts.iter().find(|p| p["type"] == "text").and_then(|p| p["text"].as_str()).unwrap_or("").to_string(),
+            _ => String::new(),
+        };
+        let s = s.trim();
+        if s.is_empty() || s.starts_with('<') {
+            continue;
+        }
+        let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut title: String = one_line.chars().take(60).collect();
+        if one_line.chars().count() > 60 {
+            title.push('…');
+        }
+        return title;
+    }
+    fallback()
+}
+
+/// Entrée d'un hook utile ici.
+#[derive(Deserialize, Default)]
+struct HookInput {
+    session_id: Option<String>,
+    hook_event_name: Option<String>,
+    tool_name: Option<String>,
+    #[serde(default)]
+    tool_input: Value,
+    cwd: Option<String>,
+    transcript_path: Option<String>,
+}
+
+/// Gestionnaire de versions forcé dans les préférences du projet de `cwd`.
+fn forced_kind(cwd: &str) -> Option<Kind> {
+    let cfg = crate::config::load(&AppPaths::detect().config_file);
+    let key = crate::sessions::encode_project_path(cwd);
+    cfg.projects.get(&key).and_then(|p| p.vcs).or_else(|| {
+        crate::worktrees::detect(cwd).and_then(|(parent, _)| cfg.projects.get(&crate::sessions::encode_project_path(&parent)).and_then(|p| p.vcs))
+    })
+}
+
+/// Sous-commande `hook` : ouvre dans la changelist de conversation le fichier que l'agent
+/// modifie, si le projet est en p4.
+pub fn on_hook(input: &str, now: u64) {
+    let Ok(h) = serde_json::from_str::<HookInput>(input) else { return };
+    let (Some(session_id), Some(event), Some(tool), Some(cwd)) = (h.session_id, h.hook_event_name, h.tool_name, h.cwd) else { return };
+    let Some(act) = action(&event, &tool, &h.tool_input, |p| Path::new(p).is_file()) else { return };
+    let app_dir = AppPaths::detect().app_dir;
+    run(&app_dir, &session_id, &cwd, h.transcript_path.as_deref(), act, now, |cwd| super::detect(Path::new(cwd), forced_kind(cwd)));
+}
+
+/// Cœur de [`on_hook`], avec la détection injectée (tests).
+fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Repo) {
+    let mut state = match load(app_dir, session_id) {
+        Some(s) if s.cwd == cwd => s,
+        _ => {
+            let repo = detect(cwd);
+            let s = ConvState { cwd: cwd.to_string(), kind: repo.kind, client: repo.client, user: repo.user, change: None, last_error: None };
+            save(app_dir, session_id, &s);
+            s
+        }
+    };
+    if state.kind != Kind::P4 {
+        return;
+    }
+    let repo = state.repo();
+    let (verb, path) = match &act {
+        Action::Edit(p) => ("edit", p.as_str()),
+        Action::Add(p) => ("add", p.as_str()),
+    };
+    let mut result = Err(String::new());
+    for attempt in 0..2 {
+        let change = match &state.change {
+            Some(c) => c.clone(),
+            None => match p4::create_changelist(&repo, &format!("[Claude] {}", conversation_title(transcript, session_id))) {
+                Ok(c) => {
+                    state.change = Some(c.clone());
+                    c
+                }
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            },
+        };
+        result = p4::open_file(&repo, verb, &change, path);
+        match &result {
+            Err(e) if attempt == 0 && change_gone(e) => state.change = None,
+            _ => break,
+        }
+    }
+    state.last_error = match result {
+        Ok(()) => None,
+        // Le serveur a répondu : rien à signaler.
+        Err(e) if ignorable(&e) => None,
+        Err(e) => Some(VcsError { message: e, at: now }),
+    };
+    save(app_dir, session_id, &state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+    #[test]
+    fn actions_per_tool() {
+        let yes = |_: &str| true;
+        let no = |_: &str| false;
+        let input = json!({ "file_path": "C:/w/a.cpp" });
+        assert_eq!(action("PreToolUse", "Edit", &input, yes), Some(Action::Edit("C:/w/a.cpp".into())));
+        assert_eq!(action("PreToolUse", "Write", &input, no), None);
+        assert_eq!(action("PreToolUse", "Write", &input, yes), Some(Action::Edit("C:/w/a.cpp".into())));
+        assert_eq!(action("PostToolUse", "Write", &input, yes), Some(Action::Add("C:/w/a.cpp".into())));
+        assert_eq!(action("PostToolUse", "Edit", &input, yes), None);
+        assert_eq!(action("PreToolUse", "Read", &input, yes), None);
+        assert_eq!(action("PreToolUse", "NotebookEdit", &json!({ "notebook_path": "n.ipynb" }), yes), Some(Action::Edit("n.ipynb".into())));
+    }
+
+    #[test]
+    fn git_project_is_detected_once_and_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let calls = std::cell::Cell::new(0);
+        let detect = |cwd: &str| {
+            calls.set(calls.get() + 1);
+            Repo { kind: Kind::Git, root: cwd.into(), client: None, user: None }
+        };
+        run(tmp.path(), ID, "C:/w", None, Action::Edit("C:/w/a".into()), 1, detect);
+        run(tmp.path(), ID, "C:/w", None, Action::Edit("C:/w/b".into()), 2, detect);
+        assert_eq!(calls.get(), 1);
+        let s = load(tmp.path(), ID).unwrap();
+        assert_eq!(s.kind, Kind::Git);
+        assert!(s.change.is_none());
+        assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn forget_and_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = ConvState {
+            cwd: "C:/w".into(),
+            kind: Kind::P4,
+            client: Some("ws".into()),
+            user: None,
+            change: Some("42".into()),
+            last_error: Some(VcsError { message: "session expired".into(), at: 5 }),
+        };
+        save(tmp.path(), ID, &s);
+        assert_eq!(changelist_of(tmp.path(), ID).as_deref(), Some("42"));
+        assert_eq!(errors(tmp.path()), vec![(ID.to_string(), VcsError { message: "session expired".into(), at: 5 })]);
+        forget(tmp.path(), ID);
+        assert_eq!(changelist_of(tmp.path(), ID), None);
+        assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn messages() {
+        assert!(ignorable("//depot/x.cpp - can't add existing file"));
+        assert!(ignorable("Path 'D:\\x' is not under client's root 'C:\\w'."));
+        assert!(!ignorable("Your session has expired, please login again."));
+        assert!(change_gone("Change 42 unknown."));
+        assert!(change_gone("Change 42 has been submitted."));
+        assert!(!change_gone("Your session has expired"));
+    }
+
+    #[test]
+    fn title_from_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("t.jsonl");
+        std::fs::write(
+            &p,
+            [
+                r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#,
+                r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#,
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"Corrige le   bug\ndu menu"}]}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(conversation_title(p.to_str(), ID), "Corrige le bug du menu");
+        assert_eq!(conversation_title(None, ID), "conversation 123e4567");
+    }
+}

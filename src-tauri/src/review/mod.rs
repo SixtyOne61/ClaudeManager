@@ -49,6 +49,7 @@ pub struct ReviewProjectSettings {
     pub model: Option<String>,
 }
 
+#[allow(dead_code)] // utilisés par la boucle de review (ticket 04)
 impl ReviewSettings {
     /// Pitch complet pour un projet : pitch de base, puis l'ajout du projet.
     pub fn pitch_for(&self, project_key: &str) -> String {

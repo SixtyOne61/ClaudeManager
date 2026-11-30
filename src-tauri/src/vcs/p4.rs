@@ -283,6 +283,61 @@ fn set_description(form: &str, message: &str) -> String {
     out
 }
 
+/// Texte brut d'une erreur p4 (message du serveur), pour la changelist de conversation.
+fn raw_error(e: &str) -> String {
+    serde_json::from_str::<Value>(e)
+        .ok()
+        .and_then(|v| v["params"]["detail"].as_str().map(str::to_string))
+        .unwrap_or_else(|| e.to_string())
+}
+
+/// Crée une changelist en attente avec `description`, sans y déplacer les fichiers de la
+/// changelist par défaut. Renvoie son numéro ; erreur : texte brut.
+pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, String> {
+    let form = p4_text(&repo.root, &["change", "-o"]).map_err(|e| raw_error(&e))?;
+    // Le formulaire d'une nouvelle changelist liste les fichiers de la changelist par défaut :
+    // on les retire pour ne pas les y déplacer.
+    let form = match form.find("\nFiles:") {
+        Some(i) => form[..i + 1].to_string(),
+        None => form,
+    };
+    let out = run("p4", &["change", "-i"], &repo.root, Some(&set_description(&form, description)))?;
+    if !out.ok {
+        return Err(out.raw());
+    }
+    // « Change 12345 created. »
+    out.stdout
+        .split_whitespace()
+        .skip_while(|w| *w != "Change")
+        .nth(1)
+        .filter(|n| n.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+        .ok_or_else(|| out.raw())
+}
+
+/// `p4 <verb> -c <change> <fichier>` (`edit` ou `add`). Erreur : texte brut du serveur.
+pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<(), String> {
+    let out = run("p4", &["-Mj", "-ztag", verb, "-c", change, path], &repo.root, None)?;
+    parse_records(&out.stdout).map_err(|e| raw_error(&e))?;
+    // Avertissements (`severity` 2) : sans enregistrement de fichier ouvert, on renvoie leur
+    // texte pour que l'appelant décide.
+    let warnings: Vec<String> = out
+        .stdout
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v.get("severity").is_some())
+        .filter_map(|v| v["data"].as_str().map(|s| s.trim().to_string()))
+        .collect();
+    if !out.ok {
+        return Err(if warnings.is_empty() { out.raw() } else { warnings.join("\n") });
+    }
+    let opened = out.stdout.lines().any(|l| l.contains("\"depotFile\""));
+    if !opened && !warnings.is_empty() {
+        return Err(warnings.join("\n"));
+    }
+    Ok(())
+}
+
 /// « Approuver » : soumet `change` avec `message` comme description.
 pub fn submit(repo: &Repo, change: &str, message: &str) -> Result<String, String> {
     if message.trim().is_empty() {

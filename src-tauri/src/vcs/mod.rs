@@ -9,6 +9,7 @@
 //! - Jamais de force-push, de rebase, de merge, ni de mot de passe : une erreur renvoie la
 //!   sortie brute.
 
+pub mod changelist;
 pub mod diff;
 pub mod git;
 pub mod p4;
@@ -309,6 +310,12 @@ pub mod commands {
             return Ok(());
         }
         p4::add_to_changelist(&r, &change, &files)
+    }
+
+    /// Changelist de conversation (p4), si elle existe.
+    #[tauri::command]
+    pub fn vcs_conversation_changelist(app: AppHandle, session_id: String) -> Option<String> {
+        changelist::changelist_of(&app.state::<crate::AppState>().paths.app_dir, &session_id)
     }
 
     #[tauri::command(async)]

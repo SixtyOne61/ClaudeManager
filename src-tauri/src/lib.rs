@@ -286,7 +286,8 @@ fn suggestions_snapshot(app: &AppHandle) -> suggestions::Snapshot {
     let contexts = app.state::<context::ContextStore>().all();
     let exchanges = app.state::<messages::ExchangeTracker>().exchanges();
     let cfg = app.state::<AppState>().config.lock().unwrap().clone();
-    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges })
+    let vcs_errors = vcs::changelist::errors(&app.state::<AppState>().paths.app_dir);
+    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors })
 }
 
 /// Prend en compte des `.jsonl` qui ont changé pour la règle « hub » (voir
@@ -977,6 +978,8 @@ pub fn run() {
             // Contexte de chaque conversation, écrit par la ligne d'état : les suggestions
             // sont recalculées à chaque changement (voir context.rs et suggestions.rs).
             context::start_watcher(app.handle().clone(), &app_dir, emit_suggestions);
+            // Erreurs p4 de la changelist de conversation : règle « p4 » des suggestions.
+            vcs::changelist::start_watcher(app.handle().clone(), &app_dir, emit_suggestions);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1044,6 +1047,7 @@ pub fn run() {
             vcs::commands::vcs_out_of_changelist,
             vcs::commands::vcs_add_to_changelist,
             vcs::commands::vcs_approve,
+            vcs::commands::vcs_conversation_changelist,
             review::commands::review_default_pitch,
         ])
         .build(tauri::generate_context!())

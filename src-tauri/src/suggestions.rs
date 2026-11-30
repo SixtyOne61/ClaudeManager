@@ -46,6 +46,10 @@ const CONTEXT_THRESHOLD_RANGE: (u32, u32) = (10, 95);
 /// Règle « Conversations qui ont échangé » : proposer de les regrouper dans un hub.
 pub const RULE_HUB: &str = "hub";
 
+/// Règle « Perforce » : la changelist de conversation n'a pas pu ouvrir un fichier (session
+/// p4 expirée, serveur injoignable…), voir vcs/changelist.rs.
+pub const RULE_P4: &str = "p4";
+
 /// Données disponibles pour la détection.
 pub struct Inputs<'a> {
     pub config: &'a Config,
@@ -54,6 +58,8 @@ pub struct Inputs<'a> {
     /// Paires de conversations qui ont échangé un message (premier message de chaque paire,
     /// voir `messages::ExchangeTracker`).
     pub exchanges: &'a [Exchange],
+    /// Dernière erreur p4 de chaque conversation (voir vcs/changelist.rs).
+    pub vcs_errors: &'a [(String, crate::vcs::changelist::VcsError)],
 }
 
 /// Une suggestion pour une conversation.
@@ -83,7 +89,11 @@ pub struct Rule {
 }
 
 /// Règles connues, dans l'ordre d'affichage des bandeaux.
-pub const RULES: &[Rule] = &[Rule { id: RULE_CONTEXT, detect: detect_context }, Rule { id: RULE_HUB, detect: detect_hub }];
+pub const RULES: &[Rule] = &[
+    Rule { id: RULE_CONTEXT, detect: detect_context },
+    Rule { id: RULE_HUB, detect: detect_hub },
+    Rule { id: RULE_P4, detect: detect_p4 },
+];
 
 /// Ce que l'interface reçoit : le contexte de chaque conversation et les suggestions à afficher.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -178,6 +188,26 @@ fn detect_hub(i: &Inputs) -> Vec<Suggestion> {
 }
 
 // ---------------------------------------------------------------------------
+// Règle « Perforce »
+// ---------------------------------------------------------------------------
+
+/// Une suggestion par conversation dont la dernière commande p4 a échoué. « Ignorer » vaut
+/// jusqu'à l'erreur suivante (`since` : moment de l'erreur).
+fn detect_p4(i: &Inputs) -> Vec<Suggestion> {
+    i.vcs_errors
+        .iter()
+        .map(|(id, e)| Suggestion {
+            rule: RULE_P4,
+            session_id: id.clone(),
+            key: RULE_P4.into(),
+            level: 1,
+            since: Some(e.at),
+            data: json!({ "message": e.message }),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
 // Moteur
 // ---------------------------------------------------------------------------
 
@@ -235,7 +265,7 @@ mod tests {
     }
 
     fn levels(cfg: &Config, ctxs: &HashMap<String, ContextInfo>) -> Vec<(String, u32)> {
-        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[] }).into_iter().map(|s| (s.session_id, s.level)).collect()
+        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[] }).into_iter().map(|s| (s.session_id, s.level)).collect()
     }
 
     #[test]
@@ -264,7 +294,7 @@ mod tests {
     fn context_rule_suggests_hand_off() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 72.4, 10), ctx("b", 12.0, 10), ctx("c", 91.0, 10)]);
-        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[] });
+        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[] });
         assert_eq!(got.len(), 2);
         assert_eq!(
             got[0],
@@ -336,7 +366,7 @@ mod tests {
         let mut cfg = Config::default();
         let none = HashMap::new();
         let keys = |cfg: &Config| -> Vec<(String, String)> {
-            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[] }).into_iter().map(|s| (s.session_id, s.key)).collect()
+            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[], vcs_errors: &[] }).into_iter().map(|s| (s.session_id, s.key)).collect()
         };
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(keys(&cfg), vec![pair("a", "first"), pair("a", "second:x"), pair("a", "second:y"), pair("b", "first")]);
@@ -350,7 +380,7 @@ mod tests {
     fn snapshot_serializes_for_the_interface() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 80.0, 3)]);
-        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[] })).unwrap();
+        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[] })).unwrap();
         assert_eq!(
             v,
             json!({
@@ -369,7 +399,7 @@ mod tests {
 
     fn hub_suggestions(cfg: &Config, exchanges: &[Exchange]) -> Vec<HubSuggestion> {
         let none = HashMap::new();
-        compute(&Inputs { config: cfg, contexts: &none, exchanges })
+        compute(&Inputs { config: cfg, contexts: &none, exchanges, vcs_errors: &[] })
             .into_iter()
             .filter(|s| s.rule == RULE_HUB)
             .map(|s| {
@@ -395,7 +425,7 @@ mod tests {
         assert_eq!(hub_suggestions(&cfg, &ex), vec![s("a", "hub:b"), s("b", "hub:a")]);
         // Données : l'autre conversation, l'expéditeur et le destinataire du premier message.
         let none = HashMap::new();
-        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex });
+        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex, vcs_errors: &[] });
         assert_eq!(
             all[1].data,
             json!({"other": "a", "from": "a", "to": "b", "hubId": null, "hubName": null, "joiner": null, "leaves": null})
@@ -442,5 +472,20 @@ mod tests {
         // L'une est archivée : rien pour la paire.
         cfg.archives.push(ArchiveEntry { session_id: "a".into(), ..Default::default() });
         assert!(hub_suggestions(&cfg, &ex).is_empty());
+    }
+
+    #[test]
+    fn p4_errors_until_dismissed() {
+        let mut cfg = Config::default();
+        let none = HashMap::new();
+        let errs = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "session expired".into(), at: 100 })];
+        let got = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs });
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].rule, RULE_P4);
+        assert_eq!(got[0].data["message"], "session expired");
+        cfg.conversations.entry("s1".into()).or_default().dismissed_suggestions.insert(RULE_P4.into(), crate::config::Dismissal { level: 1, at: 150 });
+        assert!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs }).is_empty());
+        let later = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "x".into(), at: 200 })];
+        assert_eq!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &later }).len(), 1);
     }
 }
