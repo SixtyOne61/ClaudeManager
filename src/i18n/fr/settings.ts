@@ -22,6 +22,8 @@ export default {
   "settings.handoff.promptLabel": "Consigne du résumé de passation",
   "settings.handoff.resetDefault": "Rétablir le texte par défaut",
   "settings.tab.language": "Langue",
+  "settings.tab.modules": "Modules",
+  "settings.modules.help": "Fonctionnalités optionnelles. Les réglages d'un module n'apparaissent que s'il est activé, et sont conservés quand on le désactive.",
   "settings.language.help": "Langue de l'interface. Pour une autre langue, tape son nom : Claude traduit l'interface (avec ton abonnement), et la traduction est gardée pour la suite.",
   "settings.language.builtIn": "langue intégrée",
   "settings.language.delete": "Supprimer cette traduction",

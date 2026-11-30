@@ -784,6 +784,14 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 }
 .settings-textarea:focus { border-color: var(--accent); }
 .settings-inline-actions { display: flex; justify-content: flex-end; margin: 4px 0 12px; }
+.settings-subheading { font-size: 12.5px; font-weight: 600; }
+.settings-field { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.settings-field input { flex: 1; min-width: 0; max-width: 240px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); outline: none; }
+.settings-field input:focus { border-color: var(--accent); }
+
+/* ---------- Module Review (voir src/modules/review/) ---------- */
+.review-settings-project-heading { margin-top: 18px; }
+.review-settings-detected { display: flex; gap: 8px; align-items: center; padding-left: 0; }
 
 /* ---------- Hand off (voir src/handoff.ts) ---------- */
 .handoff-banner { flex: none; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }

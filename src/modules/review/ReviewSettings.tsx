@@ -1,0 +1,225 @@
+// Onglet « Review » des réglages, visible quand le module est activé : pitch de base du
+// reviewer, nombre maximum d'itérations, modèle, puis, pour un projet choisi, l'ajout de pitch,
+// le modèle et le gestionnaire de versions (détecté ou forcé).
+
+import { useEffect, useMemo, useState } from "react";
+import { api, type Config, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
+import { NumberSetting } from "../../components/Settings";
+import { t } from "../../i18n";
+import { projectName } from "../../util";
+import {
+  REVIEW_MAX_ITERATIONS_MAX,
+  REVIEW_MAX_ITERATIONS_MIN,
+  REVIEW_MODEL_ALIASES,
+  reviewProject,
+  reviewSettings,
+  setProjectVcs,
+  setReviewBasePitch,
+  setReviewMaxIterations,
+  setReviewModel,
+  setReviewProject,
+} from "./settings";
+
+type OnChange = (change: (c: Config) => Config) => void;
+
+export function ReviewSettingsPanel(props: { config: Config; projects: ProjectInfo[]; onChange: OnChange }) {
+  const { config, onChange } = props;
+  const settings = reviewSettings(config);
+
+  // Pitch de base : texte par défaut lu dans le backend.
+  const [defaultPitch, setDefaultPitch] = useState("");
+  useEffect(() => {
+    api.reviewDefaultPitch().then(setDefaultPitch, () => {});
+  }, []);
+  const savedPitch = settings.basePitch ?? defaultPitch;
+  const [pitch, setPitch] = useState(savedPitch);
+  useEffect(() => setPitch(savedPitch), [savedPitch]);
+  const commitPitch = () => {
+    const v = pitch.trim();
+    if (!v || v === defaultPitch.trim()) {
+      if (settings.basePitch !== null) onChange((c) => setReviewBasePitch(c, null));
+      if (!v) setPitch(defaultPitch);
+    } else if (v !== (settings.basePitch ?? "").trim()) {
+      onChange((c) => setReviewBasePitch(c, pitch));
+    }
+  };
+
+  const projects = useMemo(
+    () =>
+      props.projects
+        .filter((p) => !p.isTemp && p.path && !config.projects[p.key]?.archived)
+        .map((p) => ({ key: p.key, path: p.path as string, name: projectName(p, config) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [props.projects, config],
+  );
+  const [projectKey, setProjectKey] = useState<string>("");
+  const project = projects.find((p) => p.key === projectKey) ?? null;
+
+  return (
+    <>
+      <h3 className="settings-heading">{t("review.settings.title")}</h3>
+      <p className="settings-help">{t("review.settings.help")}</p>
+
+      <div className="settings-rule">
+        <strong className="settings-subheading">{t("review.settings.basePitch")}</strong>
+        <textarea
+          className="settings-textarea"
+          rows={8}
+          value={pitch}
+          onChange={(e) => setPitch(e.target.value)}
+          onBlur={commitPitch}
+          aria-label={t("review.settings.basePitch")}
+        />
+        <div className="settings-inline-actions">
+          <button
+            type="button"
+            className="btn small ghost"
+            disabled={settings.basePitch === null}
+            onClick={() => {
+              setPitch(defaultPitch);
+              onChange((c) => setReviewBasePitch(c, null));
+            }}
+          >
+            {t("review.settings.resetPitch")}
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-rule">
+        <NumberSetting
+          before={t("review.settings.maxIterationsBefore")}
+          after={t("review.settings.maxIterationsAfter")}
+          min={REVIEW_MAX_ITERATIONS_MIN}
+          max={REVIEW_MAX_ITERATIONS_MAX}
+          step={1}
+          value={settings.maxIterations}
+          disabled={false}
+          onCommit={(n) => onChange((c) => setReviewMaxIterations(c, n))}
+        />
+        <small className="settings-rule-help">{t("review.settings.maxIterationsHelp")}</small>
+      </div>
+
+      <div className="settings-rule">
+        <ModelField
+          label={t("review.settings.model")}
+          placeholder={t("review.settings.modelDefault")}
+          value={settings.model ?? ""}
+          onCommit={(m) => onChange((c) => setReviewModel(c, m))}
+        />
+      </div>
+
+      <h4 className="settings-heading review-settings-project-heading">{t("review.settings.projectTitle")}</h4>
+      <div className="settings-rule">
+        <select className="select" value={projectKey} onChange={(e) => setProjectKey(e.target.value)} aria-label={t("review.settings.projectChoose")}>
+          <option value="">{t("review.settings.projectChoose")}</option>
+          {projects.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {project && <ProjectSection key={project.key} config={config} projectKey={project.key} path={project.path} onChange={onChange} />}
+    </>
+  );
+}
+
+function ProjectSection(props: { config: Config; projectKey: string; path: string; onChange: OnChange }) {
+  const { config, projectKey, onChange } = props;
+  const prefs = reviewProject(config, projectKey);
+  const saved = prefs.pitchAddition ?? "";
+  const [addition, setAddition] = useState(saved);
+  useEffect(() => setAddition(saved), [saved]);
+
+  const forced = config.projects[projectKey]?.vcs ?? null;
+  const [detected, setDetected] = useState<VcsRepo | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const detect = (refresh: boolean) => {
+    setDetecting(true);
+    api
+      .vcsDetect(props.path, refresh)
+      .then(setDetected, () => setDetected(null))
+      .finally(() => setDetecting(false));
+  };
+  useEffect(() => detect(false), [props.path, forced]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const vcsLabel = (k: VcsKind) => t(k === "git" ? "review.settings.vcsGit" : k === "p4" ? "review.settings.vcsP4" : "review.settings.vcsNone");
+
+  return (
+    <>
+      <div className="settings-rule">
+        <strong className="settings-subheading">{t("review.settings.pitchAddition")}</strong>
+        <textarea
+          className="settings-textarea"
+          rows={5}
+          value={addition}
+          placeholder={t("review.settings.pitchAdditionPlaceholder")}
+          onChange={(e) => setAddition(e.target.value)}
+          onBlur={() => addition !== saved && onChange((c) => setReviewProject(c, projectKey, { pitchAddition: addition }))}
+          aria-label={t("review.settings.pitchAddition")}
+        />
+      </div>
+      <div className="settings-rule">
+        <ModelField
+          label={t("review.settings.projectModel")}
+          placeholder={t("review.settings.projectModelDefault")}
+          value={prefs.model ?? ""}
+          onCommit={(m) => onChange((c) => setReviewProject(c, projectKey, { model: m }))}
+        />
+      </div>
+      <div className="settings-rule">
+        <label className="settings-field">
+          {t("review.settings.vcs")}
+          <select
+            className="select"
+            value={forced ?? "auto"}
+            onChange={(e) => onChange((c) => setProjectVcs(c, projectKey, e.target.value === "auto" ? null : (e.target.value as VcsKind)))}
+          >
+            <option value="auto">{t("review.settings.vcsAuto")}</option>
+            <option value="git">{t("review.settings.vcsGit")}</option>
+            <option value="p4">{t("review.settings.vcsP4")}</option>
+            <option value="none">{t("review.settings.vcsNone")}</option>
+          </select>
+        </label>
+        <small className="settings-rule-help review-settings-detected">
+          {detecting
+            ? t("review.settings.vcsDetecting")
+            : detected
+              ? detected.kind === "p4" && detected.client
+                ? t("review.settings.vcsDetectedP4", { client: detected.client })
+                : t("review.settings.vcsDetected", { kind: vcsLabel(detected.kind) })
+              : ""}
+          {!detecting && (
+            <button type="button" className="link-btn" onClick={() => detect(true)}>
+              {t("review.settings.vcsRedetect")}
+            </button>
+          )}
+        </small>
+      </div>
+    </>
+  );
+}
+
+/** Champ de modèle, avec les alias proposés ; enregistré quand il perd le focus. */
+function ModelField(props: { label: string; placeholder: string; value: string; onCommit: (m: string) => void }) {
+  const [text, setText] = useState(props.value);
+  useEffect(() => setText(props.value), [props.value]);
+  return (
+    <label className="settings-field">
+      {props.label}
+      <input
+        type="text"
+        list="review-model-aliases"
+        value={text}
+        placeholder={props.placeholder}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => text.trim() !== props.value && props.onCommit(text)}
+      />
+      <datalist id="review-model-aliases">
+        {REVIEW_MODEL_ALIASES.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+    </label>
+  );
+}

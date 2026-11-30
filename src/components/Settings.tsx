@@ -3,10 +3,15 @@
 // src/suggestions.ts) — une case par règle pour la couper, le seuil de la règle
 // « Contexte rempli », l'inactivité et le contexte de la règle « Conversation ancienne » — et
 // la consigne du résumé de passation du hand off (voir
-// src/handoff.ts) — et les propositions de skills (voir src/skills.ts). Chaque changement est enregistré tout de suite dans config.json.
+// src/handoff.ts) — et les propositions de skills (voir src/skills.ts), les modules (voir
+// src/modules/index.ts) et l'onglet de chaque module activé. Chaque changement est enregistré
+// tout de suite dans config.json.
 
 import { useEffect, useRef, useState } from "react";
-import type { Config } from "../api";
+import type { Config, ProjectInfo } from "../api";
+import { MODULES } from "../modules";
+import { ReviewSettingsPanel } from "../modules/review/ReviewSettings";
+import { reviewEnabled } from "../modules/review/settings";
 import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
@@ -45,6 +50,9 @@ const SETTINGS_TABS = [
   { id: "handoff", labelKey: "settings.tab.handoff" },
   { id: "skills", labelKey: "settings.tab.skills" },
   { id: "language", labelKey: "settings.tab.language" },
+  { id: "modules", labelKey: "settings.tab.modules" },
+  // Onglets des modules, affichés seulement si le module est activé (voir `visibleTabs`).
+  { id: "review", labelKey: "review.module.label" },
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
@@ -60,7 +68,17 @@ function loadTab(): SettingsTab {
   return "display";
 }
 
-export function SettingsDialog(props: { config: Config; onChange: (change: (c: Config) => Config) => void; onClose: () => void }) {
+/** Onglets affichés : ceux des modules désactivés sont masqués. */
+function visibleTabs(config: Config) {
+  return SETTINGS_TABS.filter((tb) => tb.id !== "review" || reviewEnabled(config));
+}
+
+export function SettingsDialog(props: {
+  config: Config;
+  projects: ProjectInfo[];
+  onChange: (change: (c: Config) => Config) => void;
+  onClose: () => void;
+}) {
   const { config, onChange } = props;
   const saved = suggestionSettings(config).contextThreshold;
   const [threshold, setThreshold] = useState(String(saved));
@@ -111,7 +129,26 @@ export function SettingsDialog(props: { config: Config; onChange: (change: (c: C
     }
   };
 
+  const tabs = visibleTabs(config);
+  const shown: SettingsTab = tabs.some((tb) => tb.id === tab) ? tab : "modules";
+
   const panels: Record<SettingsTab, React.ReactNode> = {
+    modules: (
+      <>
+        <h3 className="settings-heading">{t("settings.tab.modules")}</h3>
+        <p className="settings-help">{t("settings.modules.help")}</p>
+        {MODULES.map((m) => (
+          <div key={m.id} className="settings-rule">
+            <label className="checkbox">
+              <input type="checkbox" checked={m.enabled(config)} onChange={(e) => onChange((c) => m.setEnabled(c, e.target.checked))} />
+              {t(m.labelKey)}
+            </label>
+            <small className="settings-rule-help">{t(m.descriptionKey)}</small>
+          </div>
+        ))}
+      </>
+    ),
+    review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>
@@ -273,13 +310,13 @@ export function SettingsDialog(props: { config: Config; onChange: (change: (c: C
       >
         <div className="settings-body">
           <nav className="settings-tabs" role="tablist" aria-label={t("settings.tabsLabel")}>
-            {SETTINGS_TABS.map((tb) => (
+            {tabs.map((tb) => (
               <button
                 key={tb.id}
                 type="button"
                 role="tab"
-                aria-selected={tab === tb.id}
-                className={"settings-tab" + (tab === tb.id ? " active" : "")}
+                aria-selected={shown === tb.id}
+                className={"settings-tab" + (shown === tb.id ? " active" : "")}
                 onClick={() => chooseTab(tb.id)}
               >
                 {t(tb.labelKey)}
@@ -287,7 +324,7 @@ export function SettingsDialog(props: { config: Config; onChange: (change: (c: C
             ))}
           </nav>
           <div className="settings-panel" role="tabpanel">
-            {panels[tab]}
+            {panels[shown]}
           </div>
         </div>
         <div className="modal-actions">
@@ -305,7 +342,7 @@ export function SettingsDialog(props: { config: Config; onChange: (change: (c: C
  * disparaît (changement d'onglet, fermeture). Une saisie vide ou invalide est abandonnée ; la
  * valeur est bornée.
  */
-function NumberSetting(props: {
+export function NumberSetting(props: {
   before: string;
   after: string;
   min: number;

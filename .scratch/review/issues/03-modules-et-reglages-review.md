@@ -1,6 +1,6 @@
 # Onglet Modules et réglages du module Review
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -22,3 +22,16 @@ La notion de module dans l'app, avec le module Review comme premier module et se
 ## Vérifications
 
 - Tests Rust des valeurs par défaut et de la lecture d'une ancienne config (sans `modules`).
+
+## Comments
+
+Fait :
+- **Backend** : `src-tauri/src/review/mod.rs` (`ReviewSettings`, `Modules`, `DEFAULT_PITCH`, `pitch_for` et `model_for`, 2 tests) et la commande `review_default_pitch`. La config passe en version 6 (`modules`, `ProjectPrefs.vcs`).
+- **Interface** :
+  - `src/modules/index.ts` : registre des modules ;
+  - `src/modules/review/settings.ts` : lecture et modification des réglages ;
+  - `src/modules/review/ReviewSettings.tsx` : le panneau Review ;
+  - `src/i18n/fr/review.ts` : les textes.
+- **Onglets** : « Modules » s'ajoute aux réglages, et l'onglet « Review » n'apparaît que si le module est activé.
+- **Module désactivé par défaut**, pour ne pas masquer d'office la commande `/review` de Claude Code.
+- **Ajout au panneau de projet** : le choix du gestionnaire de versions (détection automatique, git, Perforce ou aucune), avec ce qui a été détecté et un bouton « Redétecter ». C'est un réglage du cœur de l'app, placé ici faute d'écran de réglages par projet.

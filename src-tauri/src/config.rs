@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 ///   convertir.
 /// - 5 : hubs (`Config::hubs`, voir hubs.rs). Champ nouveau avec valeur par défaut : rien à
 ///   convertir.
-pub const CONFIG_VERSION: u32 = 5;
+/// - 6 : modules (`Config::modules`, voir review/mod.rs) et gestionnaire de versions forcé
+///   (`ProjectPrefs::vcs`). Champs nouveaux avec valeur par défaut : rien à convertir.
+pub const CONFIG_VERSION: u32 = 6;
 
 /// Une catégorie, avec la liste ordonnée des projets qu'elle contient.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -280,6 +282,9 @@ pub struct Config {
     pub language: Option<String>,
     /// Réglages des propositions de skills (voir skills.rs).
     pub skills: SkillSettings,
+    /// Modules et leurs réglages (voir review/mod.rs). Les réglages d'un module désactivé
+    /// sont conservés.
+    pub modules: crate::review::Modules,
 }
 
 impl Default for Config {
@@ -298,6 +303,7 @@ impl Default for Config {
             hubs: Vec::new(),
             language: None,
             skills: SkillSettings::default(),
+            modules: crate::review::Modules::default(),
         }
     }
 }
@@ -348,7 +354,7 @@ pub fn load(path: &Path) -> Config {
 }
 
 /// Met une configuration lue sur disque au format courant.
-/// 1 → 2 → 3 → 4 → 5 : rien à convertir, les nouveaux champs prennent leur valeur par défaut.
+/// 1 → 2 → 3 → 4 → 5 → 6 : rien à convertir, les nouveaux champs prennent leur valeur par défaut.
 pub fn migrate(mut cfg: Config) -> Config {
     if cfg.version < CONFIG_VERSION {
         cfg.version = CONFIG_VERSION;

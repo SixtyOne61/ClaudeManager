@@ -1398,7 +1398,7 @@ export default function App() {
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} onChange={updateConfig} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
       <div className="toasts">
         {toasts.map((t) => (

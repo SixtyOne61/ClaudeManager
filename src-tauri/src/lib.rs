@@ -20,6 +20,7 @@ mod limits;
 mod messages;
 mod project_settings;
 mod pty;
+mod review;
 mod run;
 mod scanner;
 mod search;
@@ -1043,6 +1044,7 @@ pub fn run() {
             vcs::commands::vcs_out_of_changelist,
             vcs::commands::vcs_add_to_changelist,
             vcs::commands::vcs_approve,
+            review::commands::review_default_pitch,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

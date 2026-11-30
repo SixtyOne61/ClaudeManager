@@ -306,6 +306,29 @@ export interface Config {
   hubs?: Hub[];
   /** Langue de l'interface (code BCP 47) ; absente ou null : français (voir src/i18n/translate.ts). */
   language?: string | null;
+  /** Modules et leurs réglages (absent dans un vieux fichier). */
+  modules?: Modules;
+}
+
+/** Réglages du module Review propres à un projet (voir src-tauri/src/review/mod.rs). */
+export interface ReviewProjectSettings {
+  pitchAddition?: string | null;
+  model?: string | null;
+}
+
+/** Réglages du module Review. */
+export interface ReviewSettings {
+  enabled: boolean;
+  /** Pitch de base (null : pitch par défaut). */
+  basePitch?: string | null;
+  maxIterations: number;
+  /** Modèle du reviewer (null : celui de Claude Code par défaut). */
+  model?: string | null;
+  projects: Record<string, ReviewProjectSettings>;
+}
+
+export interface Modules {
+  review?: ReviewSettings;
 }
 
 /** Langue traduite enregistrée (voir languages.rs). */
@@ -407,6 +430,8 @@ export const api = {
    */
   worktreeOffer: (path: string, open: OpenConversation[]) => invoke<number | null>("worktree_offer", { path, open }),
   /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
+  /** Pitch de base du reviewer par défaut (module Review). */
+  reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),
