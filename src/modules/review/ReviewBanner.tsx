@@ -1,0 +1,97 @@
+// Bandeau Review dans l'onglet d'une conversation :
+// - chez l'auteur, pendant la boucle automatique : où en est la boucle, « Interrompre », et
+//   l'avertissement quand le reviewer ou l'auteur attend une permission (l'app n'y répond
+//   jamais, ADR 0004) ;
+// - chez l'auteur, après la boucle : la review attend ta relecture (« Ouvrir la review ») ;
+// - chez le reviewer : lien vers l'auteur.
+
+import { ArrowLeft, ArrowRight, FileDiff, Loader2, ShieldAlert, Square, X } from "lucide-react";
+import { useActivities, isAwaitingPermission } from "../../activity";
+import { api, type ReviewStopReason } from "../../api";
+import { t, type MessageKey } from "../../i18n";
+import { interruptReview, reviewOfAuthor, reviewOfReviewer, useReviewRun, useReviews } from "./loop";
+
+/** Texte du bandeau après la boucle, selon la raison de l'arrêt. */
+const STOPPED: Record<ReviewStopReason, MessageKey> = {
+  approved: "review.banner.stoppedApproved",
+  maxIterations: "review.banner.stoppedMax",
+  interrupted: "review.banner.stoppedInterrupted",
+  invalidVerdict: "review.banner.stoppedInvalid",
+  failed: "review.banner.stoppedFailed",
+};
+
+interface Props {
+  sessionId: string;
+  onOpenConversation?: (sessionId: string) => void;
+  /** Ouvre la fenêtre de diff de la review de cet auteur. */
+  onOpenReview?: (authorId: string) => void;
+}
+
+export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview }: Props) {
+  const reviews = useReviews();
+  const run = useReviewRun(sessionId);
+  const activities = useActivities();
+  const asAuthor = reviewOfAuthor(reviews, sessionId);
+  const asReviewer = reviewOfReviewer(reviews, sessionId);
+
+  if (run && asAuthor) {
+    const waiting = isAwaitingPermission(activities.get(asAuthor.reviewerId))
+      ? "reviewer"
+      : isAwaitingPermission(activities.get(sessionId))
+        ? "author"
+        : null;
+    const vars = { n: run.iteration + 1, max: asAuthor.maxIterations };
+    return (
+      <div className={"banner review-banner" + (waiting ? " warn" : "")} role="status">
+        {waiting ? <ShieldAlert size={14} /> : <Loader2 size={14} className="spin" />}
+        <span className="review-banner-text">
+          {waiting === "reviewer"
+            ? t("review.banner.waitingReviewer")
+            : waiting === "author"
+              ? t("review.banner.waitingAuthor")
+              : run.interrupting
+                ? t("review.banner.interrupting")
+                : t(run.step === "reviewer" ? "review.banner.reviewerTurn" : "review.banner.authorTurn", vars)}
+        </span>
+        <button className="link-btn" onClick={() => onOpenConversation?.(asAuthor.reviewerId)} title={t("review.banner.openReviewerTitle")}>
+          {t("review.banner.openReviewer")} <ArrowRight size={12} />
+        </button>
+        <button className="btn small ghost" disabled={run.interrupting} onClick={() => interruptReview(sessionId)} title={t("review.banner.interruptTitle")}>
+          <Square size={12} /> {t("review.banner.interrupt")}
+        </button>
+      </div>
+    );
+  }
+
+  if (asAuthor?.phase === "diff") {
+    const open = asAuthor.threads.filter((th) => th.status === "open" && !th.resolutionProposed).length;
+    return (
+      <div className="banner review-banner" role="status">
+        <FileDiff size={14} />
+        <span className="review-banner-text">
+          {t(STOPPED[asAuthor.stopReason ?? "approved"], { open })}
+        </span>
+        {onOpenReview && (
+          <button className="btn small primary" onClick={() => onOpenReview(sessionId)}>
+            {t("review.banner.openReview")}
+          </button>
+        )}
+        <button className="btn small ghost" onClick={() => api.reviewCancel(sessionId).catch(() => {})} title={t("review.banner.cancelTitle")}>
+          <X size={12} /> {t("review.banner.cancel")}
+        </button>
+      </div>
+    );
+  }
+
+  if (asReviewer && (asReviewer.phase === "loop" || asReviewer.phase === "diff")) {
+    return (
+      <div className="banner review-banner review-banner-reviewer" role="note">
+        <span className="review-banner-text">{t("review.banner.isReviewer")}</span>
+        <button className="link-btn" onClick={() => onOpenConversation?.(asReviewer.authorId)}>
+          <ArrowLeft size={12} /> {t("review.banner.openAuthor")}
+        </button>
+      </div>
+    );
+  }
+  return null;
+}

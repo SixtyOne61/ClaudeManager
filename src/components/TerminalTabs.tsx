@@ -123,6 +123,10 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
 
 interface StackProps {
   terminals: OpenTerminal[];
+  /** Module Review activé : `/review` dans une conversation (absent : module désactivé). */
+  onReview?: (t: OpenTerminal) => void;
+  /** Ouvre la fenêtre de diff de la review d'un auteur. */
+  onOpenReview?: (authorId: string) => void;
   active: string | null;
   onClose: (t: OpenTerminal) => void;
   /** `claude` a démarré dans le terminal de cette conversation. */
@@ -145,7 +149,22 @@ interface StackProps {
   onTyping?: (sessionId: string) => void;
 }
 
-export function TerminalStack({ terminals, active, onClose, onStarted, focus, onDismissSuggestion, suggestionActions, onHandoff, onFinish, lineageOf, onOpenConversation, onTyping }: StackProps) {
+export function TerminalStack({
+  terminals,
+  active,
+  onClose,
+  onStarted,
+  focus,
+  onDismissSuggestion,
+  suggestionActions,
+  onHandoff,
+  onFinish,
+  lineageOf,
+  onOpenConversation,
+  onTyping,
+  onReview,
+  onOpenReview,
+}: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
       {terminals.map((t) => (
@@ -165,6 +184,8 @@ export function TerminalStack({ terminals, active, onClose, onStarted, focus, on
           lineage={lineageOf?.(t.sessionId)}
           onOpenConversation={onOpenConversation}
           onTyping={onTyping && (() => onTyping(t.sessionId))}
+          onReview={onReview && (() => onReview(t))}
+          onOpenReview={onOpenReview}
         />
       ))}
     </div>

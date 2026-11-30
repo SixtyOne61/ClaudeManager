@@ -331,6 +331,59 @@ export interface Modules {
   review?: ReviewSettings;
 }
 
+/** Où en est une review (voir src-tauri/src/review/state.rs). */
+export type ReviewPhase = "loop" | "diff" | "approved" | "cancelled";
+/** Pourquoi la boucle automatique s'est arrêtée. */
+export type ReviewStopReason = "approved" | "maxIterations" | "interrupted" | "invalidVerdict" | "failed";
+/** Émetteur d'un message de fil. */
+export type ReviewSpeaker = "reviewer" | "author" | "user";
+export type ReviewThreadStatus = "open" | "resolved" | "obsolete";
+
+export interface ReviewThreadMessage {
+  speaker: ReviewSpeaker;
+  text: string;
+  at: number;
+}
+
+/** Fil de commentaire : `rN` (reviewer) ou `cN` (utilisateur). */
+export interface ReviewThread {
+  id: string;
+  file: string;
+  /** Plage de lignes du nouveau fichier, ou null : le fichier entier. */
+  lines: [number, number] | null;
+  severity: string | null;
+  status: ReviewThreadStatus;
+  resolutionProposed: boolean;
+  messages: ReviewThreadMessage[];
+  pendingForAuthor: boolean;
+  pendingForReviewer: boolean;
+}
+
+export interface Review {
+  authorId: string;
+  reviewerId: string;
+  cwd: string;
+  projectKey: string;
+  /** Changelist p4 relue (null en git). */
+  change: string | null;
+  phase: ReviewPhase;
+  stopReason: ReviewStopReason | null;
+  iteration: number;
+  maxIterations: number;
+  threads: ReviewThread[];
+  nextRemark: number;
+  nextComment: number;
+  commitMessage: string | null;
+  startedAt: number;
+  updatedAt: number;
+}
+
+/** Lecture du tour du reviewer. */
+export type ReviewerTurn =
+  | { kind: "noReply" }
+  | { kind: "invalid" }
+  | { kind: "verdict"; approved: boolean; open: number; review: Review };
+
 /** Langue traduite enregistrée (voir languages.rs). */
 export interface LanguageInfo {
   code: string;
@@ -432,6 +485,18 @@ export const api = {
   /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
   /** Pitch de base du reviewer par défaut (module Review). */
   reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
+  /** `/review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
+  reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string) =>
+    invoke<{ review: Review; firstMessage: string; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),
+  reviewGet: (authorId: string) => invoke<Review | null>("review_get", { authorId }),
+  reviewList: () => invoke<Review[]>("review_list"),
+  reviewReviewerTurn: (authorId: string, prompt: string) => invoke<ReviewerTurn>("review_reviewer_turn", { authorId, prompt }),
+  reviewReformatMessage: () => invoke<string>("review_reformat_message"),
+  reviewAuthorMessage: (authorId: string) => invoke<string | null>("review_author_message", { authorId }),
+  reviewAuthorTurn: (authorId: string, prompt: string) => invoke<boolean>("review_author_turn", { authorId, prompt }),
+  reviewReviewerFollowup: (authorId: string) => invoke<string>("review_reviewer_followup", { authorId }),
+  reviewStopLoop: (authorId: string, reason: ReviewStopReason) => invoke<Review>("review_stop_loop", { authorId, reason }),
+  reviewCancel: (authorId: string) => invoke<Review>("review_cancel", { authorId }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),

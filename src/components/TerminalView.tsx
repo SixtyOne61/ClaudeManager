@@ -38,6 +38,8 @@ import { parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalP
 import { ConfirmCard } from "./ConfirmCard";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
+import { ReviewBanner } from "../modules/review/ReviewBanner";
+import { useReviewRun } from "../modules/review/loop";
 
 
 interface Props {
@@ -65,6 +67,11 @@ interface Props {
   onOpenConversation?: (sessionId: string) => void;
   /** L'utilisateur tape dans le terminal ou la zone de saisie (règle « conversation ancienne »). */
   onTyping?: () => void;
+  /** Module Review activé : `/review` tapé dans la zone de saisie lance une review au lieu
+   *  d'être envoyé à Claude Code. */
+  onReview?: () => void;
+  /** Ouvre la fenêtre de diff de la review de cette conversation. */
+  onOpenReview?: (authorId: string) => void;
 }
 
 type RunState = { kind: "starting" } | { kind: "running" } | { kind: "exited"; code: number | null } | { kind: "error"; message: string };
@@ -125,8 +132,12 @@ export function TerminalView({
   lineage,
   onOpenConversation,
   onTyping,
+  onReview,
+  onOpenReview,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
+  const reviewRun = useReviewRun(sessionId);
   // Lu par le terminal (abonnement créé une fois) : toujours la version à jour.
   const onTypingRef = useRef(onTyping);
   onTypingRef.current = onTyping;
@@ -284,6 +295,10 @@ export function TerminalView({
 
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
   const send = async (text: string, opts?: { quiet?: boolean }) => {
+    if (onReview && /^\/review\s*$/.test(text.trim())) {
+      onReview();
+      return;
+    }
     if (editing) {
       await sendEditedMessage(sessionId, text, editing.text);
       setReplaced((r) => new Set(r).add(messageKey(editing)));
@@ -512,6 +527,7 @@ export function TerminalView({
           )}
         </div>
       )}
+      <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} />
       {onDismissSuggestion && <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />}
       <div className={"conv-stage" + (formVisible ? " collapsed" : "")}>
         <div className="terminal-host" ref={hostRef} />
@@ -544,7 +560,7 @@ export function TerminalView({
       {/* Gardée montée sous le formulaire : son brouillon reste. */}
       <div className="conv-input-slot" hidden={formVisible || confirmVisible}>
       <ConversationInput
-        enabled={state.kind === "running"}
+        enabled={state.kind === "running" && !reviewRun}
         onSend={send}
         onStop={stop}
         autoFocus={active && !terminalShown && !formVisible}

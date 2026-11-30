@@ -1,6 +1,6 @@
 # `/review` : conversation reviewer et boucle automatique avec l'auteur
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 03
 
 ## Ce qu'on veut
@@ -26,3 +26,27 @@ Taper `/review` lance un reviewer en lecture seule qui discute avec l'auteur jus
 ## Vérifications
 
 - Tests Rust : lecture du verdict (valide, absent, invalide, ids inconnus), construction des messages `[Review]`, machine d'états de la boucle (itérations, pause, interruption).
+
+## Comments
+
+Fait :
+- **Backend** :
+  - `src-tauri/src/review/state.rs` : la review, les fils et les messages, stockés dans `reviews\<auteur>.json` ;
+  - `src-tauri/src/review/exchange.rs` : messages au reviewer et à l'auteur, lecture du verdict, découpage de la réponse de l'auteur par `#rN` ;
+  - les commandes `review_*` dans `review/mod.rs` ;
+  - `pty_new_session` reçoit `review_of`.
+
+  10 tests.
+- **Interface** :
+  - `src/modules/review/loop.ts` : la boucle et le store des reviews (évènement `review-changed`) ;
+  - `ReviewBanner.tsx` : l'état de la boucle, « Interrompre », la pause sur permission, les liens entre l'auteur et le reviewer ;
+  - l'interception de `/review` dans `TerminalView`, et la saisie de l'auteur verrouillée pendant la boucle.
+
+Écarts et choix :
+- **Reviewer plus strict que prévu.** Il est lancé avec `--disallowedTools Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit` : sans shell du tout, il ne lit qu'avec Read, Grep et Glob. Il reçoit aussi `--add-dir <dossier des diffs>` (les diffs sont hors du dépôt, pour ne pas apparaître dans `git status`) et `--model` si un modèle est réglé.
+- **Lancement en arrière-plan.** Le reviewer tourne sans onglet. Il apparaît dans la barre latérale, rangé juste après l'auteur dans sa section, et l'ouvrir retrouve son terminal.
+- **Pause sur permission.** La boucle continue d'attendre la fin du tour. Le bandeau passe en « Review en pause : … attend ta réponse », et l'utilisateur répond dans le terminal.
+- **Changements demandés sans rien à transmettre** : la boucle s'arrête, faute de quoi avancer.
+- **App fermée en pleine boucle** : au chargement suivant, la review passe à la relecture (raison `failed`).
+- **Fenêtre de diff** : le bandeau de fin de boucle prévoit « Ouvrir la review » ; le branchement se fait au ticket 05.
+- **Non fait : l'essai de bout en bout** avec deux vraies conversations. Il est prévu après le ticket 05.

@@ -632,7 +632,8 @@ pub mod commands {
     /// choisi par l'interface) dans le dossier du projet, ou `--resume` si son fichier existe
     /// déjà (relance après un premier message). `worktree` : absent pour une conversation
     /// normale, sinon nom du nouveau worktree (vide : nom choisi par Claude Code), lancé avec
-    /// `claude --worktree [nom] --session-id <id>` (ticket 11).
+    /// `claude --worktree [nom] --session-id <id>` (ticket 11). `review_of` : conversation
+    /// reviewer de la review de cet auteur (voir review/mod.rs, `reviewer_args`).
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -643,9 +644,14 @@ pub mod commands {
         cols: u16,
         rows: u16,
         worktree: Option<String>,
+        review_of: Option<String>,
     ) -> Result<PtyInfo, String> {
         let exists = session_file_exists(state.scanner.root(), &session_id);
-        let args = new_or_resume_worktree_args(&session_id, exists, worktree.as_deref())?;
+        let mut args = new_or_resume_worktree_args(&session_id, exists, worktree.as_deref())?;
+        // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
+        if let Some(author) = review_of {
+            args.extend(crate::review::commands::launch_args(&app, &author)?);
+        }
         ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows })
     }
 

@@ -46,6 +46,8 @@ import {
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog } from "./components/Settings";
+import { reviewEnabled } from "./modules/review/settings";
+import { startReview } from "./modules/review/loop";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
 import { activeHubs, coordinatorOf, defaultRole, executorBlocker, executorFirstMessage, hubOf } from "./hubs";
 import {
@@ -640,6 +642,18 @@ export default function App() {
     return { parent: link(parentOf(config, id)), successor: link(successorOf(config, id)) };
   };
 
+  /** `/review` dans une conversation : lance la review de son travail (module Review). */
+  const runReview = (term: OpenTerminal) => {
+    const found = findSession(term.sessionId);
+    const projectKey = found?.p.key ?? pending.find((s) => s.id === term.sessionId)?.projectKey ?? "";
+    startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey })
+      .then((cfg) => {
+        setConfig(cfg);
+        toast(t("review.started"));
+      })
+      .catch(showError);
+  };
+
   /** Ouvre une conversation par son identifiant : son onglet, ou les archives où elle est rangée. */
   const openConversationById = (id: string) => {
     const archive = config.archives.find((a) => a.sessionId === id);
@@ -1181,6 +1195,7 @@ export default function App() {
         onFinish={{ run: finishTerminal, analyse: skillSettings(config).enabled }}
         lineageOf={lineageOf}
         onOpenConversation={openConversationById}
+        onReview={reviewEnabled(config) ? runReview : undefined}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch

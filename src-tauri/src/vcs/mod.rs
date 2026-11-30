@@ -205,7 +205,6 @@ pub fn files(repo: &Repo, change: Option<&str>) -> Result<Vec<FileDiff>, String>
 
 /// Diff complet de la changelist cible, pour le reviewer : les diffs des fichiers texte, puis la
 /// liste des binaires.
-#[allow(dead_code)] // utilisé par la review (ticket 04)
 pub fn full_diff(diffs: &[FileDiff]) -> String {
     let mut s = String::new();
     for f in diffs.iter().filter(|f| !f.binary) {

@@ -1,0 +1,374 @@
+//! Échanges de la boucle automatique : messages tapés au reviewer et à l'auteur, lecture du
+//! verdict du reviewer et des réponses de l'auteur, et leur effet sur les fils de commentaire.
+//! Les messages sont envoyés aux conversations : ils restent en français, non traduits.
+
+use super::state::{Review, Speaker, Thread, ThreadMessage};
+use serde::Deserialize;
+
+/// Contrat de réponse rappelé au reviewer.
+const CONTRACT: &str = r#"Termine TOUJOURS ta réponse par un unique bloc ```json de cette forme (rien après) :
+
+```json
+{
+  "verdict": "approved" | "changes_requested",
+  "remarks": [
+    { "file": "chemin/relatif/au/depot.ext", "lines": [12, 18], "severity": "bloquant" | "suggestion" | "détail", "message": "problème et correction proposée" }
+  ],
+  "threads": [
+    { "id": "r3", "status": "résolu" | "maintenu", "reply": "ta réponse à l'auteur" }
+  ]
+}
+```
+
+- `remarks` : tes NOUVELLES remarques seulement (liste vide si aucune). `lines` : lignes du nouveau fichier, ou `null` pour une remarque sur le fichier entier.
+- `threads` : pour chaque remarque déjà ouverte à laquelle l'auteur a répondu, dis si elle est résolue ou maintenue (avec `reply`).
+- `approved` seulement s'il ne reste rien de bloquant."#;
+
+/// Premier message du reviewer.
+pub fn reviewer_first(pitch: &str, root: &str, diff_path: &str, binaries: &[String]) -> String {
+    let mut s = format!(
+        "[Review] {pitch}\n\n---\n\nLe dépôt est dans `{root}`. Le diff à relire (tout ce qui sera poussé) est dans le fichier `{diff_path}` : lis-le avec l'outil Read, puis lis le code autour dans le dépôt si besoin. Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera."
+    );
+    if !binaries.is_empty() {
+        s.push_str("\n\nFichiers binaires modifiés (non comparables, pour information) :\n");
+        for b in binaries {
+            s.push_str(&format!("- {b}\n"));
+        }
+    }
+    s.push_str("\n\n");
+    s.push_str(CONTRACT);
+    s
+}
+
+/// Message de suite au reviewer : réponses de l'auteur aux fils, puis le nouveau diff.
+pub fn reviewer_followup(review: &Review, diff_path: &str) -> String {
+    let mut s = format!(
+        "[Review] L'auteur a répondu et corrigé (itération {}). Le nouveau diff complet est dans `{diff_path}` : relis-le.\n",
+        review.iteration
+    );
+    let pending: Vec<&Thread> = review.threads.iter().filter(|t| t.pending_for_reviewer).collect();
+    if !pending.is_empty() {
+        s.push_str("\nRéponses de l'auteur :\n");
+        for t in pending {
+            let reply = t.messages.iter().rev().find(|m| m.speaker == Speaker::Author).map(|m| m.text.as_str()).unwrap_or("(pas de réponse)");
+            s.push_str(&format!("\n[Review #{}] {}\n{}\n", t.id, t.location(), quote(reply)));
+        }
+    }
+    s.push_str("\n");
+    s.push_str(CONTRACT);
+    s
+}
+
+/// Demande de reformatage, quand le bloc JSON est absent ou invalide.
+pub const REFORMAT: &str = "[Review] Je n'ai pas pu lire ta conclusion. Réponds uniquement par le bloc ```json demandé (verdict, remarks, threads), sans rien d'autre.";
+
+/// Message à l'auteur : les fils qui attendent sa réponse.
+pub fn author_message(review: &Review) -> Option<String> {
+    let pending: Vec<&Thread> = review.threads.iter().filter(|t| t.pending_for_author).collect();
+    if pending.is_empty() {
+        return None;
+    }
+    let mut s = String::from(
+        "[Review] Un reviewer a relu ton travail (tout ce qui n'est pas encore poussé). Pour chaque remarque ci-dessous : corrige si tu es d'accord, sinon explique pourquoi. Réponds point par point en reprenant l'identifiant de chaque remarque, sous la forme `[Review #r1] ta réponse`.\n",
+    );
+    for t in pending {
+        let last = t.messages.iter().rev().find(|m| m.speaker != Speaker::Author);
+        let sev = t.severity.as_deref().map(|x| format!(" ({x})")).unwrap_or_default();
+        s.push_str(&format!("\n[Review #{}] {}{sev}\n{}\n", t.id, t.location(), quote(last.map(|m| m.text.as_str()).unwrap_or(""))));
+    }
+    Some(s)
+}
+
+fn quote(text: &str) -> String {
+    text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
+}
+
+// ---------------------------------------------------------------------------
+// Verdict du reviewer
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Remark {
+    pub file: String,
+    #[serde(default)]
+    pub lines: Option<Vec<u32>>,
+    #[serde(default)]
+    pub severity: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ThreadReply {
+    pub id: String,
+    pub status: String,
+    #[serde(default)]
+    pub reply: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Verdict {
+    pub verdict: String,
+    #[serde(default)]
+    pub remarks: Vec<Remark>,
+    #[serde(default)]
+    pub threads: Vec<ThreadReply>,
+}
+
+impl Verdict {
+    pub fn approved(&self) -> bool {
+        self.verdict == "approved"
+    }
+}
+
+/// Lit le verdict dans la réponse du reviewer : le dernier bloc ```json, à défaut le dernier
+/// objet JSON qui contient `"verdict"`. `None` : absent ou invalide.
+pub fn parse_verdict(reply: &str) -> Option<Verdict> {
+    let candidates = fenced_blocks(reply).into_iter().rev().chain(json_objects(reply).into_iter().rev());
+    for c in candidates {
+        if let Ok(v) = serde_json::from_str::<Verdict>(c.trim()) {
+            if matches!(v.verdict.as_str(), "approved" | "changes_requested") {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// Contenus des blocs ```json … ``` (ou ``` … ```).
+fn fenced_blocks(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("```") {
+        let after = &rest[start + 3..];
+        let body_start = after.find('\n').map_or(after.len(), |i| i + 1);
+        let body = &after[body_start..];
+        let Some(end) = body.find("```") else { break };
+        out.push(&body[..end]);
+        rest = &body[end + 3..];
+    }
+    out
+}
+
+/// Objets JSON de premier niveau (accolades équilibrées, hors chaînes) qui contiennent
+/// `"verdict"`.
+fn json_objects(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut in_str, mut esc) = (0usize, 0usize, false, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        if in_str {
+            match (esc, b) {
+                (true, _) => esc = false,
+                (false, b'\\') => esc = true,
+                (false, b'"') => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' if depth > 0 => in_str = true,
+            b'{' => {
+                if depth == 0 {
+                    start = i;
+                }
+                depth += 1;
+            }
+            b'}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 && text[start..=i].contains("\"verdict\"") {
+                    out.push(&text[start..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Applique le verdict aux fils : nouvelles remarques (fils `rN`, à transmettre à l'auteur),
+/// réponses aux fils existants. Les identifiants inconnus sont ignorés.
+pub fn apply_verdict(review: &mut Review, v: &Verdict, now: u64) {
+    for t in &mut review.threads {
+        t.pending_for_reviewer = false;
+    }
+    for r in &v.threads {
+        let Some(t) = review.thread_mut(r.id.trim_start_matches('#')) else { continue };
+        let status = r.status.to_lowercase();
+        let resolved = status.starts_with("rés") || status.starts_with("res");
+        if let Some(reply) = r.reply.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            t.messages.push(ThreadMessage { speaker: Speaker::Reviewer, text: reply.to_string(), at: now });
+        }
+        if resolved {
+            t.resolution_proposed = true;
+            t.pending_for_author = false;
+        } else {
+            t.pending_for_author = true;
+        }
+    }
+    for r in &v.remarks {
+        review.next_remark += 1;
+        let lines = match r.lines.as_deref() {
+            Some([a]) => Some((*a, *a)),
+            Some([a, b, ..]) => Some(((*a).min(*b), (*a).max(*b))),
+            _ => None,
+        };
+        review.threads.push(Thread {
+            id: format!("r{}", review.next_remark),
+            file: r.file.trim().replace('\\', "/").trim_start_matches("./").to_string(),
+            lines,
+            severity: r.severity.clone(),
+            messages: vec![ThreadMessage { speaker: Speaker::Reviewer, text: r.message.trim().to_string(), at: now }],
+            pending_for_author: true,
+            ..Default::default()
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Réponse de l'auteur
+// ---------------------------------------------------------------------------
+
+/// Découpe la réponse de l'auteur par fil : chaque `#r3` / `#c2` ouvre la partie de ce fil.
+/// Texte sans aucune marque : tout pour chacun des fils `pending`.
+pub fn split_author_reply(reply: &str, pending: &[String]) -> Vec<(String, String)> {
+    let mut marks: Vec<(usize, usize, String)> = Vec::new(); // (début de la marque, fin, id)
+    let b = reply.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'#' && i + 2 < b.len() && matches!(b[i + 1], b'r' | b'c') && b[i + 2].is_ascii_digit() {
+            let mut j = i + 2;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let id = reply[i + 1..j].to_string();
+            if pending.iter().any(|p| p.eq_ignore_ascii_case(&id)) {
+                // La marque commence au `[` de « [Review #r3] » s'il est là.
+                let start = reply[..i].rfind('[').filter(|&k| reply[k..i].len() <= 8).unwrap_or(i);
+                let end = if reply[j..].starts_with(']') { j + 1 } else { j };
+                marks.push((start, end, id));
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    if marks.is_empty() {
+        let all = reply.trim().to_string();
+        return pending.iter().map(|id| (id.clone(), all.clone())).collect();
+    }
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (k, (_, end, id)) in marks.iter().enumerate() {
+        let stop = marks.get(k + 1).map_or(reply.len(), |m| m.0);
+        let text = reply[*end..stop].trim().trim_start_matches([':', '—', '-']).trim().to_string();
+        match out.iter_mut().find(|(i, _)| i == id) {
+            Some((_, t)) => {
+                t.push_str("\n\n");
+                t.push_str(&text);
+            }
+            None => out.push((id.clone(), text)),
+        }
+    }
+    out
+}
+
+/// Enregistre la réponse de l'auteur dans les fils qui l'attendaient.
+pub fn apply_author_reply(review: &mut Review, reply: &str, now: u64) {
+    let pending: Vec<String> = review.threads.iter().filter(|t| t.pending_for_author).map(|t| t.id.clone()).collect();
+    for (id, text) in split_author_reply(reply, &pending) {
+        if let Some(t) = review.thread_mut(&id) {
+            if !text.is_empty() {
+                t.messages.push(ThreadMessage { speaker: Speaker::Author, text, at: now });
+            }
+            t.pending_for_author = false;
+            t.pending_for_reviewer = true;
+        }
+    }
+    // Fils oubliés dans la réponse : ils restent à transmettre au reviewer sans réponse.
+    for t in review.threads.iter_mut().filter(|t| t.pending_for_author) {
+        t.pending_for_author = false;
+        t.pending_for_reviewer = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_from_fenced_block() {
+        let reply = "J'ai relu.\n\n```json\n{\"verdict\":\"changes_requested\",\"remarks\":[{\"file\":\"src/a.rs\",\"lines\":[3,5],\"severity\":\"bloquant\",\"message\":\"fuite\"}],\"threads\":[]}\n```\n";
+        let v = parse_verdict(reply).unwrap();
+        assert!(!v.approved());
+        assert_eq!(v.remarks[0].lines, Some(vec![3, 5]));
+    }
+
+    #[test]
+    fn verdict_from_bare_object_and_invalid() {
+        assert!(parse_verdict("ok {\"verdict\":\"approved\"} fin").unwrap().approved());
+        assert!(parse_verdict("pas de json").is_none());
+        assert!(parse_verdict("```json\n{\"verdict\":\"peut-être\"}\n```").is_none());
+        assert!(parse_verdict("```json\n{\"verdict\": \"approved\", \n```").is_none());
+        // Accolade dans une chaîne.
+        assert!(parse_verdict("{\"verdict\":\"approved\",\"remarks\":[],\"threads\":[{\"id\":\"r1\",\"status\":\"résolu\",\"reply\":\"ok }\"}]}").is_some());
+    }
+
+    fn review_with_remarks() -> Review {
+        let mut r = Review::default();
+        let v = parse_verdict("```json\n{\"verdict\":\"changes_requested\",\"remarks\":[{\"file\":\".\\\\src\\\\a.rs\",\"lines\":[7],\"message\":\"A\"},{\"file\":\"b.rs\",\"lines\":null,\"severity\":\"détail\",\"message\":\"B\"}]}\n```").unwrap();
+        apply_verdict(&mut r, &v, 1);
+        r
+    }
+
+    #[test]
+    fn remarks_become_threads_for_the_author() {
+        let r = review_with_remarks();
+        assert_eq!(r.threads.len(), 2);
+        assert_eq!(r.threads[0].id, "r1");
+        assert_eq!(r.threads[0].file, "src/a.rs");
+        assert_eq!(r.threads[0].lines, Some((7, 7)));
+        assert_eq!(r.threads[1].lines, None);
+        let msg = author_message(&r).unwrap();
+        assert!(msg.contains("[Review #r1] src/a.rs:7\n> A"));
+        assert!(msg.contains("[Review #r2] b.rs (détail)\n> B"));
+    }
+
+    #[test]
+    fn author_reply_split_and_followup() {
+        let mut r = review_with_remarks();
+        apply_author_reply(&mut r, "Voilà.\n\n[Review #r1] Corrigé, merci.\n\n[Review #r2] : je préfère garder ça.", 2);
+        assert_eq!(r.threads[0].messages.last().unwrap().text, "Corrigé, merci.");
+        assert_eq!(r.threads[1].messages.last().unwrap().text, "je préfère garder ça.");
+        assert!(r.threads.iter().all(|t| t.pending_for_reviewer && !t.pending_for_author));
+        r.iteration = 1;
+        let f = reviewer_followup(&r, "C:/d/diff-2.diff");
+        assert!(f.contains("[Review #r1] src/a.rs:7\n> Corrigé, merci."));
+        // Le reviewer résout r1, maintient r2 : seul r2 repart chez l'auteur.
+        let v = parse_verdict("{\"verdict\":\"changes_requested\",\"threads\":[{\"id\":\"r1\",\"status\":\"résolu\"},{\"id\":\"#r2\",\"status\":\"maintenu\",\"reply\":\"Non.\"},{\"id\":\"r9\",\"status\":\"résolu\"}]}").unwrap();
+        apply_verdict(&mut r, &v, 3);
+        assert!(r.threads[0].resolution_proposed && !r.threads[0].pending_for_author);
+        assert!(r.threads[1].pending_for_author);
+        assert_eq!(r.open_count(), 1);
+        assert!(author_message(&r).unwrap().contains("[Review #r2] b.rs (détail)\n> Non."));
+    }
+
+    #[test]
+    fn author_reply_without_marks_goes_to_every_thread() {
+        let mut r = review_with_remarks();
+        apply_author_reply(&mut r, "Tout corrigé.", 2);
+        assert!(r.threads.iter().all(|t| t.messages.last().unwrap().text == "Tout corrigé."));
+    }
+
+    #[test]
+    fn split_ignores_unknown_ids() {
+        let parts = split_author_reply("#r1 ok voir #r7 et #c2 fait", &["r1".into(), "c2".into()]);
+        assert_eq!(parts, vec![("r1".into(), "ok voir #r7 et".into()), ("c2".into(), "fait".into())]);
+    }
+
+    #[test]
+    fn first_message_has_contract_and_binaries() {
+        let m = reviewer_first("Pitch", "C:/w", "C:/d/diff-1.diff", &["a.uasset".into()]);
+        assert!(m.starts_with("[Review] Pitch"));
+        assert!(m.contains("- a.uasset"));
+        assert!(m.contains("\"verdict\""));
+    }
+}

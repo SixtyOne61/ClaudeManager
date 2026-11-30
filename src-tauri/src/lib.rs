@@ -1049,6 +1049,16 @@ pub fn run() {
             vcs::commands::vcs_approve,
             vcs::commands::vcs_conversation_changelist,
             review::commands::review_default_pitch,
+            review::commands::review_start,
+            review::commands::review_get,
+            review::commands::review_list,
+            review::commands::review_reviewer_turn,
+            review::commands::review_reformat_message,
+            review::commands::review_author_message,
+            review::commands::review_author_turn,
+            review::commands::review_reviewer_followup,
+            review::commands::review_stop_loop,
+            review::commands::review_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

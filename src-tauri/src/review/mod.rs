@@ -2,6 +2,9 @@
 //! **reviewer** en lecture seule, puis par l'utilisateur, avant de pousser. Voir
 //! `.scratch/review/spec.md`, ADR 0004 et 0005.
 
+pub mod exchange;
+pub mod state;
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -49,7 +52,6 @@ pub struct ReviewProjectSettings {
     pub model: Option<String>,
 }
 
-#[allow(dead_code)] // utilisés par la boucle de review (ticket 04)
 impl ReviewSettings {
     /// Pitch complet pour un projet : pitch de base, puis l'ajout du projet.
     pub fn pitch_for(&self, project_key: &str) -> String {
@@ -74,13 +76,245 @@ pub struct Modules {
     pub review: ReviewSettings,
 }
 
+/// Outils retirés au reviewer : il ne modifie rien et ne lance aucune commande (lecture seule).
+pub const REVIEWER_DISALLOWED_TOOLS: &str = "Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit";
+
+/// Arguments ajoutés au lancement de la conversation reviewer : modèle, outils interdits, et
+/// accès en lecture au dossier des diffs (hors du dépôt).
+pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review, work_dir: &std::path::Path) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(m) = settings.model_for(&review.project_key) {
+        args.extend(["--model".to_string(), m]);
+    }
+    args.extend(["--disallowedTools".to_string(), REVIEWER_DISALLOWED_TOOLS.to_string()]);
+    args.extend(["--add-dir".to_string(), work_dir.to_string_lossy().to_string()]);
+    args
+}
+
+/// Range le reviewer juste après l'auteur, dans la section de l'auteur.
+pub fn place_after(cfg: &mut crate::config::Config, author: &str, reviewer: &str) {
+    for prefs in cfg.projects.values_mut() {
+        for section in &mut prefs.sections {
+            section.conversation_ids.retain(|id| id != reviewer);
+        }
+    }
+    if let Some(section) = cfg.projects.values_mut().flat_map(|p| p.sections.iter_mut()).find(|s| s.conversation_ids.iter().any(|id| id == author)) {
+        let pos = section.conversation_ids.iter().position(|id| id == author).map_or(0, |i| i + 1);
+        section.conversation_ids.insert(pos, reviewer.to_string());
+    }
+}
+
 pub mod commands {
+    use super::exchange;
+    use super::state::{self, Phase, Review, StopReason};
+    use crate::ui_error::ui_err;
+    use crate::vcs::{self, Kind};
+    use serde::Serialize;
+    use serde_json::json;
+    use tauri::{AppHandle, Emitter, Manager};
+
+    /// Évènement : une review a changé (charge utile : [`Review`]).
+    pub const EVT_REVIEW: &str = "review-changed";
+
     /// Pitch de base par défaut (bouton « Rétablir le défaut »).
     #[tauri::command]
     pub fn review_default_pitch() -> &'static str {
         super::DEFAULT_PITCH
     }
+
+    fn app_dir(app: &AppHandle) -> std::path::PathBuf {
+        app.state::<crate::AppState>().paths.app_dir.clone()
+    }
+
+    fn settings(app: &AppHandle) -> super::ReviewSettings {
+        app.state::<crate::AppState>().config.lock().unwrap().modules.review.clone()
+    }
+
+    fn now() -> u64 {
+        crate::activity::now_ms()
+    }
+
+    fn load(app: &AppHandle, author_id: &str) -> Result<Review, String> {
+        state::load(&app_dir(app), author_id).ok_or_else(|| ui_err("review.notFound", json!({})))
+    }
+
+    fn save(app: &AppHandle, mut r: Review) -> Result<Review, String> {
+        r.updated_at = now();
+        state::save(&app_dir(app), &r)?;
+        let _ = app.emit(EVT_REVIEW, &r);
+        Ok(r)
+    }
+
+    /// Calcule la changelist cible et écrit son diff dans `diff-<n>.diff`. Renvoie le chemin
+    /// du fichier, la liste des binaires et le nombre de fichiers.
+    fn write_diff(app: &AppHandle, r: &Review, n: u32) -> Result<(String, Vec<String>, usize), String> {
+        let repo = vcs::commands::repo(app, &r.cwd);
+        let files = vcs::files(&repo, r.change.as_deref())?;
+        let dir = state::work_dir(&app_dir(app), &r.author_id)?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("diff-{n}.diff"));
+        std::fs::write(&path, vcs::full_diff(&files)).map_err(|e| e.to_string())?;
+        let binaries = files.iter().filter(|f| f.binary).map(|f| f.path.clone()).collect();
+        Ok((path.to_string_lossy().to_string(), binaries, files.len()))
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Started {
+        pub review: Review,
+        /// Premier message à taper dans la conversation reviewer.
+        pub first_message: String,
+        pub config: crate::config::Config,
+    }
+
+    /// `/review` : prépare une review du travail de `author_id` (diff de la changelist cible),
+    /// la conversation reviewer `reviewer_id` étant lancée ensuite par l'interface.
+    #[tauri::command(async)]
+    pub fn review_start(app: AppHandle, author_id: String, reviewer_id: String, cwd: String, project_key: String) -> Result<Started, String> {
+        crate::actions::validate_session_id(&reviewer_id)?;
+        let settings = settings(&app);
+        if !settings.enabled {
+            return Err(ui_err("review.disabled", json!({})));
+        }
+        if let Some(existing) = state::load(&app_dir(&app), &author_id).filter(Review::is_active) {
+            return Err(ui_err(if existing.phase == Phase::Loop { "review.alreadyRunning" } else { "review.alreadyOpen" }, json!({})));
+        }
+        let repo = vcs::commands::repo(&app, &cwd);
+        let change = (repo.kind == Kind::P4)
+            .then(|| vcs::changelist::changelist_of(&app_dir(&app), &author_id).unwrap_or_else(|| "default".into()));
+        let review = Review {
+            author_id: author_id.clone(),
+            reviewer_id: reviewer_id.clone(),
+            cwd: cwd.clone(),
+            project_key: project_key.clone(),
+            change,
+            phase: Phase::Loop,
+            max_iterations: settings.max_iterations.max(1),
+            started_at: now(),
+            ..Default::default()
+        };
+        let (diff_path, binaries, count) = write_diff(&app, &review, 1)?;
+        if count == 0 {
+            return Err(ui_err("review.nothingToReview", json!({})));
+        }
+        let root = repo.root.to_string_lossy().to_string();
+        let first_message = exchange::reviewer_first(&settings.pitch_for(&project_key), &root, &diff_path, &binaries);
+        let review = save(&app, review)?;
+        let state = app.state::<crate::AppState>();
+        let config = {
+            let mut cfg = state.config.lock().unwrap();
+            super::place_after(&mut cfg, &author_id, &reviewer_id);
+            state.save_config(&cfg)?;
+            cfg.clone()
+        };
+        Ok(Started { review, first_message, config })
+    }
+
+    #[tauri::command]
+    pub fn review_get(app: AppHandle, author_id: String) -> Option<Review> {
+        state::load(&app_dir(&app), &author_id)
+    }
+
+    #[tauri::command]
+    pub fn review_list(app: AppHandle) -> Vec<Review> {
+        state::list(&app_dir(&app))
+    }
+
+    /// Dernière réponse d'une conversation à `prompt` (voir `handoff::last_reply`).
+    fn last_reply(app: &AppHandle, session_id: &str, cwd: &str, prompt: &str) -> Option<String> {
+        let state = app.state::<crate::AppState>();
+        let path = crate::conversation::locate(state.scanner.root(), session_id, Some(cwd))?;
+        let chunk = crate::conversation::read_chunk(&path, 0, 0);
+        crate::handoff::last_reply(&chunk.entries, prompt)
+    }
+
+    /// Lecture du tour du reviewer.
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase", tag = "kind")]
+    pub enum ReviewerTurn {
+        /// Réponse pas encore écrite dans le `.jsonl` : relire un peu plus tard.
+        NoReply,
+        /// Pas de bloc JSON lisible.
+        Invalid,
+        /// `open` : fils encore à traiter.
+        Verdict { approved: bool, open: usize, review: Review },
+    }
+
+    /// Fin d'un tour du reviewer : lit son verdict et l'applique aux fils.
+    #[tauri::command(async)]
+    pub fn review_reviewer_turn(app: AppHandle, author_id: String, prompt: String) -> Result<ReviewerTurn, String> {
+        let mut r = load(&app, &author_id)?;
+        let Some(reply) = last_reply(&app, &r.reviewer_id, &r.cwd, &prompt) else { return Ok(ReviewerTurn::NoReply) };
+        let Some(v) = exchange::parse_verdict(&reply) else { return Ok(ReviewerTurn::Invalid) };
+        exchange::apply_verdict(&mut r, &v, now());
+        let open = r.open_count();
+        let review = save(&app, r)?;
+        Ok(ReviewerTurn::Verdict { approved: v.approved(), open, review })
+    }
+
+    /// Demande de reformatage au reviewer.
+    #[tauri::command]
+    pub fn review_reformat_message() -> &'static str {
+        exchange::REFORMAT
+    }
+
+    /// Message à taper chez l'auteur (fils qui attendent sa réponse), ou `None`.
+    #[tauri::command]
+    pub fn review_author_message(app: AppHandle, author_id: String) -> Result<Option<String>, String> {
+        Ok(exchange::author_message(&load(&app, &author_id)?))
+    }
+
+    /// Fin d'un tour de l'auteur : enregistre sa réponse dans les fils. `false` : réponse pas
+    /// encore écrite dans le `.jsonl`.
+    #[tauri::command(async)]
+    pub fn review_author_turn(app: AppHandle, author_id: String, prompt: String) -> Result<bool, String> {
+        let mut r = load(&app, &author_id)?;
+        let Some(reply) = last_reply(&app, &r.author_id, &r.cwd, &prompt) else { return Ok(false) };
+        exchange::apply_author_reply(&mut r, &reply, now());
+        save(&app, r)?;
+        Ok(true)
+    }
+
+    /// Itération suivante : nouveau diff et message de suite au reviewer.
+    #[tauri::command(async)]
+    pub fn review_reviewer_followup(app: AppHandle, author_id: String) -> Result<String, String> {
+        let mut r = load(&app, &author_id)?;
+        r.iteration += 1;
+        let (diff_path, _, _) = write_diff(&app, &r, r.iteration + 1)?;
+        let msg = exchange::reviewer_followup(&r, &diff_path);
+        save(&app, r)?;
+        Ok(msg)
+    }
+
+    /// Fin de la boucle automatique : la review passe à la relecture par l'utilisateur.
+    #[tauri::command]
+    pub fn review_stop_loop(app: AppHandle, author_id: String, reason: StopReason) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        if r.phase == Phase::Loop {
+            r.phase = Phase::Diff;
+            r.stop_reason = Some(reason);
+        }
+        save(&app, r)
+    }
+
+    /// Abandonne la review (elle reste lisible, mais close).
+    #[tauri::command]
+    pub fn review_cancel(app: AppHandle, author_id: String) -> Result<Review, String> {
+        let mut r = load(&app, &author_id)?;
+        r.phase = Phase::Cancelled;
+        save(&app, r)
+    }
+
+    /// Arguments de lancement du reviewer de la review de `author_id` (voir
+    /// [`super::reviewer_args`]).
+    pub fn launch_args(app: &AppHandle, author_id: &str) -> Result<Vec<String>, String> {
+        let r = load(app, author_id)?;
+        let dir = state::work_dir(&app_dir(app), author_id)?;
+        let _ = std::fs::create_dir_all(&dir);
+        Ok(super::reviewer_args(&settings(app), &r, &dir))
+    }
 }
+
 
 #[cfg(test)]
 mod tests {

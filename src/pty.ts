@@ -27,8 +27,8 @@ export const ptyApi = {
    * `claude --session-id <id>` (ou `--resume` si le fichier existe déjà). `worktree` : nom du
    * nouveau worktree (`claude --worktree [nom] --session-id <id>`, vide = nom choisi par Claude Code).
    */
-  newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string) =>
-    invoke<PtyInfo>("pty_new_session", { sessionId, cwd, cols, rows, worktree: worktree ?? null }),
+  newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string, reviewOf?: string) =>
+    invoke<PtyInfo>("pty_new_session", { sessionId, cwd, cols, rows, worktree: worktree ?? null, reviewOf: reviewOf ?? null }),
   write: (key: string, data: string) => invoke<void>("pty_write", { key, data }),
   resize: (key: string, cols: number, rows: number) => invoke<void>("pty_resize", { key, cols, rows }),
   kill: (key: string) => invoke<void>("pty_kill", { key }),
@@ -120,6 +120,18 @@ export function worktreeNameError(name: string): string | null {
 export async function newSessionInTerminal(sessionId: string, cwd: string, cols: number, rows: number): Promise<PtyInfo> {
   await ensureListening();
   const info = await ptyApi.newSession(sessionId, cwd, cols, rows, newWorktrees.get(sessionId));
+  running.add(info.key);
+  return info;
+}
+
+/**
+ * Lance la conversation reviewer d'une review (module Review), sans l'afficher : lecture seule,
+ * modèle choisi dans les réglages (voir `reviewer_args` dans src-tauri/src/review/mod.rs).
+ * L'ouvrir ensuite dans un onglet retrouve ce terminal.
+ */
+export async function startReviewerTerminal(sessionId: string, cwd: string, authorId: string): Promise<PtyInfo> {
+  await ensureListening();
+  const info = await ptyApi.newSession(sessionId, cwd, 120, 40, undefined, authorId);
   running.add(info.key);
   return info;
 }
