@@ -57,6 +57,10 @@ pub struct ProjectPrefs {
     /// création d'une conversation (règle « worktree » des suggestions).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_worktree_offer: bool,
+    /// Gestionnaire de versions choisi par l'utilisateur (`None` : détection automatique,
+    /// voir vcs/mod.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vcs: Option<crate::vcs::Kind>,
 }
 
 /// Archivage d'un projet entier (propre à Claude Manager : le dossier n'est pas touché).

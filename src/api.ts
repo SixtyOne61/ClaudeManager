@@ -72,6 +72,42 @@ export interface ProjectPrefs {
   archived?: ProjectArchive | null;
   /** « Ne plus demander pour ce projet » : pas de fenêtre proposant un worktree (règle « worktree »). */
   noWorktreeOffer?: boolean;
+  /** Gestionnaire de versions choisi (absent : détection automatique, voir vcs/mod.rs). */
+  vcs?: VcsKind | null;
+}
+
+/** Gestionnaire de versions d'un projet (voir src-tauri/src/vcs/mod.rs). */
+export type VcsKind = "git" | "p4" | "none";
+
+/** Dépôt détecté pour un dossier. `root` : racine git, ou dossier du projet en p4. */
+export interface VcsRepo {
+  kind: VcsKind;
+  root: string;
+  client?: string;
+  user?: string;
+}
+
+export type VcsStatus = "modified" | "added" | "deleted";
+
+/** Un fichier de la changelist cible, avec son diff unifié (absent pour un binaire). */
+export interface VcsFileDiff {
+  path: string;
+  status: VcsStatus;
+  binary: boolean;
+  diff?: string;
+}
+
+/** Changelist p4 en attente (`change` : numéro ou `default`). */
+export interface VcsChangelist {
+  change: string;
+  description: string;
+}
+
+/** Fichier modifié sur le disque mais ouvert dans aucune changelist (p4). */
+export interface VcsLooseFile {
+  path: string;
+  localPath: string;
+  status: VcsStatus;
 }
 
 /** Terminal intégré ouvert, pour la règle « worktree » (voir worktrees.rs, `OpenConversation`). */
@@ -370,6 +406,18 @@ export const api = {
    * l'app doit proposer un worktree (dépôt git, au moins deux hors worktree), sinon null.
    */
   worktreeOffer: (path: string, open: OpenConversation[]) => invoke<number | null>("worktree_offer", { path, open }),
+  /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
+  vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
+  /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
+  vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),
+  vcsPendingChangelists: (path: string) => invoke<VcsChangelist[]>("vcs_pending_changelists", { path }),
+  vcsOutOfChangelist: (path: string) => invoke<VcsLooseFile[]>("vcs_out_of_changelist", { path }),
+  /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */
+  vcsAddToChangelist: (path: string, change: string, files: string[]) =>
+    invoke<void>("vcs_add_to_changelist", { path, change, files }),
+  /** « Approuver » : commit et push (git) ou submit (p4). Renvoie la sortie des commandes. */
+  vcsApprove: (path: string, change: string | null, message: string) =>
+    invoke<string>("vcs_approve", { path, change, message }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<Config>("archive_session", { projectKey, sessionId, force }),
   restoreArchive: (sessionId: string) => invoke<Config>("restore_archive", { sessionId }),

@@ -1,0 +1,291 @@
+//! git : la changelist cible est tout le travail non poussé de la branche, comparé à la
+//! **base** (point commun avec la branche distante suivie, ou à défaut `origin/HEAD`, ou à
+//! défaut `HEAD`) : commits en avance, modifications non commitées et fichiers non suivis non
+//! ignorés.
+
+use super::{diff, failed, run, FileDiff, Output, Repo, Kind, Status};
+use crate::ui_error::ui_err;
+use serde_json::json;
+use std::collections::HashSet;
+use std::path::Path;
+
+/// Arbre vide de git : base d'un dépôt sans aucun commit.
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// Racine du dépôt qui contient `dir` : premier dossier parent qui a une entrée `.git`
+/// (dossier, ou fichier pour un worktree git). Ne lance pas `git`.
+pub fn detect(dir: &Path) -> Option<Repo> {
+    dir.ancestors().find(|d| d.join(".git").exists()).map(|root| Repo {
+        kind: Kind::Git,
+        root: root.to_path_buf(),
+        client: None,
+        user: None,
+    })
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
+    let mut all = vec!["-c", "core.quotepath=false"];
+    all.extend_from_slice(args);
+    run("git", &all, root, None)
+}
+
+fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {
+    let out = git(root, args)?;
+    if out.ok { Ok(out.stdout) } else { Err(failed(&out)) }
+}
+
+fn verify(root: &Path, rev: &str) -> Result<bool, String> {
+    Ok(git(root, &["rev-parse", "-q", "--verify", rev])?.ok)
+}
+
+/// Base de comparaison (voir l'en-tête du module).
+pub fn base(root: &Path) -> Result<String, String> {
+    if !verify(root, "HEAD")? {
+        return Ok(EMPTY_TREE.to_string());
+    }
+    for remote in ["@{u}", "refs/remotes/origin/HEAD"] {
+        if verify(root, remote)? {
+            let out = git(root, &["merge-base", "HEAD", remote])?;
+            if out.ok {
+                return Ok(out.stdout.trim().to_string());
+            }
+        }
+    }
+    Ok("HEAD".to_string())
+}
+
+/// Fichiers de la changelist cible, avec leur diff.
+pub fn files(root: &Path) -> Result<Vec<FileDiff>, String> {
+    let base = base(root)?;
+    let statuses = git_ok(root, &["diff", "--no-renames", "--name-status", "-z", &base])?;
+    let numstat = git_ok(root, &["diff", "--no-renames", "--numstat", "-z", &base])?;
+    let text = git_ok(root, &["diff", "--no-renames", "--no-color", "--no-ext-diff", &base])?;
+    let untracked = git_ok(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+
+    let binaries = parse_numstat_binaries(&numstat);
+    let chunks = split_diff(&text);
+    let mut out: Vec<FileDiff> = parse_name_status(&statuses)
+        .into_iter()
+        .map(|(status, path)| {
+            let binary = binaries.contains(&path);
+            let diff = if binary { None } else { chunks.iter().find(|(p, _)| *p == path).map(|(_, c)| diff::with_header(&path, c)) };
+            FileDiff { path, status, binary, diff }
+        })
+        .collect();
+    for path in untracked.split('\0').filter(|p| !p.is_empty()) {
+        let bytes = std::fs::read(root.join(path)).unwrap_or_default();
+        let binary = diff::is_binary(&bytes);
+        let diff = (!binary).then(|| diff::added(path, &String::from_utf8_lossy(&bytes)));
+        out.push(FileDiff { path: path.to_string(), status: Status::Added, binary, diff });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// `git diff --name-status -z` : `M\0chemin\0A\0chemin\0…`.
+fn parse_name_status(s: &str) -> Vec<(Status, String)> {
+    let parts: Vec<&str> = s.split('\0').collect();
+    parts
+        .chunks(2)
+        .filter(|c| c.len() == 2 && !c[1].is_empty())
+        .map(|c| {
+            let status = match c[0].chars().next() {
+                Some('A') => Status::Added,
+                Some('D') => Status::Deleted,
+                _ => Status::Modified,
+            };
+            (status, c[1].to_string())
+        })
+        .collect()
+}
+
+/// `git diff --numstat -z` : `ajouts\tsuppressions\tchemin\0` ; un binaire a `-\t-`.
+fn parse_numstat_binaries(s: &str) -> HashSet<String> {
+    s.split('\0')
+        .filter_map(|rec| {
+            let mut f = rec.splitn(3, '\t');
+            match (f.next(), f.next(), f.next()) {
+                (Some("-"), Some("-"), Some(p)) => Some(p.to_string()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Découpe la sortie de `git diff` par fichier : `(chemin, morceau)`.
+fn split_diff(text: &str) -> Vec<(String, String)> {
+    const HEAD: &str = "diff --git a/";
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix(HEAD) {
+            // « a/<p> b/<p> » sans renommage : les deux chemins sont identiques.
+            let rest = rest.trim_end_matches('\n');
+            let path = if rest.len() >= 3 { &rest[..(rest.len() - 3) / 2] } else { rest };
+            out.push((path.to_string(), String::new()));
+        } else if let Some((_, chunk)) = out.last_mut() {
+            chunk.push_str(line);
+        }
+    }
+    out
+}
+
+/// « Approuver » : tout ajouter, commiter si besoin, puis pousser. Refuse une HEAD détachée ;
+/// jamais de force-push.
+pub fn approve(root: &Path, message: &str) -> Result<String, String> {
+    let branch = git(root, &["symbolic-ref", "-q", "--short", "HEAD"])?;
+    if !branch.ok {
+        return Err(ui_err("vcs.detachedHead", json!({})));
+    }
+    let branch = branch.stdout.trim().to_string();
+    let mut log = String::new();
+    git_ok(root, &["add", "-A"])?;
+    let staged = !git(root, &["diff", "--cached", "--quiet"])?.ok;
+    if staged {
+        if message.trim().is_empty() {
+            return Err(ui_err("vcs.emptyMessage", json!({})));
+        }
+        let out = run("git", &["-c", "core.quotepath=false", "commit", "-F", "-"], root, Some(message))?;
+        if !out.ok {
+            return Err(failed(&out));
+        }
+        log.push_str(&out.raw());
+        log.push('\n');
+    }
+    let out = if verify(root, "@{u}")? {
+        git(root, &["push"])?
+    } else {
+        git(root, &["push", "-u", "origin", &branch])?
+    };
+    if !out.ok {
+        return Err(failed(&out));
+    }
+    log.push_str(&out.raw());
+    Ok(log.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let out = run("git", args, dir, None).unwrap();
+        assert!(out.ok, "git {args:?}: {}", out.raw());
+    }
+
+    /// Dépôt avec un distant nu, un premier commit poussé.
+    fn repo_with_remote() -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let remote = tmp.path().join("remote.git");
+        let work = tmp.path().join("work");
+        fs::create_dir_all(&remote).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        sh(&remote, &["init", "-q", "--bare", "-b", "main"]);
+        sh(&work, &["init", "-q", "-b", "main"]);
+        sh(&work, &["config", "user.email", "t@t"]);
+        sh(&work, &["config", "user.name", "t"]);
+        sh(&work, &["config", "core.autocrlf", "false"]);
+        sh(&work, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        fs::write(work.join("a.txt"), "un\ndeux\n").unwrap();
+        fs::write(work.join("old.txt"), "vieux\n").unwrap();
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "init"]);
+        sh(&work, &["push", "-q", "-u", "origin", "main"]);
+        (tmp, work)
+    }
+
+    #[test]
+    fn detects_repo_root_from_subfolder() {
+        let (_tmp, work) = repo_with_remote();
+        fs::create_dir_all(work.join("sub/deep")).unwrap();
+        let r = detect(&work.join("sub/deep")).unwrap();
+        assert_eq!(r.kind, Kind::Git);
+        assert_eq!(r.root, work);
+        assert!(detect(_tmp.path()).is_none() || detect(_tmp.path()).unwrap().root != work);
+    }
+
+    #[test]
+    fn lists_ahead_commits_uncommitted_and_untracked() {
+        let (_tmp, work) = repo_with_remote();
+        // Commit en avance sur le distant.
+        fs::write(work.join("ahead.txt"), "avance\n").unwrap();
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "ahead"]);
+        // Modifications non commitées, suppression, non suivi, binaire, ignoré.
+        fs::write(work.join("a.txt"), "un\nDEUX\n").unwrap();
+        fs::remove_file(work.join("old.txt")).unwrap();
+        fs::write(work.join("new.txt"), "neuf\n").unwrap();
+        fs::write(work.join("img.bin"), [1u8, 0, 2]).unwrap();
+        fs::write(work.join(".gitignore"), "ignored.log\n").unwrap();
+        fs::write(work.join("ignored.log"), "x").unwrap();
+
+        let files = files(&work).unwrap();
+        let get = |p: &str| files.iter().find(|f| f.path == p).cloned();
+        assert_eq!(get("ahead.txt").unwrap().status, Status::Added);
+        let a = get("a.txt").unwrap();
+        assert_eq!(a.status, Status::Modified);
+        assert!(a.diff.as_ref().unwrap().contains("+DEUX"));
+        assert!(a.diff.as_ref().unwrap().starts_with("--- a/a.txt\n+++ b/a.txt\n@@"));
+        assert_eq!(get("old.txt").unwrap().status, Status::Deleted);
+        assert!(get("new.txt").unwrap().diff.unwrap().contains("+neuf"));
+        let img = get("img.bin").unwrap();
+        assert!(img.binary && img.diff.is_none());
+        assert!(get("ignored.log").is_none());
+        assert!(get(".gitignore").is_some());
+    }
+
+    #[test]
+    fn no_upstream_without_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        sh(tmp.path(), &["init", "-q"]);
+        fs::write(tmp.path().join("x.txt"), "x\n").unwrap();
+        let files = files(tmp.path()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].status, Status::Added);
+    }
+
+    #[test]
+    fn approve_commits_and_pushes() {
+        let (_tmp, work) = repo_with_remote();
+        fs::write(work.join("a.txt"), "change\n").unwrap();
+        fs::write(work.join("n.txt"), "n\n").unwrap();
+        approve(&work, "Mon message\n\nCorps").unwrap();
+        assert!(files(&work).unwrap().is_empty());
+        let log = run("git", &["log", "-1", "--format=%B"], &work, None).unwrap().stdout;
+        assert!(log.starts_with("Mon message"));
+        // Rien à commiter mais un commit en avance : poussé quand même.
+        fs::write(work.join("b.txt"), "b\n").unwrap();
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "b"]);
+        approve(&work, "").unwrap();
+        assert!(files(&work).unwrap().is_empty());
+    }
+
+    #[test]
+    fn approve_without_upstream_sets_it() {
+        let (_tmp, work) = repo_with_remote();
+        sh(&work, &["checkout", "-q", "-b", "feature"]);
+        fs::write(work.join("f.txt"), "f\n").unwrap();
+        approve(&work, "feature").unwrap();
+        assert!(verify(&work, "@{u}").unwrap());
+    }
+
+    #[test]
+    fn approve_refuses_detached_head_and_empty_message() {
+        let (_tmp, work) = repo_with_remote();
+        fs::write(work.join("a.txt"), "change\n").unwrap();
+        assert!(approve(&work, "  ").unwrap_err().contains("vcs.emptyMessage"));
+        sh(&work, &["checkout", "-q", "--detach"]);
+        assert!(approve(&work, "m").unwrap_err().contains("vcs.detachedHead"));
+    }
+
+    #[test]
+    fn parsers() {
+        assert_eq!(parse_name_status("M\0a b.rs\0D\0c\0"), vec![(Status::Modified, "a b.rs".into()), (Status::Deleted, "c".into())]);
+        assert!(parse_numstat_binaries("1\t2\tx\0-\t-\timg.png\0").contains("img.png"));
+        let chunks = split_diff("diff --git a/x y b/x y\nindex 1\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/z b/z\n@@ x\n");
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].0, "x y");
+        assert!(chunks[0].1.contains("+b"));
+    }
+}

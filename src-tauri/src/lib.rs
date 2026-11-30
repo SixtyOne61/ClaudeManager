@@ -28,6 +28,7 @@ mod shell_env;
 mod skills;
 mod suggestions;
 mod ui_error;
+mod vcs;
 mod worktrees;
 
 use actions::{SessionFiles, Terminal};
@@ -959,6 +960,8 @@ pub fn run() {
         .manage(languages::LanguageStore::new(&app_dir))
         // Propositions de skills (voir skills.rs).
         .manage(skills::SkillStore::load(&app_dir))
+        // Gestionnaires de versions détectés, par dossier (voir vcs/mod.rs).
+        .manage(vcs::VcsCache::default())
         .on_window_event(pty::on_window_event)
         .setup(|app| {
             // Restes d'une fermeture brutale (plantage, arrêt forcé).
@@ -1034,6 +1037,12 @@ pub fn run() {
             suggestions_list,
             worktrees::commands::is_git_repo,
             worktrees::commands::worktree_offer,
+            vcs::commands::vcs_detect,
+            vcs::commands::vcs_files,
+            vcs::commands::vcs_pending_changelists,
+            vcs::commands::vcs_out_of_changelist,
+            vcs::commands::vcs_add_to_changelist,
+            vcs::commands::vcs_approve,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

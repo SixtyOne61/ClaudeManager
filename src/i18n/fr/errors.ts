@@ -55,4 +55,8 @@ export default {
   "error.run.emptyBlock": "Le bloc est vide.",
   "error.run.blockTooLong": "Le bloc est trop long pour être exécuté.",
   "error.run.scriptWriteFailed": "Écriture du script impossible : {detail}",
+  "error.vcs.launchFailed": "Lancement de « {program} » impossible : {detail}",
+  "error.vcs.commandFailed": "{detail}",
+  "error.vcs.detachedHead": "HEAD détachée : placez-vous sur une branche avant de pousser.",
+  "error.vcs.emptyMessage": "Le message de commit (ou la description de la changelist) est vide.",
 } as const satisfies Record<string, string>;

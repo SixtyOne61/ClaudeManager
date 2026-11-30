@@ -1,0 +1,369 @@
+//! Perforce : la changelist cible est une changelist en attente du workspace. Toutes les
+//! commandes tournent dans le dossier du projet, pour que `P4CONFIG` y soit pris en compte, et
+//! en sortie JSON (`-Mj -ztag`) : un objet par ligne, les erreurs ayant un champ `severity`.
+
+use super::{diff, failed, relative, run, Changelist, FileDiff, Kind, LooseFile, Repo, Status};
+use crate::ui_error::ui_err;
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::path::Path;
+
+type Record = Map<String, Value>;
+
+/// Gravité p4 à partir de laquelle un enregistrement est une erreur (`E_FAILED`).
+const SEVERITY_ERROR: u64 = 3;
+
+/// Lance `p4 -Mj -ztag <args>` et lit les enregistrements. Une erreur p4 devient une erreur
+/// avec son texte brut ; les avertissements (« fichier non ouvert »…) sont ignorés.
+fn p4(dir: &Path, args: &[&str], stdin: Option<&str>) -> Result<Vec<Record>, String> {
+    let mut all = vec!["-Mj", "-ztag"];
+    all.extend_from_slice(args);
+    let out = run("p4", &all, dir, stdin)?;
+    let recs = parse_records(&out.stdout)?;
+    if !out.ok && recs.is_empty() {
+        return Err(failed(&out));
+    }
+    Ok(recs)
+}
+
+/// Lance `p4 <args>` en sortie texte (diff, print).
+fn p4_text(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = run("p4", args, dir, None)?;
+    if !out.ok {
+        return Err(failed(&out));
+    }
+    Ok(out.stdout)
+}
+
+fn parse_records(stdout: &str) -> Result<Vec<Record>, String> {
+    let mut recs = Vec::new();
+    for line in stdout.lines().filter(|l| l.trim_start().starts_with('{')) {
+        let Ok(Value::Object(rec)) = serde_json::from_str::<Value>(line) else { continue };
+        match rec.get("severity").and_then(Value::as_u64) {
+            Some(s) if s >= SEVERITY_ERROR => {
+                let data = rec.get("data").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                return Err(ui_err("vcs.commandFailed", json!({ "detail": data })));
+            }
+            Some(_) => {}
+            None => recs.push(rec),
+        }
+    }
+    Ok(recs)
+}
+
+fn field<'a>(rec: &'a Record, name: &str) -> &'a str {
+    rec.get(name).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Le dossier est-il couvert par un workspace p4 ? Lit le workspace et l'utilisateur
+/// (`p4 info`), puis vérifie que le dossier est dans la vue du workspace (`p4 where`).
+pub fn detect(dir: &Path) -> Option<Repo> {
+    let info = p4(dir, &["info"], None).ok()?;
+    let info = info.first()?;
+    let client = field(info, "clientName");
+    if client.is_empty() || client == "*unknown*" {
+        return None;
+    }
+    let spec = format!("{}{}...", dir.to_string_lossy().trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
+    let mapped = p4(dir, &["where", &spec], None).ok()?;
+    mapped.iter().any(|r| !field(r, "depotFile").is_empty()).then(|| Repo {
+        kind: Kind::P4,
+        root: dir.to_path_buf(),
+        client: Some(client.to_string()),
+        user: Some(field(info, "userName").to_string()).filter(|u| !u.is_empty()),
+    })
+}
+
+/// Changelists en attente du workspace : `default` d'abord, puis les numérotées.
+pub fn pending(repo: &Repo) -> Result<Vec<Changelist>, String> {
+    let mut args = vec!["changes", "-s", "pending", "-l"];
+    if let Some(c) = &repo.client {
+        args.extend_from_slice(&["-c", c]);
+    }
+    if let Some(u) = &repo.user {
+        args.extend_from_slice(&["-u", u]);
+    }
+    let recs = p4(&repo.root, &args, None)?;
+    let mut out = vec![Changelist { change: "default".into(), description: String::new() }];
+    out.extend(recs.iter().map(|r| Changelist { change: field(r, "change").to_string(), description: field(r, "desc").trim().to_string() }));
+    Ok(out)
+}
+
+/// Action p4 → état du fichier.
+fn status_of(action: &str) -> Status {
+    match action {
+        "add" | "move/add" | "branch" | "import" => Status::Added,
+        "delete" | "move/delete" | "purge" | "archive" => Status::Deleted,
+        _ => Status::Modified,
+    }
+}
+
+/// Type de fichier p4 binaire ? (`binary`, `ubinary`, `binary+l`, `apple`, `resource`…)
+fn is_binary_type(t: &str) -> bool {
+    let base = t.split('+').next().unwrap_or("");
+    base.contains("binary") || base == "apple" || base == "resource"
+}
+
+/// Chemins locaux de fichiers du dépôt (`p4 where`), par chemin dépôt.
+fn local_paths(repo: &Repo, depot: &[String]) -> Result<HashMap<String, String>, String> {
+    if depot.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let input = depot.join("\n");
+    let recs = p4(&repo.root, &["-x", "-", "where"], Some(&input))?;
+    Ok(recs
+        .iter()
+        .filter(|r| !r.contains_key("unmap"))
+        .map(|r| (field(r, "depotFile").to_string(), field(r, "path").to_string()))
+        .collect())
+}
+
+/// Fichiers ouverts dans `change`, avec leur diff.
+pub fn files(repo: &Repo, change: &str) -> Result<Vec<FileDiff>, String> {
+    let opened = p4(&repo.root, &["opened", "-c", change], None)?;
+    let depot: Vec<String> = opened.iter().map(|r| field(r, "depotFile").to_string()).collect();
+    let locals = local_paths(repo, &depot)?;
+
+    struct Item {
+        depot: String,
+        local: String,
+        status: Status,
+        binary: bool,
+    }
+    let items: Vec<Item> = opened
+        .iter()
+        .map(|r| {
+            let depot = field(r, "depotFile").to_string();
+            Item {
+                local: locals.get(&depot).cloned().unwrap_or_default(),
+                status: status_of(field(r, "action")),
+                binary: is_binary_type(field(r, "type")),
+                depot,
+            }
+        })
+        .collect();
+
+    // Diffs des fichiers modifiés, en une seule commande.
+    let edited: Vec<&str> = items.iter().filter(|i| i.status == Status::Modified && !i.binary && !i.local.is_empty()).map(|i| i.local.as_str()).collect();
+    let mut chunks = HashMap::new();
+    if !edited.is_empty() {
+        let mut args = vec!["diff", "-du"];
+        args.extend(edited.iter().copied());
+        chunks = split_diff(&p4_text(&repo.root, &args)?);
+    }
+
+    let mut out: Vec<FileDiff> = items
+        .iter()
+        .map(|i| {
+            let path = if i.local.is_empty() { i.depot.clone() } else { relative(&repo.root, Path::new(&i.local)) };
+            let mut binary = i.binary;
+            let diff = if binary {
+                None
+            } else {
+                match i.status {
+                    Status::Modified => Some(diff::with_header(&path, chunks.get(&normalize(&i.local)).map(String::as_str).unwrap_or(""))),
+                    Status::Added => {
+                        let bytes = std::fs::read(&i.local).unwrap_or_default();
+                        binary = diff::is_binary(&bytes);
+                        (!binary).then(|| diff::added(&path, &String::from_utf8_lossy(&bytes)))
+                    }
+                    Status::Deleted => {
+                        let old = p4_text(&repo.root, &["print", "-q", &format!("{}#have", i.depot)]).unwrap_or_default();
+                        Some(diff::deleted(&path, &old))
+                    }
+                }
+            };
+            FileDiff { path, status: i.status, binary, diff }
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+fn normalize(p: &str) -> String {
+    p.replace('/', "\\").to_lowercase()
+}
+
+/// Découpe la sortie de `p4 diff -du` par fichier. Clé : chemin local normalisé. Deux formes
+/// d'en-tête selon les versions :
+/// - `--- //depot/x<TAB>date` puis `+++ C:\chemin\x`, puis les blocs `@@` ;
+/// - `==== //depot/x#3 - C:\chemin\x ====` puis les blocs `@@`.
+fn split_diff(text: &str) -> HashMap<String, String> {
+    let mut out: HashMap<String, String> = HashMap::new();
+    let mut current: Option<String> = None;
+    // Ligne `--- //…` en attente : en-tête si la suivante est `+++ `, sinon ligne supprimée.
+    let mut pending: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_end_matches(['\r', '\n']);
+        let header = if t.starts_with("==== ") && t.ends_with(" ====") {
+            let inner = &t[5..t.len() - 5];
+            Some(inner.split_once(" - ").map(|(_, l)| l).unwrap_or(inner))
+        } else if pending.is_some() && t.starts_with("+++ ") {
+            Some(t[4..].split('\t').next().unwrap_or(""))
+        } else {
+            None
+        };
+        if let Some(p) = pending.take().filter(|_| header.is_none()) {
+            if let Some(c) = &current {
+                out.get_mut(c).unwrap().push_str(p);
+            }
+        }
+        if header.is_none() && t.starts_with("--- //") {
+            pending = Some(line);
+            continue;
+        }
+        if let Some(local) = header {
+            let key = normalize(local);
+            out.insert(key.clone(), String::new());
+            current = Some(key);
+        } else if let Some(c) = &current {
+            out.get_mut(c).unwrap().push_str(line);
+        }
+    }
+    if let (Some(p), Some(c)) = (pending, &current) {
+        out.get_mut(c).unwrap().push_str(p);
+    }
+    out
+}
+
+/// Fichiers modifiés sur le disque dans le dossier du projet mais ouverts nulle part
+/// (`p4 reconcile -n`). Rien n'est ouvert.
+pub fn loose_files(repo: &Repo) -> Result<Vec<LooseFile>, String> {
+    let spec = format!("{}{}...", repo.root.to_string_lossy().trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
+    let recs = p4(&repo.root, &["reconcile", "-n", &spec], None)?;
+    let depot: Vec<String> = recs.iter().map(|r| field(r, "depotFile").to_string()).collect();
+    let locals = local_paths(repo, &depot)?;
+    let mut out: Vec<LooseFile> = recs
+        .iter()
+        .map(|r| {
+            let d = field(r, "depotFile");
+            let local = locals.get(d).cloned().unwrap_or_else(|| field(r, "clientFile").to_string());
+            LooseFile { path: relative(&repo.root, Path::new(&local)), local_path: local, status: status_of(field(r, "action")) }
+        })
+        .collect();
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// Ouvre des fichiers (chemins locaux) dans `change`, avec l'action qui convient (ajout,
+/// modification ou suppression).
+pub fn add_to_changelist(repo: &Repo, change: &str, files: &[String]) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["reconcile", "-c", change];
+    args.extend(files.iter().map(String::as_str));
+    p4(&repo.root, &args, None).map(|_| ())
+}
+
+/// Remplace la description d'un formulaire de changelist (`p4 change -o`).
+fn set_description(form: &str, message: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in form.split_inclusive('\n') {
+        if line.starts_with("Description:") {
+            out.push_str("Description:\n");
+            for l in message.trim().lines() {
+                out.push('\t');
+                out.push_str(l);
+                out.push('\n');
+            }
+            out.push('\n');
+            skipping = true;
+            continue;
+        }
+        if skipping {
+            if line.starts_with('\t') || line.trim().is_empty() {
+                continue;
+            }
+            skipping = false;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// « Approuver » : soumet `change` avec `message` comme description.
+pub fn submit(repo: &Repo, change: &str, message: &str) -> Result<String, String> {
+    if message.trim().is_empty() {
+        return Err(ui_err("vcs.emptyMessage", json!({})));
+    }
+    let out = if change == "default" {
+        run("p4", &["submit", "-d", message.trim()], &repo.root, None)?
+    } else {
+        let form = p4_text(&repo.root, &["change", "-o", change])?;
+        let updated = run("p4", &["change", "-i"], &repo.root, Some(&set_description(&form, message)))?;
+        if !updated.ok {
+            return Err(failed(&updated));
+        }
+        run("p4", &["submit", "-c", change], &repo.root, None)?
+    };
+    if !out.ok {
+        return Err(failed(&out));
+    }
+    Ok(out.raw())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn records_and_errors() {
+        let ok = "{\"change\":\"12\",\"desc\":\"x\"}\n{\"data\":\"warn\",\"generic\":17,\"severity\":2}\n";
+        assert_eq!(parse_records(ok).unwrap().len(), 1);
+        let err = "{\"data\":\"Client 'X' unknown\\n\",\"generic\":2,\"severity\":3}\n";
+        let e = parse_records(err).unwrap_err();
+        assert!(e.contains("vcs.commandFailed") && e.contains("Client 'X' unknown"));
+    }
+
+    #[test]
+    fn statuses_and_types() {
+        assert_eq!(status_of("edit"), Status::Modified);
+        assert_eq!(status_of("move/add"), Status::Added);
+        assert_eq!(status_of("delete"), Status::Deleted);
+        assert!(is_binary_type("binary+l"));
+        assert!(is_binary_type("ubinary"));
+        assert!(!is_binary_type("text+k"));
+        assert!(!is_binary_type("utf8"));
+    }
+
+    #[test]
+    fn diff_split_by_local_path() {
+        let text = "==== //depot/a.cpp#3 - C:\\ws\\a.cpp ====\n@@ -1 +1 @@\n-a\n+b\n==== //depot/b.h#1 - C:\\ws\\b.h ====\n@@ -2 +2 @@\n-c\n+d\n";
+        let m = split_diff(text);
+        assert_eq!(m.len(), 2);
+        assert!(m[&normalize("C:/WS/a.cpp")].contains("+b"));
+        assert!(m[&normalize("C:\\ws\\b.h")].starts_with("@@ -2"));
+        let text = "--- //depot/a.cpp\t2026-02-11 16:15:40\n+++ C:\\ws\\a.cpp\n@@ -1 +1 @@\n-a\n+b\n--- //depot/b.h\t2026\n+++ C:\\ws\\b.h\n@@ -2 +2 @@\n--- x\n--- //y\n+z\n";
+        let m = split_diff(text);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[&normalize("C:\\ws\\a.cpp")], "@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!(m[&normalize("C:\\ws\\b.h")], "@@ -2 +2 @@\n--- x\n--- //y\n+z\n");
+    }
+
+    /// Lecture seule sur un vrai workspace : `CM_P4_TEST_DIR=<dossier> cargo test -- --ignored p4_live`.
+    #[test]
+    #[ignore]
+    fn p4_live() {
+        let dir = std::env::var("CM_P4_TEST_DIR").expect("CM_P4_TEST_DIR");
+        let repo = detect(Path::new(&dir)).expect("workspace p4");
+        println!("{repo:?}");
+        for cl in pending(&repo).unwrap() {
+            let files = files(&repo, &cl.change).unwrap();
+            println!("{} {:?} : {} fichier(s)", cl.change, cl.description, files.len());
+            for f in files.iter().take(5) {
+                println!("  {:?} {} binaire={} diff={}", f.status, f.path, f.binary, f.diff.as_deref().map(|d| d.lines().count()).unwrap_or(0));
+            }
+        }
+    }
+
+    #[test]
+    fn description_replaced() {
+        let form = "Change:\t42\n\nClient:\tws\n\nStatus:\tpending\n\nDescription:\n\t[Claude] ancien\n\tsuite\n\nFiles:\n\t//depot/a.cpp\t# edit\n";
+        let out = set_description(form, "Nouveau titre\n\nCorps");
+        assert!(out.contains("Description:\n\tNouveau titre\n\t\n\tCorps\n\nFiles:\n\t//depot/a.cpp"));
+        assert!(!out.contains("ancien"));
+        assert!(out.starts_with("Change:\t42"));
+    }
+}

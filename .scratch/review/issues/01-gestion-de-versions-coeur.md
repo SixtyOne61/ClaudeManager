@@ -1,6 +1,6 @@
 # Gestion de versions dans le cœur : détection, état, diff, push et submit
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -29,3 +29,13 @@ Une couche Rust `src-tauri/src/vcs/`, testée, que le module Review utilise. Voi
 
 - Tests sur des dépôts git temporaires : détection, fichiers non suivis, commits en avance, HEAD détachée.
 - Tests de l'analyse des sorties p4, sur des sorties enregistrées.
+
+## Comments
+
+Fait : `src-tauri/src/vcs/` (`mod.rs`, `git.rs`, `p4.rs`, `diff.rs`), 17 tests, plus un test p4 en lecture seule sur un vrai workspace (`CM_P4_TEST_DIR=… cargo test -- --ignored p4_live`).
+
+- **Diff renvoyé avec la liste des fichiers.** `vcs_files` renvoie chaque fichier avec son diff unifié (`--- a/` et `+++ b/`). Il n'y a donc pas de commande `vcs_diff` séparée. `full_diff` assemble le texte destiné au reviewer.
+- **`PWD` forcé pour chaque commande.** Sous Windows, `p4` cherche son `P4CONFIG` à partir de `PWD` quand cette variable existe, et non du vrai dossier courant.
+- **Format de `p4 diff -du` en 2025.1** : `--- //depot…` puis `+++ C:\…`. L'ancien format `==== … ====` reste accepté.
+- **Choix forcé du gestionnaire de versions** : `ProjectPrefs.vcs`. La détection est gardée en mémoire par dossier et par choix (`VcsCache`). Il n'y a pas encore d'écran pour la corriger : à ajouter dans les réglages du module (ticket 03).
+- **À surveiller** : `p4 reconcile -n` sur la racine d'un gros projet Unreal peut être lent. Le ticket 05 devra l'appeler sans bloquer l'affichage.
