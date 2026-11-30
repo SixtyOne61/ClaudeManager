@@ -216,7 +216,10 @@ pub fn analysis_prompt(skills: &[String], store: &Store) -> String {
         "\n\nRéponds uniquement par un objet JSON, sur une ligne, de l'une de ces formes :\n\
          {\"verdict\":\"aucun\"}\n\
          {\"verdict\":\"existant\",\"proposition\":\"<id>\",\"resume\":\"<ma demande en une phrase>\"}\n\
-         {\"verdict\":\"nouveau\",\"nom\":\"<nom-du-skill en kebab-case>\",\"description\":\"<ce que ferait le skill, une ou deux phrases>\",\"resume\":\"<ma demande en une phrase>\"}",
+         {\"verdict\":\"nouveau\",\"nom\":\"<nom-du-skill en kebab-case>\",\"description\":\"<ce que ferait le skill, une ou deux phrases>\",\"resume\":\"<ma demande en une phrase>\"}\n\n\
+         Si un skill ou une commande déjà disponible couvre ma demande, réponds {\"verdict\":\"aucun\"}. \
+         « existant » sert uniquement à rattacher ma demande à l'une des propositions déjà repérées : \
+         « proposition » prend alors son identifiant (p1, p2…), jamais le nom d'un skill.",
     );
     out
 }
@@ -473,6 +476,9 @@ mod tests {
         assert!(text.starts_with(MARKER));
         assert!(text.contains("mon-skill"));
         assert!(text.contains("- p1 : release — d"));
+        // Demande couverte par un skill existant : « aucun », pas « existant » avec son nom.
+        assert!(text.contains("Si un skill ou une commande déjà disponible couvre ma demande, réponds {\"verdict\":\"aucun\"}."));
+        assert!(text.contains("jamais le nom d'un skill"));
         let msg = creation_message(&s.proposals[0], true);
         assert!(msg.starts_with("/skill-creator "));
         assert!(msg.contains(".claude/skills/"));
