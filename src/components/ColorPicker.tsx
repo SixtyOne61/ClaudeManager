@@ -53,37 +53,55 @@ export function ColorPicker({ value, onChange, title = t("common.color"), compac
       </button>
       {open && (
         <div className="popover" onClick={(e) => e.stopPropagation()}>
-          <div className="swatches">
-            {PRESET_COLORS.map((c) => (
-              <button
-                key={c}
-                className={"swatch" + (value === c ? " selected" : "")}
-                style={{ background: c }}
-                title={c}
-                onClick={() => {
-                  onChange(c);
-                  setOpen(false);
-                }}
-              />
-            ))}
-          </div>
-          <div className="popover-row">
-            <label className="custom-color" title={t("app.color.custom")}>
-              <input type="color" value={value ?? "#7c3aed"} onChange={(e) => onChange(e.target.value)} />
-              {t("app.color.custom")}
-            </label>
-            <button
-              className="btn ghost small"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
-            >
-              <X size={12} /> {t("app.color.none")}
-            </button>
-          </div>
+          <ColorChoices value={value} onChange={onChange} onDone={() => setOpen(false)} />
         </div>
       )}
     </div>
+  );
+}
+
+/** Pastilles prédéfinies, couleur libre et « aucune » (partagé avec le menu du projet). */
+export function ColorChoices({
+  value,
+  onChange,
+  onDone,
+}: {
+  value: string | null | undefined;
+  onChange: (color: string | null) => void;
+  /** Appelé après le choix d'une pastille ou de « aucune » (pas pendant la couleur libre). */
+  onDone?: () => void;
+}) {
+  return (
+    <>
+      <div className="swatches">
+        {PRESET_COLORS.map((c) => (
+          <button
+            key={c}
+            className={"swatch" + (value === c ? " selected" : "")}
+            style={{ background: c }}
+            title={c}
+            onClick={() => {
+              onChange(c);
+              onDone?.();
+            }}
+          />
+        ))}
+      </div>
+      <div className="popover-row">
+        <label className="custom-color" title={t("app.color.custom")}>
+          <input type="color" value={value ?? "#7c3aed"} onChange={(e) => onChange(e.target.value)} />
+          {t("app.color.custom")}
+        </label>
+        <button
+          className="btn ghost small"
+          onClick={() => {
+            onChange(null);
+            onDone?.();
+          }}
+        >
+          <X size={12} /> {t("app.color.none")}
+        </button>
+      </div>
+    </>
   );
 }

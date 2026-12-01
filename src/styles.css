@@ -144,8 +144,11 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .project-header[style] .btn:not(.primary) { background: rgba(0,0,0,.18); border-color: rgba(0,0,0,.2); color: inherit; }
 .project-title { display: flex; align-items: center; gap: 6px; }
 .project-title h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.project-subline { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.project-category { display: inline-flex; align-items: center; height: 18px; font-size: 11.5px; line-height: 1; color: var(--text-muted); }
+.project-header[style] .project-category { background: rgba(0,0,0,.18); border-color: rgba(0,0,0,.2); color: inherit; }
 .project-path {
-  display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 12px; padding: 0;
+  display: inline-flex; align-items: center; gap: 6px; padding: 0;
   border: none; background: none; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; user-select: text;
 }
 .project-path:hover:not(:disabled) { text-decoration: underline; }
@@ -260,6 +263,14 @@ span.session-check { visibility: hidden !important; }
 }
 .menu-item:hover { background: var(--bg-hover); }
 .menu-separator { height: 1px; background: var(--border); margin: 4px 0; }
+.menu-item.danger { color: var(--danger); }
+.menu-label { padding: 4px 8px 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); }
+.menu-block { padding: 4px 8px 6px; }
+.menu-check { width: 13px; display: inline-flex; flex: none; }
+.project-actions .project-menu { margin-left: auto; }
+/* Seule la liste des catégories défile : la couleur en haut et Archiver en bas restent visibles. */
+.project-menu .popover.menu { left: auto; right: 0; width: 240px; max-height: none; overflow: visible; }
+.menu-scroll { display: flex; flex-direction: column; max-height: 168px; overflow-y: auto; }
 
 .tag { background: var(--bg-elev-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
 .empty { color: var(--text-muted); padding: 30px 0; text-align: center; }

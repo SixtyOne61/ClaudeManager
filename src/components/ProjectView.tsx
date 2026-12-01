@@ -69,6 +69,7 @@ import {
 } from "../sections";
 import { t } from "../i18n";
 import { ColorPicker } from "./ColorPicker";
+import { ProjectMenu } from "./ProjectMenu";
 import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
 import { TextPrompt, WorktreePrompt } from "./Dialogs";
 import { worktreeNameError } from "../pty";
@@ -181,7 +182,9 @@ export function ProjectView(props: Props) {
     );
   }, [p.sessions, query, deepHits]);
 
-  const categoryId = config.categories.find((c) => c.projectKeys.includes(p.key))?.id ?? "";
+  const category = config.categories.find((c) => c.projectKeys.includes(p.key));
+  const categoryId = category?.id ?? "";
+  const categoryName = category?.name;
   const color = config.projects[p.key]?.color;
   const canLaunch = p.exists && !!p.path;
 
@@ -506,14 +509,21 @@ export function ProjectView(props: Props) {
             <Pencil size={15} />
           </button>
         </div>
-        <button
-          className="project-path"
-          title={isMac ? t("project.header.openInFinder") : t("project.header.openInExplorer")}
-          disabled={!canLaunch}
-          onClick={() => p.path && api.openFolder(p.path).catch((e) => props.onError(errorMessage(e)))}
-        >
-          <FolderOpen size={13} /> {p.path ?? t("project.header.unknownPath")}
-        </button>
+        <div className="project-subline">
+          <button
+            className="project-path"
+            title={isMac ? t("project.header.openInFinder") : t("project.header.openInExplorer")}
+            disabled={!canLaunch}
+            onClick={() => p.path && api.openFolder(p.path).catch((e) => props.onError(errorMessage(e)))}
+          >
+            <FolderOpen size={13} /> {p.path ?? t("project.header.unknownPath")}
+          </button>
+          {categoryName && (
+            <span className="tag project-category" title={t("project.header.category")}>
+              {categoryName}
+            </span>
+          )}
+        </div>
         <div className="project-actions">
           <button
             className="btn primary"
@@ -536,27 +546,16 @@ export function ProjectView(props: Props) {
           <button className="btn ghost" onClick={() => setAddingPrompt(true)} title={t("pendingPrompts.addHint")}>
             <NotebookPen size={14} /> {t("pendingPrompts.add")}
           </button>
-          <ColorPicker value={color} onChange={props.onColor} title={t("common.color")} />
-          <select className="select" value={categoryId} onChange={(e) => props.onMove(e.target.value || null)} title={t("project.header.category")}>
-            <option value="">{t("sidebar.projects.uncategorized")}</option>
-            {config.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="btn ghost"
-            onClick={props.onArchiveProject}
-            title={t("project.header.archiveHint")}
-          >
-            <Archive size={14} /> {t("project.header.archive")}
-          </button>
-          {p.sessions.length === 0 && (
-            <button className="btn ghost" onClick={props.onForget} title={t("project.header.forgetHint")}>
-              <X size={14} /> {t("project.header.forget")}
-            </button>
-          )}
+          <ProjectMenu
+            config={config}
+            color={color}
+            categoryId={categoryId}
+            canForget={p.sessions.length === 0}
+            onColor={props.onColor}
+            onMove={props.onMove}
+            onArchive={props.onArchiveProject}
+            onForget={props.onForget}
+          />
         </div>
       </header>
 

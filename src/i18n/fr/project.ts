@@ -10,6 +10,7 @@ export default {
   "project.header.newConversationHint": "Lance « claude » dans le terminal intégré (rangée dans « {section} »)",
   "project.header.newWorktree": "Dans un nouveau worktree",
   "project.header.newWorktreeHint": "Nouvelle conversation dans un nouveau worktree : copie de travail séparée (claude --worktree)",
+  "project.header.more": "Plus d'actions",
   "project.header.category": "Catégorie",
   "project.header.archive": "Archiver le projet",
   "project.header.archiveHint": "Archive le projet et toutes ses conversations : il disparaît de la barre latérale et se restaure depuis les Archives (le dossier n'est pas touché)",
