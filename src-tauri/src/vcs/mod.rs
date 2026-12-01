@@ -168,7 +168,11 @@ pub fn detect(dir: &Path, forced: Option<Kind>) -> Repo {
         Some(Kind::None) => Repo::none(dir),
         Some(Kind::Git) => git::detect(dir).unwrap_or_else(|| Repo::none(dir)),
         Some(Kind::P4) => p4::detect(dir).unwrap_or_else(|| Repo::none(dir)),
-        None => git::detect(dir).or_else(|| p4::detect(dir)).unwrap_or_else(|| Repo::none(dir)),
+        // Un `.git` que git refuse (ex. égaré dans un workspace Perforce) ne masque pas p4.
+        None => git::detect(dir)
+            .filter(|r| git::usable(&r.root))
+            .or_else(|| p4::detect(dir))
+            .unwrap_or_else(|| Repo::none(dir)),
     }
 }
 
@@ -369,6 +373,16 @@ pub mod commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_detection_skips_refused_git() {
+        // `.git` que git refuse : la détection automatique ne retient pas git.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".git"), "gitdir: introuvable\n").unwrap();
+        assert_ne!(detect(tmp.path(), None).kind, Kind::Git);
+        // Forcé par l'utilisateur : son choix est respecté.
+        assert_eq!(detect(tmp.path(), Some(Kind::Git)).kind, Kind::Git);
+    }
 
     #[test]
     fn relative_paths() {

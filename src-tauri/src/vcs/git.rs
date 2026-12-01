@@ -23,6 +23,12 @@ pub fn detect(dir: &Path) -> Option<Repo> {
     })
 }
 
+/// git accepte de travailler dans `root` (un `.git` présent ne suffit pas : propriétaire
+/// différent, `safe.directory`, worktree cassé, git absent).
+pub fn usable(root: &Path) -> bool {
+    git(root, &["rev-parse", "--git-dir"]).map(|o| o.ok).unwrap_or(false)
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
     let mut all = vec!["-c", "core.quotepath=false"];
     all.extend_from_slice(args);
@@ -40,6 +46,13 @@ fn verify(root: &Path, rev: &str) -> Result<bool, String> {
 
 /// Base de comparaison (voir l'en-tête du module).
 pub fn base(root: &Path) -> Result<String, String> {
+    // Un `.git` présent ne suffit pas : git peut refuser le dossier (propriétaire différent,
+    // `safe.directory`, worktree cassé). Sans ce contrôle, `HEAD` paraîtrait absent et `git diff`
+    // tournerait hors dépôt (aide de `--no-index` au lieu de la vraie erreur).
+    let repo = git(root, &["rev-parse", "--git-dir"])?;
+    if !repo.ok {
+        return Err(failed(&repo));
+    }
     if !verify(root, "HEAD")? {
         return Ok(EMPTY_TREE.to_string());
     }
@@ -249,6 +262,16 @@ mod tests {
         let files = files(tmp.path(), false).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].status, Status::Added);
+    }
+
+    #[test]
+    fn refused_repo_reports_git_error() {
+        // `.git` présent mais refusé par git (ici un fichier de worktree qui pointe dans le vide).
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".git"), "gitdir: introuvable\n").unwrap();
+        let err = files(tmp.path(), false).unwrap_err();
+        assert!(!err.contains("--no-index"), "{err}");
+        assert!(err.contains("not a git repository") || err.contains("introuvable"), "{err}");
     }
 
     #[test]
