@@ -53,6 +53,74 @@ pub enum Speaker {
     User,
 }
 
+/// Ramène un mot du contrat à une forme comparable : minuscules, sans accents ni espaces autour.
+fn normalize(word: &str) -> String {
+    word.trim().to_lowercase().chars().map(|c| match c {
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'à' | 'â' => 'a',
+        _ => c,
+    }).collect()
+}
+
+/// Gravité d'une remarque du reviewer. Lecture tolérante : l'ancien vocabulaire français
+/// (`bloquant`, `détail`, encore dans d'anciens fichiers de review) est accepté, et une valeur
+/// inconnue donne `Suggestion`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    Blocking,
+    #[default]
+    Suggestion,
+    Nit,
+}
+
+impl Severity {
+    pub fn parse(word: &str) -> Self {
+        match normalize(word).as_str() {
+            "blocking" | "blocker" | "bloquant" | "bloquante" => Self::Blocking,
+            "nit" | "detail" => Self::Nit,
+            _ => Self::Suggestion,
+        }
+    }
+
+    /// Libellé dans les messages tapés à l'auteur (en français, comme le reste du message).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blocking => "bloquant",
+            Self::Suggestion => "suggestion",
+            Self::Nit => "détail",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Severity {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self::parse(&String::deserialize(d)?))
+    }
+}
+
+/// Réponse du reviewer sur un fil déjà ouvert. Lecture tolérante : `résolu` / `maintenu` sont
+/// acceptés, et une valeur inconnue donne `Kept`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ThreadVerdict {
+    Resolved,
+    #[default]
+    Kept,
+}
+
+impl ThreadVerdict {
+    pub fn parse(word: &str) -> Self {
+        if normalize(word).starts_with("resol") { Self::Resolved } else { Self::Kept }
+    }
+}
+
+impl<'de> Deserialize<'de> for ThreadVerdict {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self::parse(&String::deserialize(d)?))
+    }
+}
+
 /// État d'un fil.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -84,8 +152,8 @@ pub struct Thread {
     pub file: String,
     /// Plage de lignes (côté nouveau fichier), ou `None` : le fichier entier.
     pub lines: Option<(u32, u32)>,
-    /// Gravité donnée par le reviewer : `bloquant`, `suggestion` ou `détail`.
-    pub severity: Option<String>,
+    /// Gravité donnée par le reviewer.
+    pub severity: Option<Severity>,
     pub status: ThreadStatus,
     /// L'auteur ou le reviewer propose de le résoudre (seul l'utilisateur résout).
     pub resolution_proposed: bool,
@@ -136,6 +204,11 @@ pub struct Review {
     /// Prochains numéros de fil.
     pub next_remark: u32,
     pub next_comment: u32,
+    /// Numéro du dernier instantané `diff-<n>.diff`, celui envoyé au reviewer.
+    pub snapshot: u32,
+    /// Instantané approuvé par le reviewer, s'il a approuvé : la fenêtre de diff signale les
+    /// fichiers modifiés depuis. Effacé quand le reviewer repasse.
+    pub approved_snapshot: Option<u32>,
     /// Message de commit ou description de la changelist (proposé par l'auteur, modifiable).
     pub commit_message: Option<String>,
     pub started_at: u64,
@@ -208,6 +281,29 @@ mod tests {
         assert_eq!(load(tmp.path(), A), Some(r.clone()));
         assert_eq!(list(tmp.path()), vec![r]);
         assert!(save(tmp.path(), &Review { author_id: "../x".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn contract_words_old_and_new() {
+        assert_eq!(Severity::parse("blocking"), Severity::Blocking);
+        assert_eq!(Severity::parse(" Bloquant "), Severity::Blocking);
+        assert_eq!(Severity::parse("détail"), Severity::Nit);
+        assert_eq!(Severity::parse("nit"), Severity::Nit);
+        assert_eq!(Severity::parse("majeur"), Severity::Suggestion);
+        assert_eq!(ThreadVerdict::parse("resolved"), ThreadVerdict::Resolved);
+        assert_eq!(ThreadVerdict::parse("Résolu"), ThreadVerdict::Resolved);
+        assert_eq!(ThreadVerdict::parse("maintenu"), ThreadVerdict::Kept);
+        assert_eq!(ThreadVerdict::parse("??"), ThreadVerdict::Kept);
+    }
+
+    #[test]
+    fn old_review_file_still_readable() {
+        let old = r#"{"authorId":"a","threads":[{"id":"r1","file":"a.rs","severity":"bloquant"},{"id":"r2","file":"b.rs","severity":"détail"},{"id":"r3","file":"c.rs","severity":null}]}"#;
+        let r: Review = serde_json::from_str(old).unwrap();
+        let sev: Vec<_> = r.threads.iter().map(|t| t.severity).collect();
+        assert_eq!(sev, [Some(Severity::Blocking), Some(Severity::Nit), None]);
+        // Réécrit dans le nouveau vocabulaire.
+        assert!(serde_json::to_string(&r).unwrap().contains(r#""severity":"blocking""#));
     }
 
     #[test]

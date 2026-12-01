@@ -93,6 +93,27 @@ function ReviewScreen({ review }: { review: Review }) {
   }, [cwd, review.change, authorId]);
   useEffect(reload, [reload]);
 
+  // Fichiers modifiés après l'approbation du reviewer (jamais relus par lui) : signalés.
+  const [changedAfter, setChangedAfter] = useState<ReadonlySet<string>>(new Set());
+  const approvedSnapshot = review.approvedSnapshot ?? null;
+  useEffect(() => {
+    if (!files || approvedSnapshot === null) {
+      setChangedAfter(new Set());
+      return;
+    }
+    let live = true;
+    api
+      .reviewChangedSinceApproval(
+        authorId,
+        files.map((f) => ({ path: f.path, diff: f.diff ?? null })),
+      )
+      .then((paths) => live && setChangedAfter(new Set(paths)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [files, approvedSnapshot, authorId]);
+
   // Fin de chaque tour de l'auteur : le diff se rafraîchit.
   useEffect(() => {
     let wasRunning = false;
@@ -185,6 +206,11 @@ function ReviewScreen({ review }: { review: Review }) {
               <button key={f.path} className="review-file-item" onClick={() => scrollTo(f.path)} title={f.path}>
                 <StatusIcon status={f.status} />
                 <span className="review-file-name">{f.path}</span>
+                {changedAfter.has(f.path) && (
+                  <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
+                    {t("review.window.changedAfterApproval")}
+                  </span>
+                )}
                 {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
                 {open > 0 && <span className="review-tag count">{open}</span>}
               </button>
@@ -196,6 +222,11 @@ function ReviewScreen({ review }: { review: Review }) {
           {error && (
             <div className="banner warn" onClick={() => setError(null)}>
               {error}
+            </div>
+          )}
+          {changedAfter.size > 0 && (
+            <div className="banner review-changed-after-banner" role="status">
+              {t("review.window.changedAfterApprovalCount", { count: changedAfter.size })}
             </div>
           )}
           {orphanThreads.length > 0 && files && (

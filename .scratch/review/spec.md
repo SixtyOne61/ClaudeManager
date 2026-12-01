@@ -48,9 +48,9 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 - Quand le module est activé, un onglet **Review** apparaît. Il contient :
   - le pitch de base du reviewer (modifiable, avec « Rétablir le défaut ») ;
   - le nombre maximum d'itérations (3 par défaut) ;
-  - le modèle du reviewer (par défaut, celui de l'auteur) ;
-  - un sélecteur de projet, puis pour ce projet l'**ajout de pitch** et la surcharge du modèle.
-- Tout est stocké dans `config.json`, sous `modules.review` : `{ enabled, basePitch, maxIterations, model, projects: { <clé projet>: { pitchAddition, model } } }`.
+  - le modèle du reviewer (Opus 5.5 par défaut, `claude-opus-5-5`) ;
+  - un sélecteur de projet, puis pour ce projet l'**ajout de pitch**, la surcharge du modèle et la **commande de vérification** (`cargo test`, `npm run check`…, vide par défaut).
+- Tout est stocké dans `config.json`, sous `modules.review` : `{ enabled, basePitch, maxIterations, model, projects: { <clé projet>: { pitchAddition, model, checkCommand } } }`.
 - Quand le module est désactivé, l'onglet disparaît mais les données sont conservées, et `/pair-review` passe tel quel à Claude Code.
 
 ## Déclenchement : `/pair-review`
@@ -63,22 +63,26 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 
 1. L'app calcule le diff de la changelist cible et l'écrit dans un fichier temporaire. Les fichiers binaires ne sont pas inclus, seulement listés.
 2. Elle lance une **conversation reviewer**, enfant de celle de l'auteur :
-   - commande : `claude --session-id <uuid> --model <modèle> --disallowedTools Bash,PowerShell,Edit,Write,NotebookEdit` (lecture seule, sans shell) ;
+   - commande : `claude --session-id <uuid> --model <modèle> --tools=Read,Grep,Glob --strict-mcp-config` (liste blanche de lecture : ni shell, ni écriture, ni `Agent`, ni web ; aucun serveur MCP) ;
    - le terminal tourne sans affichage : l'app répond elle-même à la question de position du curseur que la console Windows pose au démarrage ;
-   - premier message : le pitch de base, l'ajout du projet, le diff lui-même (coupé au-delà de 60 000 caractères, avec la liste des autres fichiers), la liste des binaires et le contrat de réponse. Il n'y a pas de fichier de diff hors du dépôt : `--add-dir` ferait poser une question de confiance.
+   - premier message : le pitch de base, l'ajout du projet, ce que l'utilisateur a demandé à l'auteur (voir ci-dessous), le résultat de la vérification (voir ci-dessous), le diff lui-même (coupé au-delà de 60 000 caractères, avec la liste des autres fichiers), la liste des binaires et le contrat de réponse. Il n'y a pas de fichier de diff hors du dépôt : `--add-dir` ferait poser une question de confiance.
+   - **demande de l'utilisateur** : l'app extrait de son `.jsonl` les messages que l'utilisateur a tapés chez l'auteur (sans les commandes, les messages `[Review…]` et `[Analyse de fin de conversation]` tapés par l'app, ni le premier message d'une suite de hand off). Chaque message est coupé vers 1 500 caractères ; au-delà de 8 000 en tout, on garde le premier et les plus récents, avec « (N messages omis) ». Les messages sont cités (`> `), avec la consigne de vérifier que le changement répond à la demande, sans plus ni moins. Elle n'est renvoyée qu'à « Repasser par le reviewer » ;
+   - **vérification** : si le projet a une commande de vérification, l'app la lance avant chaque message au reviewer (premier passage, suites, « Repasser par le reviewer »), dans le dossier de l'auteur, par le shell (`cmd /C` ou `sh -c`), au plus 10 minutes (au-delà : arrêtée, « délai dépassé »). Le bandeau affiche « vérification… » ; « Interrompre » l'arrête. Succès : une ligne « Vérification `<commande>` : OK ». Échec : le code de sortie et la fin de la sortie (vers 8 000 caractères) dans un bloc de code, avec la consigne qu'un échec lié au changement est `blocking`.
 3. Le reviewer peut lire tout le dépôt pour avoir le contexte. Il termine chaque tour par un bloc JSON :
 
    ```json
    { "verdict": "approved" | "changes_requested",
-     "remarks": [{ "file": "…", "lines": [12, 18], "severity": "bloquant" | "suggestion" | "détail", "message": "…" }],
-     "threads": [{ "id": "r3", "status": "résolu" | "maintenu", "reply": "…" }] }
+     "remarks": [{ "file": "…", "lines": [12, 18], "severity": "blocking" | "suggestion" | "nit", "message": "…" }],
+     "threads": [{ "id": "r3", "status": "resolved" | "kept", "reply": "…" }] }
    ```
 
+   Le vocabulaire du contrat est en ASCII ; l'app accepte encore l'ancien (`bloquant`, `détail`, `résolu`, `maintenu`), et une valeur inconnue vaut `suggestion` ou `kept`. L'affichage reste traduit (« bloquant », « suggestion », « détail »).
+
    Si le bloc est absent ou invalide, l'app demande une fois de le reformater. Au deuxième échec, la boucle se met en pause et l'utilisateur prend la main.
-4. Chaque remarque devient un **fil de commentaire** (id `r1`, `r2`…). L'app tape chez l'auteur un message `[Review]` qui liste les remarques avec leur id (`[Review #r3] src/foo.rs:12-18 — …`). L'auteur répond point par point en reprenant les id, et corrige ce qu'il juge utile.
-5. À la fin du tour de l'auteur, l'app recalcule le diff et renvoie au reviewer les réponses de l'auteur et le nouveau diff. On revient alors à l'étape 3.
+4. Chaque remarque devient un **fil de commentaire** (id `r1`, `r2`…). L'app tape chez l'auteur un message `[Review]` qui liste les remarques avec leur id (`[Review #r3] src/foo.rs:12-18 — …`). L'auteur répond point par point en reprenant les id, et corrige ce qu'il juge utile : il peut refuser une remarque fausse ou hors sujet en expliquant pourquoi. L'app garde au plus 10 remarques par passage (les `blocking` d'abord) ; le pitch par défaut demande de vérifier un bug avant de le signaler et réserve `blocking` aux bugs, pertes de données, failles et écarts avec la demande. À la suite, le reviewer ne rouvre pas un point résolu et ne maintient une remarque que si l'argument de l'auteur est faux.
+5. À la fin du tour de l'auteur, l'app recalcule le diff (nouvel instantané `diff-<n>.diff`) et renvoie au reviewer les réponses de l'auteur et **seulement ce qui a changé depuis le diff qu'il a relu**, par fichier : le diff complet des fichiers modifiés ou ajoutés depuis, la liste des fichiers sortis du diff et celle des fichiers inchangés. Le diff complet n'est renvoyé que quand le reviewer n'a plus le précédent (« Repasser par le reviewer », instantané introuvable). On revient alors à l'étape 3.
 6. La boucle s'arrête :
-   - sur `approved` : s'il reste des remarques non bloquantes, l'auteur les reçoit quand même et y répond une fois, sans nouveau passage du reviewer ;
+   - sur `approved` : s'il reste des remarques non bloquantes, l'auteur les reçoit quand même et y répond une fois, sans nouveau passage du reviewer. L'instantané approuvé est gardé (`approvedSnapshot`) : la fenêtre de diff signale les fichiers modifiés depuis ;
    - après N itérations ;
    - sur « Interrompre » ;
    - si une conversation passe en *action requise* (une permission ou une question) : c'est une pause, et l'utilisateur prend la main.
@@ -98,6 +102,7 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
   - le bouton **Approuver**.
 - Les fichiers binaires sont listés (modifié, ajouté ou supprimé) sans diff. On peut les commenter au niveau du fichier.
 - Le diff se rafraîchit à chaque fin de tour de l'auteur, sans perdre la position de lecture.
+- Les fichiers dont le diff a changé depuis l'approbation du reviewer portent le badge « modifié après la review IA », avec un rappel en haut (« N fichiers modifiés après l'approbation du reviewer »). Le badge disparaît quand le reviewer repasse.
 
 ## Fils de commentaire
 

@@ -32,6 +32,12 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
     api.reviewDefaultPitch().then(setDefaultPitch, () => {});
   }, []);
   const savedPitch = settings.basePitch ?? defaultPitch;
+
+  // Modèle par défaut du reviewer (sans réglage), lu dans le backend.
+  const [defaultModel, setDefaultModel] = useState("");
+  useEffect(() => {
+    api.reviewDefaultModel().then(setDefaultModel, () => {});
+  }, []);
   const [pitch, setPitch] = useState(savedPitch);
   useEffect(() => setPitch(savedPitch), [savedPitch]);
   const commitPitch = () => {
@@ -102,10 +108,15 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
       <div className="settings-rule">
         <ModelField
           label={t("review.settings.model")}
-          placeholder={t("review.settings.modelDefault")}
+          placeholder={t("review.settings.modelDefault", { model: defaultModel })}
           value={settings.model ?? ""}
           onCommit={(m) => onChange((c) => setReviewModel(c, m))}
         />
+        <div className="settings-inline-actions">
+          <button type="button" className="btn small ghost" disabled={!settings.model} onClick={() => onChange((c) => setReviewModel(c, ""))}>
+            {t("review.settings.resetModel")}
+          </button>
+        </div>
       </div>
 
       <h4 className="settings-heading review-settings-project-heading">{t("review.settings.projectTitle")}</h4>
@@ -130,6 +141,9 @@ function ProjectSection(props: { config: Config; projectKey: string; path: strin
   const saved = prefs.pitchAddition ?? "";
   const [addition, setAddition] = useState(saved);
   useEffect(() => setAddition(saved), [saved]);
+  const savedCheck = prefs.checkCommand ?? "";
+  const [check, setCheck] = useState(savedCheck);
+  useEffect(() => setCheck(savedCheck), [savedCheck]);
 
   const forced = config.projects[projectKey]?.vcs ?? null;
   const [detected, setDetected] = useState<VcsRepo | null>(null);
@@ -166,6 +180,19 @@ function ProjectSection(props: { config: Config; projectKey: string; path: strin
           value={prefs.model ?? ""}
           onCommit={(m) => onChange((c) => setReviewProject(c, projectKey, { model: m }))}
         />
+      </div>
+      <div className="settings-rule">
+        <label className="settings-field">
+          {t("review.settings.checkCommand")}
+          <input
+            type="text"
+            value={check}
+            placeholder={t("review.settings.checkCommandPlaceholder")}
+            onChange={(e) => setCheck(e.target.value)}
+            onBlur={() => check.trim() !== savedCheck && onChange((c) => setReviewProject(c, projectKey, { checkCommand: check }))}
+          />
+        </label>
+        <small className="settings-rule-help">{t("review.settings.checkCommandHelp")}</small>
       </div>
       <div className="settings-rule">
         <label className="settings-field">

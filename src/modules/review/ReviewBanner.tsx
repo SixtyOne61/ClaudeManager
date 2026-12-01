@@ -9,7 +9,7 @@ import { ArrowLeft, ArrowRight, FileDiff, Loader2, ShieldAlert, Square, X } from
 import { useActivities, isAwaitingPermission } from "../../activity";
 import { api, type ReviewStopReason } from "../../api";
 import { t, type MessageKey } from "../../i18n";
-import { interruptReview, reviewOfAuthor, reviewOfReviewer, useReviewRun, useReviews } from "./loop";
+import { interruptReview, reviewOfAuthor, reviewOfReviewer, useReviewRun, useReviews, type LoopStep } from "./loop";
 
 /** Texte du bandeau après la boucle, selon la raison de l'arrêt. */
 const STOPPED: Record<ReviewStopReason, MessageKey> = {
@@ -20,6 +20,13 @@ const STOPPED: Record<ReviewStopReason, MessageKey> = {
   reviewerStart: "review.banner.stoppedReviewerStart",
   authorTurn: "review.banner.stoppedAuthorTurn",
   failed: "review.banner.stoppedFailed",
+};
+
+/** Texte du bandeau pendant la boucle, selon l'étape. */
+const STEP: Record<LoopStep, MessageKey> = {
+  checking: "review.banner.checking",
+  reviewer: "review.banner.reviewerTurn",
+  author: "review.banner.authorTurn",
 };
 
 interface Props {
@@ -55,7 +62,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
               ? t("review.banner.waitingAuthor")
               : run.interrupting
                 ? t("review.banner.interrupting")
-                : t(run.step === "reviewer" ? "review.banner.reviewerTurn" : "review.banner.authorTurn", vars)}
+                : t(STEP[run.step], vars)}
         </span>
         <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />

@@ -314,6 +314,8 @@ export interface Config {
 export interface ReviewProjectSettings {
   pitchAddition?: string | null;
   model?: string | null;
+  /** Commande de vérification lancée par l'app avant chaque message au reviewer. */
+  checkCommand?: string | null;
 }
 
 /** Réglages du module Review. */
@@ -322,7 +324,7 @@ export interface ReviewSettings {
   /** Pitch de base (null : pitch par défaut). */
   basePitch?: string | null;
   maxIterations: number;
-  /** Modèle du reviewer (null : celui de Claude Code par défaut). */
+  /** Modèle du reviewer (null : modèle par défaut du reviewer, voir `reviewDefaultModel`). */
   model?: string | null;
   projects: Record<string, ReviewProjectSettings>;
 }
@@ -338,6 +340,8 @@ export type ReviewStopReason = "approved" | "maxIterations" | "interrupted" | "i
 /** Émetteur d'un message de fil. */
 export type ReviewSpeaker = "reviewer" | "author" | "user";
 export type ReviewThreadStatus = "open" | "resolved" | "obsolete";
+/** Gravité d'une remarque du reviewer. */
+export type ReviewSeverity = "blocking" | "suggestion" | "nit";
 
 export interface ReviewThreadMessage {
   speaker: ReviewSpeaker;
@@ -351,7 +355,7 @@ export interface ReviewThread {
   file: string;
   /** Plage de lignes du nouveau fichier, ou null : le fichier entier. */
   lines: [number, number] | null;
-  severity: string | null;
+  severity: ReviewSeverity | null;
   status: ReviewThreadStatus;
   resolutionProposed: boolean;
   messages: ReviewThreadMessage[];
@@ -375,6 +379,10 @@ export interface Review {
   threads: ReviewThread[];
   nextRemark: number;
   nextComment: number;
+  /** Numéro du dernier instantané du diff envoyé au reviewer. */
+  snapshot: number;
+  /** Instantané approuvé par le reviewer (null : pas d'approbation, ou le reviewer est repassé). */
+  approvedSnapshot: number | null;
   commitMessage: string | null;
   startedAt: number;
   updatedAt: number;
@@ -487,9 +495,18 @@ export const api = {
   /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
   /** Pitch de base du reviewer par défaut (module Review). */
   reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
+  /** Modèle du reviewer par défaut (sans réglage). */
+  reviewDefaultModel: () => invoke<string>("review_default_model"),
   /** `/pair-review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
   reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string) =>
-    invoke<{ review: Review; firstMessage: string; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),
+    invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),
+  /** Premier message au reviewer ; lance d'abord la commande de vérification du projet, s'il en a une. */
+  reviewFirstMessage: (authorId: string) => invoke<string>("review_first_message", { authorId }),
+  /** Arrête la vérification en cours (« Interrompre »). */
+  reviewCancelCheck: (authorId: string) => invoke<void>("review_cancel_check", { authorId }),
+  /** Fichiers dont le diff a changé depuis l'approbation du reviewer. */
+  reviewChangedSinceApproval: (authorId: string, files: { path: string; diff?: string | null }[]) =>
+    invoke<string[]>("review_changed_since_approval", { authorId, files }),
   reviewGet: (authorId: string) => invoke<Review | null>("review_get", { authorId }),
   reviewList: () => invoke<Review[]>("review_list"),
   reviewReviewerTurn: (authorId: string, prompt: string) => invoke<ReviewerTurn>("review_reviewer_turn", { authorId, prompt }),

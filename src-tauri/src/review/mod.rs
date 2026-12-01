@@ -2,7 +2,10 @@
 //! **reviewer** en lecture seule, puis par l'utilisateur, avant de pousser. Voir
 //! `.scratch/review/spec.md`, ADR 0004 et 0005.
 
+pub mod check;
 pub mod exchange;
+pub mod interdiff;
+pub mod request;
 pub mod state;
 pub mod threads;
 
@@ -11,12 +14,21 @@ use std::collections::HashMap;
 
 /// Pitch de base du reviewer, quand l'utilisateur n'en a pas choisi d'autre.
 pub const DEFAULT_PITCH: &str = "Tu es le reviewer d'un changement de code écrit par un autre agent (l'auteur). Relis-le comme un développeur senior exigeant mais pragmatique :
+- conformité à la demande : le changement fait-il ce que l'utilisateur a demandé, sans plus ni moins (oubli, périmètre dépassé, mauvaise interprétation) ;
 - correction : bugs, cas limites, erreurs non gérées, concurrence, fuites ;
 - conception : le code est-il à la bonne place, simple, cohérent avec le reste du dépôt ;
 - lisibilité : noms, commentaires utiles, code mort ;
 - sécurité et performances quand c'est pertinent ;
 - tests : ce qui change est-il vérifié.
-Lis le code autour du diff pour juger en contexte. Ne signale que ce qui mérite d'être changé, sans pinaillage de style déjà couvert par les outils. Sois précis : fichier, lignes, problème, correction proposée.";
+Lis le code autour du diff pour juger en contexte. Ne signale que ce qui mérite d'être changé, sans pinaillage de style déjà couvert par les outils. Sois précis : fichier, lignes, problème, correction proposée.
+Avant de signaler un bug, vérifie-le en lisant le code concerné (appelants, types, tests). N'affirme rien que tu n'as pas vérifié.
+`blocking` est réservé aux bugs, aux pertes de données, aux failles et aux écarts avec la demande, jamais au style.
+Aucune remarque est une réponse valable.
+Au plus 10 remarques par passage, classées de la plus grave à la moins grave.";
+
+/// Modèle du reviewer quand ni le projet ni le réglage général n'en choisissent : un modèle fort,
+/// souvent différent de celui de l'auteur (d'autres angles morts).
+pub const DEFAULT_REVIEWER_MODEL: &str = "claude-opus-5-5";
 
 /// Itérations reviewer ↔ auteur par défaut, et bornes.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 3;
@@ -31,7 +43,7 @@ pub struct ReviewSettings {
     pub base_pitch: Option<String>,
     /// Nombre maximum d'itérations de la boucle automatique.
     pub max_iterations: u32,
-    /// Modèle du reviewer (`--model`) ; `None` : celui de Claude Code par défaut.
+    /// Modèle du reviewer (`--model`) ; `None` : [`DEFAULT_REVIEWER_MODEL`].
     pub model: Option<String>,
     /// Réglages par clé de projet.
     pub projects: HashMap<String, ReviewProjectSettings>,
@@ -51,6 +63,9 @@ pub struct ReviewProjectSettings {
     pub pitch_addition: Option<String>,
     /// Modèle du reviewer pour ce projet (prioritaire sur le réglage général).
     pub model: Option<String>,
+    /// Commande de vérification (`cargo test`, `npm run check`…) lancée par l'app avant chaque
+    /// message au reviewer, qui en reçoit le résultat.
+    pub check_command: Option<String>,
 }
 
 impl ReviewSettings {
@@ -63,10 +78,18 @@ impl ReviewSettings {
         }
     }
 
-    /// Modèle du reviewer pour un projet (`None` : modèle par défaut de Claude Code).
-    pub fn model_for(&self, project_key: &str) -> Option<String> {
+    /// Commande de vérification d'un projet, s'il en a une.
+    pub fn check_command_for(&self, project_key: &str) -> Option<String> {
+        self.projects.get(project_key).and_then(|p| p.check_command.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    }
+
+    /// Modèle du reviewer pour un projet : celui du projet, sinon le réglage général, sinon
+    /// [`DEFAULT_REVIEWER_MODEL`].
+    pub fn model_for(&self, project_key: &str) -> String {
         let clean = |m: Option<&String>| m.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        clean(self.projects.get(project_key).and_then(|p| p.model.as_ref())).or_else(|| clean(self.model.as_ref()))
+        clean(self.projects.get(project_key).and_then(|p| p.model.as_ref()))
+            .or_else(|| clean(self.model.as_ref()))
+            .unwrap_or_else(|| DEFAULT_REVIEWER_MODEL.to_string())
     }
 }
 
@@ -77,19 +100,23 @@ pub struct Modules {
     pub review: ReviewSettings,
 }
 
-/// Outils retirés au reviewer : il ne modifie rien et ne lance aucune commande (lecture seule).
-pub const REVIEWER_DISALLOWED_TOOLS: &str = "Bash,PowerShell,Edit,Write,NotebookEdit";
+/// Seuls outils intégrés donnés au reviewer (`claude --tools`) : une liste blanche de lecture.
+/// Pas de shell, d'écriture, d'`Agent` (un sous-agent aurait Edit et Bash) ni d'accès au web.
+pub const REVIEWER_TOOLS: &str = "Read,Grep,Glob";
 
-/// Arguments ajoutés au lancement de la conversation reviewer : modèle et outils interdits. Le
-/// diff lui est donné dans ses messages : pas de `--add-dir` vers un dossier hors du dépôt, qui
-/// ferait poser à Claude Code une question de confiance à chaque lancement.
+/// Arguments ajoutés au lancement de la conversation reviewer : modèle, outils de lecture
+/// seulement et aucun serveur MCP (`--strict-mcp-config` sans `--mcp-config` : ni outils MCP
+/// qui écrivent, ni leurs définitions chargées à chaque tour). Vérifié sur Claude Code 2.1.333.
+/// Le diff lui est donné dans ses messages : pas de `--add-dir` vers un dossier hors du dépôt,
+/// qui ferait poser à Claude Code une question de confiance à chaque lancement.
 pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review) -> Vec<String> {
-    let mut args = Vec::new();
-    if let Some(m) = settings.model_for(&review.project_key) {
-        args.extend(["--model".to_string(), m]);
-    }
-    args.extend(["--disallowedTools".to_string(), REVIEWER_DISALLOWED_TOOLS.to_string()]);
-    args
+    vec![
+        "--model".to_string(),
+        settings.model_for(&review.project_key),
+        // Forme `--tools=…` : l'option accepte plusieurs valeurs et avalerait l'argument suivant.
+        format!("--tools={REVIEWER_TOOLS}"),
+        "--strict-mcp-config".to_string(),
+    ]
 }
 
 /// Range le reviewer juste après l'auteur, dans la section de l'auteur.
@@ -123,6 +150,12 @@ pub mod commands {
         super::DEFAULT_PITCH
     }
 
+    /// Modèle du reviewer par défaut (affiché quand le champ est vide).
+    #[tauri::command]
+    pub fn review_default_model() -> &'static str {
+        super::DEFAULT_REVIEWER_MODEL
+    }
+
     fn app_dir(app: &AppHandle) -> std::path::PathBuf {
         app.state::<crate::AppState>().paths.app_dir.clone()
     }
@@ -146,19 +179,44 @@ pub mod commands {
         Ok(r)
     }
 
-    /// Calcule la changelist cible ; une copie de son diff est gardée dans `diff-<n>.diff` (pour
-    /// relire ce que le reviewer a reçu). Renvoie le diff, la liste des binaires et le nombre de
-    /// fichiers.
-    fn write_diff(app: &AppHandle, r: &Review, n: u32) -> Result<(String, Vec<String>, usize), String> {
+    /// Calcule le diff de la changelist cible et le garde comme nouvel instantané
+    /// `diff-<n>.diff` (`Review::snapshot`), celui qu'on envoie au reviewer. Renvoie le diff et
+    /// le nombre de fichiers.
+    fn write_diff(app: &AppHandle, r: &mut Review) -> Result<(String, usize), String> {
         let repo = vcs::commands::repo(app, &r.cwd);
         let files = vcs::files(&repo, r.change.as_deref())?;
         let dir = state::work_dir(&app_dir(app), &r.author_id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = dir.join(format!("diff-{n}.diff"));
+        r.snapshot += 1;
         let text = vcs::full_diff(&files);
-        let _ = std::fs::write(&path, &text);
-        let binaries = files.iter().filter(|f| f.binary).map(|f| f.path.clone()).collect();
-        Ok((text, binaries, files.len()))
+        let _ = std::fs::write(dir.join(format!("diff-{}.diff", r.snapshot)), &text);
+        Ok((text, files.len()))
+    }
+
+    /// Instantané `diff-<n>.diff` de cette review, s'il existe encore.
+    fn read_snapshot(app: &AppHandle, r: &Review, n: u32) -> Option<String> {
+        if n == 0 {
+            return None;
+        }
+        std::fs::read_to_string(state::work_dir(&app_dir(app), &r.author_id).ok()?.join(format!("diff-{n}.diff"))).ok()
+    }
+
+    /// Demande de l'utilisateur à l'auteur, extraite de son `.jsonl` (section du message au
+    /// reviewer, vide si aucune).
+    fn request_section(app: &AppHandle, r: &Review) -> String {
+        let state = app.state::<crate::AppState>();
+        let Some(path) = crate::conversation::locate(state.scanner.root(), &r.author_id, Some(&r.cwd)) else { return String::new() };
+        let successor = crate::handoff::parent_of(&state.config.lock().unwrap(), &r.author_id).is_some();
+        let chunk = crate::conversation::read_chunk(&path, 0, 0);
+        super::request::section(&super::request::user_request(&chunk.entries, successor))
+    }
+
+    /// Lance la commande de vérification du projet, s'il en a une, et renvoie la section du
+    /// message au reviewer (vide sans commande, ou si la vérification a été interrompue).
+    fn check_section(app: &AppHandle, r: &Review) -> String {
+        let Some(command) = settings(app).check_command_for(&r.project_key) else { return String::new() };
+        let outcome = super::check::run(&r.author_id, &command, std::path::Path::new(&r.cwd), super::check::TIMEOUT);
+        super::check::report(&command, &outcome)
     }
 
     /// Changelist relue en p4 : la changelist de conversation ; à défaut (conversation commencée
@@ -186,13 +244,12 @@ pub mod commands {
     #[serde(rename_all = "camelCase")]
     pub struct Started {
         pub review: Review,
-        /// Premier message à taper dans la conversation reviewer.
-        pub first_message: String,
         pub config: crate::config::Config,
     }
 
-    /// `/review` : prépare une review du travail de `author_id` (diff de la changelist cible),
-    /// la conversation reviewer `reviewer_id` étant lancée ensuite par l'interface.
+    /// `/pair-review` : prépare une review du travail de `author_id` (diff de la changelist
+    /// cible, premier instantané), la conversation reviewer `reviewer_id` étant lancée ensuite
+    /// par l'interface avec [`review_first_message`].
     #[tauri::command(async)]
     pub fn review_start(app: AppHandle, author_id: String, reviewer_id: String, cwd: String, project_key: String) -> Result<Started, String> {
         crate::actions::validate_session_id(&reviewer_id)?;
@@ -205,7 +262,7 @@ pub mod commands {
         }
         let repo = vcs::commands::repo(&app, &cwd);
         let change = (repo.kind == Kind::P4).then(|| target_changelist(&app, &author_id, &cwd, &repo));
-        let review = Review {
+        let mut review = Review {
             author_id: author_id.clone(),
             reviewer_id: reviewer_id.clone(),
             cwd: cwd.clone(),
@@ -216,12 +273,10 @@ pub mod commands {
             started_at: now(),
             ..Default::default()
         };
-        let (diff, binaries, count) = write_diff(&app, &review, 1)?;
+        let (_, count) = write_diff(&app, &mut review)?;
         if count == 0 {
             return Err(ui_err("review.nothingToReview", json!({})));
         }
-        let root = repo.root.to_string_lossy().to_string();
-        let first_message = exchange::reviewer_first(&settings.pitch_for(&project_key), &root, &diff, &binaries);
         let review = save(&app, review)?;
         let state = app.state::<crate::AppState>();
         let config = {
@@ -230,7 +285,25 @@ pub mod commands {
             state.save_config(&cfg)?;
             cfg.clone()
         };
-        Ok(Started { review, first_message, config })
+        Ok(Started { review, config })
+    }
+
+    /// Premier message au reviewer : pitch, demande de l'utilisateur, résultat de la
+    /// vérification (lancée ici, si le projet en a une) et diff du premier instantané.
+    #[tauri::command(async)]
+    pub fn review_first_message(app: AppHandle, author_id: String) -> Result<String, String> {
+        let r = load(&app, &author_id)?;
+        let diff = read_snapshot(&app, &r, r.snapshot).unwrap_or_default();
+        let binaries = super::interdiff::binaries(&diff);
+        let root = root(&app, &r).to_string_lossy().to_string();
+        let context = [request_section(&app, &r), check_section(&app, &r)];
+        Ok(exchange::reviewer_first(&settings(&app).pitch_for(&r.project_key), &root, &context, &diff, &binaries))
+    }
+
+    /// « Interrompre » : arrête la vérification en cours, s'il y en a une.
+    #[tauri::command]
+    pub fn review_cancel_check(author_id: String) {
+        super::check::cancel(&author_id);
     }
 
     #[tauri::command]
@@ -270,6 +343,10 @@ pub mod commands {
         let Some(reply) = last_reply(&app, &r.reviewer_id, &r.cwd, &prompt) else { return Ok(ReviewerTurn::NoReply) };
         let Some(v) = exchange::parse_verdict(&reply) else { return Ok(ReviewerTurn::Invalid) };
         exchange::apply_verdict(&mut r, &v, now());
+        // Diff approuvé : la fenêtre de diff signalera ce qui change ensuite.
+        if v.approved() {
+            r.approved_snapshot = Some(r.snapshot);
+        }
         let base = root(&app, &r);
         threads::fill_anchors(&mut r, |p| threads::file_lines(&base, p));
         let open = r.open_count();
@@ -300,13 +377,16 @@ pub mod commands {
         Ok(true)
     }
 
-    /// Itération suivante : nouveau diff et message de suite au reviewer.
+    /// Itération suivante : vérification, nouvel instantané et message de suite au reviewer,
+    /// avec seulement ce qui a changé depuis le diff qu'il a relu.
     #[tauri::command(async)]
     pub fn review_reviewer_followup(app: AppHandle, author_id: String) -> Result<String, String> {
         let mut r = load(&app, &author_id)?;
         r.iteration += 1;
-        let (diff, _, _) = write_diff(&app, &r, r.iteration + 1)?;
-        let msg = exchange::reviewer_followup(&r, &diff);
+        let check = check_section(&app, &r);
+        let previous = read_snapshot(&app, &r, r.snapshot);
+        let (diff, _) = write_diff(&app, &mut r)?;
+        let msg = exchange::reviewer_followup(&r, &[check], &exchange::followup_diff(previous.as_deref(), &diff));
         save(&app, r)?;
         Ok(msg)
     }
@@ -450,10 +530,33 @@ pub mod commands {
         r.stop_reason = None;
         r.iteration = 0;
         r.max_iterations = settings(&app).max_iterations.max(1);
-        let (diff, _, _) = write_diff(&app, &r, 1)?;
-        let msg = exchange::reviewer_followup(&r, &diff);
+        // Le reviewer repasse : l'approbation précédente ne vaut plus.
+        r.approved_snapshot = None;
+        let mut r = save(&app, r)?;
+        // Le terminal du reviewer a pu être relancé : demande et diff complets.
+        let context = [request_section(&app, &r), check_section(&app, &r)];
+        let (diff, _) = write_diff(&app, &mut r)?;
+        let msg = exchange::reviewer_followup(&r, &context, &exchange::followup_diff(None, &diff));
         save(&app, r)?;
         Ok(msg)
+    }
+
+    /// Fichier affiché dans la fenêtre de diff (voir [`review_changed_since_approval`]).
+    #[derive(serde::Deserialize)]
+    pub struct ShownFile {
+        pub path: String,
+        #[serde(default)]
+        pub diff: Option<String>,
+    }
+
+    /// Fichiers dont le diff a changé depuis l'approbation du reviewer (modifiés après sa
+    /// dernière relecture) ; vide s'il n'a pas approuvé.
+    #[tauri::command]
+    pub fn review_changed_since_approval(app: AppHandle, author_id: String, files: Vec<ShownFile>) -> Result<Vec<String>, String> {
+        let r = load(&app, &author_id)?;
+        let Some(snapshot) = r.approved_snapshot.and_then(|n| read_snapshot(&app, &r, n)) else { return Ok(Vec::new()) };
+        let current: Vec<(String, String)> = files.into_iter().filter_map(|f| Some((f.path, f.diff?))).collect();
+        Ok(super::interdiff::changed_since(&snapshot, &current))
     }
 
     #[derive(Serialize)]
@@ -515,6 +618,21 @@ mod tests {
     }
 
     #[test]
+    fn reviewer_is_read_only_without_mcp() {
+        let r = state::Review { project_key: "p".into(), ..Default::default() };
+        let args = reviewer_args(&ReviewSettings::default(), &r);
+        assert_eq!(args, ["--model", DEFAULT_REVIEWER_MODEL, "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        assert!(!args.iter().any(|a| a.contains("disallowed") || a.contains("mcp-config=")));
+    }
+
+    #[test]
+    fn default_pitch_guards_against_false_positives() {
+        for needle in ["vérifie-le en lisant le code", "jamais au style", "Aucune remarque est une réponse valable", "Au plus 10 remarques", "conformité à la demande"] {
+            assert!(DEFAULT_PITCH.contains(needle), "{needle}");
+        }
+    }
+
+    #[test]
     fn pitch_and_model_per_project() {
         let mut s = ReviewSettings::default();
         assert_eq!(s.pitch_for("p"), DEFAULT_PITCH);
@@ -522,11 +640,16 @@ mod tests {
         assert_eq!(s.pitch_for("p"), DEFAULT_PITCH);
         s.base_pitch = Some("Base".into());
         s.model = Some("sonnet".into());
-        s.projects.insert("p".into(), ReviewProjectSettings { pitch_addition: Some("Unreal : pas de new.".into()), model: Some(" opus ".into()) });
+        s.projects.insert("p".into(), ReviewProjectSettings { pitch_addition: Some("Unreal : pas de new.".into()), model: Some(" opus ".into()), check_command: Some(" cargo test ".into()) });
+        assert_eq!(s.check_command_for("p").as_deref(), Some("cargo test"));
+        assert_eq!(s.check_command_for("q"), None);
         assert_eq!(s.pitch_for("p"), "Base\n\nPropre à ce projet :\nUnreal : pas de new.");
         assert_eq!(s.pitch_for("q"), "Base");
-        assert_eq!(s.model_for("p").as_deref(), Some("opus"));
-        assert_eq!(s.model_for("q").as_deref(), Some("sonnet"));
+        assert_eq!(s.model_for("p"), "opus");
+        assert_eq!(s.model_for("q"), "sonnet");
+        s.model = Some("  ".into());
+        assert_eq!(s.model_for("q"), DEFAULT_REVIEWER_MODEL);
+        assert_eq!(ReviewSettings::default().model_for("p"), "claude-opus-5-5");
     }
 }
 

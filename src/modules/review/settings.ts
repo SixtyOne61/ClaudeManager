@@ -58,9 +58,10 @@ export function setReviewProject(cfg: Config, projectKey: string, change: Partia
     const clean: ReviewProjectSettings = {
       pitchAddition: next.pitchAddition?.trim() ? next.pitchAddition : null,
       model: next.model?.trim() || null,
+      checkCommand: next.checkCommand?.trim() || null,
     };
     const projects = { ...s.projects };
-    if (clean.pitchAddition || clean.model) projects[projectKey] = clean;
+    if (clean.pitchAddition || clean.model || clean.checkCommand) projects[projectKey] = clean;
     else delete projects[projectKey];
     return { ...s, projects };
   });

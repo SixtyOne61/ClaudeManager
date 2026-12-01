@@ -4,7 +4,7 @@
 
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
-import { api, errorMessage, type Review, type ReviewSpeaker, type ReviewThread } from "../../api";
+import { api, errorMessage, type Review, type ReviewSeverity, type ReviewSpeaker, type ReviewThread } from "../../api";
 import { t } from "../../i18n";
 import { renderMarkdown } from "../../markdown";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
@@ -14,6 +14,12 @@ const SPEAKER_KEY = {
   author: "review.thread.author",
   user: "review.thread.user",
 } as const satisfies Record<ReviewSpeaker, string>;
+
+const SEVERITY_LABEL = {
+  blocking: "review.severity.blocking",
+  suggestion: "review.severity.suggestion",
+  nit: "review.severity.nit",
+} as const satisfies Record<ReviewSeverity, string>;
 
 /** Envoie le dernier message de l'utilisateur d'un fil à l'auteur (via sa file d'attente). */
 export function sendThreadToAuthor(review: Review, threadId: string): Promise<boolean> {
@@ -53,7 +59,7 @@ export function ThreadView({ review, thread, onError }: { review: Review; thread
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button>
         <span className="review-thread-id">#{thread.id}</span>
-        {thread.severity && <span className={"review-tag severity " + thread.severity}>{thread.severity}</span>}
+        {thread.severity && <span className={"review-tag severity " + thread.severity}>{t(SEVERITY_LABEL[thread.severity])}</span>}
         {thread.status === "obsolete" && <span className="review-tag">{t("review.thread.obsolete")}</span>}
         {resolved && <span className="review-tag resolved">{t("review.thread.resolved")}</span>}
         {thread.resolutionProposed && !resolved && <span className="review-tag proposed">{t("review.thread.proposed")}</span>}

@@ -856,10 +856,13 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-thread-id { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; color: var(--text-muted); }
 .review-thread-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .review-thread-state { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-muted); }
-.review-tag.severity.bloquant { background: rgba(248,81,73,.2); color: #ff7b72; }
+.review-tag.severity.blocking { background: rgba(248,81,73,.2); color: #ff7b72; }
 .review-tag.severity.suggestion { background: rgba(56,139,253,.18); color: #79c0ff; }
 .review-tag.resolved { background: rgba(46,160,67,.2); color: #56d364; }
 .review-tag.proposed { background: rgba(210,153,34,.2); color: #e3b341; }
+/* Fichier modifié après l'approbation du reviewer (ticket 15). */
+.review-tag.changed-after { background: rgba(210,153,34,.2); color: #e3b341; white-space: nowrap; }
+.review-changed-after-banner { background: rgba(210,153,34,.12); color: #e3b341; padding: 6px 12px; border-radius: 6px; margin-bottom: 8px; }
 /* Couleur et étiquette par émetteur : reviewer IA, auteur IA, humain. */
 .review-msg { padding: 6px 10px 6px 12px; border-left: 3px solid transparent; }
 .review-msg + .review-msg { border-top: 1px solid var(--border); }

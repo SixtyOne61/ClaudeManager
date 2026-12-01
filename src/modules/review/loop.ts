@@ -1,11 +1,12 @@
-// Boucle automatique de la review (voir .scratch/review/spec.md et ADR 0004) : `/review`
+// Boucle automatique de la review (voir .scratch/review/spec.md et ADR 0004) : `/pair-review`
 // lance une conversation reviewer en lecture seule, puis l'app relaie entre elle et l'auteur
 // jusqu'à l'approbation, au plus N itérations. Le backend (src-tauri/src/review/) calcule les
 // diffs, prépare les messages et lit les réponses ; ici, on tape les messages et on attend la
-// fin des tours.
+// fin des tours. Avant chaque message au reviewer, le backend lance la commande de vérification
+// du projet, s'il en a une (étape « checking »).
 //
-// - startReview(...)          `/review` dans une conversation (l'auteur)
-// - interruptReview(id)       « Interrompre » : arrêt après le tour en cours
+// - startReview(...)          `/pair-review` dans une conversation (l'auteur)
+// - interruptReview(id)       « Interrompre » : arrêt après le tour en cours (ou de la vérification)
 // - useReviewRun(id)          boucle en cours pour cet auteur (verrou de la saisie, bandeau)
 // - useReviews()              toutes les reviews, tenues à jour (évènement `review-changed`)
 // - reviewOfAuthor / reviewOfReviewer   review d'une conversation, dans un sens ou l'autre
@@ -80,8 +81,8 @@ export function reviewOfReviewer(all: ReadonlyMap<string, Review>, reviewerId: s
 
 // ---- Boucles en cours ---------------------------------------------------------------------
 
-/** Étape de la boucle : on attend le reviewer, ou l'auteur. */
-export type LoopStep = "reviewer" | "author";
+/** Étape de la boucle : vérification (commande du projet), puis on attend le reviewer, ou l'auteur. */
+export type LoopStep = "checking" | "reviewer" | "author";
 
 export interface LoopRun {
   step: LoopStep;
@@ -131,9 +132,10 @@ export function onLoopFinished(f: (authorId: string, reason: ReviewStopReason) =
   };
 }
 
-/** « Interrompre » : la boucle s'arrête après le tour en cours. */
+/** « Interrompre » : la boucle s'arrête après le tour en cours ; une vérification en cours est arrêtée. */
 export function interruptReview(authorId: string) {
   patchRun(authorId, { interrupting: true });
+  void api.reviewCancelCheck(authorId).catch(() => {});
 }
 
 export interface StartRequest {
@@ -143,7 +145,7 @@ export interface StartRequest {
 }
 
 /**
- * `/review` : prépare la review (diff de la changelist cible), lance le reviewer et la boucle,
+ * `/pair-review` : prépare la review (diff de la changelist cible), lance le reviewer et la boucle,
  * sans attendre sa fin. Renvoie la configuration à jour (reviewer rangé après l'auteur).
  * Erreur (rien à relire, review déjà en cours…) : rejetée, à afficher.
  */
@@ -152,8 +154,8 @@ export async function startReview(req: StartRequest): Promise<Config> {
   const reviewerId = newId();
   const started = await api.reviewStart(req.authorId, reviewerId, req.cwd, req.projectKey);
   setReview(started.review);
-  setRun(req.authorId, { step: "reviewer", iteration: 0, interrupting: false });
-  runLoop(started.review, started.firstMessage).catch(() => finish(req.authorId, "failed"));
+  setRun(req.authorId, { step: "checking", iteration: 0, interrupting: false });
+  runLoop(started.review, () => api.reviewFirstMessage(req.authorId)).catch(() => finish(req.authorId, "failed"));
   return started.config;
 }
 
@@ -176,23 +178,35 @@ export const EVT_REVIEW_RESUME = "review-resume";
  */
 export async function resumeReview(authorId: string): Promise<void> {
   if (runs.has(authorId)) return;
-  const prompt = await api.reviewResumeLoop(authorId);
-  const review = await api.reviewGet(authorId);
-  if (!review) return;
+  // La vérification tourne dans `reviewResumeLoop` : le bandeau l'affiche dès maintenant.
+  setRun(authorId, { step: "checking", iteration: 0, interrupting: false });
+  let prompt: string;
+  let review: Review | null;
+  try {
+    prompt = await api.reviewResumeLoop(authorId);
+    review = await api.reviewGet(authorId);
+  } catch (e) {
+    setRun(authorId, null);
+    throw e;
+  }
+  if (!review) return setRun(authorId, null);
   setReview(review);
-  setRun(authorId, { step: "reviewer", iteration: 0, interrupting: false });
-  runLoop(review, prompt).catch(() => finish(authorId, "failed"));
+  runLoop(review, async () => prompt).catch(() => finish(authorId, "failed"));
 }
 
-async function runLoop(review: Review, firstMessage: string): Promise<void> {
+/** `first` : premier message au reviewer (vérification comprise, d'où l'étape « checking »). */
+async function runLoop(review: Review, first: () => Promise<string>): Promise<void> {
   const { authorId, reviewerId, cwd } = review;
   const interrupted = () => runs.get(authorId)?.interrupting ?? false;
   const exchange = (id: string, prompt: string, first = false) => talk(id, cwd, prompt, first);
+  patchRun(authorId, { step: "checking" });
+  let prompt = await first();
+  if (interrupted()) return finish(authorId, "interrupted");
+  patchRun(authorId, { step: "reviewer" });
   // Le reviewer est (re)lancé avec ses options (lecture seule, modèle) s'il ne tourne pas.
   const reviewerUp = (await ptyApi.list().catch(() => [])).some((p) => p.key === reviewerId && p.running);
   if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId);
 
-  let prompt = firstMessage;
   if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, reviewerUp ? "failed" : "reviewerStart");
   let reformatted = false;
   for (;;) {
@@ -215,7 +229,8 @@ async function runLoop(review: Review, firstMessage: string): Promise<void> {
     };
     if (turn.approved) {
       // Approuvé avec des remarques non bloquantes : l'auteur les traite quand même, une fois,
-      // sans repasser par le reviewer (rien de bloquant) ; l'utilisateur juge dans le diff.
+      // sans repasser par le reviewer (rien de bloquant) ; l'utilisateur juge dans le diff, où
+      // les fichiers modifiés après l'approbation sont signalés.
       const toAuthor = interrupted() ? null : await api.reviewAuthorMessage(authorId);
       if (toAuthor && !(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
       return finish(authorId, "approved");
@@ -229,8 +244,10 @@ async function runLoop(review: Review, firstMessage: string): Promise<void> {
     if (!(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
     if (interrupted()) return finish(authorId, "interrupted");
 
+    patchRun(authorId, { step: "checking", iteration: turn.review.iteration + 1 });
     prompt = await api.reviewReviewerFollowup(authorId);
-    patchRun(authorId, { step: "reviewer", iteration: turn.review.iteration + 1 });
+    if (interrupted()) return finish(authorId, "interrupted");
+    patchRun(authorId, { step: "reviewer" });
     if (!(await exchange(reviewerId, prompt))) return finish(authorId, "failed");
   }
 }
