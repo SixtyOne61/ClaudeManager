@@ -29,6 +29,7 @@ import {
   FolderOpen,
   GripVertical,
   ListChecks,
+  NotebookPen,
   ListPlus,
   MessageSquarePlus,
   Pencil,
@@ -43,7 +44,8 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { api, errorMessage, type Config, type ProjectInfo, type Section, type SessionInfo } from "../api";
+import { api, errorMessage, type Config, type PendingPrompt, type ProjectInfo, type Section, type SessionInfo } from "../api";
+import type { PromptRun } from "../pendingPrompts";
 import { colorStyle, formatDate, isMac, modKey, projectName, relativeDate } from "../util";
 import {
   DEFAULT_SECTION_ID,
@@ -76,6 +78,7 @@ import { handoffBlocker, useHandoffState } from "../handoff";
 import { hubHint, hubOf } from "../hubs";
 import { HubLinkIcon } from "./Hubs";
 import { ConversationSuggestionIcon } from "./Suggestions";
+import { PendingPrompts } from "./PendingPrompts";
 
 interface Props {
   project: ProjectInfo;
@@ -89,6 +92,10 @@ interface Props {
    * `worktree` : dans un nouveau worktree, avec ce nom (vide = nom choisi par Claude Code).
    */
   onNew: (sectionId: string | null, worktree?: string) => void;
+  /** Lancements en cours ou échoués des prompts en attente, par id (voir src/pendingPrompts.ts). */
+  promptRuns: Record<string, PromptRun>;
+  /** Lance un prompt en attente dans une nouvelle conversation du projet. */
+  onLaunchPrompt: (prompt: PendingPrompt) => void;
   /** Ouvre la conversation dans le terminal intégré. */
   onOpen: (s: SessionInfo) => void;
   onArchive: (s: SessionInfo) => void;
@@ -119,6 +126,8 @@ interface Props {
 export function ProjectView(props: Props) {
   const { project: p, config } = props;
   const [query, setQuery] = useState("");
+  /** Saisie d'un prompt en attente ouverte (bouton de l'en-tête ou « + » du bloc « À lancer »). */
+  const [addingPrompt, setAddingPrompt] = useState(false);
   const [deep, setDeep] = useState(false);
   const [deepHits, setDeepHits] = useState<Set<string> | null>(null);
   const [searching, setSearching] = useState(false);
@@ -524,8 +533,8 @@ export function ProjectView(props: Props) {
               <GitBranchPlus size={14} /> {t("project.header.newWorktree")}
             </button>
           )}
-          <button className="btn ghost" disabled={!canLaunch} onClick={() => props.onLaunch()} title={t("project.header.externalTerminalHint", { terminal: props.terminal })}>
-            <ExternalLink size={14} /> {t("project.header.externalTerminal")}
+          <button className="btn ghost" onClick={() => setAddingPrompt(true)} title={t("pendingPrompts.addHint")}>
+            <NotebookPen size={14} /> {t("pendingPrompts.add")}
           </button>
           <ColorPicker value={color} onChange={props.onColor} title={t("common.color")} />
           <select className="select" value={categoryId} onChange={(e) => props.onMove(e.target.value || null)} title={t("project.header.category")}>
@@ -583,6 +592,7 @@ export function ProjectView(props: Props) {
       </div>
 
       <div className="session-list">
+        <PendingPrompts projectKey={p.key} adding={addingPrompt} onAddingChange={setAddingPrompt} config={config} onConfigChange={change} runs={props.promptRuns} canLaunch={p.exists} onLaunch={props.onLaunchPrompt} />
         {empty && (
           <div className="empty">{p.sessions.length === 0 ? t("project.list.empty") : t("project.list.noMatch")}</div>
         )}

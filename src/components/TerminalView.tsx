@@ -75,6 +75,8 @@ interface Props {
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
+  /** Pied de conversation : « Mettre un prompt en attente » dans le projet de cette conversation. */
+  onAddPrompt?: () => void;
 }
 
 type RunState = { kind: "starting" } | { kind: "running" } | { kind: "exited"; code: number | null } | { kind: "error"; message: string };
@@ -143,6 +145,7 @@ export function TerminalView({
   onReview,
   onOpenReview,
   onOpenReviewer,
+  onAddPrompt,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
@@ -587,6 +590,7 @@ export function TerminalView({
         headSkipped={conversation.headSkipped}
         enabled={state.kind === "running"}
         onCommand={send}
+        onAddPrompt={onAddPrompt}
       />
     </div>
   );

@@ -1,0 +1,27 @@
+// Textes : pendingPrompts (liste « À lancer » d'un projet, voir src/pendingPrompts.ts).
+
+export default {
+  "pendingPrompts.title": "À lancer",
+  "pendingPrompts.add": "Préparer un prompt",
+  "pendingPrompts.addHint": "Écris dès maintenant un prompt que tu lanceras plus tard dans une nouvelle conversation de ce projet",
+  "pendingPrompts.collapse": "Replier la liste",
+  "pendingPrompts.expand": "Déplier la liste",
+  "pendingPrompts.placeholder": "Le prompt à lancer plus tard…",
+  "pendingPrompts.editorHint": "{mod}+Entrée pour valider, Échap pour annuler",
+  "pendingPrompts.save": "Enregistrer",
+  "pendingPrompts.launch": "Lancer",
+  "pendingPrompts.launchHint": "Démarre une nouvelle conversation avec ce prompt",
+  "pendingPrompts.launchDisabled": "Le dossier du projet est introuvable : impossible de lancer",
+  "pendingPrompts.launching": "Lancement…",
+  "pendingPrompts.error.notStarted": "Pas envoyé : Claude n'a pas démarré à temps ou le terminal a été fermé",
+  "pendingPrompts.error.cancelled": "Lancement annulé",
+  "pendingPrompts.error.noFolder": "Dossier du projet introuvable",
+  "pendingPrompts.countHint": "{count, plural, one {# futur prompt} other {# futurs prompts}}",
+  "pendingPrompts.footer": "Préparer un prompt",
+  "pendingPrompts.footerHint": "Préparer un prompt pour plus tard : il rejoint la liste « À lancer » de ce projet",
+  "pendingPrompts.dialogTitle": "Préparer un prompt : {project}",
+  "pendingPrompts.added": "Futur prompt ajouté à « À lancer » ({project})",
+  "pendingPrompts.noProject": "Projet de cette conversation introuvable",
+  "pendingPrompts.delete": "Supprimer le prompt",
+  "pendingPrompts.drag": "Déplacer le prompt",
+} as const satisfies Record<string, string>;

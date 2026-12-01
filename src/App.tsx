@@ -13,6 +13,7 @@ import {
   type Category,
   type Config,
   type Hub,
+  type PendingPrompt,
   type ProjectInfo,
   type ScanResult,
   type SessionInfo,
@@ -30,9 +31,11 @@ import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/
 import { newId, projectName, worktreePath } from "./util";
 import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
 import { HubView } from "./components/HubView";
+import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
 import { isTerminalRunning, killTerminal, ptyApi, startInNewWorktree, worktreeNameError } from "./pty";
 import { putConversationInSection } from "./sections";
+import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
 import {
   ACTION_HUB,
@@ -91,7 +94,8 @@ type DialogState =
   | { kind: "addToHub"; session: SessionInfo }
   | { kind: "addExecutor"; hubId: string }
   | { kind: "hubFromExchange"; from: string; to: string }
-  | { kind: "worktreeOffer"; projectKey: string; path: string; sectionId: string | null; count: number }
+  | { kind: "addPendingPrompt"; projectKey: string }
+  | { kind: "worktreeOffer"; projectKey: string; path: string; sectionId: string | null; count: number; prompt?: PendingPrompt }
   | null;
 
 export default function App() {
@@ -202,6 +206,17 @@ export default function App() {
   // Pour les rappels asynchrones (terminal démarré, fermé) : toujours la configuration à jour.
   const updateConfigRef = useRef(updateConfig);
   updateConfigRef.current = updateConfig;
+
+  /** Prompts en attente en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
+  const [promptRuns, setPromptRuns] = useState<Record<string, PromptRun>>({});
+  const setPromptRun = useCallback((id: string, run: PromptRun | null) => {
+    setPromptRuns((runs) => {
+      const next = { ...runs };
+      if (run) next[id] = run;
+      else delete next[id];
+      return next;
+    });
+  }, []);
 
   // Fermeture de l'app alors qu'un terminal tourne : le backend suspend la fermeture
   // et demande confirmation ici.
@@ -484,8 +499,11 @@ export default function App() {
    * worktree, si la règle est coupée ou si le projet a « Ne plus demander ». Le hand off
    * appelle directement `startNewConversation` : sa suite remplace la parente.
    */
-  const newConversation = async (projectKey: string, path: string | null, sectionId: string | null, worktree?: string) => {
-    if (!path) return;
+  const newConversation = async (projectKey: string, path: string | null, sectionId: string | null, worktree?: string, prompt?: PendingPrompt) => {
+    if (!path) {
+      if (prompt) setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
+      return;
+    }
     if (worktree === undefined && config && isRuleEnabled(config, RULE_WORKTREE) && !config.projects[projectKey]?.noWorktreeOffer) {
       const open = terminals.map((t) => ({
         cwd: t.cwd,
@@ -494,11 +512,39 @@ export default function App() {
       }));
       const count = await api.worktreeOffer(path, open).catch(() => null);
       if (count !== null) {
-        setDialog({ kind: "worktreeOffer", projectKey, path, sectionId, count });
+        setDialog({ kind: "worktreeOffer", projectKey, path, sectionId, count, prompt });
         return;
       }
     }
-    startNewConversation(projectKey, path, sectionId, worktree);
+    startAndSend(projectKey, path, sectionId, worktree, prompt);
+  };
+
+  /** Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas). */
+  const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
+    const id = startNewConversation(projectKey, path, sectionId, worktree);
+    if (!prompt) return;
+    if (id) sendPendingPrompt(id, projectKey, prompt);
+    else setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
+  };
+
+  /**
+   * Lance un prompt en attente : même parcours que « Nouvelle conversation » (fenêtre de
+   * worktree comprise), conversation hors section, puis le texte est tapé quand Claude est
+   * prêt. Le prompt n'est retiré de la liste qu'une fois envoyé ; sinon il reste, avec l'erreur.
+   */
+  const launchPendingPrompt = (projectKey: string, path: string | null, prompt: PendingPrompt) => {
+    if (promptRuns[prompt.id]?.status === "launching") return;
+    setPromptRun(prompt.id, { status: "launching" });
+    newConversation(projectKey, path, null, undefined, prompt);
+  };
+
+  const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
+    if (await sendWhenReady(sessionId, prompt.text)) {
+      setPromptRun(prompt.id, null);
+      updateConfigRef.current((c) => removePendingPrompt(c, projectKey, prompt.id));
+    } else {
+      setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.notStarted") });
+    }
   };
 
   /**
@@ -594,6 +640,12 @@ export default function App() {
   // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
 
   /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
+  /** Nom affiché d'un projet par sa clé (la clé elle-même si le projet n'est plus listé). */
+  const projectLabel = (key: string): string => {
+    const p = projects.get(key);
+    return p ? projectName(p, config) : key;
+  };
+
   const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
     for (const p of projects.values()) {
       const s = p.sessions.find((x) => x.id === id);
@@ -1246,6 +1298,11 @@ export default function App() {
         onReview={reviewEnabled(config) ? runReview : undefined}
         onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
         onOpenReviewer={openReviewer}
+        onAddPrompt={(id) => {
+          const found = findSession(id);
+          if (found) setDialog({ kind: "addPendingPrompt", projectKey: found.p.key });
+          else toast(t("pendingPrompts.noProject"), true);
+        }}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch
@@ -1277,6 +1334,8 @@ export default function App() {
           terminal={scan.terminal}
           onLaunch={(id, path) => launch(path ?? selectedProject.path, id)}
           onNew={(sectionId, worktree) => newConversation(selectedProject.key, selectedProject.path, sectionId, worktree)}
+          promptRuns={promptRuns}
+          onLaunchPrompt={(prompt) => launchPendingPrompt(selectedProject.key, selectedProject.path, prompt)}
           onOpen={(s) => openInTerminal(s, selectedProject.path)}
           onArchive={archiveSession}
           onTrash={trashSession}
@@ -1365,15 +1424,29 @@ export default function App() {
         />
       )}
 
+      {dialog?.kind === "addPendingPrompt" && (
+        <PendingPromptDialog
+          project={projectLabel(dialog.projectKey)}
+          onClose={() => setDialog(null)}
+          onSubmit={(text) => {
+            updateConfig((c) => addPendingPrompt(c, dialog.projectKey, text));
+            toast(t("pendingPrompts.added", { project: projectLabel(dialog.projectKey) }));
+            setDialog(null);
+          }}
+        />
+      )}
       {dialog?.kind === "worktreeOffer" && (
         <WorktreeOfferDialog
           count={dialog.count}
           validate={worktreeNameError}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            if (dialog.prompt) setPromptRun(dialog.prompt.id, { status: "error", error: t("pendingPrompts.error.cancelled") });
+            setDialog(null);
+          }}
           onSubmit={(worktree, dontAskAgain) => {
             setDialog(null);
             if (dontAskAgain) setProjectPref(dialog.projectKey, { noWorktreeOffer: true });
-            startNewConversation(dialog.projectKey, dialog.path, dialog.sectionId, worktree ?? undefined);
+            startAndSend(dialog.projectKey, dialog.path, dialog.sectionId, worktree ?? undefined, dialog.prompt);
           }}
         />
       )}

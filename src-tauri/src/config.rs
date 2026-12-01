@@ -63,6 +63,18 @@ pub struct ProjectPrefs {
     /// voir vcs/mod.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vcs: Option<crate::vcs::Kind>,
+    /// Prompts en attente (liste « À lancer »), dans l'ordre d'affichage. Ils n'existent que
+    /// dans ce projet : ils disparaissent avec lui (voir `prune_pending_prompts`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_prompts: Vec<PendingPrompt>,
+}
+
+/// Un prompt préparé à l'avance dans un projet, lancé à la main dans une nouvelle conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PendingPrompt {
+    pub id: String,
+    pub text: String,
 }
 
 /// Archivage d'un projet entier (propre à Claude Manager : le dossier n'est pas touché).
@@ -394,6 +406,20 @@ pub fn prune_conversations(cfg: &mut Config, existing: &HashSet<String>) -> bool
     crate::hubs::prune(cfg, keep) || changed
 }
 
+/// Vide les prompts en attente des projets qui ont disparu : `present` contient les clés des
+/// projets encore listés (dossier de Claude Code ou projet créé dans l'appli). Un projet
+/// archivé garde les siens. Renvoie `true` si quelque chose a changé.
+pub fn prune_pending_prompts(cfg: &mut Config, present: &HashSet<String>) -> bool {
+    let mut changed = false;
+    for (key, prefs) in cfg.projects.iter_mut() {
+        if prefs.archived.is_none() && !prefs.pending_prompts.is_empty() && !present.contains(key) {
+            prefs.pending_prompts.clear();
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Clé du projet archivé auquel appartient une conversation archivée avec lui.
 pub fn archived_project_of(cfg: &Config, session_id: &str) -> Option<String> {
     cfg.projects
@@ -438,6 +464,30 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_prompts_default_roundtrip_and_prune() {
+        // Ancien fichier sans le champ : liste vide.
+        let cfg: Config = serde_json::from_str(r#"{"projects":{"a":{"displayName":"A"}}}"#).unwrap();
+        assert!(cfg.projects["a"].pending_prompts.is_empty());
+
+        let mut cfg = Config::default();
+        let prompt = |id: &str| PendingPrompt { id: id.into(), text: format!("texte {id}") };
+        for key in ["vivant", "disparu", "archive"] {
+            cfg.projects.insert(key.into(), ProjectPrefs { pending_prompts: vec![prompt("1"), prompt("2")], ..Default::default() });
+        }
+        cfg.projects.get_mut("archive").unwrap().archived = Some(ProjectArchive::default());
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.projects["vivant"].pending_prompts, vec![prompt("1"), prompt("2")]);
+
+        let present: HashSet<String> = ["vivant".to_string()].into();
+        assert!(prune_pending_prompts(&mut cfg, &present));
+        assert_eq!(cfg.projects["vivant"].pending_prompts.len(), 2);
+        assert!(cfg.projects["disparu"].pending_prompts.is_empty());
+        assert_eq!(cfg.projects["archive"].pending_prompts.len(), 2);
+        assert!(!prune_pending_prompts(&mut cfg, &present));
+    }
 
     #[test]
     fn roundtrip_and_corrupt_file() {

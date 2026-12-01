@@ -13,7 +13,7 @@
 //   de contexte du modèle quand elle est connue.
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Cpu, ShieldCheck } from "lucide-react";
+import { Check, Cpu, NotebookPen, ShieldCheck } from "lucide-react";
 import type { ConversationMeta } from "../conversation";
 import { watchPtyOutput, writeToTerminal } from "../pty";
 import { locale, t } from "../i18n";
@@ -27,6 +27,8 @@ interface Props {
   enabled: boolean;
   /** Envoie une commande `/…` comme la zone de saisie (le terminal remonte). */
   onCommand: (text: string, opts?: { quiet?: boolean }) => Promise<void>;
+  /** Bouton « Mettre un prompt en attente » (liste « À lancer » du projet). */
+  onAddPrompt?: () => void;
 }
 
 // ---- Modèle ----------------------------------------------------------------------------
@@ -163,7 +165,7 @@ const exact = (n: number) => n.toLocaleString(locale());
 
 // ---- Composant -------------------------------------------------------------------------
 
-export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCommand }: Props) {
+export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCommand, onAddPrompt }: Props) {
   // Mode lu dans le terminal, avec la ligne du dernier mode enregistré à ce moment-là : il
   // vaut jusqu'à ce que le `.jsonl` enregistre un mode plus récent.
   const [fromTerminal, setFromTerminal] = useState<{ mode: string; line: number | null } | null>(null);
@@ -254,7 +256,7 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
       ].join("\n")
     : t("conversation.footer.noReply");
 
-  if (!model && !mode && !usage) return null;
+  if (!model && !mode && !usage && !onAddPrompt) return null;
 
   return (
     <div className="conv-footer">
@@ -299,6 +301,11 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
         <ShieldCheck size={12} /> {pending ? t("conversation.footer.modePending") : (mode?.label ?? t("conversation.footer.modeUnknown"))}
       </button>
       <span className="conv-footer-spacer" />
+      {onAddPrompt && (
+        <button className="conv-footer-item" onClick={onAddPrompt} title={t("pendingPrompts.footerHint")}>
+          <NotebookPen size={12} /> {t("pendingPrompts.footer")}
+        </button>
+      )}
       {used != null && (
         <span className="conv-footer-item conv-context" title={contextTitle}>
           {ratio != null && (

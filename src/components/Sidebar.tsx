@@ -41,9 +41,11 @@ import {
   Settings,
   Trash2,
   TriangleAlert,
+  NotebookPen,
 } from "lucide-react";
 import type { Category, Config, ProjectInfo, Section, SessionInfo } from "../api";
 import { colorStyle, modKey, projectName, relativeDate } from "../util";
+import { pendingPromptsOf } from "../pendingPrompts";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
   DEFAULT_SECTION_ID,
@@ -288,6 +290,7 @@ export function Sidebar(props: Props) {
       selected={selectedKey === p.key}
       activity={countActivities(activities, sessionIds([p]))}
       suggested={hasSuggestion(suggestions, sessionIds([p]))}
+      pending={pendingPromptsOf(config, p.key).length}
       onClick={() => props.onSelect({ kind: "project", key: p.key })}
     />
   );
@@ -664,6 +667,7 @@ function ConversationsPanel(props: {
     <>
       <div className="sidebar-project-title" style={colorStyle(projectColor)} title={project.path ?? project.key}>
         <span className="project-name">{projectName(project, config)}</span>
+        <PendingCount count={pendingPromptsOf(config, project.key).length} />
         <span className="count">{list.length}</span>
       </div>
       <div className="sidebar-toolbar">
@@ -899,6 +903,8 @@ function ProjectRow(props: {
   activity: ActivityCount;
   /** Une conversation du projet a une suggestion. */
   suggested: boolean;
+  /** Nombre de prompts en attente (liste « À lancer »). */
+  pending: number;
   onClick: () => void;
 }) {
   const { project: p } = props;
@@ -923,9 +929,20 @@ function ProjectRow(props: {
       {!p.exists && <TriangleAlert size={13} className="warn" aria-label={t("sidebar.project.folderMissing")} />}
       {props.suggested && <SuggestionIcon title={t("sidebar.groupSuggestionHint")} />}
       <ActivityCounts {...props.activity} />
+      <PendingCount count={props.pending} />
       <span className="project-meta">
         {p.sessions.length > 0 ? `${p.sessions.length} · ${relativeDate(p.lastActivity)}` : t("sidebar.project.empty")}
       </span>
     </div>
+  );
+}
+
+/** Compteur de prompts en attente à côté d'un projet (absent à zéro). */
+function PendingCount({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span className="pending-count" title={t("pendingPrompts.countHint", { count })}>
+      <NotebookPen size={11} /> {count}
+    </span>
   );
 }

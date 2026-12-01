@@ -74,6 +74,14 @@ export interface ProjectPrefs {
   noWorktreeOffer?: boolean;
   /** Gestionnaire de versions choisi (absent : détection automatique, voir vcs/mod.rs). */
   vcs?: VcsKind | null;
+  /** Prompts en attente (liste « À lancer »), dans l'ordre d'affichage (voir src/pendingPrompts.ts). */
+  pendingPrompts?: PendingPrompt[];
+}
+
+/** Un prompt préparé à l'avance dans un projet, lancé à la main dans une nouvelle conversation. */
+export interface PendingPrompt {
+  id: string;
+  text: string;
 }
 
 /** Gestionnaire de versions d'un projet (voir src-tauri/src/vcs/mod.rs). */

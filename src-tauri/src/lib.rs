@@ -121,6 +121,16 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
         projects.push(Scanner::make_project(key, path, Vec::new()));
     }
 
+    // Un projet disparu de Claude Code emporte ses prompts en attente. Un dossier de projets
+    // introuvable (scan vide) ne doit rien effacer.
+    if state.scanner.root().is_dir() {
+        let present: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
+        let mut cfg = state.config.lock().unwrap();
+        if config::prune_pending_prompts(&mut cfg, &present) {
+            let _ = state.save_config(&cfg);
+        }
+    }
+
     // Pour les projets créés depuis l'appli, le chemin choisi fait foi.
     for p in projects.iter_mut().filter(|p| p.path.is_none()) {
         if let Some(path) = cfg.projects.get(&p.key).and_then(|x| x.path.clone()) {

@@ -60,6 +60,14 @@ _Éviter_ : analyse de skill, détection
 Un groupe de demandes semblables repérées par les analyses de fin de conversation, avec ses occurrences (date, projet, résumé) et son statut (en attente, refusée, créée). Proposée à l'utilisateur quand elle revient assez souvent sur la période choisie.
 _Éviter_ : candidat, suggestion de skill (une *Suggestion* est le 💡 d'une conversation)
 
+**Futur prompt** :
+Un prompt préparé à l'avance dans un projet, que l'utilisateur lance à la main plus tard (souvent quand les conversations en cours ont fini). Le lancer démarre une nouvelle conversation du projet avec ce prompt comme premier message, puis le retire de la liste. Il n'existe que dans son projet.
+_Éviter_ : prompt en attente, ToDo, tâche, brouillon, file d'attente
+
+**À lancer** :
+La liste des futurs prompts d'un projet, affichée en haut de la vue projet.
+_Éviter_ : todo list, file d'attente
+
 ## Modules
 
 **Module** :

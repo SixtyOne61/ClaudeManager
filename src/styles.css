@@ -994,3 +994,27 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .skill-proposal-meta { color: var(--text-muted); }
 .skill-proposal-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .skill-proposal-buttons { margin-left: auto; display: inline-flex; gap: 6px; }
+
+/* ---------- Prompts en attente (liste « À lancer ») ---------- */
+.pending-block { margin: 0 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); }
+.pending-header { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 6px; }
+.pending-title { font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: .4px; flex: 1; }
+.pending-row { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 6px; border-top: 1px solid var(--border); background: var(--bg-elev); }
+.pending-row.editing { display: block; padding: 6px 8px; }
+.pending-grip { cursor: grab; opacity: .45; display: inline-grid; place-items: center; touch-action: none; }
+.pending-text {
+  flex: 1; min-width: 0; text-align: left; padding: 6px 4px; border: none; background: transparent; cursor: text;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pending-editor { padding: 6px 8px; }
+.pending-editor textarea {
+  width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); user-select: text;
+}
+.pending-editor textarea:focus { outline: none; border-color: var(--accent); }
+.pending-editor-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.pending-editor-hint { flex: 1; font-size: 12px; color: var(--text-muted); }
+.pending-text:disabled { cursor: default; opacity: .6; }
+.pending-error { display: inline-flex; align-items: center; gap: 4px; max-width: 45%; font-size: 12px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pending-launching { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.pending-count { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 0 5px; border-radius: 8px; font-size: 11px; font-weight: 600; background: rgba(217,119,87,.2); color: var(--accent); }
