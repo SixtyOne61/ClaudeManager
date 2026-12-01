@@ -173,9 +173,9 @@ export interface Dismissal {
   at: number;
 }
 
-/** Réglages des propositions de skills (voir src-tauri/src/skills.rs). */
+/** Réglages du module Skills (voir src-tauri/src/config.rs et src/modules/skills/). */
 export interface SkillSettings {
-  /** Analyse de fin de conversation quand on clique sur Terminer. */
+  /** Module activé (par défaut) : `/kill-and-check-skill`, rappel et fenêtre « Skills proposés ». */
   enabled: boolean;
   /** Fenêtre de comptage et intervalle minimal entre deux rappels, en jours. */
   windowDays: number;
@@ -308,8 +308,6 @@ export interface Config {
   groupTabs?: boolean;
   /** Réglages des suggestions (absent dans un vieux fichier). */
   suggestions?: SuggestionSettings;
-  /** Réglages des propositions de skills (absent dans un vieux fichier). */
-  skills?: SkillSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */
   handoffLinks?: Record<string, HandoffLink>;
   /** Consigne du résumé de passation choisie dans les réglages (absente : texte par défaut). */
@@ -343,6 +341,7 @@ export interface ReviewSettings {
 
 export interface Modules {
   review?: ReviewSettings;
+  skills?: SkillSettings;
 }
 
 /** Où en est une review (voir src-tauri/src/review/state.rs). */
@@ -592,7 +591,7 @@ export const api = {
    */
   handoffFinish: (projectKey: string, parentId: string, successorId: string) =>
     invoke<HandoffFinish>("handoff_finish", { projectKey, parentId, successorId }),
-  // Propositions de skills (voir src-tauri/src/skills.rs et src/skills.ts).
+  // Propositions de skills (voir src-tauri/src/skills.rs et src/modules/skills/).
   /** Question de l'analyse de fin de conversation pour une conversation de ce dossier. */
   skillsAnalysisPrompt: (sessionId: string, cwd: string) => invoke<string>("skills_analysis_prompt", { sessionId, cwd }),
   /** Lit la réponse à l'analyse et la rattache (false : pas encore de réponse lisible). */

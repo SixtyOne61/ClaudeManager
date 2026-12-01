@@ -1,11 +1,11 @@
 # L'analyse de fin de conversation tourne dans le terminal intégré de la conversation, pas dans un `claude -p` à part
 
-Pour repérer les demandes qui méritent un skill, l'app pose une dernière question à la conversation quand l'utilisateur clique sur **Terminer**. Cette question pourrait partir dans un `claude -p --resume <id> --fork-session` lancé en arrière-plan, sur une copie de la conversation. Ce serait contraire à l'ADR 0001, qui interdit `claude -p` avec l'abonnement.
+Pour repérer les demandes qui méritent un skill, l'app pose une dernière question à la conversation quand l'utilisateur la **termine** (à l'origine un bouton, aujourd'hui la commande `/kill-and-check-skill` du module Skills). Cette question pourrait partir dans un `claude -p --resume <id> --fork-session` lancé en arrière-plan, sur une copie de la conversation. Ce serait contraire à l'ADR 0001, qui interdit `claude -p` avec l'abonnement.
 
 L'app suit donc le modèle du résumé de passation :
 
 1. L'onglet disparaît, mais le terminal intégré reste vivant sans être affiché.
-2. L'app y tape la question comme l'utilisateur l'aurait fait, ce qui reste dans l'esprit de l'ADR 0002 puisque tout part de son clic.
+2. L'app y tape la question comme l'utilisateur l'aurait fait, ce qui reste dans l'esprit de l'ADR 0002 puisque tout part de son geste.
 3. Elle attend la fin du tour, lit la réponse dans le `.jsonl`, puis arrête le terminal.
 
 La question utilise le modèle de la conversation. Son contexte vient d'être utilisé, donc il est encore dans le cache de prompt, et aucun `/model` n'est tapé, ce qui pourrait changer le modèle par défaut de l'utilisateur.

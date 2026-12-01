@@ -94,13 +94,6 @@ impl ReviewSettings {
     }
 }
 
-/// Modules de l'app, chacun avec ses réglages (`Config::modules`).
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Modules {
-    pub review: ReviewSettings,
-}
-
 /// Seuls outils intégrés donnés au reviewer (`claude --tools`) : une liste blanche de lecture.
 /// Pas de shell, d'écriture, d'`Agent` (un sous-agent aurait Edit et Bash) ni d'accès au web.
 pub const REVIEWER_TOOLS: &str = "Read,Grep,Glob";
@@ -618,7 +611,7 @@ mod tests {
         assert_eq!(s, ReviewSettings::default());
         assert!(!s.enabled);
         assert_eq!(s.max_iterations, 3);
-        let m: Modules = serde_json::from_str("{}").unwrap();
+        let m: crate::config::Modules = serde_json::from_str("{}").unwrap();
         assert_eq!(m.review, ReviewSettings::default());
     }
 

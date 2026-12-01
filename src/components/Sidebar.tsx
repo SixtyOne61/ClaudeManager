@@ -73,7 +73,7 @@ import { countActivities, useActivities, type ActivityCount } from "../activity"
 import { hasSuggestion, useSuggestions } from "../suggestions";
 import { ConversationSuggestionIcon, SuggestionIcon } from "./Suggestions";
 import { HubLinkIcon, HubsPanel, type HubActions } from "./Hubs";
-import { AnalysingBadge } from "./SkillProposals";
+import { AnalysingBadge } from "../modules/skills/SkillProposals";
 
 /** Identifiants des conversations d'une liste de projets (pour les compteurs d'activité). */
 const sessionIds = (list: ProjectInfo[]) => list.flatMap((p) => p.sessions.map((s) => s.id));

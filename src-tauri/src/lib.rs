@@ -607,7 +607,7 @@ fn handoff_finish(app: AppHandle, state: State<AppState>, project_key: String, p
 
 /// Réglages des propositions de skills, bornés (fichier modifié à la main).
 fn skill_settings(state: &AppState) -> config::SkillSettings {
-    let mut s = state.config.lock().unwrap().skills.clone();
+    let mut s = state.config.lock().unwrap().modules.skills.clone();
     s.window_days = s.window_days.clamp(1, 60);
     s.threshold = s.threshold.clamp(2, 20);
     s

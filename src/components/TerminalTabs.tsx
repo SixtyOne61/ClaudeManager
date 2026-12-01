@@ -143,8 +143,8 @@ interface StackProps {
   suggestionActions?: Partial<Record<string, SuggestionActionHandler>>;
   /** Hand off d'une conversation (bouton de la barre d'outils et du bandeau de suggestion). */
   onHandoff?: (sessionId: string) => void;
-  /** Terminer une conversation (`analyse` : l'analyse de fin de conversation est active). */
-  onFinish?: { run: (t: OpenTerminal) => void; analyse: boolean };
+  /** Module Skills activé : `/kill-and-check-skill` termine une conversation (absent : module désactivé). */
+  onCheckSkill?: (t: OpenTerminal) => void;
   /** Parente et suite d'une conversation (liens de hand off). */
   lineageOf?: (sessionId: string) => HandoffLineage;
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
@@ -162,7 +162,7 @@ export function TerminalStack({
   onDismissSuggestion,
   suggestionActions,
   onHandoff,
-  onFinish,
+  onCheckSkill,
   lineageOf,
   onOpenConversation,
   onTyping,
@@ -186,7 +186,7 @@ export function TerminalStack({
           onDismissSuggestion={onDismissSuggestion}
           suggestionActions={suggestionActions}
           onHandoff={onHandoff && (() => onHandoff(t.sessionId))}
-          onFinish={onFinish && { run: () => onFinish.run(t), analyse: onFinish.analyse }}
+          onCheckSkill={onCheckSkill && (() => onCheckSkill(t))}
           lineage={lineageOf?.(t.sessionId)}
           onOpenConversation={onOpenConversation}
           onTyping={onTyping && (() => onTyping(t.sessionId))}

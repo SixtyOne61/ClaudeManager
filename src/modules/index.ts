@@ -6,9 +6,10 @@
 import type { Config } from "../api";
 import type { MessageKey } from "../i18n";
 import { reviewEnabled, setReviewEnabled } from "./review/settings";
+import { setSkillsEnabled, skillsEnabled } from "./skills/settings";
 
 export interface ModuleInfo {
-  id: "review";
+  id: "review" | "skills";
   labelKey: MessageKey;
   descriptionKey: MessageKey;
   enabled: (cfg: Config | null) => boolean;
@@ -22,5 +23,12 @@ export const MODULES: ModuleInfo[] = [
     descriptionKey: "review.module.description",
     enabled: reviewEnabled,
     setEnabled: setReviewEnabled,
+  },
+  {
+    id: "skills",
+    labelKey: "skills.module.label",
+    descriptionKey: "skills.module.description",
+    enabled: skillsEnabled,
+    setEnabled: setSkillsEnabled,
   },
 ];

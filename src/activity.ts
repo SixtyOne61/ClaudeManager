@@ -14,7 +14,7 @@
 // - isAwaitingPermission(a)       l'agent attend une permission ou la réponse à une question
 //                                 (pour faire remonter le terminal, ticket 05)
 // - setActivityHidden(id, h)      conversation affichée comme fermée alors que son terminal
-//                                 tourne encore (analyse de fin de conversation, src/skills.ts) :
+//                                 tourne encore (analyse de fin de conversation, src/modules/skills/analysis.ts) :
 //                                 masquée de useActivities/getActivities, pas de getActivity
 //                                 ni subscribeActivity
 

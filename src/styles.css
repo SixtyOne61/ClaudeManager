@@ -996,7 +996,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 }
 .field textarea:focus { border-color: var(--accent); }
 
-/* Propositions de skills (voir src/components/SkillProposals.tsx) */
+/* Propositions de skills (voir src/modules/skills/SkillProposals.tsx) */
 .terminal-tabs-extra { margin-left: auto; display: inline-flex; align-items: center; padding-bottom: 4px; }
 .skills-reminder {
   display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 6px;

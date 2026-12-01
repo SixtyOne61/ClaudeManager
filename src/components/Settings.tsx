@@ -3,15 +3,16 @@
 // src/suggestions.ts) — une case par règle pour la couper, le seuil de la règle
 // « Contexte rempli », l'inactivité et le contexte de la règle « Conversation ancienne » — et
 // la consigne du résumé de passation du hand off (voir
-// src/handoff.ts) — et les propositions de skills (voir src/skills.ts), les modules (voir
-// src/modules/index.ts) et l'onglet de chaque module activé. Chaque changement est enregistré
-// tout de suite dans config.json.
+// src/handoff.ts) — les modules (voir src/modules/index.ts) et l'onglet de chaque module
+// activé. Chaque changement est enregistré tout de suite dans config.json.
 
 import { useEffect, useRef, useState } from "react";
 import type { Config, ProjectInfo } from "../api";
 import { MODULES } from "../modules";
 import { ReviewSettingsPanel } from "../modules/review/ReviewSettings";
 import { reviewEnabled } from "../modules/review/settings";
+import { SkillsSettingsPanel } from "../modules/skills/SkillsSettings";
+import { skillsEnabled } from "../modules/skills/settings";
 import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
@@ -29,16 +30,6 @@ import {
   suggestionSettings,
 } from "../suggestions";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
-import {
-  SKILL_THRESHOLD_MAX,
-  SKILL_THRESHOLD_MIN,
-  SKILL_WINDOW_MAX,
-  SKILL_WINDOW_MIN,
-  setSkillThreshold,
-  setSkillWindowDays,
-  setSkillsEnabled,
-  skillSettings,
-} from "../skills";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
 import { t } from "../i18n";
@@ -48,11 +39,11 @@ const SETTINGS_TABS = [
   { id: "display", labelKey: "settings.tab.display" },
   { id: "suggestions", labelKey: "settings.tab.suggestions" },
   { id: "handoff", labelKey: "settings.tab.handoff" },
-  { id: "skills", labelKey: "settings.tab.skills" },
   { id: "language", labelKey: "settings.tab.language" },
   { id: "modules", labelKey: "settings.tab.modules" },
   // Onglets des modules, affichés seulement si le module est activé (voir `visibleTabs`).
   { id: "review", labelKey: "review.module.label" },
+  { id: "skills", labelKey: "skills.module.label" },
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
@@ -70,7 +61,7 @@ function loadTab(): SettingsTab {
 
 /** Onglets affichés : ceux des modules désactivés sont masqués. */
 function visibleTabs(config: Config) {
-  return SETTINGS_TABS.filter((tb) => tb.id !== "review" || reviewEnabled(config));
+  return SETTINGS_TABS.filter((tb) => (tb.id === "review" ? reviewEnabled(config) : tb.id === "skills" ? skillsEnabled(config) : true));
 }
 
 export function SettingsDialog(props: {
@@ -149,6 +140,7 @@ export function SettingsDialog(props: {
       </>
     ),
     review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} />,
+    skills: <SkillsSettingsPanel config={config} onChange={onChange} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>
@@ -233,39 +225,6 @@ export function SettingsDialog(props: {
             </div>
           );
         })}
-      </>
-    ),
-    skills: (
-      <>
-        <h3 className="settings-heading">{t("settings.tab.skills")}</h3>
-        <p className="settings-help">{t("skills.settings.help")}</p>
-        <div className="settings-rule">
-          <label className="checkbox">
-            <input type="checkbox" checked={skillSettings(config).enabled} onChange={(e) => onChange((c) => setSkillsEnabled(c, e.target.checked))} />
-            {t("skills.settings.enabled")}
-          </label>
-          <small className="settings-rule-help">{t("skills.settings.enabledHelp")}</small>
-          <NumberSetting
-            before={t("skills.settings.windowBefore")}
-            after={t("skills.settings.windowAfter")}
-            min={SKILL_WINDOW_MIN}
-            max={SKILL_WINDOW_MAX}
-            step={1}
-            value={skillSettings(config).windowDays}
-            disabled={false}
-            onCommit={(n) => onChange((c) => setSkillWindowDays(c, n))}
-          />
-          <NumberSetting
-            before={t("skills.settings.thresholdBefore")}
-            after={t("skills.settings.thresholdAfter")}
-            min={SKILL_THRESHOLD_MIN}
-            max={SKILL_THRESHOLD_MAX}
-            step={1}
-            value={skillSettings(config).threshold}
-            disabled={false}
-            onCommit={(n) => onChange((c) => setSkillThreshold(c, n))}
-          />
-        </div>
       </>
     ),
     handoff: (

@@ -66,8 +66,9 @@ import {
   successorOf,
   type HandoffLineage,
 } from "./handoff";
-import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis, skillSettings } from "./skills";
-import { SkillsDialog, SkillsReminder } from "./components/SkillProposals";
+import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modules/skills/analysis";
+import { skillSettings, skillsEnabled } from "./modules/skills/settings";
+import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { t, useLanguage } from "./i18n";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
@@ -242,14 +243,15 @@ export default function App() {
     };
   }, []);
 
-  // Propositions de skills (voir src/skills.ts) : relues au démarrage, toutes les heures,
-  // après chaque analyse de fin de conversation et quand leurs réglages changent.
+  // Propositions de skills (module Skills, voir src/modules/skills/) : relues au démarrage,
+  // toutes les heures, après chaque analyse de fin de conversation et quand leurs réglages
+  // changent. Module désactivé : ni rappel, ni fenêtre (les propositions sont conservées).
   const [skillListing, setSkillListing] = useState<SkillListing | null>(null);
   const refreshSkills = useCallback(() => {
     api.skillsList().then(setSkillListing).catch(() => {});
   }, []);
-  const skillWindow = config?.skills?.windowDays;
-  const skillThreshold = config?.skills?.threshold;
+  const skillWindow = config?.modules?.skills?.windowDays;
+  const skillThreshold = config?.modules?.skills?.threshold;
   useEffect(() => {
     refreshSkills();
   }, [refreshSkills, skillWindow, skillThreshold]);
@@ -599,11 +601,12 @@ export default function App() {
   };
 
   /**
-   * Terminer (barre d'outils de la conversation) : l'onglet se ferme et, si le réglage est
-   * actif, l'analyse de fin de conversation tourne dans son terminal, caché, avant de l'arrêter.
+   * Terminer (`/kill-and-check-skill`, module Skills) : l'onglet se ferme et l'analyse de fin de
+   * conversation tourne dans son terminal, caché, avant de l'arrêter. Refusé pendant un tour de
+   * l'agent : la question ne doit pas tomber au milieu.
    */
   const finishTerminal = (tab: OpenTerminal) => {
-    if (!skillSettings(config).enabled || !isTerminalRunning(tab.sessionId)) {
+    if (!isTerminalRunning(tab.sessionId)) {
       closeTerminal(tab);
       return;
     }
@@ -1165,7 +1168,7 @@ export default function App() {
     },
   };
 
-  // ---- Propositions de skills (voir src/skills.ts) ----------------------------------------
+  // ---- Propositions de skills (module Skills, src/modules/skills/) -------------------------------------
 
   /** Fenêtre « Skills proposés » : son ouverture compte comme une revue (le rappel disparaît). */
   const openSkills = () => {
@@ -1267,7 +1270,7 @@ export default function App() {
         onDeleteCategory={deleteCategory}
         onAddProject={() => setDialog({ kind: "newProject" })}
         onSettings={() => setDialog({ kind: "settings" })}
-        onSkills={openSkills}
+        onSkills={skillsEnabled(config) ? openSkills : undefined}
         onAddHub={() => setDialog({ kind: "newHub" })}
         hubActions={hubActions}
         onDropOnHub={dropOnHub}
@@ -1281,7 +1284,7 @@ export default function App() {
           setSelection({ kind: "project", key: activeProject.key });
         }
         setActiveTerminal(id);
-      }} onClose={closeTerminal} extra={skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      }} onClose={closeTerminal} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}
@@ -1292,7 +1295,7 @@ export default function App() {
         onTyping={(id) => noteTyping(id, config)}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
-        onFinish={{ run: finishTerminal, analyse: skillSettings(config).enabled }}
+        onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}
         lineageOf={lineageOf}
         onOpenConversation={openConversationById}
         onReview={reviewEnabled(config) ? runReview : undefined}
@@ -1523,7 +1526,7 @@ export default function App() {
           }}
         />
       )}
-      {dialog?.kind === "skills" && skillListing && (
+      {dialog?.kind === "skills" && skillListing && skillsEnabled(config) && (
         <SkillsDialog
           listing={skillListing}
           windowDays={skillSettings(config).windowDays}

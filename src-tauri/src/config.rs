@@ -26,7 +26,9 @@ use std::path::{Path, PathBuf};
 ///   convertir.
 /// - 6 : modules (`Config::modules`, voir review/mod.rs) et gestionnaire de versions forcé
 ///   (`ProjectPrefs::vcs`). Champs nouveaux avec valeur par défaut : rien à convertir.
-pub const CONFIG_VERSION: u32 = 6;
+/// - 7 : les propositions de skills deviennent un module : `skills` (racine) passe dans
+///   `modules.skills` (voir [`migrate`]).
+pub const CONFIG_VERSION: u32 = 7;
 
 /// Une catégorie, avec la liste ordonnée des projets qu'elle contient.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -168,11 +170,12 @@ impl Default for SuggestionSettings {
 pub const DEFAULT_SKILL_WINDOW_DAYS: u32 = 7;
 pub const DEFAULT_SKILL_THRESHOLD: u32 = 3;
 
-/// Réglages des propositions de skills.
+/// Réglages du module Skills (`Config::modules.skills`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SkillSettings {
-    /// Analyse de fin de conversation quand on clique sur Terminer.
+    /// Module activé (par défaut) : commande `/kill-and-check-skill`, rappel et fenêtre
+    /// « Skills proposés ».
     pub enabled: bool,
     /// Fenêtre de comptage et intervalle minimal entre deux rappels, en jours.
     pub window_days: u32,
@@ -184,6 +187,16 @@ impl Default for SkillSettings {
     fn default() -> Self {
         Self { enabled: true, window_days: DEFAULT_SKILL_WINDOW_DAYS, threshold: DEFAULT_SKILL_THRESHOLD }
     }
+}
+
+/// Modules de l'app, chacun avec ses réglages (`Config::modules`, voir GLOSSARY.md, « Module »).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Modules {
+    /// Module Review (voir review/mod.rs).
+    pub review: crate::review::ReviewSettings,
+    /// Module Skills : propositions de skills (voir skills.rs).
+    pub skills: SkillSettings,
 }
 
 /// Lien d'un hand off, rangé sous l'identifiant de la parente (voir handoff.rs).
@@ -292,11 +305,12 @@ pub struct Config {
     /// Langue de l'interface (code BCP 47) ; `None` : français, la langue intégrée. Les textes
     /// traduits sont dans `languages\<code>.json` (voir languages.rs).
     pub language: Option<String>,
-    /// Réglages des propositions de skills (voir skills.rs).
-    pub skills: SkillSettings,
-    /// Modules et leurs réglages (voir review/mod.rs). Les réglages d'un module désactivé
-    /// sont conservés.
-    pub modules: crate::review::Modules,
+    /// Réglages des propositions de skills d'un fichier en version 6 ou moins : lus seulement,
+    /// déplacés dans `modules.skills` par [`migrate`], jamais réécrits.
+    #[serde(rename = "skills", skip_serializing)]
+    pub legacy_skills: Option<SkillSettings>,
+    /// Modules et leurs réglages. Les réglages d'un module désactivé sont conservés.
+    pub modules: Modules,
 }
 
 impl Default for Config {
@@ -314,8 +328,8 @@ impl Default for Config {
             handoff_prompt: None,
             hubs: Vec::new(),
             language: None,
-            skills: SkillSettings::default(),
-            modules: crate::review::Modules::default(),
+            legacy_skills: None,
+            modules: Modules::default(),
         }
     }
 }
@@ -366,8 +380,15 @@ pub fn load(path: &Path) -> Config {
 }
 
 /// Met une configuration lue sur disque au format courant.
-/// 1 → 2 → 3 → 4 → 5 → 6 : rien à convertir, les nouveaux champs prennent leur valeur par défaut.
+/// 1 → … → 6 : rien à convertir, les nouveaux champs prennent leur valeur par défaut.
+/// 6 → 7 : les réglages des skills (`skills`) passent dans `modules.skills`, activation comprise.
 pub fn migrate(mut cfg: Config) -> Config {
+    let legacy = cfg.legacy_skills.take();
+    if cfg.version < 7 {
+        if let Some(s) = legacy {
+            cfg.modules.skills = s;
+        }
+    }
     if cfg.version < CONFIG_VERSION {
         cfg.version = CONFIG_VERSION;
     }
@@ -546,6 +567,29 @@ mod tests {
         // Réglages des suggestions absents : valeurs par défaut.
         assert_eq!(cfg.suggestions, SuggestionSettings::default());
         assert_eq!(cfg.suggestions.context_threshold, 60);
+    }
+
+    #[test]
+    fn skills_move_into_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        // Version 6 : réglages à la racine, analyse coupée.
+        fs::write(&p, r#"{"version":6,"skills":{"enabled":false,"windowDays":14,"threshold":5}}"#).unwrap();
+        let cfg = load(&p);
+        assert_eq!(cfg.modules.skills, SkillSettings { enabled: false, window_days: 14, threshold: 5 });
+        assert!(cfg.legacy_skills.is_none());
+        save(&p, &cfg).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(json.get("skills").is_none());
+        assert_eq!(json["modules"]["skills"]["windowDays"], 14);
+        assert_eq!(load(&p).modules.skills, cfg.modules.skills);
+
+        // Sans réglage : module activé par défaut.
+        fs::write(&p, r#"{"version":6}"#).unwrap();
+        assert!(load(&p).modules.skills.enabled);
+        // Version 7 : un `skills` à la racine est ignoré.
+        fs::write(&p, r#"{"version":7,"skills":{"enabled":false}}"#).unwrap();
+        assert!(load(&p).modules.skills.enabled);
     }
 
     #[test]

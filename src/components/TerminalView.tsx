@@ -13,15 +13,18 @@
 // Il redescend dès que l'agent reprend son travail. L'app ne répond jamais elle-même à une
 // demande de permission : c'est l'utilisateur qui valide dans le terminal.
 //
-// La barre d'outils porte aussi les boutons Hand off (voir src/handoff.ts) et Terminer (voir
-// src/skills.ts : ferme l'onglet et lance l'analyse de fin de conversation) et, après un hand
+// La barre d'outils porte aussi le bouton Hand off (voir src/handoff.ts) et, après un hand
 // off, les liens « ← Suite de … » (vers la parente) et « Suite : … → » (vers la suite).
+//
+// Commandes de Claude Manager tapées dans la zone de saisie, interceptées avant Claude Code :
+// `/pair-review` (module Review) et `/kill-and-check-skill` (module Skills : ferme l'onglet et
+// lance l'analyse de fin de conversation, voir src/modules/skills/analysis.ts).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
 import { getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
@@ -41,6 +44,7 @@ import type { SlashEntry } from "../slashCommands";
 import { tSplit } from "../i18n/rich";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { useReviewRun } from "../modules/review/loop";
+import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
 
 
 interface Props {
@@ -60,8 +64,9 @@ interface Props {
   suggestionActions?: Partial<Record<string, SuggestionActionHandler>>;
   /** Hand off de cette conversation (barre d'outils, bandeau « Contexte rempli »). */
   onHandoff?: () => void;
-  /** Terminer : ferme l'onglet et lance l'analyse de fin de conversation (`analyse` : réglage actif). */
-  onFinish?: { run: () => void; analyse: boolean };
+  /** Module Skills activé : `/kill-and-check-skill` tapé dans la zone de saisie ferme l'onglet et
+   *  lance l'analyse de fin de conversation (Terminer). */
+  onCheckSkill?: () => void;
   /** Parente et suite de cette conversation : liens « ← Suite de … » et « Suite : … → ». */
   lineage?: HandoffLineage;
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
@@ -89,9 +94,12 @@ type TerminalUp = null | "manual" | "permission" | "question" | "command" | "lau
 
 /** Question de confiance du dossier posée par Claude Code au démarrage (selon les versions :
  *  « Do you trust the files in this folder? », « …one you trust? », « Yes, I trust this folder »). */
-/** `/pair-review` dans le menu `/…` quand le module Review est activé (intercepté par `send`). */
-function pairReviewCommands(): SlashEntry[] {
-  return [{ name: "pair-review", description: t("review.command.description"), source: "app", argumentHint: null }];
+/** Commandes de l'app dans le menu `/…`, selon les modules activés (interceptées par `send`). */
+function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undefined {
+  const list: SlashEntry[] = [];
+  if (review) list.push({ name: "pair-review", description: t("review.command.description"), source: "app", argumentHint: null });
+  if (checkSkill) list.push({ name: CHECK_SKILL_COMMAND, description: t("skills.command.description"), source: "app", argumentHint: null });
+  return list.length ? list : undefined;
 }
 
 const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
@@ -138,7 +146,7 @@ export function TerminalView({
   onDismissSuggestion,
   suggestionActions,
   onHandoff,
-  onFinish,
+  onCheckSkill,
   lineage,
   onOpenConversation,
   onTyping,
@@ -309,6 +317,10 @@ export function TerminalView({
   const send = async (text: string, opts?: { quiet?: boolean }) => {
     if (onReview && /^\/pair-review\s*$/.test(text.trim())) {
       onReview();
+      return;
+    }
+    if (onCheckSkill && text.trim() === `/${CHECK_SKILL_COMMAND}`) {
+      onCheckSkill();
       return;
     }
     if (editing) {
@@ -497,17 +509,6 @@ export function TerminalView({
             <Handshake size={13} /> {t("conversation.toolbar.handoff")}
           </button>
         )}
-        {onFinish && (
-          <button
-            className="btn small"
-            // Même règle que Hand off : la question ne doit pas tomber au milieu d'un tour.
-            disabled={!!handoffReason}
-            onClick={onFinish.run}
-            title={handoffReason ?? t(onFinish.analyse ? "skills.finishTitle" : "skills.finishTitleOff")}
-          >
-            <CircleCheck size={13} /> {t("skills.finish")}
-          </button>
-        )}
         {upReason(up) && <span className="conv-toolbar-reason">{upReason(up)}</span>}
         {(lineage?.parent || lineage?.successor) && (
           <span className="conv-lineage">
@@ -581,7 +582,7 @@ export function TerminalView({
         editing={editing}
         onCancelEdit={() => setEditing(null)}
         onTyping={onTyping}
-        appCommands={onReview ? pairReviewCommands() : undefined}
+        appCommands={appCommands(!!onReview, !!onCheckSkill)}
       />
       </div>
       <ConversationFooter

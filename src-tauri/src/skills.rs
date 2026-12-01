@@ -1,7 +1,8 @@
-//! Propositions de skills (voir GLOSSARY.md, « Terminer », « Analyse de fin de conversation »,
-//! « Proposition de skill », et `.scratch/propositions-skills/spec.md`).
+//! Module Skills : propositions de skills (voir GLOSSARY.md, « Terminer », « Analyse de fin de
+//! conversation », « Proposition de skill », et `.scratch/propositions-skills/spec.md`).
 //!
-//! Quand l'utilisateur clique sur **Terminer**, l'interface (`src/skills.ts`) tape dans le
+//! Quand l'utilisateur termine une conversation (`/kill-and-check-skill`), l'interface
+//! (`src/modules/skills/analysis.ts`) tape dans le
 //! terminal intégré de la conversation la question de [`analysis_prompt`] (ADR 0003), attend
 //! la fin du tour, puis [`record_reply`] lit la réponse dans le `.jsonl` et la rattache à une
 //! proposition. Le comptage se fait donc au fil de l'eau, sans autre appel au modèle.

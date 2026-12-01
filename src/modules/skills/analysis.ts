@@ -1,52 +1,25 @@
-// Propositions de skills (voir GLOSSARY.md, « Terminer », « Analyse de fin de conversation »,
-// « Proposition de skill », src-tauri/src/skills.rs et docs/adr/0003).
+// Module Skills : analyse de fin de conversation (voir GLOSSARY.md, « Terminer », « Analyse de
+// fin de conversation », « Proposition de skill », src-tauri/src/skills.rs et docs/adr/0003).
 //
-// Terminer : l'onglet disparaît mais le terminal intégré continue de tourner, caché (sa
-// conversation est affichée comme fermée). runAnalysis() y tape la question, attend la fin du
-// tour, fait lire et rattacher la réponse par le backend, puis arrête le terminal. Un échec
-// est ignoré en silence. Le backend peut dire d'avance que l'analyse ne vaut pas la peine
-// (commande déjà tapée par l'utilisateur, cache expiré sur une grosse conversation) : elle
-// est alors sautée.
+// Terminer (`/kill-and-check-skill`) : l'onglet disparaît mais le terminal intégré continue de
+// tourner, caché (sa conversation est affichée comme fermée). runAnalysis() y tape la question,
+// attend la fin du tour, fait lire et rattacher la réponse par le backend, puis arrête le
+// terminal. Un échec est ignoré en silence. Le backend peut dire d'avance que l'analyse ne vaut
+// pas la peine (commande déjà tapée par l'utilisateur, cache expiré sur une grosse
+// conversation) : elle est alors sautée.
 //
 // - runAnalysis(id, cwd)        analyse de fin de conversation, puis arrêt du terminal
 // - cancelAnalysis(id)          abandon (la conversation est rouverte) ; attend l'arrêt
 // - isAnalysing(id)             analyse en cours pour cette conversation
 // - useAnalysing(id)            idem, pour un composant (indicateur « analyse… »)
 // - onAnalysisDone(f)           appelé après chaque analyse (relecture du rappel)
-// - skillSettings(cfg)          réglages, avec les valeurs par défaut ; setters bornés
 
 import { useSyncExternalStore } from "react";
-import { api, type Config, type SkillSettings } from "./api";
-import { getActivity, setActivityHidden } from "./activity";
-import { sendInterrupt, sendMessage } from "./conversation";
-import { sleep, waitForTurnEnd } from "./handoff";
-import { killTerminal } from "./pty";
-
-export const SKILL_WINDOW_MIN = 1;
-export const SKILL_WINDOW_MAX = 60;
-export const SKILL_THRESHOLD_MIN = 2;
-export const SKILL_THRESHOLD_MAX = 20;
-
-const DEFAULTS: SkillSettings = { enabled: true, windowDays: 7, threshold: 3 };
-
-/** Réglages des propositions de skills (valeurs par défaut pour un vieux fichier). */
-export function skillSettings(cfg: Config): SkillSettings {
-  return { ...DEFAULTS, ...cfg.skills };
-}
-
-const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));
-
-export function setSkillsEnabled(cfg: Config, enabled: boolean): Config {
-  return { ...cfg, skills: { ...skillSettings(cfg), enabled } };
-}
-
-export function setSkillWindowDays(cfg: Config, n: number): Config {
-  return { ...cfg, skills: { ...skillSettings(cfg), windowDays: clamp(n, SKILL_WINDOW_MIN, SKILL_WINDOW_MAX) } };
-}
-
-export function setSkillThreshold(cfg: Config, n: number): Config {
-  return { ...cfg, skills: { ...skillSettings(cfg), threshold: clamp(n, SKILL_THRESHOLD_MIN, SKILL_THRESHOLD_MAX) } };
-}
+import { api } from "../../api";
+import { getActivity, setActivityHidden } from "../../activity";
+import { sendInterrupt, sendMessage } from "../../conversation";
+import { sleep, waitForTurnEnd } from "../../handoff";
+import { killTerminal } from "../../pty";
 
 // ---- Analyses en cours ------------------------------------------------------------------
 

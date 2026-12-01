@@ -49,8 +49,8 @@ Le texte que la parente rédige pour sa suite lors d'un hand off : objectif, ét
 _Éviter_ : résumé (seul), handoff doc
 
 **Terminer** :
-Fermer une conversation par le bouton de sa barre d'outils, ce qui lance l'analyse de fin de conversation. La croix de l'onglet la ferme sans analyse.
-_Éviter_ : clôturer, finir, archiver
+Fermer une conversation en tapant `/kill-and-check-skill` dans sa zone de saisie (module Skills), ce qui lance l'analyse de fin de conversation. Refusé pendant un tour de l'agent. La croix de l'onglet la ferme sans analyse.
+_Éviter_ : clôturer, finir, archiver, bouton Terminer (retiré)
 
 **Analyse de fin de conversation** :
 La dernière question que l'app pose à une conversation qu'on termine : peut-on tirer un skill de ce qui a été demandé ? La réponse est rattachée à une proposition de skill.
@@ -71,7 +71,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés.
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut) et **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut).
 _Éviter_ : plugin, extension, add-on
 
 ## Review

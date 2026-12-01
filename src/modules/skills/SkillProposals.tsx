@@ -1,4 +1,4 @@
-// Propositions de skills (voir src/skills.ts et GLOSSARY.md, « Proposition de skill ») :
+// Module Skills, propositions de skills (voir analysis.ts et GLOSSARY.md, « Proposition de skill ») :
 // - SkillsDialog      fenêtre « Skills proposés » : propositions au seuil, puis sous le seuil,
 //                     avec Créer (portée au choix) et Refuser ; « Plus tard » la ferme ;
 // - SkillsReminder    icône 💡 de la barre des onglets quand le rappel est dû (ne s'ouvre
@@ -7,10 +7,10 @@
 
 import { useState } from "react";
 import { Lightbulb, Loader2, Plus, X } from "lucide-react";
-import type { SkillListing, SkillProposal } from "../api";
-import { useAnalysing } from "../skills";
-import { Modal } from "./Dialogs";
-import { locale, t } from "../i18n";
+import type { SkillListing, SkillProposal } from "../../api";
+import { useAnalysing } from "./analysis";
+import { Modal } from "../../components/Dialogs";
+import { locale, t } from "../../i18n";
 
 export function AnalysingBadge({ sessionId }: { sessionId: string }) {
   if (!useAnalysing(sessionId)) return null;
