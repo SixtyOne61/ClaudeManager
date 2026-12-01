@@ -206,6 +206,11 @@ pub struct Meta {
     /// Sert à l'analyse de fin de conversation (cache de prompt expiré, voir skills.rs).
     #[serde(skip)]
     pub usage_at: Option<u64>,
+    /// Durée de vie du cache de prompt, d'après la dernière écriture en cache lue
+    /// (`usage.cache_creation`) : `Some(true)` une heure, `Some(false)` 5 minutes, `None` si
+    /// aucune réponse lue n'en a écrit. Sert à l'analyse de fin de conversation (skills.rs).
+    #[serde(skip)]
+    pub cache_1h: Option<bool>,
     /// Jetons produits par chaque réponse lue (une entrée par message).
     pub outputs: Vec<OutputTokens>,
 }
@@ -270,6 +275,32 @@ pub fn read_chunk(path: &Path, offset: u64, line: u32) -> Chunk {
     chunk.offset = pos;
     chunk.line = line_no;
     chunk
+}
+
+/// Entrées du début de la conversation, jusqu'à environ `max_bytes` lus : utile quand
+/// [`read_chunk`] n'a lu que la fin d'un gros fichier (`head_skipped`). Les numéros de ligne
+/// sont les mêmes que ceux de `read_chunk`.
+pub fn read_head(path: &Path, max_bytes: u64) -> Vec<Entry> {
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let (mut entries, mut meta) = (Vec::new(), Meta::default());
+    let (mut read, mut line_no, mut buf) = (0u64, 0u32, Vec::new());
+    while read < max_bytes {
+        buf.clear();
+        let n = match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        if buf.last() != Some(&b'\n') {
+            break;
+        }
+        if let Ok(text) = std::str::from_utf8(&buf) {
+            parse_line_meta(text, line_no, &mut entries, &mut meta);
+        }
+        read += n as u64;
+        line_no += 1;
+    }
+    entries
 }
 
 /// Compte les lignes avant `start` et renvoie la position du début de la première ligne
@@ -414,6 +445,14 @@ fn read_meta(v: &Value, line: u32, meta: &mut Meta) {
             }
             meta.usage = Some(usage);
             meta.usage_at = str_at(v, "timestamp").and_then(crate::messages::iso_ms);
+            // Une réponse servie entièrement par le cache n'écrit rien : on garde la durée de vie
+            // relevée plus tôt.
+            let written = |k: &str| u.get("cache_creation").and_then(|c| c.get(k)).and_then(Value::as_u64).unwrap_or(0);
+            if written("ephemeral_1h_input_tokens") > 0 {
+                meta.cache_1h = Some(true);
+            } else if written("ephemeral_5m_input_tokens") > 0 {
+                meta.cache_1h = Some(false);
+            }
         }
         Some("attachment") => {
             let Some(a) = v.get("attachment").filter(|a| str_at(a, "type") == Some("model")) else { return };

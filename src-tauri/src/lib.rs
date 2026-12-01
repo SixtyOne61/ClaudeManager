@@ -604,12 +604,17 @@ fn skill_settings(state: &AppState) -> config::SkillSettings {
 }
 
 /// Question de l'analyse de fin de conversation pour cette conversation : skills et
-/// commandes disponibles dans son dossier (hors commandes intégrées) et propositions connues.
+/// commandes disponibles dans son dossier (hors commandes intégrées), skills que l'agent y a
+/// lancés et propositions connues.
 #[tauri::command(async)]
-fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillStore>, cwd: String) -> String {
+fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillStore>, session_id: String, cwd: String) -> Result<String, String> {
+    actions::validate_session_id(&session_id)?;
     let settings = skill_settings(&state);
     let _ = skills.update(|s| skills::purge(s, actions::now_ms(), settings.window_days));
-    skills::analysis_prompt(&available_skills(&state, &cwd), &skills.get())
+    let used = conversation::locate(state.scanner.root(), &session_id, Some(&cwd))
+        .map(|path| skills::skills_used_by_agent(&conversation::read_chunk(&path, 0, 0).entries))
+        .unwrap_or_default();
+    Ok(skills::analysis_prompt(&available_skills(&state, &cwd), &used, &skills.get()))
 }
 
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
@@ -626,7 +631,7 @@ fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
 }
 
 /// L'analyse de fin de conversation vaut la peine (voir `skills::should_analyse`) : pas de
-/// skill déjà utilisé, pas une grosse conversation dont le cache a expiré. Conversation
+/// commande déjà tapée par l'utilisateur, pas une grosse conversation dont le cache a expiré. Conversation
 /// introuvable : `true` (l'analyse échouera plus loin, en silence, comme avant).
 #[tauri::command(async)]
 fn skills_should_analyse(state: State<AppState>, session_id: String, cwd: String) -> Result<bool, String> {

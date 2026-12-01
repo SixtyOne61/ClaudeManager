@@ -581,7 +581,7 @@ export const api = {
     invoke<HandoffFinish>("handoff_finish", { projectKey, parentId, successorId }),
   // Propositions de skills (voir src-tauri/src/skills.rs et src/skills.ts).
   /** Question de l'analyse de fin de conversation pour une conversation de ce dossier. */
-  skillsAnalysisPrompt: (cwd: string) => invoke<string>("skills_analysis_prompt", { cwd }),
+  skillsAnalysisPrompt: (sessionId: string, cwd: string) => invoke<string>("skills_analysis_prompt", { sessionId, cwd }),
   /** Lit la réponse à l'analyse et la rattache (false : pas encore de réponse lisible). */
   skillsShouldAnalyse: (sessionId: string, cwd: string) => invoke<boolean>("skills_should_analyse", { sessionId, cwd }),
   skillsRecord: (sessionId: string, cwd: string, prompt: string) => invoke<boolean>("skills_record", { sessionId, cwd, prompt }),

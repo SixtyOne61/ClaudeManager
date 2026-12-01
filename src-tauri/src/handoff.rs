@@ -73,17 +73,39 @@ pub fn first_message(parent_title: &str, summary: &str, hub: Option<&HandoffCont
     } else {
         format!("Cette conversation prend la suite de « {parent} », dont le contexte était trop rempli.")
     };
-    let mut out = format!("{intro} Voici le résumé de passation qu'elle a rédigé pour toi :\n\n{}", summary.trim());
+    let mut out = format!("{intro} {SUMMARY_LEAD}\n\n{}", summary.trim());
     if let Some(hub) = hub {
         out.push_str(&hub_section(hub));
     }
     out
 }
 
+/// Début de tout premier message de suite ([`first_message`]).
+const SUCCESSOR_INTRO: &str = "Cette conversation prend la suite";
+/// Phrase qui précède le résumé dans le premier message de suite.
+const SUMMARY_LEAD: &str = "Voici le résumé de passation qu'elle a rédigé pour toi :";
+/// Début de la partie « hub » ([`hub_section`]). Assez précis pour ne pas confondre avec une
+/// ligne `---` du résumé lui-même.
+const HUB_START: &str = "\n\n---\n\nTu fais partie du hub";
+
+/// Résumé de passation contenu dans un premier message de suite ([`first_message`]), sans la
+/// phrase d'introduction ni la partie « hub ». `None` : ce n'est pas un premier message de
+/// suite. Reconnu au texte, pas à la position : la conversation n'est parfois lue que sur sa
+/// fin.
+pub fn summary_in_first_message(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    if !text.starts_with(SUCCESSOR_INTRO) {
+        return None;
+    }
+    let (_, rest) = text.split_once(SUMMARY_LEAD)?;
+    let summary = rest.rfind(HUB_START).map_or(rest, |i| &rest[..i]).trim();
+    (!summary.is_empty()).then_some(summary)
+}
+
 /// Partie « hub » du premier message de la suite.
 fn hub_section(hub: &HandoffContext) -> String {
     let mut out = format!(
-        "\n\n---\n\nTu fais partie du hub « {} » de Claude Manager, avec le rôle de {} (repris de la conversation précédente).",
+        "{HUB_START} « {} » de Claude Manager, avec le rôle de {} (repris de la conversation précédente).",
         hub.hub_name,
         role_label(hub.role)
     );
@@ -271,6 +293,17 @@ mod tests {
         assert!(m.contains("Il n'a pas d'autre membre") && !m.contains("SendMessage"));
         // Hors hub : message inchangé.
         assert!(!first_message("C", "R", None).contains("hub"));
+    }
+
+    #[test]
+    fn summary_is_found_in_a_first_message() {
+        let alone = first_message("", "## Objectif\nExporter en CSV\n\n---\n\nSuite", None);
+        assert_eq!(summary_in_first_message(&alone), Some("## Objectif\nExporter en CSV\n\n---\n\nSuite"));
+        let hub = HandoffContext { hub_name: "H".into(), role: crate::config::HubRole::Executant, members: Vec::new() };
+        let in_hub = first_message("Parente", "Résumé", Some(&hub));
+        assert_eq!(summary_in_first_message(&in_hub), Some("Résumé"));
+        assert_eq!(summary_in_first_message("Ajoute un export"), None);
+        assert_eq!(summary_in_first_message("Cette conversation prend la suite, mais sans résumé"), None);
     }
 
     fn config_with_section() -> Config {

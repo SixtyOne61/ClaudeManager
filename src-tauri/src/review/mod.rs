@@ -27,8 +27,9 @@ Aucune remarque est une réponse valable.
 Au plus 10 remarques par passage, classées de la plus grave à la moins grave.";
 
 /// Modèle du reviewer quand ni le projet ni le réglage général n'en choisissent : un modèle fort,
-/// souvent différent de celui de l'auteur (d'autres angles morts).
-pub const DEFAULT_REVIEWER_MODEL: &str = "claude-opus-5-5";
+/// souvent différent de celui de l'auteur (d'autres angles morts). L'alias `opus` : Claude Code
+/// le résout vers le dernier Opus de l'abonnement, sans constante à suivre à chaque sortie.
+pub const DEFAULT_REVIEWER_MODEL: &str = "opus";
 
 /// Itérations reviewer ↔ auteur par défaut, et bornes.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 3;
@@ -201,14 +202,18 @@ pub mod commands {
         std::fs::read_to_string(state::work_dir(&app_dir(app), &r.author_id).ok()?.join(format!("diff-{n}.diff"))).ok()
     }
 
+    /// Début du `.jsonl` relu pour retrouver la demande initiale quand `read_chunk` n'en a lu
+    /// que la fin (gros fichier).
+    const REQUEST_HEAD_BYTES: u64 = 1024 * 1024;
+
     /// Demande de l'utilisateur à l'auteur, extraite de son `.jsonl` (section du message au
     /// reviewer, vide si aucune).
     fn request_section(app: &AppHandle, r: &Review) -> String {
         let state = app.state::<crate::AppState>();
         let Some(path) = crate::conversation::locate(state.scanner.root(), &r.author_id, Some(&r.cwd)) else { return String::new() };
-        let successor = crate::handoff::parent_of(&state.config.lock().unwrap(), &r.author_id).is_some();
         let chunk = crate::conversation::read_chunk(&path, 0, 0);
-        super::request::section(&super::request::user_request(&chunk.entries, successor))
+        let head = if chunk.head_skipped { crate::conversation::read_head(&path, REQUEST_HEAD_BYTES) } else { Vec::new() };
+        super::request::section(&super::request::user_request(&head, &chunk.entries))
     }
 
     /// Lance la commande de vérification du projet, s'il en a une, et renvoie la section du
@@ -649,7 +654,7 @@ mod tests {
         assert_eq!(s.model_for("q"), "sonnet");
         s.model = Some("  ".into());
         assert_eq!(s.model_for("q"), DEFAULT_REVIEWER_MODEL);
-        assert_eq!(ReviewSettings::default().model_for("p"), "claude-opus-5-5");
+        assert_eq!(ReviewSettings::default().model_for("p"), "opus");
     }
 }
 

@@ -23,10 +23,11 @@ Repérer les demandes que l'utilisateur fait souvent à Claude, et lui proposer 
 
 1. L'onglet disparaît tout de suite. Le terminal intégré reste vivant, sans être affiché.
 2. L'app vérifie dans le `.jsonl` que l'analyse vaut la peine. Elle est sautée sans bruit (le terminal est arrêté, rien n'est enregistré) dans deux cas :
-   - la conversation a déjà utilisé un skill : appel à l'outil `Skill`, ou commande `/…` tapée qui n'est pas une commande intégrée. La tâche est déjà outillée ;
-   - la conversation est grosse et son cache de prompt a probablement expiré : la dernière réponse date de plus de 5 minutes (`CACHE_TTL_MS`) **et** son contexte (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) dépasse 60 000 jetons (`LARGE_CONTEXT_TOKENS`). Toute la conversation serait relue sans cache pour une ligne de JSON. Sans horodatage ou sans consommation lisible, on analyse.
+   - l'utilisateur a tapé une commande `/…` qui n'est pas une commande intégrée : la tâche est déjà outillée. Les skills que l'agent a lancés de lui-même (outil `Skill`) ne font pas sauter l'analyse, car ils sont souvent sans rapport avec la demande (TDD, grilling…) : ils sont cités dans la question ;
+   - la conversation est grosse et son cache de prompt a probablement expiré : la dernière réponse date de plus que la durée de vie du cache **et** son contexte (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) dépasse 60 000 jetons (`LARGE_CONTEXT_TOKENS`). Toute la conversation serait relue sans cache pour une ligne de JSON. La durée de vie se lit dans le `.jsonl` (`usage.cache_creation`) : une heure si Claude Code écrit le cache avec `ephemeral_1h_input_tokens`, sinon 5 minutes. Sans horodatage ou sans consommation lisible, on analyse.
 3. L'app tape la question. Elle commence par `[Analyse de fin de conversation]` et contient :
    - la liste des skills et commandes déjà disponibles pour ce dossier ;
+   - les skills que l'agent a lancés pendant la conversation, avec la consigne de répondre « aucun » si l'un d'eux couvre la demande principale ;
    - les propositions en attente, refusées ou déjà créées (id, nom, description) ;
    - le contrat de réponse ci-dessous.
 4. L'app attend la fin du tour, lit la réponse dans le `.jsonl`, l'enregistre, puis arrête le terminal.

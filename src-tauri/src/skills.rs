@@ -32,8 +32,10 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MIN_NEW_CONFIDENCE: u8 = 4;
 /// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
 const DEFAULT_CONFIDENCE: u8 = 3;
-/// Durée de vie du cache de prompt : au-delà, la conversation est relue sans cache.
-pub const CACHE_TTL_MS: u64 = 5 * 60 * 1000;
+/// Durées de vie du cache de prompt : au-delà, la conversation est relue sans cache. Claude
+/// Code écrit selon les cas un cache de 5 minutes ou d'une heure (lu dans le `.jsonl`).
+pub const CACHE_TTL_5M_MS: u64 = 5 * 60 * 1000;
+pub const CACHE_TTL_1H_MS: u64 = 60 * 60 * 1000;
 /// Taille de contexte (jetons) au-delà de laquelle une relecture sans cache coûte cher.
 pub const LARGE_CONTEXT_TOKENS: u64 = 60_000;
 
@@ -255,8 +257,9 @@ pub fn project_of(cwd: &str) -> String {
 // ---- Question et réponse ------------------------------------------------------------------
 
 /// Question tapée dans la conversation. `skills` : skills et commandes déjà disponibles
-/// (noms) ; les propositions connues (toutes, pour que l'agent ne repropose pas une refusée).
-pub fn analysis_prompt(skills: &[String], store: &Store) -> String {
+/// (noms) ; `used` : skills que l'agent a lancés pendant la conversation ; les propositions
+/// connues (toutes, pour que l'agent ne repropose pas une refusée).
+pub fn analysis_prompt(skills: &[String], used: &[String], store: &Store) -> String {
     let mut out = format!(
         "{MARKER} Cette conversation est terminée. Sans lancer aucun outil, dis-moi si ce que je t'ai demandé ici pourrait devenir un skill réutilisable : une tâche que je risque de redemander, avec des étapes, des conventions ou un savoir qui ne se devinent pas. Si je t'ai demandé plusieurs choses, retiens seulement celle qui se prête le mieux à un skill.\n\n\
          Dans le doute, réponds {{\"verdict\":\"aucun\"}} : la plupart des conversations ne justifient pas un skill. Ne comptent pas, par exemple :\n\
@@ -269,6 +272,12 @@ pub fn analysis_prompt(skills: &[String], store: &Store) -> String {
         out.push_str("\n\nSkills et commandes déjà disponibles : aucun.");
     } else {
         out.push_str(&format!("\n\nSkills et commandes déjà disponibles : {}.", skills.join(", ")));
+    }
+    if !used.is_empty() {
+        out.push_str(&format!(
+            "\n\nSkills que tu as lancés pendant cette conversation : {}. Si l'un d'eux couvre déjà ma demande principale, réponds {{\"verdict\":\"aucun\"}} ; s'il n'a servi qu'à côté (méthode de travail, question annexe), juge ma demande sans en tenir compte.",
+            used.join(", ")
+        ));
     }
     if store.proposals.is_empty() {
         out.push_str("\n\nPropositions déjà repérées : aucune.");
@@ -363,11 +372,12 @@ pub fn read_verdict(transcript: &Path, prompt: &str) -> Option<Verdict> {
 
 // ---- Analyser ou non ----------------------------------------------------------------------
 
-/// La conversation a déjà utilisé un skill : appel à l'outil `Skill`, ou commande `/…` tapée
-/// par l'utilisateur qui n'est pas une commande intégrée (`builtins` : leurs noms, sans `/`).
-pub fn used_skill(entries: &[Entry], builtins: &HashSet<String>) -> bool {
+/// L'utilisateur a lui-même tapé une commande `/…` qui n'est pas une commande intégrée
+/// (`builtins` : leurs noms, sans `/`) : la tâche est déjà outillée. Les skills lancés par
+/// l'agent de lui-même ne comptent pas ici (souvent sans rapport avec la demande : TDD,
+/// grilling…) ; ils sont cités dans la question ([`skills_used_by_agent`]).
+pub fn used_command(entries: &[Entry], builtins: &HashSet<String>) -> bool {
     entries.iter().any(|e| match e {
-        Entry::Tool { name, .. } => name == "Skill",
         Entry::User { text, command: true, .. } => {
             let name = text.split_whitespace().next().unwrap_or("").trim_start_matches('/');
             !name.is_empty() && !builtins.contains(&name.to_lowercase())
@@ -376,21 +386,47 @@ pub fn used_skill(entries: &[Entry], builtins: &HashSet<String>) -> bool {
     })
 }
 
+/// Skills que l'agent a lancés de lui-même (outil `Skill`), sans doublon, dans l'ordre.
+pub fn skills_used_by_agent(entries: &[Entry]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in entries {
+        if let Entry::Tool { name, title, .. } = e {
+            let skill = title.trim();
+            if name == "Skill" && !skill.is_empty() && !out.iter().any(|s| s == skill) {
+                out.push(skill.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Durée de vie du cache de prompt de la conversation : une heure si Claude Code l'écrit
+/// ainsi (`ephemeral_1h_input_tokens`), sinon 5 minutes (aussi quand on ne sait pas).
+pub fn cache_ttl_ms(meta: &Meta) -> u64 {
+    if meta.cache_1h == Some(true) {
+        CACHE_TTL_1H_MS
+    } else {
+        CACHE_TTL_5M_MS
+    }
+}
+
 /// Le cache de prompt a probablement expiré sur une grosse conversation : la dernière
-/// réponse date de plus de [`CACHE_TTL_MS`] et son contexte dépasse [`LARGE_CONTEXT_TOKENS`].
-/// Sans horodatage ou sans consommation lisible : `false` (on analyse).
+/// réponse date de plus que la durée de vie du cache ([`cache_ttl_ms`]) et son contexte
+/// dépasse [`LARGE_CONTEXT_TOKENS`]. Sans horodatage ou sans consommation lisible : `false`
+/// (on analyse).
 pub fn cache_expired_on_large(meta: &Meta, now: u64) -> bool {
     let (Some(at), Some(u)) = (meta.usage_at, meta.usage.as_ref()) else { return false };
     let context = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
-    now.saturating_sub(at) > CACHE_TTL_MS && context > LARGE_CONTEXT_TOKENS
+    now.saturating_sub(at) > cache_ttl_ms(meta) && context > LARGE_CONTEXT_TOKENS
 }
 
-/// L'analyse de fin de conversation vaut la peine pour ce `.jsonl` : pas de skill déjà
-/// utilisé, et pas une grosse conversation dont le cache a expiré. Un gros fichier n'est lu
-/// que sur sa fin (`read_chunk`) : un skill utilisé tout au début peut y échapper.
+/// L'analyse de fin de conversation vaut la peine pour ce `.jsonl` : pas de commande déjà
+/// tapée par l'utilisateur, et pas une grosse conversation dont le cache a expiré. Un gros
+/// fichier n'est lu que sur sa fin (`read_chunk`) : une commande tapée tout au début peut y
+/// échapper.
 pub fn should_analyse(transcript: &Path, builtins: &HashSet<String>, now: u64) -> bool {
     let chunk = read_chunk(transcript, 0, 0);
-    !used_skill(&chunk.entries, builtins) && !cache_expired_on_large(&chunk.meta, now)
+    !used_command(&chunk.entries, builtins) && !cache_expired_on_large(&chunk.meta, now)
 }
 
 /// Premier message de la conversation qui crée le skill.
@@ -588,22 +624,42 @@ mod tests {
     }
 
     fn assistant_with_usage(at: &str, input: u64, cache_read: u64) -> serde_json::Value {
+        assistant_with_cache(at, input, cache_read, 0, 0)
+    }
+
+    /// Réponse dont l'écriture en cache est détaillée (`written_5m`, `written_1h` jetons).
+    fn assistant_with_cache(at: &str, input: u64, cache_read: u64, written_5m: u64, written_1h: u64) -> serde_json::Value {
         serde_json::json!({ "type": "assistant", "timestamp": at, "uuid": "a", "message": {
             "id": "m1", "model": "claude-opus-5-5", "role": "assistant",
             "content": [{ "type": "text", "text": "ok" }],
-            "usage": { "input_tokens": input, "cache_creation_input_tokens": 0, "cache_read_input_tokens": cache_read, "output_tokens": 10 } } })
+            "usage": { "input_tokens": input, "cache_creation_input_tokens": written_5m + written_1h, "cache_read_input_tokens": cache_read, "output_tokens": 10,
+                "cache_creation": { "ephemeral_5m_input_tokens": written_5m, "ephemeral_1h_input_tokens": written_1h } } } })
+    }
+
+    fn skill_call(skill: &str) -> serde_json::Value {
+        serde_json::json!({ "type": "assistant", "uuid": "t", "message": { "role": "assistant",
+            "content": [{ "type": "tool_use", "id": "t1", "name": "Skill", "input": { "skill": skill } }] } })
     }
 
     #[test]
-    fn skips_conversations_that_used_a_skill() {
+    fn skips_conversations_where_the_user_typed_a_command() {
         let builtins: HashSet<String> = crate::commands_list::builtins().into_iter().map(|e| e.name).collect();
-        let skill_call = serde_json::json!({ "type": "assistant", "uuid": "t", "message": { "role": "assistant",
-            "content": [{ "type": "tool_use", "id": "t1", "name": "Skill", "input": { "skill": "release" } }] } });
         let command = |name: &str| user(&format!("<command-name>/{name}</command-name><command-args></command-args>"));
-        assert!(used_skill(&entries(&[user("fais la release"), skill_call]).0, &builtins));
-        assert!(used_skill(&entries(&[command("release")]).0, &builtins));
-        assert!(!used_skill(&entries(&[command("model")]).0, &builtins));
-        assert!(!used_skill(&entries(&[user("corrige le menu")]).0, &builtins));
+        assert!(used_command(&entries(&[command("release")]).0, &builtins));
+        assert!(!used_command(&entries(&[command("model")]).0, &builtins));
+        assert!(!used_command(&entries(&[user("corrige le menu")]).0, &builtins));
+        // Un skill lancé par l'agent de lui-même ne fait pas sauter l'analyse.
+        assert!(!used_command(&entries(&[user("fais la release"), skill_call("release")]).0, &builtins));
+    }
+
+    #[test]
+    fn lists_skills_used_by_the_agent() {
+        let e = entries(&[skill_call("grilling"), user("ok"), skill_call("tdd"), skill_call("grilling")]).0;
+        assert_eq!(skills_used_by_agent(&e), ["grilling", "tdd"]);
+        assert!(skills_used_by_agent(&entries(&[user("x")]).0).is_empty());
+        let text = analysis_prompt(&[], &["grilling".into()], &Store::default());
+        assert!(text.contains("Skills que tu as lancés pendant cette conversation : grilling."));
+        assert!(!analysis_prompt(&[], &[], &Store::default()).contains("Skills que tu as lancés"));
     }
 
     #[test]
@@ -621,6 +677,24 @@ mod tests {
         assert!(cache_expired_on_large(&large, t0 + 10 * 60_000));
         // Sans usage : analysée.
         assert!(!cache_expired_on_large(&entries(&[user("x")]).1, t0 + 10 * 60_000));
+    }
+
+    #[test]
+    fn cache_ttl_is_read_from_the_transcript() {
+        let at = "2026-12-01T10:00:00.000Z";
+        let t0 = crate::messages::iso_ms(at).unwrap();
+        // Cache d'une heure : encore chaud après 10 minutes, expiré après 61.
+        let one_hour = entries(&[assistant_with_cache(at, 1_000, 90_000, 0, 2_000)]).1;
+        assert_eq!(cache_ttl_ms(&one_hour), CACHE_TTL_1H_MS);
+        assert!(!cache_expired_on_large(&one_hour, t0 + 10 * 60_000));
+        assert!(cache_expired_on_large(&one_hour, t0 + 61 * 60_000));
+        // Cache de 5 minutes, ou inconnu : 5 minutes.
+        let five = entries(&[assistant_with_cache(at, 1_000, 90_000, 2_000, 0)]).1;
+        assert_eq!(cache_ttl_ms(&five), CACHE_TTL_5M_MS);
+        assert_eq!(cache_ttl_ms(&entries(&[assistant_with_usage(at, 1_000, 90_000)]).1), CACHE_TTL_5M_MS);
+        // Dernière réponse servie par le cache sans rien écrire : la durée relevée avant reste.
+        let later = entries(&[assistant_with_cache(at, 1_000, 90_000, 0, 2_000), assistant_with_usage(at, 1_000, 92_000)]).1;
+        assert_eq!(cache_ttl_ms(&later), CACHE_TTL_1H_MS);
     }
 
     #[test]
@@ -724,7 +798,7 @@ mod tests {
     fn prompt_lists_skills_and_proposals() {
         let mut s = Store::default();
         rec(&mut s, new("release"), "p", "s1", 1);
-        let text = analysis_prompt(&["mon-skill".into()], &s);
+        let text = analysis_prompt(&["mon-skill".into()], &[], &s);
         assert!(text.starts_with(MARKER));
         assert!(text.contains("mon-skill"));
         assert!(text.contains("- p1 : release — d"));

@@ -5,7 +5,8 @@
 // conversation est affichée comme fermée). runAnalysis() y tape la question, attend la fin du
 // tour, fait lire et rattacher la réponse par le backend, puis arrête le terminal. Un échec
 // est ignoré en silence. Le backend peut dire d'avance que l'analyse ne vaut pas la peine
-// (skill déjà utilisé, cache expiré sur une grosse conversation) : elle est alors sautée.
+// (commande déjà tapée par l'utilisateur, cache expiré sur une grosse conversation) : elle
+// est alors sautée.
 //
 // - runAnalysis(id, cwd)        analyse de fin de conversation, puis arrêt du terminal
 // - cancelAnalysis(id)          abandon (la conversation est rouverte) ; attend l'arrêt
@@ -132,10 +133,10 @@ async function analyse(sessionId: string, cwd: string, abort: AbortController): 
   const signal = abort.signal;
   const timer = setTimeout(() => abort.abort(), ANALYSIS_TIMEOUT_MS);
   try {
-    // Skill déjà utilisé, ou grosse conversation dont le cache a expiré : sautée sans bruit
-    // (le terminal est arrêté comme après une analyse).
+    // Commande déjà tapée par l'utilisateur, ou grosse conversation dont le cache a expiré :
+    // sautée sans bruit (le terminal est arrêté comme après une analyse).
     if (!(await api.skillsShouldAnalyse(sessionId, cwd)) || signal.aborted) return;
-    const prompt = await api.skillsAnalysisPrompt(cwd);
+    const prompt = await api.skillsAnalysisPrompt(sessionId, cwd);
     if (signal.aborted) return;
     // Abonnement avant l'envoi : le passage « en cours » ne doit pas être manqué.
     const turn = waitForTurnEnd(sessionId, signal);
