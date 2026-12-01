@@ -583,6 +583,7 @@ export const api = {
   /** Question de l'analyse de fin de conversation pour une conversation de ce dossier. */
   skillsAnalysisPrompt: (cwd: string) => invoke<string>("skills_analysis_prompt", { cwd }),
   /** Lit la réponse à l'analyse et la rattache (false : pas encore de réponse lisible). */
+  skillsShouldAnalyse: (sessionId: string, cwd: string) => invoke<boolean>("skills_should_analyse", { sessionId, cwd }),
   skillsRecord: (sessionId: string, cwd: string, prompt: string) => invoke<boolean>("skills_record", { sessionId, cwd, prompt }),
   /** Propositions en attente et rappel dû. */
   skillsList: () => invoke<SkillListing>("skills_list"),

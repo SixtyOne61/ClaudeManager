@@ -22,13 +22,16 @@ Repérer les demandes que l'utilisateur fait souvent à Claude, et lui proposer 
 ## Analyse de fin de conversation
 
 1. L'onglet disparaît tout de suite. Le terminal intégré reste vivant, sans être affiché.
-2. L'app tape la question. Elle commence par `[Analyse de fin de conversation]` et contient :
+2. L'app vérifie dans le `.jsonl` que l'analyse vaut la peine. Elle est sautée sans bruit (le terminal est arrêté, rien n'est enregistré) dans deux cas :
+   - la conversation a déjà utilisé un skill : appel à l'outil `Skill`, ou commande `/…` tapée qui n'est pas une commande intégrée. La tâche est déjà outillée ;
+   - la conversation est grosse et son cache de prompt a probablement expiré : la dernière réponse date de plus de 5 minutes (`CACHE_TTL_MS`) **et** son contexte (`input_tokens + cache_creation_input_tokens + cache_read_input_tokens`) dépasse 60 000 jetons (`LARGE_CONTEXT_TOKENS`). Toute la conversation serait relue sans cache pour une ligne de JSON. Sans horodatage ou sans consommation lisible, on analyse.
+3. L'app tape la question. Elle commence par `[Analyse de fin de conversation]` et contient :
    - la liste des skills et commandes déjà disponibles pour ce dossier ;
    - les propositions en attente, refusées ou déjà créées (id, nom, description) ;
    - le contrat de réponse ci-dessous.
-3. L'app attend la fin du tour, lit la réponse dans le `.jsonl`, l'enregistre, puis arrête le terminal.
-4. Pendant l'analyse, la conversation affiche un indicateur « analyse… » dans la barre latérale.
-5. L'analyse est abandonnée, puis le terminal arrêté, dans quatre cas :
+4. L'app attend la fin du tour, lit la réponse dans le `.jsonl`, l'enregistre, puis arrête le terminal.
+5. Pendant l'analyse, la conversation affiche un indicateur « analyse… » dans la barre latérale.
+6. L'analyse est abandonnée, puis le terminal arrêté, dans quatre cas :
    - l'utilisateur rouvre la conversation (elle se relance alors normalement) ;
    - 3 minutes passent sans réponse ;
    - le tour se termine en erreur ;
@@ -39,12 +42,18 @@ Contrat de réponse : un seul objet JSON, de l'une de ces formes.
 
 ```json
 {"verdict":"aucun"}
-{"verdict":"existant","proposition":"<id>","resume":"…"}
-{"verdict":"nouveau","nom":"…","description":"…","resume":"…"}
+{"verdict":"existant","proposition":"<id>","resume":"…","confiance":4}
+{"verdict":"nouveau","nom":"…","description":"…","resume":"…","confiance":5}
 ```
 
-- **Critère donné à Claude :** une tâche répétable, avec des étapes, des conventions ou un savoir qui ne se devinent pas. Une simple question ponctuelle ne compte pas, ni une demande déjà couverte par un skill existant.
-- **Taille :** il n'y a pas de minimum de taille de conversation.
+- **Critère donné à Claude :** une tâche répétable, avec des étapes, des conventions ou un savoir qui ne se devinent pas.
+- **Réponse par défaut :** « Dans le doute, réponds `{"verdict":"aucun"}` : la plupart des conversations ne justifient pas un skill. » La question donne des contre-exemples : corriger un bug précis ; expliquer du code ou répondre à une question ; une tâche liée à ce seul changement ; une demande déjà couverte par un skill ou une commande disponible.
+- **Une demande par conversation :** une conversation donne au plus une occurrence. S'il y a plusieurs demandes, Claude retient celle qui se prête le mieux à un skill. C'est voulu : un seul verdict garde le contrat et le comptage simples.
+- **Confiance** (entier de 1 à 5, absente ou invalide : 3) :
+  - un `nouveau` de confiance inférieure à 4 est ignoré, comme `aucun` ;
+  - un `existant` est gardé quelle que soit sa confiance, car il compte pour une proposition déjà repérée.
+- **Nom déjà pris :** un `nouveau` dont le nom est celui d'un skill ou d'une commande disponible pour ce dossier (sans tenir compte de la casse) est ignoré.
+- **Taille :** il n'y a pas de minimum de taille de conversation (mais voir le saut des grosses conversations au cache expiré, point 2).
 - **Réponse invalide** (pas de JSON, id inconnu) : elle est ignorée.
 
 ## Stockage
@@ -52,12 +61,13 @@ Contrat de réponse : un seul objet JSON, de l'une de ces formes.
 Le fichier séparé `%APPDATA%\claude-manager\skill-proposals.json`, écrit de façon atomique, contient :
 
 - **Proposition** : id, nom, description, statut (`pending`, `refused` ou `created`), date de création et occurrences.
-- **Occurrence** : date, projet, id de la conversation et résumé de la demande. Pour une conversation en worktree, le projet est celui du dossier parent.
+- **Occurrence** : date, projet, id de la conversation, chaîne et résumé de la demande. Pour une conversation en worktree, le projet est celui du dossier parent. La **chaîne** est la première conversation de sa chaîne de hand-off (la conversation elle-même sans hand-off) ; une occurrence d'un ancien fichier sans chaîne utilise son id de conversation.
 - **Dernière revue** : la date du dernier passage dans la fenêtre « Skills proposés ».
 
 Règles :
 
 - Les occurrences de plus de X jours sont purgées, et une proposition en attente sans occurrence disparaît.
+- Une conversation et ses suites (hand-off) comptent pour une seule occurrence : la clé est la chaîne. Si la chaîne a déjà une occurrence dans une proposition en attente, un nouveau verdict enregistré la remplace, et une proposition en attente qui n'a plus d'occurrence disparaît.
 - Une demande rattachée à une proposition refusée ou déjà créée n'est pas comptée. Ces propositions sont gardées pour ne jamais être reproposées.
 
 ## Rappel
@@ -92,9 +102,15 @@ Règles :
 | 02 | Bouton Terminer et analyse de fin de conversation |
 | 03 | Rappel, fenêtre « Skills proposés » et création d'un skill |
 | 04 | Onglet « Skills » des réglages |
+| 05 | Réponse « aucun » par défaut, contre-exemples et confiance |
+| 06 | Sauter les conversations qui ont déjà utilisé un skill |
+| 07 | Nom déjà pris, conversation terminée deux fois, chaînes de hand-off |
+| 08 | Sauter les grosses conversations dont le cache a expiré |
+| 09 | Une seule demande par conversation |
 
 ## Hors périmètre
 
+- Remonter plusieurs demandes d'une même conversation (une seule occurrence, celle de la demande principale).
 - Écrire le skill sans conversation (la relecture par l'utilisateur est voulue).
 - Analyser les conversations fermées par la croix, ou les anciennes conversations.
 - Changer de modèle pour l'analyse.

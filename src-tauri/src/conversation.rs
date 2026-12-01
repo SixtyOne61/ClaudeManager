@@ -202,6 +202,10 @@ pub struct Meta {
     pub permission_mode_line: Option<u32>,
     /// Consommation de la dernière réponse.
     pub usage: Option<Usage>,
+    /// Horodatage de cette dernière réponse (ms depuis l'époque Unix), s'il est lisible.
+    /// Sert à l'analyse de fin de conversation (cache de prompt expiré, voir skills.rs).
+    #[serde(skip)]
+    pub usage_at: Option<u64>,
     /// Jetons produits par chaque réponse lue (une entrée par message).
     pub outputs: Vec<OutputTokens>,
 }
@@ -409,6 +413,7 @@ fn read_meta(v: &Value, line: u32, meta: &mut Meta) {
                 }
             }
             meta.usage = Some(usage);
+            meta.usage_at = str_at(v, "timestamp").and_then(crate::messages::iso_ms);
         }
         Some("attachment") => {
             let Some(a) = v.get("attachment").filter(|a| str_at(a, "type") == Some("model")) else { return };

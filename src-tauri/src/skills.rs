@@ -15,9 +15,10 @@
 //! `window_days` derniers jours ([`listing`]).
 
 use crate::config::{write_atomic, SkillSettings};
-use crate::conversation::{read_chunk, Entry};
+use crate::conversation::{read_chunk, Entry, Meta};
 use crate::handoff::last_reply;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,6 +27,15 @@ use std::sync::Mutex;
 pub const MARKER: &str = "[Analyse de fin de conversation]";
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Confiance minimale (sur 5) pour enregistrer un verdict `nouveau`.
+pub const MIN_NEW_CONFIDENCE: u8 = 4;
+/// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
+const DEFAULT_CONFIDENCE: u8 = 3;
+/// Durée de vie du cache de prompt : au-delà, la conversation est relue sans cache.
+pub const CACHE_TTL_MS: u64 = 5 * 60 * 1000;
+/// Taille de contexte (jetons) au-delà de laquelle une relecture sans cache coûte cher.
+pub const LARGE_CONTEXT_TOKENS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +56,20 @@ pub struct Occurrence {
     pub project: String,
     pub session_id: String,
     pub summary: String,
+    /// Racine de la chaîne de hand-off de la conversation : clé de déduplication. Vide dans
+    /// un ancien fichier : on utilise alors `session_id`.
+    pub chain: String,
+}
+
+impl Occurrence {
+    /// Clé de déduplication : une conversation et ses suites comptent pour une occurrence.
+    fn key(&self) -> &str {
+        if self.chain.is_empty() {
+            &self.session_id
+        } else {
+            &self.chain
+        }
+    }
 }
 
 /// Groupe de demandes semblables.
@@ -72,8 +96,9 @@ pub struct Store {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     None,
-    Existing { id: String, summary: String },
-    New { name: String, description: String, summary: String },
+    /// `confidence` : de 1 à 5.
+    Existing { id: String, summary: String, confidence: u8 },
+    New { name: String, description: String, summary: String, confidence: u8 },
 }
 
 // ---- Fichier ------------------------------------------------------------------------------
@@ -126,36 +151,72 @@ fn next_id(store: &Store) -> String {
     format!("p{}", max + 1)
 }
 
-/// Rattache un verdict. Renvoie l'identifiant de la proposition touchée, ou `None` (verdict
-/// « aucun », identifiant inconnu, proposition refusée ou créée, même conversation déjà
-/// comptée).
-pub fn record(store: &mut Store, verdict: Verdict, project: &str, session_id: &str, now: u64) -> Option<String> {
-    let occurrence = |summary: String| Occurrence { at: now, project: project.to_string(), session_id: session_id.to_string(), summary };
+/// Filtre un verdict avant de l'enregistrer : un `nouveau` peu sûr (confiance sous
+/// [`MIN_NEW_CONFIDENCE`]) ou dont le nom est celui d'un skill ou d'une commande déjà
+/// disponible (`skills`, sans tenir compte de la casse) devient `aucun`. Un `existant` est
+/// gardé quelle que soit sa confiance : il compte pour une proposition déjà repérée.
+pub fn screen(verdict: Verdict, skills: &[String]) -> Verdict {
     match verdict {
-        Verdict::None => None,
-        Verdict::Existing { id, summary } => {
-            let p = store.proposals.iter_mut().find(|p| p.id == id)?;
+        Verdict::New { confidence, .. } if confidence < MIN_NEW_CONFIDENCE => Verdict::None,
+        Verdict::New { ref name, .. } if name_taken(name, skills) => Verdict::None,
+        v => v,
+    }
+}
+
+/// `name` est celui d'un skill ou d'une commande disponible (un skill de plugin
+/// `plugin:nom` compte aussi par son nom seul).
+fn name_taken(name: &str, skills: &[String]) -> bool {
+    let name = name.trim().trim_start_matches('/');
+    skills.iter().any(|s| s.eq_ignore_ascii_case(name) || s.rsplit(':').next().is_some_and(|short| short.eq_ignore_ascii_case(name)))
+}
+
+/// Rattache un verdict (déjà passé par [`screen`]). `chain` : racine de la chaîne de
+/// hand-off de la conversation, clé de déduplication. Renvoie l'identifiant de la
+/// proposition touchée, ou `None` (verdict « aucun », identifiant inconnu, proposition
+/// refusée ou créée).
+///
+/// Une conversation (ou une autre de sa chaîne) déjà comptée dans une proposition en
+/// attente : sa nouvelle occurrence remplace l'ancienne, et une proposition en attente qui
+/// n'a plus d'occurrence disparaît.
+pub fn record(store: &mut Store, verdict: Verdict, project: &str, session_id: &str, chain: &str, now: u64) -> Option<String> {
+    let occurrence = |summary: String| Occurrence {
+        at: now,
+        project: project.to_string(),
+        session_id: session_id.to_string(),
+        summary,
+        chain: chain.to_string(),
+    };
+    let id = match &verdict {
+        Verdict::None => return None,
+        Verdict::Existing { id, .. } => {
+            let p = store.proposals.iter().find(|p| p.id == *id)?;
             if p.status != Status::Pending {
                 return None;
             }
-            // Conversation terminée plusieurs fois : une seule occurrence (la dernière).
-            p.occurrences.retain(|o| o.session_id != session_id);
-            p.occurrences.push(occurrence(summary));
-            Some(id)
+            id.clone()
         }
-        Verdict::New { name, description, summary } => {
-            let id = next_id(store);
-            store.proposals.push(Proposal {
-                id: id.clone(),
-                name,
-                description,
-                status: Status::Pending,
-                created_at: now,
-                occurrences: vec![occurrence(summary)],
-            });
-            Some(id)
-        }
+        Verdict::New { .. } => next_id(store),
+    };
+    // Retire l'occurrence précédente de cette conversation (ou de sa chaîne).
+    for p in store.proposals.iter_mut().filter(|p| p.status == Status::Pending) {
+        p.occurrences.retain(|o| o.key() != chain);
     }
+    match verdict {
+        Verdict::None => return None,
+        Verdict::Existing { summary, .. } => {
+            store.proposals.iter_mut().find(|p| p.id == id)?.occurrences.push(occurrence(summary));
+        }
+        Verdict::New { name, description, summary, .. } => store.proposals.push(Proposal {
+            id: id.clone(),
+            name,
+            description,
+            status: Status::Pending,
+            created_at: now,
+            occurrences: vec![occurrence(summary)],
+        }),
+    }
+    store.proposals.retain(|p| p.status != Status::Pending || !p.occurrences.is_empty());
+    Some(id)
 }
 
 /// Occurrences d'une proposition dans la fenêtre.
@@ -197,7 +258,12 @@ pub fn project_of(cwd: &str) -> String {
 /// (noms) ; les propositions connues (toutes, pour que l'agent ne repropose pas une refusée).
 pub fn analysis_prompt(skills: &[String], store: &Store) -> String {
     let mut out = format!(
-        "{MARKER} Cette conversation est terminée. Sans lancer aucun outil, dis-moi si ce que je t'ai demandé ici pourrait devenir un skill réutilisable : une tâche que je risque de redemander, avec des étapes, des conventions ou un savoir qui ne se devinent pas. Une simple question ponctuelle, ou une demande déjà couverte par un skill existant, ne compte pas."
+        "{MARKER} Cette conversation est terminée. Sans lancer aucun outil, dis-moi si ce que je t'ai demandé ici pourrait devenir un skill réutilisable : une tâche que je risque de redemander, avec des étapes, des conventions ou un savoir qui ne se devinent pas. Si je t'ai demandé plusieurs choses, retiens seulement celle qui se prête le mieux à un skill.\n\n\
+         Dans le doute, réponds {{\"verdict\":\"aucun\"}} : la plupart des conversations ne justifient pas un skill. Ne comptent pas, par exemple :\n\
+         - corriger un bug précis ;\n\
+         - expliquer du code ou répondre à une question ;\n\
+         - une tâche liée à ce seul changement, qui ne se refera pas telle quelle ;\n\
+         - une demande déjà couverte par un skill ou une commande déjà disponible."
     );
     if skills.is_empty() {
         out.push_str("\n\nSkills et commandes déjà disponibles : aucun.");
@@ -215,8 +281,9 @@ pub fn analysis_prompt(skills: &[String], store: &Store) -> String {
     out.push_str(
         "\n\nRéponds uniquement par un objet JSON, sur une ligne, de l'une de ces formes :\n\
          {\"verdict\":\"aucun\"}\n\
-         {\"verdict\":\"existant\",\"proposition\":\"<id>\",\"resume\":\"<ma demande en une phrase>\"}\n\
-         {\"verdict\":\"nouveau\",\"nom\":\"<nom-du-skill en kebab-case>\",\"description\":\"<ce que ferait le skill, une ou deux phrases>\",\"resume\":\"<ma demande en une phrase>\"}\n\n\
+         {\"verdict\":\"existant\",\"proposition\":\"<id>\",\"resume\":\"<ma demande en une phrase>\",\"confiance\":<1 à 5>}\n\
+         {\"verdict\":\"nouveau\",\"nom\":\"<nom-du-skill en kebab-case>\",\"description\":\"<ce que ferait le skill, une ou deux phrases>\",\"resume\":\"<ma demande en une phrase>\",\"confiance\":<1 à 5>}\n\n\
+         « confiance » dit à quel point tu es sûr que cette tâche reviendra et mérite un skill (5 : certain). \
          Si un skill ou une commande déjà disponible couvre ma demande, réponds {\"verdict\":\"aucun\"}. \
          « existant » sert uniquement à rattacher ma demande à l'une des propositions déjà repérées : \
          « proposition » prend alors son identifiant (p1, p2…), jamais le nom d'un skill.",
@@ -268,13 +335,20 @@ fn first_json_object(text: &str) -> Option<serde_json::Value> {
 pub fn parse_verdict(reply: &str) -> Option<Verdict> {
     let v = first_json_object(reply)?;
     let field = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    // Entier de 1 à 5 (nombre ou texte) ; absent ou invalide : DEFAULT_CONFIDENCE.
+    let confidence = v
+        .get("confiance")
+        .and_then(|c| c.as_u64().or_else(|| c.as_str()?.trim().parse().ok()))
+        .filter(|c| (1..=5).contains(c))
+        .map_or(DEFAULT_CONFIDENCE, |c| c as u8);
     match field("verdict")?.to_lowercase().as_str() {
         "aucun" => Some(Verdict::None),
-        "existant" => Some(Verdict::Existing { id: field("proposition")?, summary: field("resume").unwrap_or_default() }),
+        "existant" => Some(Verdict::Existing { id: field("proposition")?, summary: field("resume").unwrap_or_default(), confidence }),
         "nouveau" => Some(Verdict::New {
             name: field("nom")?,
             description: field("description").unwrap_or_default(),
             summary: field("resume").unwrap_or_default(),
+            confidence,
         }),
         _ => None,
     }
@@ -285,6 +359,38 @@ pub fn parse_verdict(reply: &str) -> Option<Verdict> {
 pub fn read_verdict(transcript: &Path, prompt: &str) -> Option<Verdict> {
     let entries: Vec<Entry> = read_chunk(transcript, 0, 0).entries;
     parse_verdict(&last_reply(&entries, prompt)?)
+}
+
+// ---- Analyser ou non ----------------------------------------------------------------------
+
+/// La conversation a déjà utilisé un skill : appel à l'outil `Skill`, ou commande `/…` tapée
+/// par l'utilisateur qui n'est pas une commande intégrée (`builtins` : leurs noms, sans `/`).
+pub fn used_skill(entries: &[Entry], builtins: &HashSet<String>) -> bool {
+    entries.iter().any(|e| match e {
+        Entry::Tool { name, .. } => name == "Skill",
+        Entry::User { text, command: true, .. } => {
+            let name = text.split_whitespace().next().unwrap_or("").trim_start_matches('/');
+            !name.is_empty() && !builtins.contains(&name.to_lowercase())
+        }
+        _ => false,
+    })
+}
+
+/// Le cache de prompt a probablement expiré sur une grosse conversation : la dernière
+/// réponse date de plus de [`CACHE_TTL_MS`] et son contexte dépasse [`LARGE_CONTEXT_TOKENS`].
+/// Sans horodatage ou sans consommation lisible : `false` (on analyse).
+pub fn cache_expired_on_large(meta: &Meta, now: u64) -> bool {
+    let (Some(at), Some(u)) = (meta.usage_at, meta.usage.as_ref()) else { return false };
+    let context = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
+    now.saturating_sub(at) > CACHE_TTL_MS && context > LARGE_CONTEXT_TOKENS
+}
+
+/// L'analyse de fin de conversation vaut la peine pour ce `.jsonl` : pas de skill déjà
+/// utilisé, et pas une grosse conversation dont le cache a expiré. Un gros fichier n'est lu
+/// que sur sa fin (`read_chunk`) : un skill utilisé tout au début peut y échapper.
+pub fn should_analyse(transcript: &Path, builtins: &HashSet<String>, now: u64) -> bool {
+    let chunk = read_chunk(transcript, 0, 0);
+    !used_skill(&chunk.entries, builtins) && !cache_expired_on_large(&chunk.meta, now)
 }
 
 /// Premier message de la conversation qui crée le skill.
@@ -357,23 +463,28 @@ mod tests {
     }
 
     fn new(name: &str) -> Verdict {
-        Verdict::New { name: name.into(), description: "d".into(), summary: "s".into() }
+        Verdict::New { name: name.into(), description: "d".into(), summary: "s".into(), confidence: 5 }
     }
 
     fn existing(id: &str) -> Verdict {
-        Verdict::Existing { id: id.into(), summary: "s".into() }
+        Verdict::Existing { id: id.into(), summary: "s".into(), confidence: 5 }
+    }
+
+    /// Rattachement d'une conversation sans hand-off (sa chaîne est elle-même).
+    fn rec(s: &mut Store, v: Verdict, project: &str, session_id: &str, now: u64) -> Option<String> {
+        record(s, v, project, session_id, session_id, now)
     }
 
     #[test]
     fn parses_verdicts() {
         assert_eq!(parse_verdict(r#"{"verdict":"aucun"}"#), Some(Verdict::None));
         assert_eq!(
-            parse_verdict("Voici :\n```json\n{\"verdict\":\"existant\",\"proposition\":\"p2\",\"resume\":\"fait la release\"}\n```"),
-            Some(Verdict::Existing { id: "p2".into(), summary: "fait la release".into() })
+            parse_verdict("Voici :\n```json\n{\"verdict\":\"existant\",\"proposition\":\"p2\",\"resume\":\"fait la release\",\"confiance\":2}\n```"),
+            Some(Verdict::Existing { id: "p2".into(), summary: "fait la release".into(), confidence: 2 })
         );
         assert_eq!(
-            parse_verdict(r#"{"verdict":"nouveau","nom":"notes-de-version","description":"Rédige {les} notes","resume":"r"}"#),
-            Some(Verdict::New { name: "notes-de-version".into(), description: "Rédige {les} notes".into(), summary: "r".into() })
+            parse_verdict(r#"{"verdict":"nouveau","nom":"notes-de-version","description":"Rédige {les} notes","resume":"r","confiance":5}"#),
+            Some(Verdict::New { name: "notes-de-version".into(), description: "Rédige {les} notes".into(), summary: "r".into(), confidence: 5 })
         );
         // Accolades avant l'objet, verdict inconnu, champs manquants, pas de JSON.
         assert_eq!(parse_verdict(r#"texte {pas du json} puis {"verdict":"aucun"}"#), Some(Verdict::None));
@@ -384,35 +495,176 @@ mod tests {
     }
 
     #[test]
+    fn parses_confidence() {
+        let conf = |json: &str| match parse_verdict(json) {
+            Some(Verdict::New { confidence, .. }) | Some(Verdict::Existing { confidence, .. }) => confidence,
+            v => panic!("{v:?}"),
+        };
+        assert_eq!(conf(r#"{"verdict":"nouveau","nom":"a","confiance":4}"#), 4);
+        assert_eq!(conf(r#"{"verdict":"nouveau","nom":"a","confiance":"5"}"#), 5);
+        // Absente ou hors bornes : 3.
+        assert_eq!(conf(r#"{"verdict":"nouveau","nom":"a"}"#), 3);
+        assert_eq!(conf(r#"{"verdict":"nouveau","nom":"a","confiance":0}"#), 3);
+        assert_eq!(conf(r#"{"verdict":"existant","proposition":"p1","confiance":9}"#), 3);
+        assert_eq!(conf(r#"{"verdict":"existant","proposition":"p1","confiance":-1}"#), 3);
+        assert_eq!(conf(r#"{"verdict":"existant","proposition":"p1","confiance":4.5}"#), 3);
+    }
+
+    #[test]
+    fn screens_unsure_or_taken_new() {
+        let with = |confidence: u8| Verdict::New { name: "release".into(), description: "d".into(), summary: "s".into(), confidence };
+        let none: &[String] = &[];
+        // Confiance sous 4, ou absente (3) : ignoré.
+        assert_eq!(screen(with(3), none), Verdict::None);
+        assert_eq!(screen(parse_verdict(r#"{"verdict":"nouveau","nom":"x"}"#).unwrap(), none), Verdict::None);
+        assert_eq!(screen(with(4), none), with(4));
+        // Nom déjà pris (sans tenir compte de la casse, ou nom court d'un skill de plugin).
+        assert_eq!(screen(with(5), &["Release".into()]), Verdict::None);
+        assert_eq!(screen(with(5), &["outils:release".into()]), Verdict::None);
+        assert_eq!(screen(with(5), &["autre".into()]), with(5));
+        // « existant » gardé quelle que soit la confiance.
+        let ex = Verdict::Existing { id: "p1".into(), summary: "s".into(), confidence: 1 };
+        assert_eq!(screen(ex.clone(), none), ex);
+        // Enregistré : un nouveau avec 4, rien avec 3.
+        let mut s = Store::default();
+        assert_eq!(rec(&mut s, screen(with(3), none), "p", "s1", 1), None);
+        assert_eq!(rec(&mut s, screen(with(4), none), "p", "s1", 1), Some("p1".into()));
+    }
+
+    #[test]
+    fn same_conversation_replaces_its_occurrence() {
+        let mut s = Store::default();
+        // Deux « nouveau » pour la même conversation : une seule proposition.
+        rec(&mut s, new("a"), "p", "s1", 1);
+        assert_eq!(rec(&mut s, new("b"), "p", "s1", 2), Some("p2".into()));
+        assert_eq!(s.proposals.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["b"]);
+        // Rattachée ailleurs : l'occurrence déménage, la proposition vide disparaît.
+        rec(&mut s, new("c"), "p", "s2", 3);
+        rec(&mut s, existing("p3"), "p", "s1", 4);
+        assert_eq!(s.proposals.iter().map(|p| (p.id.as_str(), p.occurrences.len())).collect::<Vec<_>>(), vec![("p3", 2)]);
+        // Rattachée à sa propre proposition, seule occurrence : la proposition reste.
+        rec(&mut s, new("d"), "p", "s3", 5);
+        assert_eq!(rec(&mut s, existing("p4"), "p", "s3", 6), Some("p4".into()));
+        assert_eq!(s.proposals.iter().find(|p| p.id == "p4").unwrap().occurrences.len(), 1);
+        // « aucun » ou proposition refusée : l'occurrence précédente est gardée.
+        rec(&mut s, Verdict::None, "p", "s3", 7);
+        s.proposals[0].status = Status::Refused;
+        assert_eq!(rec(&mut s, existing("p3"), "p", "s3", 8), None);
+        assert_eq!(s.proposals.iter().find(|p| p.id == "p4").unwrap().occurrences.len(), 1);
+    }
+
+    #[test]
+    fn handoff_chain_counts_once() {
+        let mut s = Store::default();
+        record(&mut s, new("release"), "p", "parente", "parente", 1);
+        record(&mut s, existing("p1"), "p", "suite", "parente", 2);
+        let occ = &s.proposals[0].occurrences;
+        assert_eq!(occ.len(), 1);
+        // L'occurrence garde l'identifiant réel de la conversation.
+        assert_eq!((occ[0].session_id.as_str(), occ[0].chain.as_str()), ("suite", "parente"));
+    }
+
+    #[test]
+    fn old_file_without_chain_is_readable() {
+        let json = r#"{"proposals":[{"id":"p1","name":"a","description":"d","status":"pending","createdAt":1,
+            "occurrences":[{"at":1,"project":"p","sessionId":"s1","summary":"x"}]}],"lastReview":null}"#;
+        let mut s: Store = serde_json::from_str(json).unwrap();
+        assert_eq!(s.proposals[0].occurrences[0].chain, "");
+        // Sa clé est son session_id : la même conversation la remplace.
+        rec(&mut s, existing("p1"), "p", "s1", 2);
+        assert_eq!(s.proposals[0].occurrences.len(), 1);
+    }
+
+    fn entries(lines: &[serde_json::Value]) -> (Vec<Entry>, Meta) {
+        let (mut out, mut meta) = (Vec::new(), Meta::default());
+        for (i, l) in lines.iter().enumerate() {
+            crate::conversation::parse_line_meta(&l.to_string(), i as u32, &mut out, &mut meta);
+        }
+        (out, meta)
+    }
+
+    fn user(text: &str) -> serde_json::Value {
+        serde_json::json!({ "type": "user", "message": { "role": "user", "content": text }, "uuid": "u" })
+    }
+
+    fn assistant_with_usage(at: &str, input: u64, cache_read: u64) -> serde_json::Value {
+        serde_json::json!({ "type": "assistant", "timestamp": at, "uuid": "a", "message": {
+            "id": "m1", "model": "claude-opus-5-5", "role": "assistant",
+            "content": [{ "type": "text", "text": "ok" }],
+            "usage": { "input_tokens": input, "cache_creation_input_tokens": 0, "cache_read_input_tokens": cache_read, "output_tokens": 10 } } })
+    }
+
+    #[test]
+    fn skips_conversations_that_used_a_skill() {
+        let builtins: HashSet<String> = crate::commands_list::builtins().into_iter().map(|e| e.name).collect();
+        let skill_call = serde_json::json!({ "type": "assistant", "uuid": "t", "message": { "role": "assistant",
+            "content": [{ "type": "tool_use", "id": "t1", "name": "Skill", "input": { "skill": "release" } }] } });
+        let command = |name: &str| user(&format!("<command-name>/{name}</command-name><command-args></command-args>"));
+        assert!(used_skill(&entries(&[user("fais la release"), skill_call]).0, &builtins));
+        assert!(used_skill(&entries(&[command("release")]).0, &builtins));
+        assert!(!used_skill(&entries(&[command("model")]).0, &builtins));
+        assert!(!used_skill(&entries(&[user("corrige le menu")]).0, &builtins));
+    }
+
+    #[test]
+    fn skips_large_conversations_whose_cache_expired() {
+        let at = "2026-12-01T10:00:00.000Z";
+        let t0 = crate::messages::iso_ms(at).unwrap();
+        let meta = |input, cache_read| entries(&[assistant_with_usage(at, input, cache_read)]).1;
+        let (small, large) = (meta(500, 10_000), meta(1_000, 90_000));
+        assert_eq!(large.usage_at, Some(t0));
+        // Récente et grosse : analysée.
+        assert!(!cache_expired_on_large(&large, t0 + 60_000));
+        // Ancienne et petite : analysée.
+        assert!(!cache_expired_on_large(&small, t0 + 10 * 60_000));
+        // Ancienne et grosse : sautée.
+        assert!(cache_expired_on_large(&large, t0 + 10 * 60_000));
+        // Sans usage : analysée.
+        assert!(!cache_expired_on_large(&entries(&[user("x")]).1, t0 + 10 * 60_000));
+    }
+
+    #[test]
+    fn should_analyse_reads_the_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let builtins = HashSet::new();
+        let line = assistant_with_usage("2026-12-01T10:00:00.000Z", 1_000, 90_000).to_string();
+        fs::write(&path, format!("{}\n{line}\n", user("fais x"))).unwrap();
+        let t0 = crate::messages::iso_ms("2026-12-01T10:00:00.000Z").unwrap();
+        assert!(should_analyse(&path, &builtins, t0));
+        assert!(!should_analyse(&path, &builtins, t0 + 10 * 60_000));
+    }
+
+    #[test]
     fn records_new_and_existing() {
         let mut s = Store::default();
-        assert_eq!(record(&mut s, new("a"), "C:\\p", "s1", 10), Some("p1".into()));
-        assert_eq!(record(&mut s, new("b"), "C:\\p", "s2", 20), Some("p2".into()));
-        assert_eq!(record(&mut s, existing("p1"), "C:\\q", "s3", 30), Some("p1".into()));
+        assert_eq!(rec(&mut s, new("a"), "C:\\p", "s1", 10), Some("p1".into()));
+        assert_eq!(rec(&mut s, new("b"), "C:\\p", "s2", 20), Some("p2".into()));
+        assert_eq!(rec(&mut s, existing("p1"), "C:\\q", "s3", 30), Some("p1".into()));
         assert_eq!(s.proposals[0].occurrences.len(), 2);
         // Même conversation terminée deux fois : une occurrence.
-        record(&mut s, existing("p1"), "C:\\q", "s3", 40);
+        rec(&mut s, existing("p1"), "C:\\q", "s3", 40);
         assert_eq!(s.proposals[0].occurrences.len(), 2);
         // Inconnue, aucun : rien.
-        assert_eq!(record(&mut s, existing("p9"), "C:\\p", "s4", 50), None);
-        assert_eq!(record(&mut s, Verdict::None, "C:\\p", "s4", 50), None);
+        assert_eq!(rec(&mut s, existing("p9"), "C:\\p", "s4", 50), None);
+        assert_eq!(rec(&mut s, Verdict::None, "C:\\p", "s4", 50), None);
         // Refusée ou créée : non comptée.
         s.proposals[1].status = Status::Refused;
-        assert_eq!(record(&mut s, existing("p2"), "C:\\p", "s5", 60), None);
+        assert_eq!(rec(&mut s, existing("p2"), "C:\\p", "s5", 60), None);
         assert_eq!(s.proposals[1].occurrences.len(), 1);
         // Identifiant suivant après le plus grand.
         s.proposals.remove(0);
-        assert_eq!(record(&mut s, new("c"), "C:\\p", "s6", 70), Some("p3".into()));
+        assert_eq!(rec(&mut s, new("c"), "C:\\p", "s6", 70), Some("p3".into()));
     }
 
     #[test]
     fn purges_old_occurrences() {
         let now = 30 * DAY_MS;
         let mut s = Store::default();
-        record(&mut s, new("vieille"), "p", "s1", now - 8 * DAY_MS);
-        record(&mut s, new("mixte"), "p", "s2", now - 8 * DAY_MS);
-        record(&mut s, existing("p2"), "p", "s3", now - DAY_MS);
-        record(&mut s, new("refusée"), "p", "s4", now - 9 * DAY_MS);
+        rec(&mut s, new("vieille"), "p", "s1", now - 8 * DAY_MS);
+        rec(&mut s, new("mixte"), "p", "s2", now - 8 * DAY_MS);
+        rec(&mut s, existing("p2"), "p", "s3", now - DAY_MS);
+        rec(&mut s, new("refusée"), "p", "s4", now - 9 * DAY_MS);
         s.proposals[2].status = Status::Refused;
         purge(&mut s, now, 7);
         let ids: Vec<_> = s.proposals.iter().map(|p| (p.id.as_str(), p.occurrences.len())).collect();
@@ -423,10 +675,10 @@ mod tests {
     fn reminder_due_needs_threshold_and_old_review() {
         let now = 100 * DAY_MS;
         let mut s = Store::default();
-        record(&mut s, new("a"), "p", "s1", now - DAY_MS);
-        record(&mut s, existing("p1"), "p", "s2", now - DAY_MS);
+        rec(&mut s, new("a"), "p", "s1", now - DAY_MS);
+        rec(&mut s, existing("p1"), "p", "s2", now - DAY_MS);
         assert!(!reminder_due(&s, now, &settings()));
-        record(&mut s, existing("p1"), "p", "s3", now);
+        rec(&mut s, existing("p1"), "p", "s3", now);
         assert!(reminder_due(&s, now, &settings()));
         s.last_review = Some(now - 2 * DAY_MS);
         assert!(!reminder_due(&s, now, &settings()));
@@ -441,10 +693,10 @@ mod tests {
     #[test]
     fn scope_is_project_only_when_all_occurrences_share_it() {
         let mut s = Store::default();
-        record(&mut s, new("a"), "C:\\Proj", "s1", 1);
-        record(&mut s, existing("p1"), "c:/proj/", "s2", 2);
+        rec(&mut s, new("a"), "C:\\Proj", "s1", 1);
+        rec(&mut s, existing("p1"), "c:/proj/", "s2", 2);
         assert_eq!(proposed_scope(&s.proposals[0]), Some("C:\\Proj".into()));
-        record(&mut s, existing("p1"), "C:\\Autre", "s3", 3);
+        rec(&mut s, existing("p1"), "C:\\Autre", "s3", 3);
         assert_eq!(proposed_scope(&s.proposals[0]), None);
     }
 
@@ -458,9 +710,9 @@ mod tests {
     fn listing_sorts_by_count() {
         let now = 10 * DAY_MS;
         let mut s = Store::default();
-        record(&mut s, new("a"), "p", "s1", now);
-        record(&mut s, new("b"), "p", "s2", now);
-        record(&mut s, existing("p2"), "q", "s3", now);
+        rec(&mut s, new("a"), "p", "s1", now);
+        rec(&mut s, new("b"), "p", "s2", now);
+        rec(&mut s, existing("p2"), "q", "s3", now);
         let l = listing(&s, now, &settings());
         assert_eq!(l.proposals.iter().map(|p| (p.proposal.id.as_str(), p.count)).collect::<Vec<_>>(), vec![("p2", 2), ("p1", 1)]);
         assert_eq!(l.proposals[0].project_scope, None);
@@ -471,7 +723,7 @@ mod tests {
     #[test]
     fn prompt_lists_skills_and_proposals() {
         let mut s = Store::default();
-        record(&mut s, new("release"), "p", "s1", 1);
+        rec(&mut s, new("release"), "p", "s1", 1);
         let text = analysis_prompt(&["mon-skill".into()], &s);
         assert!(text.starts_with(MARKER));
         assert!(text.contains("mon-skill"));
@@ -479,6 +731,13 @@ mod tests {
         // Demande couverte par un skill existant : « aucun », pas « existant » avec son nom.
         assert!(text.contains("Si un skill ou une commande déjà disponible couvre ma demande, réponds {\"verdict\":\"aucun\"}."));
         assert!(text.contains("jamais le nom d'un skill"));
+        // Réponse par défaut, contre-exemples, confiance, une seule demande.
+        assert!(text.contains("Dans le doute, réponds {\"verdict\":\"aucun\"} : la plupart des conversations ne justifient pas un skill."));
+        assert!(text.contains("- corriger un bug précis ;"));
+        assert!(text.contains("- expliquer du code ou répondre à une question ;"));
+        assert!(text.contains("- une tâche liée à ce seul changement, qui ne se refera pas telle quelle ;"));
+        assert!(text.contains("\"confiance\":<1 à 5>"));
+        assert!(text.contains("retiens seulement celle qui se prête le mieux à un skill"));
         let msg = creation_message(&s.proposals[0], true);
         assert!(msg.starts_with("/skill-creator "));
         assert!(msg.contains(".claude/skills/"));
@@ -490,7 +749,7 @@ mod tests {
         let st = SkillStore::load(dir.path());
         st.update(|_| ()).unwrap();
         assert!(!dir.path().join("skill-proposals.json").exists());
-        st.update(|s| record(s, new("a"), "p", "s1", 1)).unwrap();
+        st.update(|s| rec(s, new("a"), "p", "s1", 1)).unwrap();
         assert_eq!(SkillStore::load(dir.path()).get().proposals.len(), 1);
     }
 }

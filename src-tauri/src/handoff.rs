@@ -147,9 +147,23 @@ pub fn successor_of<'a>(cfg: &'a Config, parent: &str) -> Option<&'a str> {
 }
 
 /// Parente d'une conversation, si elle est la suite d'un hand off.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn parent_of<'a>(cfg: &'a Config, successor: &str) -> Option<&'a str> {
     cfg.handoff_links.iter().find(|(_, l)| l.successor_id == successor).map(|(p, _)| p.as_str())
+}
+
+/// Première conversation de la chaîne de hand-off de `id` ([`parent_of`] remonté jusqu'au
+/// bout) ; `id` lui-même s'il n'est la suite de personne. Une boucle (fichier modifié à la
+/// main) arrête la remontée.
+pub fn chain_root(cfg: &Config, id: &str) -> String {
+    let mut root = id;
+    let mut seen = std::collections::HashSet::from([id]);
+    while let Some(parent) = parent_of(cfg, root) {
+        if !seen.insert(parent) {
+            break;
+        }
+        root = parent;
+    }
+    root.to_string()
 }
 
 #[cfg(test)]
@@ -268,6 +282,21 @@ mod tests {
         });
         cfg.conversations.insert("parente".into(), ConversationPrefs { color: Some("#dc2626".into()), ..Default::default() });
         cfg
+    }
+
+    #[test]
+    fn chain_root_follows_parents() {
+        let mut cfg = Config::default();
+        let link = |s: &str| HandoffLink { successor_id: s.into(), at: 1 };
+        cfg.handoff_links.insert("a".into(), link("b"));
+        cfg.handoff_links.insert("b".into(), link("c"));
+        assert_eq!(chain_root(&cfg, "c"), "a");
+        assert_eq!(chain_root(&cfg, "a"), "a");
+        assert_eq!(chain_root(&cfg, "seule"), "seule");
+        // Boucle : la remontée s'arrête.
+        cfg.handoff_links.insert("c".into(), link("a"));
+        let root = chain_root(&cfg, "c");
+        assert!(["a", "b", "c"].contains(&root.as_str()));
     }
 
     #[test]

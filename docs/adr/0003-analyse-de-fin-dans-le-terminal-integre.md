@@ -19,4 +19,5 @@ La question utilise le modèle de la conversation. Son contexte vient d'être ut
 
 - La question `[Analyse de fin de conversation]` et sa réponse restent dans la conversation. On les revoit si on la reprend.
 - Le processus `claude` survit quelques secondes à quelques dizaines de secondes après la fermeture de l'onglet. Rouvrir la conversation pendant l'analyse l'annule.
+- Le cache de prompt ne vit qu'environ 5 minutes. Si le dernier tour est plus ancien, toute la conversation est relue sans cache, ce qui peut faire 100 000 jetons ou plus pour une ligne de JSON. L'analyse est donc sautée quand le cache a probablement expiré sur une grosse conversation : dernière réponse de plus de 5 minutes **et** contexte de plus de 60 000 jetons, lus dans le `.jsonl`. Les petites et moyennes conversations sont toujours analysées, car leur relecture coûte peu.
 - La question demande de ne lancer aucun outil. Si une permission est quand même demandée, le terminal n'est pas affiché pour y répondre : l'analyse est abandonnée au bout de 3 minutes.

@@ -609,15 +609,31 @@ fn skill_settings(state: &AppState) -> config::SkillSettings {
 fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillStore>, cwd: String) -> String {
     let settings = skill_settings(&state);
     let _ = skills.update(|s| skills::purge(s, actions::now_ms(), settings.window_days));
-    let cwd_path = Some(Path::new(&cwd)).filter(|p| p.is_dir());
-    let mut names: Vec<String> = commands_list::discover(claude_dir(&state), cwd_path)
+    skills::analysis_prompt(&available_skills(&state, &cwd), &skills.get())
+}
+
+/// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
+fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
+    let cwd_path = Some(Path::new(cwd)).filter(|p| p.is_dir());
+    let mut names: Vec<String> = commands_list::discover(claude_dir(state), cwd_path)
         .into_iter()
         .filter(|e| e.source != commands_list::Source::Builtin)
         .map(|e| e.name)
         .collect();
     names.sort();
     names.dedup();
-    skills::analysis_prompt(&names, &skills.get())
+    names
+}
+
+/// L'analyse de fin de conversation vaut la peine (voir `skills::should_analyse`) : pas de
+/// skill déjà utilisé, pas une grosse conversation dont le cache a expiré. Conversation
+/// introuvable : `true` (l'analyse échouera plus loin, en silence, comme avant).
+#[tauri::command(async)]
+fn skills_should_analyse(state: State<AppState>, session_id: String, cwd: String) -> Result<bool, String> {
+    actions::validate_session_id(&session_id)?;
+    let Some(path) = conversation::locate(state.scanner.root(), &session_id, Some(&cwd)) else { return Ok(true) };
+    let builtins = commands_list::builtins().into_iter().map(|e| e.name.to_lowercase()).collect();
+    Ok(skills::should_analyse(&path, &builtins, actions::now_ms()))
 }
 
 /// Lit la réponse de l'analyse dans le `.jsonl` et la rattache. `false` : pas encore de
@@ -627,8 +643,10 @@ fn skills_record(state: State<AppState>, skills: State<skills::SkillStore>, sess
     actions::validate_session_id(&session_id)?;
     let Some(path) = conversation::locate(state.scanner.root(), &session_id, Some(&cwd)) else { return Ok(false) };
     let Some(verdict) = skills::read_verdict(&path, &prompt) else { return Ok(false) };
+    let verdict = skills::screen(verdict, &available_skills(&state, &cwd));
     let project = skills::project_of(&cwd);
-    skills.update(|s| skills::record(s, verdict, &project, &session_id, actions::now_ms()))?;
+    let chain = handoff::chain_root(&state.config.lock().unwrap(), &session_id);
+    skills.update(|s| skills::record(s, verdict, &project, &session_id, &chain, actions::now_ms()))?;
     Ok(true)
 }
 
@@ -1003,6 +1021,7 @@ pub fn run() {
             handoff_summary,
             handoff_finish,
             skills_analysis_prompt,
+            skills_should_analyse,
             skills_record,
             skills_list,
             skills_mark_reviewed,
