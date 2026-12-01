@@ -118,15 +118,20 @@ export interface PendingRound {
 }
 
 /**
- * Série de questions à laquelle l'utilisateur n'a pas encore répondu : la dernière réponse
- * de Claude, si c'est une série et qu'aucun message de l'utilisateur ne la suit (les
- * actions de Claude après elle ne comptent pas).
+ * Série de questions à laquelle l'utilisateur n'a pas encore répondu : la série reste en
+ * attente jusqu'à son prochain message, quoi que Claude écrive ou fasse entre-temps.
  *
- * Une série peut arriver en plusieurs fois dans le même tour, par exemple quand Claude ajoute
- * une question au retour d'un agent en arrière-plan (« réponds à Q1–Q6 et Q7 ensemble ») :
- * toutes les séries écrites depuis le dernier message de l'utilisateur sont alors réunies. Une
- * question reposée sous le même numéro remplace la précédente. La clé est celle du premier
- * message, pour garder les réponses déjà commencées quand la suite arrive.
+ * Sans réponse de l'utilisateur, Claude ne reprend la parole qu'au retour d'un travail en
+ * arrière-plan (rapport d'un sous-agent, fin d'une commande, réveil programmé…), et ce qu'il
+ * écrit alors (« tes réponses à Q1–Q7 sont toujours attendues, voici ce que l'exploration a
+ * trouvé ») ne clôt pas la série. Si Claude passe vraiment à autre chose, le formulaire reste
+ * affiché mais l'utilisateur peut revenir à la saisie libre.
+ *
+ * Une série peut arriver en plusieurs fois, par exemple quand Claude ajoute une question au
+ * retour d'un agent en arrière-plan (« réponds à Q1–Q6 et Q7 ensemble ») : toutes les séries
+ * écrites depuis le dernier message de l'utilisateur sont alors réunies. Une question reposée
+ * sous le même numéro remplace la précédente. La clé est celle du premier message, pour
+ * garder les réponses déjà commencées quand la suite arrive.
  */
 export function pendingRound(entries: ConversationEntry[]): PendingRound | null {
   const parts: { key: string; round: GrillRound }[] = [];
@@ -135,10 +140,7 @@ export function pendingRound(entries: ConversationEntry[]): PendingRound | null 
     if (e.kind === "user") break;
     if (e.kind !== "assistant") continue;
     const round = parseGrill(e.text);
-    // La dernière réponse de Claude doit être une série ; les réponses intermédiaires sans
-    // question (commentaires entre deux parties) sont ignorées.
     if (round) parts.unshift({ key: e.uuid ?? `l${e.line}`, round });
-    else if (parts.length === 0) return null;
   }
   if (parts.length === 0) return null;
   if (parts.length === 1) return parts[0];
