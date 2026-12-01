@@ -294,6 +294,12 @@ pub fn is_pending(repo: &Repo, change: &str) -> Option<bool> {
     Some(recs.first().is_some_and(|r| field(r, "status") == "pending"))
 }
 
+/// `change` a-t-elle au moins un fichier ouvert ? `None` : p4 n'a pas répondu.
+pub fn has_opened(repo: &Repo, change: &str) -> Option<bool> {
+    let recs = p4(&repo.root, &["opened", "-m", "1", "-c", change], None).ok()?;
+    Some(!recs.is_empty())
+}
+
 pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
     // Seulement les fichiers du projet (pas les fichiers temporaires de l'agent) ; une erreur
     // sur un fichier n'empêche pas de lire les autres.

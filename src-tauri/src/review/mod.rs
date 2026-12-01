@@ -220,26 +220,38 @@ pub mod commands {
     /// Changelist relue en p4 : la changelist de conversation ; à défaut (conversation commencée
     /// avant le module, changelist faite à la main), celle où sont ouverts les fichiers que la
     /// conversation a modifiés, qui devient sa changelist de conversation ; à défaut `default`.
-    /// Une changelist de conversation supprimée ou soumise depuis (fichiers déplacés à la main,
-    /// changelist vidée puis supprimée…) est oubliée : la recherche par fichiers prend le relais.
+    /// Une changelist de conversation vide (fichiers déplacés à la main dans une autre), supprimée
+    /// ou soumise depuis : la recherche par fichiers prend le relais, et la changelist trouvée
+    /// devient celle de la conversation. Supprimée ou soumise et rien trouvé : elle est oubliée.
     fn target_changelist(app: &AppHandle, author_id: &str, cwd: &str, repo: &vcs::Repo) -> String {
         let dir = app_dir(app);
-        if let Some(c) = vcs::changelist::changelist_of(&dir, author_id) {
-            if vcs::p4::is_pending(repo, &c) != Some(false) {
-                return c;
+        let stored = vcs::changelist::changelist_of(&dir, author_id);
+        let mut stored_pending = false;
+        if let Some(c) = &stored {
+            match vcs::p4::is_pending(repo, c) {
+                // p4 ne répond pas : la suite échouera de toute façon, avec son message.
+                None => return c.clone(),
+                Some(true) if vcs::p4::has_opened(repo, c) != Some(false) => return c.clone(),
+                Some(pending) => stored_pending = pending,
             }
-            vcs::changelist::forget(&dir, author_id);
         }
         let state = app.state::<crate::AppState>();
         let found = crate::conversation::locate(state.scanner.root(), author_id, Some(cwd))
             .map(|t| vcs::changelist::edited_files(&t))
             .and_then(|files| vcs::p4::changelist_of_files(repo, &files));
-        match found {
-            Some(c) if c != "default" => {
+        match (found, stored) {
+            (Some(c), _) if c != "default" => {
                 vcs::changelist::adopt(&dir, author_id, cwd, repo, &c);
                 c
             }
-            _ => "default".into(),
+            (Some(c), _) => c,
+            // Changelist de conversation vide et fichiers introuvables : elle reste la sienne.
+            (None, Some(c)) if stored_pending => c,
+            (None, Some(_)) => {
+                vcs::changelist::forget(&dir, author_id);
+                "default".into()
+            }
+            (None, None) => "default".into(),
         }
     }
 

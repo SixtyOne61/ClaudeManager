@@ -77,16 +77,18 @@ fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
 }
 
 /// Rattache une changelist existante à la conversation (retrouvée par les fichiers qu'elle a
-/// modifiés, voir [`edited_files`]) : le hook y ouvrira les prochaines modifications.
+/// modifiés, voir [`edited_files`]) : le hook y ouvrira les prochaines modifications. Un état
+/// détecté autrement que p4 (ex. `.git` égaré, détecté par une version précédente) est remplacé.
 pub fn adopt(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, change: &str) {
-    let mut s = load(app_dir, session_id).unwrap_or(ConvState {
+    let fresh = ConvState {
         cwd: cwd.to_string(),
         kind: Kind::P4,
         client: repo.client.clone(),
         user: repo.user.clone(),
         change: None,
         last_error: None,
-    });
+    };
+    let mut s = load(app_dir, session_id).filter(|s| s.kind == Kind::P4).unwrap_or(fresh);
     s.change = Some(change.to_string());
     save(app_dir, session_id, &s);
 }
@@ -365,6 +367,17 @@ mod tests {
         assert_eq!(s.kind, Kind::Git);
         assert!(s.change.is_none());
         assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn adopt_replaces_stale_git_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = ConvState { cwd: "C:/w".into(), kind: Kind::Git, client: None, user: None, change: None, last_error: None };
+        save(tmp.path(), ID, &git);
+        let repo = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: Some("u".into()) };
+        adopt(tmp.path(), ID, "C:/w", &repo, "42");
+        let s = load(tmp.path(), ID).unwrap();
+        assert_eq!((s.kind, s.client.as_deref(), s.change.as_deref()), (Kind::P4, Some("ws"), Some("42")));
     }
 
     #[test]
