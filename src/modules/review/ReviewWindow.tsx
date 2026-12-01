@@ -11,7 +11,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
-import { FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, MessageSquarePlus, Plus, RefreshCw, Columns2, Rows3, Repeat } from "lucide-react";
+import { FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, MessageSquarePlus, Plus, RefreshCw, Columns2, Rows3, Repeat, Eraser, FileText, Scissors } from "lucide-react";
 import {
   api,
   errorMessage,
@@ -39,6 +39,17 @@ function loadMode(): Mode {
     return localStorage.getItem(MODE_PREF) === "split" ? "split" : "unified";
   } catch {
     return "unified";
+  }
+}
+
+const WS_PREF = "claudeManager.reviewIgnoreWhitespace";
+
+/** Blancs ignorés par défaut. */
+function loadIgnoreWs(): boolean {
+  try {
+    return localStorage.getItem(WS_PREF) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -75,13 +86,16 @@ function ReviewScreen({ review }: { review: Review }) {
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>(loadMode);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [ignoreWs, setIgnoreWs] = useState(loadIgnoreWs);
+  // Fichiers montrés en entier (le choix se perd à la fermeture de la fenêtre).
+  const [fullFiles, setFullFiles] = useState<readonly string[]>([]);
   const isP4 = review.change !== null;
   const locked = review.phase !== "diff";
 
   const reload = useCallback(() => {
     setLoading(true);
     api
-      .vcsFiles(cwd, review.change)
+      .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[])
       .then((f) => {
         setFiles(f);
         setError(null);
@@ -90,8 +104,20 @@ function ReviewScreen({ review }: { review: Review }) {
       })
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setLoading(false));
-  }, [cwd, review.change, authorId]);
+  }, [cwd, review.change, authorId, ignoreWs, fullFiles]);
   useEffect(reload, [reload]);
+
+  const toggleIgnoreWs = () => {
+    const next = !ignoreWs;
+    setIgnoreWs(next);
+    try {
+      localStorage.setItem(WS_PREF, next ? "1" : "0");
+    } catch {
+      /* préférence non mémorisée */
+    }
+  };
+  const toggleFull = (path: string) =>
+    setFullFiles((l) => (l.includes(path) ? l.filter((p) => p !== path) : [...l, path]));
 
   // Fichiers modifiés après l'approbation du reviewer (jamais relus par lui) : signalés.
   const [changedAfter, setChangedAfter] = useState<ReadonlySet<string>>(new Set());
@@ -185,6 +211,14 @@ function ReviewScreen({ review }: { review: Review }) {
             <Repeat size={13} /> {t("review.window.resume")}
           </button>
         )}
+        <button
+          className={"btn small" + (ignoreWs ? " active" : "")}
+          onClick={toggleIgnoreWs}
+          aria-pressed={ignoreWs}
+          title={t("review.window.ignoreWsTitle")}
+        >
+          <Eraser size={13} /> {t("review.window.ignoreWs")}
+        </button>
         <div className="review-mode" role="group" aria-label={t("review.window.modeLabel")}>
           <button className={"btn small" + (mode === "unified" ? " active" : "")} onClick={() => chooseMode("unified")}>
             <Rows3 size={13} /> {t("review.window.unified")}
@@ -212,6 +246,7 @@ function ReviewScreen({ review }: { review: Review }) {
                   </span>
                 )}
                 {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
+                {ignoreWs && f.wsOnly && <span className="review-tag">{t("review.window.wsOnly")}</span>}
                 {open > 0 && <span className="review-tag count">{open}</span>}
               </button>
             );
@@ -253,6 +288,12 @@ function ReviewScreen({ review }: { review: Review }) {
                 <StatusIcon status={f.status} />
                 <span className="review-file-path">{f.path}</span>
                 <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
+                {ignoreWs && f.wsOnly && <span className="review-tag" title={t("review.window.wsOnlyTitle")}>{t("review.window.wsOnly")}</span>}
+                {!f.binary && f.status === "modified" && (
+                  <button className="link-btn" onClick={() => toggleFull(f.path)} disabled={loading}>
+                    {fullFiles.includes(f.path) ? <><Scissors size={12} /> {t("review.window.showHunks")}</> : <><FileText size={12} /> {t("review.window.showFull")}</>}
+                  </button>
+                )}
                 {!locked && (
                   <button className="link-btn" onClick={() => setDraft({ file: f.path, lines: null })}>
                     <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
@@ -302,7 +343,8 @@ function location(d: Draft): string {
 }
 
 function FileBody({ file, threads, mode, ctx }: { file: VcsFileDiff; threads: ReviewThread[]; mode: Mode; ctx: FileCtx }) {
-  const rows = useMemo(() => parseUnified(file.diff), [file.diff]);
+  const shownDiff = file.view ?? file.diff;
+  const rows = useMemo(() => parseUnified(shownDiff), [shownDiff]);
   const draft = ctx.draft?.file === file.path ? ctx.draft : null;
   const shown = useMemo(() => new Set(rows.flatMap((r) => (r.new !== null ? [r.new] : []))), [rows]);
 
@@ -352,7 +394,7 @@ function FileBody({ file, threads, mode, ctx }: { file: VcsFileDiff; threads: Re
       {file.binary ? (
         <div className="review-binary">{t("review.window.binaryHelp")}</div>
       ) : rows.length === 0 ? (
-        <div className="review-binary">{t("review.window.noChange")}</div>
+        <div className="review-binary">{t(file.wsOnly ? "review.window.wsOnlyHelp" : "review.window.noChange")}</div>
       ) : mode === "split" ? (
         <SplitDiff rows={rows} after={after} selected={selected} gutter={gutter} />
       ) : (
@@ -376,6 +418,16 @@ interface TableProps {
   after: (line: number | null) => React.ReactNode;
   selected: (line: number | null) => boolean;
   gutter: (line: number | null) => React.ReactNode;
+}
+
+/** Texte d'une ligne, avec les mots modifiés surlignés quand la ligne a un vis-à-vis. */
+function RowText({ row }: { row: DiffRow }) {
+  if (!row.segs) return <>{row.text}</>;
+  return (
+    <>
+      {row.segs.map((s, i) => (s.changed ? <mark key={i} className="review-word">{s.text}</mark> : s.text))}
+    </>
+  );
 }
 
 function UnifiedDiff({ rows, after, selected, gutter }: TableProps) {
@@ -405,7 +457,7 @@ function UnifiedDiff({ rows, after, selected, gutter }: TableProps) {
                 </td>
                 <td className="review-code">
                   <span className="review-op">{r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}</span>
-                  {r.text}
+                  <RowText row={r} />
                 </td>
               </tr>
               {extra && (
@@ -445,12 +497,12 @@ function SplitDiff({ rows, after, selected, gutter }: TableProps) {
             <Fragment key={i}>
               <tr className={"review-row" + (selected(right) ? " selected" : "")}>
                 <td className={"review-ln" + (s.left ? "" : " empty")}>{s.left?.old ?? ""}</td>
-                <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left?.text ?? ""}</td>
+                <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left && <RowText row={s.left} />}</td>
                 <td className={"review-ln review-ln-new" + (s.right ? "" : " empty")}>
                   {gutter(right)}
                   {right ?? ""}
                 </td>
-                <td className={"review-code" + (s.right ? " " + s.right.kind : " empty")}>{s.right?.text ?? ""}</td>
+                <td className={"review-code" + (s.right ? " " + s.right.kind : " empty")}>{s.right && <RowText row={s.right} />}</td>
               </tr>
               {extra && (
                 <tr className="review-thread-row">

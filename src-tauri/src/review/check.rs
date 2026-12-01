@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 /// Délai maximal d'une vérification.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Temps laissé aux lecteurs de sortie après la fin du processus.
+const READER_GRACE: Duration = Duration::from_secs(2);
 /// Fin de la sortie gardée pour le reviewer (en caractères).
 const MAX_OUTPUT_CHARS: usize = 8_000;
 
@@ -86,11 +88,15 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
     };
     // Sortie et erreurs dans un même tampon, dans l'ordre d'arrivée (à peu près).
     let output = Arc::new(Mutex::new(Vec::<u8>::new()));
+    // Chaque lecteur signale sa fin : on n'attend pas un tuyau gardé ouvert par un processus resté
+    // en arrière-plan (serveur de compilation, démon…).
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let readers: Vec<_> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
         .into_iter()
         .flatten()
         .map(|mut pipe| {
             let output = output.clone();
+            let done = done_tx.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = pipe.read(&mut buf) {
@@ -99,9 +105,12 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
                     }
                     output.lock().unwrap().extend_from_slice(&buf[..n]);
                 }
+                let _ = done.send(());
             })
         })
         .collect();
+    drop(done_tx);
+    let reader_count = readers.len();
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -119,9 +128,15 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    for r in readers {
-        let _ = r.join();
+    // Le processus a fini : on laisse au plus `READER_GRACE` pour vider les tuyaux, puis on
+    // garde ce qui est lu et on abandonne les lecteurs encore bloqués.
+    let deadline = Instant::now() + READER_GRACE;
+    for _ in 0..reader_count {
+        if done_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+            break;
+        }
     }
+    drop(readers);
     let text = String::from_utf8_lossy(&output.lock().unwrap()).replace("\r\n", "\n");
     match status {
         Some(s) if s.success() => Outcome::Passed,
@@ -194,6 +209,17 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn background_process_holding_the_pipe_does_not_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = if cfg!(windows) { "start /b ping -n 30 127.0.0.1 > nul & echo ok" } else { "(sleep 30 &) ; echo ok" };
+        // Le processus de fond garde stdout/stderr ouverts : la fin du shell suffit.
+        let cmd = if cfg!(windows) { "start /b ping -n 30 127.0.0.1 & echo ok" } else { cmd };
+        let start = Instant::now();
+        assert_eq!(run("t4", cmd, dir.path(), TIMEOUT), Outcome::Passed);
+        assert!(start.elapsed() < READER_GRACE + Duration::from_secs(8));
     }
 
     #[test]

@@ -55,11 +55,18 @@ pub fn base(root: &Path) -> Result<String, String> {
 }
 
 /// Fichiers de la changelist cible, avec leur diff.
-pub fn files(root: &Path) -> Result<Vec<FileDiff>, String> {
+/// `ignore_ws` : le diff ignore les changements de blancs (espaces, tabs, fins de ligne) et les
+/// lignes vides ajoutées ou supprimées.
+pub fn files(root: &Path, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     let base = base(root)?;
     let statuses = git_ok(root, &["diff", "--no-renames", "--name-status", "-z", &base])?;
     let numstat = git_ok(root, &["diff", "--no-renames", "--numstat", "-z", &base])?;
-    let text = git_ok(root, &["diff", "--no-renames", "--no-color", "--no-ext-diff", &base])?;
+    let mut text_args = vec!["diff", "--no-renames", "--no-color", "--no-ext-diff"];
+    if ignore_ws {
+        text_args.extend_from_slice(&["-w", "--ignore-blank-lines"]);
+    }
+    text_args.push(&base);
+    let text = git_ok(root, &text_args)?;
     let untracked = git_ok(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
 
     let binaries = parse_numstat_binaries(&numstat);
@@ -69,14 +76,14 @@ pub fn files(root: &Path) -> Result<Vec<FileDiff>, String> {
         .map(|(status, path)| {
             let binary = binaries.contains(&path);
             let diff = if binary { None } else { chunks.iter().find(|(p, _)| *p == path).map(|(_, c)| diff::with_header(&path, c)) };
-            FileDiff { path, status, binary, diff }
+            FileDiff { path, status, binary, diff, view: None, ws_only: false }
         })
         .collect();
     for path in untracked.split('\0').filter(|p| !p.is_empty()) {
         let bytes = std::fs::read(root.join(path)).unwrap_or_default();
         let binary = diff::is_binary(&bytes);
         let diff = (!binary).then(|| diff::added(path, &String::from_utf8_lossy(&bytes)));
-        out.push(FileDiff { path: path.to_string(), status: Status::Added, binary, diff });
+        out.push(FileDiff { path: path.to_string(), status: Status::Added, binary, diff, view: None, ws_only: false });
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
@@ -219,7 +226,7 @@ mod tests {
         fs::write(work.join(".gitignore"), "ignored.log\n").unwrap();
         fs::write(work.join("ignored.log"), "x").unwrap();
 
-        let files = files(&work).unwrap();
+        let files = files(&work, false).unwrap();
         let get = |p: &str| files.iter().find(|f| f.path == p).cloned();
         assert_eq!(get("ahead.txt").unwrap().status, Status::Added);
         let a = get("a.txt").unwrap();
@@ -239,7 +246,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         sh(tmp.path(), &["init", "-q"]);
         fs::write(tmp.path().join("x.txt"), "x\n").unwrap();
-        let files = files(tmp.path()).unwrap();
+        let files = files(tmp.path(), false).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].status, Status::Added);
     }
@@ -250,7 +257,7 @@ mod tests {
         fs::write(work.join("a.txt"), "change\n").unwrap();
         fs::write(work.join("n.txt"), "n\n").unwrap();
         approve(&work, "Mon message\n\nCorps").unwrap();
-        assert!(files(&work).unwrap().is_empty());
+        assert!(files(&work, false).unwrap().is_empty());
         let log = run("git", &["log", "-1", "--format=%B"], &work, None).unwrap().stdout;
         assert!(log.starts_with("Mon message"));
         // Rien à commiter mais un commit en avance : poussé quand même.
@@ -258,7 +265,7 @@ mod tests {
         sh(&work, &["add", "-A"]);
         sh(&work, &["commit", "-q", "-m", "b"]);
         approve(&work, "").unwrap();
-        assert!(files(&work).unwrap().is_empty());
+        assert!(files(&work, false).unwrap().is_empty());
     }
 
     #[test]

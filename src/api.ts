@@ -103,6 +103,10 @@ export interface VcsFileDiff {
   status: VcsStatus;
   binary: boolean;
   diff?: string;
+  /** Diff à afficher quand il diffère du brut (blancs ignorés, fichier entier). */
+  view?: string;
+  /** Seuls des blancs ont changé (renseigné quand ils sont ignorés). */
+  wsOnly: boolean;
 }
 
 /** Changelist p4 en attente (`change` : numéro ou `default`). */
@@ -547,7 +551,8 @@ export const api = {
   reviewPushErrorPrompt: (authorId: string, output: string) => invoke<string>("review_push_error_prompt", { authorId, output }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
-  vcsFiles: (path: string, change: string | null) => invoke<VcsFileDiff[]>("vcs_files", { path, change }),
+  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = []) =>
+    invoke<VcsFileDiff[]>("vcs_files", { path, change, ignoreWs, full }),
   vcsPendingChangelists: (path: string) => invoke<VcsChangelist[]>("vcs_pending_changelists", { path }),
   vcsOutOfChangelist: (path: string) => invoke<VcsLooseFile[]>("vcs_out_of_changelist", { path }),
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */

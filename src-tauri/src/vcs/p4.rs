@@ -119,7 +119,9 @@ fn local_paths(repo: &Repo, depot: &[String]) -> Result<HashMap<String, String>,
 }
 
 /// Fichiers ouverts dans `change`, avec leur diff.
-pub fn files(repo: &Repo, change: &str) -> Result<Vec<FileDiff>, String> {
+/// `ignore_ws` : `p4 diff -duwl` (espaces, tabs et fins de ligne ignorés ; p4 ne sait pas ignorer
+/// les lignes vides).
+pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     let opened = p4(&repo.root, &["opened", "-c", change], None)?;
     let depot: Vec<String> = opened.iter().map(|r| field(r, "depotFile").to_string()).collect();
     let locals = local_paths(repo, &depot)?;
@@ -147,7 +149,7 @@ pub fn files(repo: &Repo, change: &str) -> Result<Vec<FileDiff>, String> {
     let edited: Vec<&str> = items.iter().filter(|i| i.status == Status::Modified && !i.binary && !i.local.is_empty()).map(|i| i.local.as_str()).collect();
     let mut chunks = HashMap::new();
     if !edited.is_empty() {
-        let mut args = vec!["diff", "-du"];
+        let mut args = vec!["diff", if ignore_ws { "-duwl" } else { "-du" }];
         args.extend(edited.iter().copied());
         chunks = split_diff(&p4_text(&repo.root, &args)?);
     }
@@ -173,7 +175,7 @@ pub fn files(repo: &Repo, change: &str) -> Result<Vec<FileDiff>, String> {
                     }
                 }
             };
-            FileDiff { path, status: i.status, binary, diff }
+            FileDiff { path, status: i.status, binary, diff, view: None, ws_only: false }
         })
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -452,7 +454,7 @@ mod tests {
         let repo = detect(Path::new(&dir)).expect("workspace p4");
         println!("{repo:?}");
         for cl in pending(&repo).unwrap() {
-            let files = files(&repo, &cl.change).unwrap();
+            let files = files(&repo, &cl.change, false).unwrap();
             println!("{} {:?} : {} fichier(s)", cl.change, cl.description, files.len());
             for f in files.iter().take(5) {
                 println!("  {:?} {} binaire={} diff={}", f.status, f.path, f.binary, f.diff.as_deref().map(|d| d.lines().count()).unwrap_or(0));

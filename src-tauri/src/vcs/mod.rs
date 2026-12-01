@@ -70,6 +70,12 @@ pub struct FileDiff {
     pub binary: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+    /// Diff à afficher quand il diffère du diff brut (blancs ignorés, fichier entier). Le diff
+    /// brut reste celui du reviewer et des instantanés.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// Les seuls changements du fichier sont des blancs (visible quand ils sont ignorés).
+    pub ws_only: bool,
 }
 
 /// Une changelist p4 en attente.
@@ -196,11 +202,41 @@ impl VcsCache {
 
 /// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
 pub fn files(repo: &Repo, change: Option<&str>) -> Result<Vec<FileDiff>, String> {
+    files_with(repo, change, false)
+}
+
+fn files_with(repo: &Repo, change: Option<&str>, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     match repo.kind {
-        Kind::Git => git::files(&repo.root),
-        Kind::P4 => p4::files(repo, change.unwrap_or("default")),
+        Kind::Git => git::files(&repo.root, ignore_ws),
+        Kind::P4 => p4::files(repo, change.unwrap_or("default"), ignore_ws),
         Kind::None => Ok(Vec::new()),
     }
+}
+
+/// Comme [`files`], avec en plus le diff à afficher (`view`) : blancs ignorés et/ou fichiers de
+/// `full` étendus à tout leur contenu. Le diff brut (`diff`) n'est jamais modifié.
+pub fn files_view(repo: &Repo, change: Option<&str>, ignore_ws: bool, full: &[String]) -> Result<Vec<FileDiff>, String> {
+    let mut raw = files(repo, change)?;
+    if !ignore_ws && full.is_empty() {
+        return Ok(raw);
+    }
+    let filtered = if ignore_ws { Some(files_with(repo, change, true)?) } else { None };
+    for f in raw.iter_mut().filter(|f| !f.binary) {
+        let mut view = match &filtered {
+            Some(list) => list.iter().find(|g| g.path == f.path).and_then(|g| g.diff.clone()).unwrap_or_default(),
+            None => f.diff.clone().unwrap_or_default(),
+        };
+        if filtered.is_some() {
+            f.ws_only = diff::has_hunks(f.diff.as_deref().unwrap_or("")) && !diff::has_hunks(&view);
+        }
+        if f.status == Status::Modified && full.contains(&f.path) {
+            if let Ok(bytes) = std::fs::read(repo.root.join(&f.path)) {
+                view = diff::expand_full(&f.path, &view, &String::from_utf8_lossy(&bytes));
+            }
+        }
+        f.view = Some(view);
+    }
+    Ok(raw)
 }
 
 /// Diff complet de la changelist cible, pour le reviewer : les diffs des fichiers texte, puis la
@@ -279,9 +315,16 @@ pub mod commands {
         repo(&app, &path)
     }
 
+    /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul).
     #[tauri::command(async)]
-    pub fn vcs_files(app: AppHandle, path: String, change: Option<String>) -> Result<Vec<FileDiff>, String> {
-        files(&repo(&app, &path), change.as_deref())
+    pub fn vcs_files(
+        app: AppHandle,
+        path: String,
+        change: Option<String>,
+        ignore_ws: Option<bool>,
+        full: Option<Vec<String>>,
+    ) -> Result<Vec<FileDiff>, String> {
+        files_view(&repo(&app, &path), change.as_deref(), ignore_ws.unwrap_or(false), &full.unwrap_or_default())
     }
 
     #[tauri::command(async)]
@@ -337,8 +380,15 @@ mod tests {
     #[test]
     fn full_diff_lists_binaries_after_text() {
         let d = vec![
-            FileDiff { path: "a.png".into(), status: Status::Added, binary: true, diff: None },
-            FileDiff { path: "b.rs".into(), status: Status::Modified, binary: false, diff: Some("--- a/b.rs\n+++ b/b.rs\n".into()) },
+            FileDiff { path: "a.png".into(), status: Status::Added, binary: true, diff: None, view: None, ws_only: false },
+            FileDiff {
+                path: "b.rs".into(),
+                status: Status::Modified,
+                binary: false,
+                diff: Some("--- a/b.rs\n+++ b/b.rs\n".into()),
+                view: None,
+                ws_only: false,
+            },
         ];
         let s = full_diff(&d);
         assert!(s.starts_with("--- a/b.rs"));

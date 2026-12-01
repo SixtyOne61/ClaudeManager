@@ -46,9 +46,119 @@ pub fn with_header(path: &str, body: &str) -> String {
     format!("--- a/{path}\n+++ b/{path}\n{hunks}")
 }
 
+/// Le diff a-t-il au moins un bloc `@@` ?
+pub fn has_hunks(diff: &str) -> bool {
+    diff.lines().any(|l| l.starts_with("@@"))
+}
+
+/// Nombres de lignes d'un bloc `@@ -a[,b] +c[,d] @@` : `(nouveau début, nouveau nombre)`.
+fn new_range(header: &str) -> Option<(usize, usize)> {
+    let plus = header.split_whitespace().find(|w| w.starts_with('+'))?;
+    let mut it = plus[1..].split(',');
+    let start = it.next()?.parse().ok()?;
+    let count = match it.next() {
+        Some(c) => c.parse().ok()?,
+        None => 1,
+    };
+    Some((start, count))
+}
+
+/// Le même diff étendu à tout le fichier : un seul bloc, où les lignes hors des blocs d'origine
+/// deviennent du contexte. `new_content` est le contenu actuel du fichier ; la numérotation du
+/// nouveau fichier est conservée.
+pub fn expand_full(path: &str, diff: &str, new_content: &str) -> String {
+    let content = new_content.replace("\r\n", "\n");
+    let file: Vec<&str> = if content.is_empty() { Vec::new() } else { content.strip_suffix('\n').unwrap_or(&content).split('\n').collect() };
+    let mut rows = String::new();
+    let (mut old_count, mut new_count) = (0usize, 0usize);
+    let mut next = 1usize; // prochaine ligne du nouveau fichier à émettre
+    let fill = |rows: &mut String, upto: usize, next: &mut usize, old: &mut usize, new: &mut usize| {
+        while *next <= upto {
+            let Some(line) = file.get(*next - 1) else { break };
+            rows.push(' ');
+            rows.push_str(line);
+            rows.push('\n');
+            *next += 1;
+            *old += 1;
+            *new += 1;
+        }
+    };
+    let mut in_hunk = false;
+    for line in diff.lines() {
+        if line.starts_with("@@") {
+            let (start, count) = new_range(line).unwrap_or((next, 0));
+            // Un bloc sans ligne dans le nouveau fichier se place après la ligne `start`.
+            let before = if count == 0 { start } else { start.saturating_sub(1) };
+            fill(&mut rows, before, &mut next, &mut old_count, &mut new_count);
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk || line.starts_with('\\') {
+            continue;
+        }
+        match line.as_bytes().first() {
+            Some(b'-') => {
+                rows.push_str(line);
+                rows.push('\n');
+                old_count += 1;
+            }
+            Some(b'+') => {
+                rows.push_str(line);
+                rows.push('\n');
+                next += 1;
+                new_count += 1;
+            }
+            _ => {
+                // Contexte : le texte du fichier actuel (le diff peut montrer l'ancien quand
+                // les espaces sont ignorés).
+                let text = file.get(next - 1).copied().unwrap_or_else(|| line.get(1..).unwrap_or(""));
+                rows.push(' ');
+                rows.push_str(text);
+                rows.push('\n');
+                next += 1;
+                old_count += 1;
+                new_count += 1;
+            }
+        }
+    }
+    fill(&mut rows, file.len(), &mut next, &mut old_count, &mut new_count);
+    let header = format!("--- a/{path}\n+++ b/{path}\n");
+    if rows.is_empty() {
+        return header;
+    }
+    let (os, ns) = (usize::from(old_count > 0), usize::from(new_count > 0));
+    format!("{header}@@ -{os},{old_count} +{ns},{new_count} @@\n{rows}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_fills_between_hunks() {
+        let diff = "--- a/f\n+++ b/f\n@@ -2,3 +2,3 @@\n a\n-b\n+B\n c\n@@ -8 +8 @@\n-x\n+X\n";
+        let content = "l1\na\nB\nc\nl5\nl6\nl7\nX\nl9\n";
+        let out = expand_full("f", diff, content);
+        assert_eq!(
+            out,
+            "--- a/f\n+++ b/f\n@@ -1,9 +1,9 @@\n l1\n a\n-b\n+B\n c\n l5\n l6\n l7\n-x\n+X\n l9\n"
+        );
+    }
+
+    #[test]
+    fn expand_pure_deletion_and_empty_diff() {
+        // Suppression pure : le bloc se place après la ligne 1 du nouveau fichier.
+        let diff = "@@ -2 +1,0 @@\n-b\n";
+        assert_eq!(expand_full("f", diff, "a\nc\n"), "--- a/f\n+++ b/f\n@@ -1,3 +1,2 @@\n a\n-b\n c\n");
+        assert_eq!(expand_full("f", "", "a\nb\n"), "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n b\n");
+        assert_eq!(expand_full("f", "", ""), "--- a/f\n+++ b/f\n");
+    }
+
+    #[test]
+    fn hunks_detected() {
+        assert!(has_hunks("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"));
+        assert!(!has_hunks("--- a/f\n+++ b/f\n"));
+    }
 
     #[test]
     fn added_file() {

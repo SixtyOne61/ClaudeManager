@@ -15,6 +15,10 @@ Décision : sans réglage, le reviewer tourne en **Opus 5.5** (`claude-opus-5-5`
 - **Onglet Review (`ReviewSettings.tsx`) :** le champ modèle affiche ce défaut quand il est vide, et « Rétablir le défaut » y revient. Textes dans le catalogue `src/i18n/fr/review.ts`.
 - **Spec :** mettre à jour `.scratch/review/spec.md`, « Module Review : réglages » : « le modèle du reviewer (Opus 5.5 par défaut) ».
 
+## Comments
+
+- Écart voulu avec la constante du ticket : le code utilise l'alias `opus` (`DEFAULT_REVIEWER_MODEL = "opus"`) et non `claude-opus-5-5`. Claude Code résout l'alias vers le dernier Opus de l'abonnement, sans avoir à changer la constante à chaque sortie d'un modèle. La spec dit aussi `opus`. Le comportement reste « Opus par défaut ».
+
 ## Vérifications
 
 - Test `pitch_and_model_per_project` adapté : sans réglage → `claude-opus-5-5`.
