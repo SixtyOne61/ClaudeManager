@@ -153,7 +153,7 @@ function SlashMenu({ matches, selected, loading, onHover, onPick }: MenuProps) {
               data-index={i}
               role="option"
               aria-selected={i === selected}
-              className={"slash-item" + (i === selected ? " selected" : "")}
+              className={"slash-item" + (e.source === "app" ? " app" : "") + (i === selected ? " selected" : "")}
               onMouseEnter={() => onHover(i)}
               // mousedown : la zone de saisie garde la mise au point.
               onMouseDown={(ev) => {

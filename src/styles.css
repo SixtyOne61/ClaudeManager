@@ -575,6 +575,11 @@ pre.viewer-text { font-family: "Cascadia Mono", Consolas, monospace; }
 .slash-item.selected { background: var(--bg-hover); }
 .slash-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .slash-item.selected .slash-name { color: var(--accent-hover); }
+/* Commandes propres à Claude Manager : liseré, fond et nom teintés ambre. */
+.slash-item.app { box-shadow: inset 3px 0 0 #fcd34d; background: #fcd34d12; }
+.slash-item.app.selected { background: #fcd34d26; }
+.slash-item.app .slash-name,
+.slash-item.app.selected .slash-name { color: #fcd34d; }
 .slash-hint { font-weight: 400; color: var(--text-muted); }
 .slash-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; }
 .slash-source {
