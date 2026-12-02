@@ -1001,6 +1001,11 @@ pub fn run() {
         .setup(|app| {
             // Restes d'une fermeture brutale (plantage, arrêt forcé).
             attachments::clear();
+            // Fichiers « avant » du diff externe (voir vcs/external.rs) : en tâche de fond, un
+            // gros dossier ou un fichier tenu par un éditeur Unreal ne retarde pas le démarrage.
+            std::thread::spawn(|| {
+                let _ = vcs::external::clear_all();
+            });
             let root = app.state::<AppState>().paths.claude_projects.clone();
             start_watcher(app.handle().clone(), root);
             // États des conversations écrits par les hooks (voir activity.rs).
@@ -1080,8 +1085,8 @@ pub fn run() {
             vcs::commands::vcs_pending_changelists,
             vcs::commands::vcs_out_of_changelist,
             vcs::commands::vcs_add_to_changelist,
-            vcs::commands::vcs_approve,
             vcs::commands::vcs_conversation_changelist,
+            vcs::commands::vcs_open_external_diff,
             review::commands::review_default_pitch,
             review::commands::review_default_model,
             review::commands::review_first_message,

@@ -27,7 +27,8 @@ use std::path::{Path, PathBuf};
 /// - 6 : modules (`Config::modules`, voir review/mod.rs) et gestionnaire de versions forcé
 ///   (`ProjectPrefs::vcs`). Champs nouveaux avec valeur par défaut : rien à convertir.
 /// - 7 : les propositions de skills deviennent un module : `skills` (racine) passe dans
-///   `modules.skills` (voir [`migrate`]).
+///   `modules.skills` (voir [`migrate`]). Plus tard, sans changer de version : outils de diff
+///   externes (`ProjectPrefs::external_diff_tools`), champ nouveau avec valeur par défaut.
 pub const CONFIG_VERSION: u32 = 7;
 
 /// Une catégorie, avec la liste ordonnée des projets qu'elle contient.
@@ -69,6 +70,90 @@ pub struct ProjectPrefs {
     /// dans ce projet : ils disparaissent avec lui (voir `prune_pending_prompts`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending_prompts: Vec<PendingPrompt>,
+    /// Outils de diff externes (diff graphique d'un binaire, par exemple un `.uasset`), dans
+    /// l'ordre : le premier motif qui correspond au fichier l'emporte (voir [`tool_for`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_diff_tools: Vec<ExternalDiffTool>,
+}
+
+/// Un outil de diff externe : motif glob sur le chemin relatif → ligne de commande avec
+/// `{old}` et `{new}` (voir [`expand`]).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExternalDiffTool {
+    /// Glob sur le chemin relatif à la racine, séparateurs `/` : `*` (hors `/`), `?`, `**`
+    /// (n'importe quelle profondeur). Un motif sans `/` porte sur le nom du fichier seul.
+    pub pattern: String,
+    pub command: String,
+}
+
+/// Premier outil dont le motif correspond à `rel_path` (séparateurs `\` ou `/`), sans
+/// tenir compte de la casse sous Windows. Un motif vide ne correspond à rien.
+pub fn tool_for<'a>(tools: &'a [ExternalDiffTool], rel_path: &str) -> Option<&'a ExternalDiffTool> {
+    tools.iter().find(|t| glob_matches(&t.pattern, rel_path, cfg!(windows)))
+}
+
+/// Remplace `{old}` et `{new}` par les chemins, entre guillemets doubles.
+pub fn expand(command: &str, old: &str, new: &str) -> String {
+    command.replace("{old}", &format!("\"{old}\"")).replace("{new}", &format!("\"{new}\""))
+}
+
+/// Glob minimal : `*`, `?`, `**` (zéro ou plusieurs dossiers). Sans `/` dans le motif, on
+/// compare au nom du fichier seul (comme `*.uasset` dans un `.gitignore`).
+fn glob_matches(pattern: &str, path: &str, ignore_case: bool) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim().replace('\\', "/");
+        let s = s.trim_start_matches("./").trim_start_matches('/').to_string();
+        if ignore_case { s.to_lowercase() } else { s }
+    };
+    let pattern = norm(pattern);
+    let path = norm(path);
+    if pattern.is_empty() {
+        return false;
+    }
+    let path = if pattern.contains('/') { path.as_str() } else { path.rsplit('/').next().unwrap_or("") };
+    let pat: Vec<&str> = pattern.split('/').collect();
+    let segs: Vec<&str> = path.split('/').collect();
+    match_segments(&pat, &segs)
+}
+
+fn match_segments(pat: &[&str], segs: &[&str]) -> bool {
+    match pat.split_first() {
+        None => segs.is_empty(),
+        Some((&"**", rest)) => (0..=segs.len()).any(|i| match_segments(rest, &segs[i..])),
+        Some((p, rest)) => match segs.split_first() {
+            Some((s, srest)) => match_segment(p, s) && match_segments(rest, srest),
+            None => false,
+        },
+    }
+}
+
+/// Un segment, sans `/` : `*` = zéro caractère ou plus, `?` = un caractère.
+fn match_segment(p: &str, s: &str) -> bool {
+    let p: Vec<char> = p.chars().collect();
+    let s: Vec<char> = s.chars().collect();
+    let (mut pi, mut si) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = si;
+            pi += 1;
+        } else if let Some(st) = star {
+            pi = st + 1;
+            mark += 1;
+            si = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 /// Un prompt préparé à l'avance dans un projet, lancé à la main dans une nouvelle conversation.
@@ -734,5 +819,70 @@ mod tests {
         // Ancien fichier sans le champ : projet non archivé.
         fs::write(&p, r#"{"projects":{"C--p":{"displayName":"X"}}}"#).unwrap();
         assert!(load(&p).projects["C--p"].archived.is_none());
+    }
+
+    fn tool(pattern: &str, command: &str) -> ExternalDiffTool {
+        ExternalDiffTool { pattern: pattern.into(), command: command.into() }
+    }
+
+    #[test]
+    fn external_diff_tool_patterns() {
+        let m = |p: &str, path: &str| glob_matches(p, path, false);
+        // Sans `/` : nom du fichier, à n'importe quelle profondeur.
+        assert!(m("*.uasset", "BP_Hero.uasset"));
+        assert!(m("*.uasset", "Content/Blueprints/BP_Hero.uasset"));
+        assert!(!m("*.uasset", "Content/BP_Hero.uasset.bak"));
+        assert!(!m("*.uasset", "Content/BP_Hero.umap"));
+        assert!(m("BP_?ero.uasset", "Content/BP_Hero.uasset"));
+        // `**` : zéro ou plusieurs dossiers ; séparateurs Windows acceptés.
+        assert!(m("Content/**/*.uasset", "Content/BP_Hero.uasset"));
+        assert!(m("Content/**/*.uasset", "Content/A/B/BP_Hero.uasset"));
+        assert!(m("Content/**/*.uasset", r"Content\A\BP_Hero.uasset"));
+        assert!(!m("Content/**/*.uasset", "Plugins/Content/BP_Hero.uasset"));
+        assert!(m("**/Content/**", "Plugins/X/Content/a.uasset"));
+        // `*` ne traverse pas `/`.
+        assert!(!m("Content/*.uasset", "Content/A/BP_Hero.uasset"));
+        // Casse.
+        assert!(!m("*.uasset", "Content/BP_Hero.UASSET"));
+        assert!(glob_matches("content/**/*.uasset", "Content/A/BP_Hero.UASSET", true));
+        // Motif vide : rien.
+        assert!(!m("", "a.uasset"));
+    }
+
+    #[test]
+    fn external_diff_tool_first_match_wins() {
+        let tools = vec![tool("Content/Maps/**", "maps"), tool("*.uasset", "unreal"), tool("**/*", "tout")];
+        assert_eq!(tool_for(&tools, "Content/Maps/L.uasset").unwrap().command, "maps");
+        assert_eq!(tool_for(&tools, "Content/BP.uasset").unwrap().command, "unreal");
+        assert_eq!(tool_for(&tools, "src/main.rs").unwrap().command, "tout");
+        assert!(tool_for(&tools[..2], "src/main.rs").is_none());
+        assert!(tool_for(&[], "a.uasset").is_none());
+        // Sous Windows, la casse est ignorée.
+        assert_eq!(tool_for(&tools[..2], "Content/BP.UAsset").map(|t| t.command.as_str()), cfg!(windows).then_some("unreal"));
+    }
+
+    #[test]
+    fn external_diff_tool_expand() {
+        let cmd = r#""C:\UE 5.7\UnrealEditor.exe" "C:\Powerz\Powerz.uproject" -diff {old} {new}"#;
+        let out = expand(cmd, r"C:\Temp\claude-manager\diff\c 1\BP_Hero#12.uasset", r"C:\My Work\Content\BP_Hero.uasset");
+        assert_eq!(
+            out,
+            r#""C:\UE 5.7\UnrealEditor.exe" "C:\Powerz\Powerz.uproject" -diff "C:\Temp\claude-manager\diff\c 1\BP_Hero#12.uasset" "C:\My Work\Content\BP_Hero.uasset""#
+        );
+        // Plusieurs occurrences, ou aucune.
+        assert_eq!(expand("t {new} {old} {new}", "a", "b"), r#"t "b" "a" "b""#);
+        assert_eq!(expand("t", "a", "b"), "t");
+    }
+
+    #[test]
+    fn external_diff_tools_serde() {
+        let cfg: Config = serde_json::from_str(r#"{"projects":{"a":{"displayName":"A"}}}"#).unwrap();
+        assert!(cfg.projects["a"].external_diff_tools.is_empty());
+        let json = serde_json::to_string(&cfg.projects["a"]).unwrap();
+        assert!(!json.contains("externalDiffTools"));
+        let prefs: ProjectPrefs =
+            serde_json::from_str(r#"{"externalDiffTools":[{"pattern":"*.uasset","command":"ue {old} {new}"}]}"#).unwrap();
+        assert_eq!(prefs.external_diff_tools, vec![tool("*.uasset", "ue {old} {new}")]);
+        assert!(serde_json::to_string(&prefs).unwrap().contains(r#""externalDiffTools":[{"pattern":"*.uasset""#));
     }
 }

@@ -11,7 +11,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
-import { FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, MessageSquarePlus, Plus, RefreshCw, Columns2, Rows3, Repeat, Eraser, FileText, Scissors } from "lucide-react";
+import { ExternalLink, FileDiff as FileDiffIcon, FilePlus, FileMinus, FileX, Loader2, MessageSquarePlus, Plus, RefreshCw, Columns2, Rows3, Repeat, Eraser, FileText, Scissors } from "lucide-react";
 import {
   api,
   errorMessage,
@@ -119,6 +119,22 @@ function ReviewScreen({ review }: { review: Review }) {
   const toggleFull = (path: string) =>
     setFullFiles((l) => (l.includes(path) ? l.filter((p) => p !== path) : [...l, path]));
 
+  // « Ouvrir le diff » (outil externe) : fichiers en cours d'ouverture (~5 s au plus).
+  const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
+  const openDiff = (path: string) => {
+    setOpening((s) => new Set(s).add(path));
+    api
+      .vcsOpenExternalDiff(cwd, authorId, path)
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() =>
+        setOpening((s) => {
+          const next = new Set(s);
+          next.delete(path);
+          return next;
+        }),
+      );
+  };
+
   // Fichiers modifiés après l'approbation du reviewer (jamais relus par lui) : signalés.
   const [changedAfter, setChangedAfter] = useState<ReadonlySet<string>>(new Set());
   const approvedSnapshot = review.approvedSnapshot ?? null;
@@ -191,7 +207,7 @@ function ReviewScreen({ review }: { review: Review }) {
   const orphanThreads = review.threads.filter((th) => !files?.some((f) => f.path === th.file));
   const unresolved = review.threads.filter((th) => th.status === "open").length;
 
-  const ctx: FileCtx = { review, draft, locked, onGutter, onDraft: setDraft, onSubmit: submit, onError: setError };
+  const ctx: FileCtx = { review, draft, locked, onGutter, onDraft: setDraft, onSubmit: submit, onError: setError, opening, onOpenDiff: openDiff };
 
   return (
     <div className="review-window">
@@ -237,25 +253,28 @@ function ReviewScreen({ review }: { review: Review }) {
           {files?.map((f) => {
             const open = (threadsByFile.get(f.path) ?? []).filter((th) => th.status === "open").length;
             return (
-              <button key={f.path} className="review-file-item" onClick={() => scrollTo(f.path)} title={f.path}>
-                <StatusIcon status={f.status} />
-                <span className="review-file-name">{f.path}</span>
-                {changedAfter.has(f.path) && (
-                  <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
-                    {t("review.window.changedAfterApproval")}
-                  </span>
-                )}
-                {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
-                {ignoreWs && f.wsOnly && <span className="review-tag">{t("review.window.wsOnly")}</span>}
-                {open > 0 && <span className="review-tag count">{open}</span>}
-              </button>
+              <div key={f.path} className="review-file-row">
+                <button className="review-file-item" onClick={() => scrollTo(f.path)} title={f.path}>
+                  <StatusIcon status={f.status} />
+                  <span className="review-file-name">{f.path}</span>
+                  {changedAfter.has(f.path) && (
+                    <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
+                      {t("review.window.changedAfterApproval")}
+                    </span>
+                  )}
+                  {f.binary && <span className="review-tag">{t("review.window.binary")}</span>}
+                  {ignoreWs && f.wsOnly && <span className="review-tag">{t("review.window.wsOnly")}</span>}
+                  {open > 0 && <span className="review-tag count">{open}</span>}
+                </button>
+                {f.externalDiff && <OpenDiffButton path={f.path} ctx={ctx} />}
+              </div>
             );
           })}
           {isP4 && <LooseFiles review={review} onAdded={reload} />}
         </aside>
         <main className="review-diff">
           {error && (
-            <div className="banner warn" onClick={() => setError(null)}>
+            <div className="banner warn review-error" onClick={() => setError(null)}>
               {error}
             </div>
           )}
@@ -289,6 +308,7 @@ function ReviewScreen({ review }: { review: Review }) {
                 <span className="review-file-path">{f.path}</span>
                 <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
                 {ignoreWs && f.wsOnly && <span className="review-tag" title={t("review.window.wsOnlyTitle")}>{t("review.window.wsOnly")}</span>}
+                {f.externalDiff && <OpenDiffButton path={f.path} ctx={ctx} />}
                 {!f.binary && f.status === "modified" && (
                   <button className="link-btn" onClick={() => toggleFull(f.path)} disabled={loading}>
                     {fullFiles.includes(f.path) ? <><Scissors size={12} /> {t("review.window.showHunks")}</> : <><FileText size={12} /> {t("review.window.showFull")}</>}
@@ -335,6 +355,19 @@ interface FileCtx {
   onDraft: (d: Draft | null) => void;
   onSubmit: (text: string) => void;
   onError: (m: string) => void;
+  /** Fichiers dont l'outil de diff externe est en cours d'ouverture. */
+  opening: ReadonlySet<string>;
+  onOpenDiff: (path: string) => void;
+}
+
+/** « Ouvrir le diff » d'un fichier avec l'outil de diff externe du projet. */
+function OpenDiffButton({ path, ctx }: { path: string; ctx: FileCtx }) {
+  const busy = ctx.opening.has(path);
+  return (
+    <button className="link-btn review-open-diff" onClick={() => ctx.onOpenDiff(path)} disabled={busy} title={t("review.window.openDiffTitle")}>
+      {busy ? <Loader2 size={12} className="spin" /> : <ExternalLink size={12} />} {t(busy ? "review.window.openingDiff" : "review.window.openDiff")}
+    </button>
+  );
 }
 
 function location(d: Draft): string {
@@ -392,7 +425,7 @@ function FileBody({ file, threads, mode, ctx }: { file: VcsFileDiff; threads: Re
         </div>
       )}
       {file.binary ? (
-        <div className="review-binary">{t("review.window.binaryHelp")}</div>
+        <div className="review-binary">{t(file.externalDiff ? "review.window.binaryExternalHelp" : "review.window.binaryHelp")}</div>
       ) : rows.length === 0 ? (
         <div className="review-binary">{t(file.wsOnly ? "review.window.wsOnlyHelp" : "review.window.noChange")}</div>
       ) : mode === "split" ? (

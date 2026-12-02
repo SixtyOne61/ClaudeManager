@@ -11,6 +11,7 @@
 
 pub mod changelist;
 pub mod diff;
+pub mod external;
 pub mod git;
 pub mod p4;
 
@@ -76,6 +77,9 @@ pub struct FileDiff {
     pub view: Option<String>,
     /// Les seuls changements du fichier sont des blancs (visible quand ils sont ignorés).
     pub ws_only: bool,
+    /// Fichier modifié qu'un outil de diff externe du projet sait ouvrir (renseigné par
+    /// `vcs_files`, voir [`external`]).
+    pub external_diff: bool,
 }
 
 /// Une changelist p4 en attente.
@@ -275,6 +279,58 @@ pub fn approve(repo: &Repo, change: Option<&str>, message: &str) -> Result<Strin
     }
 }
 
+/// Version de base d'un fichier **modifié** de la changelist cible (`rel_path` : relatif à la
+/// racine, séparateurs `/`), pour un outil de diff externe (ADR 0006) : p4 `#have`, git la base du
+/// diff de la review. Écrite dans `dest_dir` (créé au besoin) sous `<nom>#<rev>.<ext>`, réécrite
+/// à chaque appel ; renvoie son chemin. Fichier ajouté ou supprimé, ou pas de gestionnaire de
+/// versions : erreur.
+pub fn base_file(repo: &Repo, rel_path: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    match repo.kind {
+        Kind::Git => git::base_file(&repo.root, rel_path, dest_dir),
+        Kind::P4 => p4::base_file(repo, rel_path, dest_dir),
+        Kind::None => Err(ui_err("vcs.noVcs", json!({}))),
+    }
+}
+
+/// Crée `dest_dir` au besoin et rend modifiable un fichier « avant » déjà présent, avant de le
+/// réécrire.
+fn prepare_base(dest: &Path) -> Result<(), String> {
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| ui_err("vcs.writeFailed", json!({ "detail": e.to_string() })))?;
+    }
+    make_writable(dest);
+    Ok(())
+}
+
+/// Nom du fichier « avant » : `<nom>#<rev>.<ext>` (`#rev` sert d'étiquette de révision à
+/// l'outil de diff, ex. Unreal).
+fn base_name(rel_path: &str, rev: &str) -> String {
+    let name = rel_path.rsplit(['/', '\\']).next().unwrap_or(rel_path);
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => format!("{stem}#{rev}.{ext}"),
+        _ => format!("{name}#{rev}"),
+    }
+}
+
+/// Retire la lecture seule d'un fichier s'il existe (p4 écrit ses fichiers en lecture seule).
+fn make_writable(path: &Path) {
+    if let Ok(meta) = std::fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+}
+
+/// Écrit `bytes` dans `path`, en remplaçant un fichier existant.
+fn write_base(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    prepare_base(path)?;
+    std::fs::write(path, bytes).map_err(|e| ui_err("vcs.writeFailed", json!({ "detail": e.to_string() })))?;
+    Ok(path.to_path_buf())
+}
+
 /// Chemin relatif à `root`, séparateurs `/` ; le chemin complet s'il est en dehors.
 pub fn relative(root: &Path, path: &Path) -> String {
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
@@ -295,16 +351,23 @@ pub mod commands {
     use super::*;
     use tauri::{AppHandle, Manager};
 
-    /// Choix forcé dans les préférences du projet dont `path` est le dossier.
-    fn forced(app: &AppHandle, path: &str) -> Option<Kind> {
-        let key = crate::sessions::encode_project_path(path);
+    /// Préférence `get` du projet dont `path` est le dossier ; pour une conversation de
+    /// worktree qui n'en a pas, celle du projet parent.
+    fn project_pref<T>(app: &AppHandle, path: &str, get: impl Fn(&crate::config::ProjectPrefs) -> Option<T>) -> Option<T> {
         let state = app.state::<crate::AppState>();
         let cfg = state.config.lock().unwrap();
-        cfg.projects.get(&key).and_then(|p| p.vcs).or_else(|| {
-            // Conversation de worktree : préférences du projet parent.
-            crate::worktrees::detect(path)
-                .and_then(|(parent, _)| cfg.projects.get(&crate::sessions::encode_project_path(&parent)).and_then(|p| p.vcs))
-        })
+        let of = |dir: &str| cfg.projects.get(&crate::sessions::encode_project_path(dir)).and_then(&get);
+        of(path).or_else(|| crate::worktrees::detect(path).and_then(|(parent, _)| of(&parent)))
+    }
+
+    /// Choix forcé dans les préférences du projet dont `path` est le dossier.
+    fn forced(app: &AppHandle, path: &str) -> Option<Kind> {
+        project_pref(app, path, |p| p.vcs)
+    }
+
+    /// Outils de diff externes du projet dont `path` est le dossier (vide : aucun).
+    fn diff_tools(app: &AppHandle, path: &str) -> Vec<crate::config::ExternalDiffTool> {
+        project_pref(app, path, |p| Some(p.external_diff_tools.clone()).filter(|t| !t.is_empty())).unwrap_or_default()
     }
 
     pub fn repo(app: &AppHandle, path: &str) -> Repo {
@@ -328,7 +391,20 @@ pub mod commands {
         ignore_ws: Option<bool>,
         full: Option<Vec<String>>,
     ) -> Result<Vec<FileDiff>, String> {
-        files_view(&repo(&app, &path), change.as_deref(), ignore_ws.unwrap_or(false), &full.unwrap_or_default())
+        let mut list = files_view(&repo(&app, &path), change.as_deref(), ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
+        let tools = diff_tools(&app, &path);
+        for f in list.iter_mut() {
+            f.external_diff = f.status == Status::Modified && crate::config::tool_for(&tools, &f.path).is_some();
+        }
+        Ok(list)
+    }
+
+    /// « Ouvrir le diff » : ouvre `file` (chemin d'un fichier modifié de la changelist cible)
+    /// avec l'outil de diff externe du projet (voir [`external::open`]). `session_id` :
+    /// conversation de l'auteur, dont le dossier temporaire reçoit la version de base.
+    #[tauri::command(async)]
+    pub fn vcs_open_external_diff(app: AppHandle, path: String, session_id: String, file: String) -> Result<(), String> {
+        external::open(&diff_tools(&app, &path), &repo(&app, &path), Path::new(&path), &session_id, &file)
     }
 
     #[tauri::command(async)]
@@ -363,11 +439,6 @@ pub mod commands {
     pub fn vcs_conversation_changelist(app: AppHandle, session_id: String) -> Option<String> {
         changelist::changelist_of(&app.state::<crate::AppState>().paths.app_dir, &session_id)
     }
-
-    #[tauri::command(async)]
-    pub fn vcs_approve(app: AppHandle, path: String, change: Option<String>, message: String) -> Result<String, String> {
-        approve(&repo(&app, &path), change.as_deref(), &message)
-    }
 }
 
 #[cfg(test)]
@@ -392,9 +463,20 @@ mod tests {
     }
 
     #[test]
+    fn base_file_names_and_no_vcs() {
+        assert_eq!(base_name("Content/BP/Hero.uasset", "3"), "Hero#3.uasset");
+        assert_eq!(base_name("a.b/Makefile", "abc1234"), "Makefile#abc1234");
+        assert_eq!(base_name(".gitignore", "1"), ".gitignore#1");
+        assert_eq!(base_name("x.tar.gz", "2"), "x.tar#2.gz");
+        let tmp = tempfile::tempdir().unwrap();
+        let err = base_file(&Repo::none(tmp.path()), "a.uasset", &tmp.path().join("d")).unwrap_err();
+        assert!(err.contains("vcs.noVcs"), "{err}");
+    }
+
+    #[test]
     fn full_diff_lists_binaries_after_text() {
         let d = vec![
-            FileDiff { path: "a.png".into(), status: Status::Added, binary: true, diff: None, view: None, ws_only: false },
+            FileDiff { path: "a.png".into(), status: Status::Added, binary: true, diff: None, view: None, ws_only: false, external_diff: false },
             FileDiff {
                 path: "b.rs".into(),
                 status: Status::Modified,
@@ -402,6 +484,7 @@ mod tests {
                 diff: Some("--- a/b.rs\n+++ b/b.rs\n".into()),
                 view: None,
                 ws_only: false,
+                external_diff: false,
             },
         ];
         let s = full_diff(&d);

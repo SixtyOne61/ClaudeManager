@@ -2,11 +2,11 @@
 //! commandes tournent dans le dossier du projet, pour que `P4CONFIG` y soit pris en compte, et
 //! en sortie JSON (`-Mj -ztag`) : un objet par ligne, les erreurs ayant un champ `severity`.
 
-use super::{diff, failed, relative, run, Changelist, FileDiff, Kind, LooseFile, Repo, Status};
+use super::{base_name, diff, failed, relative, run, Changelist, FileDiff, Kind, LooseFile, Repo, Status};
 use crate::ui_error::ui_err;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Record = Map<String, Value>;
 
@@ -175,7 +175,7 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
                     }
                 }
             };
-            FileDiff { path, status: i.status, binary, diff, view: None, ws_only: false }
+            FileDiff { path, status: i.status, binary, diff, view: None, ws_only: false, external_diff: false }
         })
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -393,6 +393,32 @@ pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<()
     Ok(())
 }
 
+/// Version de base (`#have`, la révision dont le workspace est parti) d'un fichier **modifié**
+/// (`rel_path` : relatif au dossier du projet), écrite dans `dest_dir` sous `<nom>#<have>.<ext>`.
+/// Fichier ajouté, supprimé ou absent du dépôt : erreur.
+pub fn base_file(repo: &Repo, rel_path: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    let local = repo.root.join(rel_path.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let local = local.to_string_lossy();
+    let recs = p4(&repo.root, &["fstat", "-T", "haveRev,action", &local], None)?;
+    let rec = recs.first();
+    let have = rec.map(|r| field(r, "haveRev")).unwrap_or("");
+    let action = rec.map(|r| field(r, "action")).unwrap_or("");
+    if have.is_empty() || have == "none" || (!action.is_empty() && status_of(action) != Status::Modified) {
+        return Err(ui_err("vcs.noBaseFile", json!({ "path": rel_path })));
+    }
+    let dest = dest_dir.join(base_name(rel_path, have));
+    // p4 écrit le fichier en lecture seule : on le rend modifiable pour le réécrire ou le
+    // supprimer ensuite.
+    super::prepare_base(&dest)?;
+    // `-o` accepte un `#` dans le chemin de sortie (vérifié sur un serveur 2024.2).
+    let out = run("p4", &["print", "-q", "-o", &dest.to_string_lossy(), &format!("{local}#have")], &repo.root, None)?;
+    if !out.ok || !dest.is_file() {
+        return Err(failed(&out));
+    }
+    super::make_writable(&dest);
+    Ok(dest)
+}
+
 /// « Approuver » : soumet `change` avec `message` comme description.
 pub fn submit(repo: &Repo, change: &str, message: &str) -> Result<String, String> {
     if message.trim().is_empty() {
@@ -473,6 +499,26 @@ mod tests {
                 println!("  {:?} {} binaire={} diff={}", f.status, f.path, f.binary, f.diff.as_deref().map(|d| d.lines().count()).unwrap_or(0));
             }
         }
+    }
+
+    /// Lecture seule sur le dépôt (écrit dans un dossier temporaire) :
+    /// `CM_P4_TEST_DIR=<dossier> CM_P4_TEST_FILE=<chemin relatif d'un fichier synchronisé> cargo test -- --ignored p4_live_base_file`.
+    #[test]
+    #[ignore]
+    fn p4_live_base_file() {
+        let dir = std::env::var("CM_P4_TEST_DIR").expect("CM_P4_TEST_DIR");
+        let rel = std::env::var("CM_P4_TEST_FILE").expect("CM_P4_TEST_FILE");
+        let repo = detect(Path::new(&dir)).expect("workspace p4");
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("conv");
+        let p = base_file(&repo, &rel, &dest).unwrap();
+        println!("{}", p.display());
+        assert!(p.file_name().unwrap().to_string_lossy().contains('#'));
+        // Réécrit à chaque appel (le fichier rendu modifiable).
+        std::fs::write(&p, b"x").unwrap();
+        let p = base_file(&repo, &rel, &dest).unwrap();
+        assert!(std::fs::metadata(&p).unwrap().len() > 1);
+        assert!(base_file(&repo, "introuvable/rien.uasset", &dest).unwrap_err().contains("vcs.noBaseFile"));
     }
 
     #[test]

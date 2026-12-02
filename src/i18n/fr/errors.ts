@@ -66,4 +66,9 @@ export default {
   "error.vcs.commandFailed": "{detail}",
   "error.vcs.detachedHead": "HEAD détachée : placez-vous sur une branche avant de pousser.",
   "error.vcs.emptyMessage": "Le message de commit (ou la description de la changelist) est vide.",
+  "error.vcs.noVcs": "Aucun gestionnaire de versions pour ce projet.",
+  "error.vcs.noBaseFile": "Pas de version de base pour {path} (fichier ajouté, supprimé ou non suivi).",
+  "error.vcs.writeFailed": "Impossible d'écrire le fichier de base : {detail}",
+  "error.vcs.noDiffTool": "Aucun outil de diff externe ne correspond à {path} (réglages du projet).",
+  "error.vcs.diffToolFailed": "L'outil de diff s'est arrêté en erreur (code {code}) :\n{detail}",
 } as const satisfies Record<string, string>;

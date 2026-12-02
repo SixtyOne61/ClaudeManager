@@ -597,6 +597,9 @@ pub mod commands {
         if r.change.is_some() && vcs::changelist::changelist_of(&dir, &author_id) == r.change {
             vcs::changelist::forget(&dir, &author_id);
         }
+        // Fichiers « avant » du diff externe : plus utiles une fois la review close (un fichier
+        // encore tenu par un éditeur ouvert reste, le démarrage suivant le retentera).
+        let _ = vcs::external::clear_conversation(&author_id);
         r.commit_message = Some(message).filter(|m| !m.trim().is_empty());
         r.phase = Phase::Approved;
         Ok(Approved { review: save(&app, r)?, output })

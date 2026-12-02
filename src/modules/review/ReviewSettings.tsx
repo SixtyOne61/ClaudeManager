@@ -1,9 +1,9 @@
 // Onglet « Review » des réglages, visible quand le module est activé : pitch de base du
 // reviewer, nombre maximum d'itérations, modèle, puis, pour un projet choisi, l'ajout de pitch,
-// le modèle et le gestionnaire de versions (détecté ou forcé).
+// le modèle, le gestionnaire de versions (détecté ou forcé) et les outils de diff externes.
 
 import { useEffect, useMemo, useState } from "react";
-import { api, type Config, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
+import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/Settings";
 import { t } from "../../i18n";
 import { projectName } from "../../util";
@@ -13,6 +13,7 @@ import {
   REVIEW_MODEL_ALIASES,
   reviewProject,
   reviewSettings,
+  setProjectExternalDiffTools,
   setProjectVcs,
   setReviewBasePitch,
   setReviewMaxIterations,
@@ -223,7 +224,68 @@ function ProjectSection(props: { config: Config; projectKey: string; path: strin
           )}
         </small>
       </div>
+      <ExternalDiffToolsField
+        saved={config.projects[projectKey]?.externalDiffTools ?? []}
+        onCommit={(tools) => onChange((c) => setProjectExternalDiffTools(c, projectKey, tools))}
+      />
     </>
+  );
+}
+
+/** Liste éditable motif → commande ; enregistrée quand un champ perd le focus (lignes vides écartées). */
+function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (tools: ExternalDiffTool[]) => void }) {
+  const savedJson = JSON.stringify(props.saved);
+  const [rows, setRows] = useState<ExternalDiffTool[]>(props.saved);
+  useEffect(() => setRows(props.saved), [savedJson]); // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = (list: ExternalDiffTool[]) => {
+    const clean = list.map((r) => ({ pattern: r.pattern.trim(), command: r.command.trim() })).filter((r) => r.pattern || r.command);
+    if (JSON.stringify(clean) !== savedJson) props.onCommit(clean);
+  };
+  const edit = (i: number, patch: Partial<ExternalDiffTool>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <div className="settings-rule">
+      <strong className="settings-subheading">{t("review.settings.diffTools")}</strong>
+      {rows.map((r, i) => (
+        <div key={i} className="review-settings-difftool">
+          <input
+            type="text"
+            className="review-settings-difftool-pattern"
+            value={r.pattern}
+            placeholder={t("review.settings.diffToolPatternPlaceholder")}
+            aria-label={t("review.settings.diffToolPattern")}
+            onChange={(e) => edit(i, { pattern: e.target.value })}
+            onBlur={() => commit(rows)}
+          />
+          <input
+            type="text"
+            className="review-settings-difftool-command"
+            value={r.command}
+            placeholder={t("review.settings.diffToolCommandPlaceholder", { old: "{old}", new: "{new}" })}
+            aria-label={t("review.settings.diffToolCommand")}
+            onChange={(e) => edit(i, { command: e.target.value })}
+            onBlur={() => commit(rows)}
+          />
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => {
+              const next = rows.filter((_, j) => j !== i);
+              setRows(next);
+              commit(next);
+            }}
+          >
+            {t("review.settings.diffToolRemove")}
+          </button>
+        </div>
+      ))}
+      <div className="settings-inline-actions">
+        <button type="button" className="btn small ghost" onClick={() => setRows((rs) => [...rs, { pattern: "", command: "" }])}>
+          {t("review.settings.diffToolAdd")}
+        </button>
+      </div>
+      <small className="settings-rule-help">{t("review.settings.diffToolsHelp", { old: "{old}", new: "{new}" })}</small>
+      <small className="settings-rule-help review-settings-difftool-example">{t("review.settings.diffToolsExample", { old: "{old}", new: "{new}" })}</small>
+    </div>
   );
 }
 

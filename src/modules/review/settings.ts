@@ -1,7 +1,7 @@
 // Réglages du module Review (voir src-tauri/src/review/mod.rs et .scratch/review/spec.md) :
 // lecture avec valeurs par défaut et modifications de la configuration.
 
-import type { Config, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
+import type { Config, ExternalDiffTool, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
 
 export const REVIEW_MAX_ITERATIONS_MIN = 1;
 export const REVIEW_MAX_ITERATIONS_MAX = 10;
@@ -70,4 +70,9 @@ export function setReviewProject(cfg: Config, projectKey: string, change: Partia
 /** Gestionnaire de versions forcé pour un projet (`null` : détection automatique). */
 export function setProjectVcs(cfg: Config, projectKey: string, vcs: VcsKind | null): Config {
   return { ...cfg, projects: { ...cfg.projects, [projectKey]: { ...cfg.projects[projectKey], vcs } } };
+}
+
+/** Outils de diff externes d'un projet, dans l'ordre (liste vide : aucun). */
+export function setProjectExternalDiffTools(cfg: Config, projectKey: string, tools: ExternalDiffTool[]): Config {
+  return { ...cfg, projects: { ...cfg.projects, [projectKey]: { ...cfg.projects[projectKey], externalDiffTools: tools } } };
 }

@@ -809,6 +809,12 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 /* ---------- Module Review (voir src/modules/review/) ---------- */
 .review-settings-project-heading { margin-top: 18px; }
 .review-settings-detected { display: flex; gap: 8px; align-items: center; padding-left: 0; }
+.review-settings-difftool { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+.review-settings-difftool input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); outline: none; font-size: 12.5px; }
+.review-settings-difftool input:focus { border-color: var(--accent); }
+.review-settings-difftool-pattern { width: 140px; flex: none; }
+.review-settings-difftool-command { flex: 1; min-width: 0; font-family: "Cascadia Code", Consolas, monospace; }
+.review-settings-difftool-example { display: block; margin-top: 4px; user-select: text; font-family: "Cascadia Code", Consolas, monospace; word-break: break-all; }
 .review-banner { flex: none; padding: 6px 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); background: var(--bg-elev-2); }
 .review-banner.warn { background: rgba(245,158,11,.12); }
 .review-banner-text { flex: 1; min-width: 0; }
@@ -830,6 +836,11 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-file-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 3px 6px; border: 0; border-radius: 5px; background: none; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
 .review-file-item:hover { background: var(--bg-elev-2); }
 .review-file-item.loose { cursor: default; }
+.review-file-row { display: flex; align-items: center; gap: 4px; }
+.review-file-row .review-file-item { flex: 1; min-width: 0; }
+.review-open-diff { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; font-size: 12px; }
+.review-open-diff:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }
+.review-error { white-space: pre-wrap; align-items: flex-start; }
 .review-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .review-tag { font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--bg-elev-2); color: var(--text-muted); }
 .review-status.added { color: #3fb950; }

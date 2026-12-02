@@ -76,6 +76,14 @@ export interface ProjectPrefs {
   vcs?: VcsKind | null;
   /** Prompts en attente (liste « À lancer »), dans l'ordre d'affichage (voir src/pendingPrompts.ts). */
   pendingPrompts?: PendingPrompt[];
+  /** Outils de diff externes, dans l'ordre : le premier motif qui correspond l'emporte (voir config.rs). */
+  externalDiffTools?: ExternalDiffTool[];
+}
+
+/** Outil de diff externe : glob sur le chemin relatif → commande avec `{old}` et `{new}`. */
+export interface ExternalDiffTool {
+  pattern: string;
+  command: string;
 }
 
 /** Un prompt préparé à l'avance dans un projet, lancé à la main dans une nouvelle conversation. */
@@ -107,6 +115,8 @@ export interface VcsFileDiff {
   view?: string;
   /** Seuls des blancs ont changé (renseigné quand ils sont ignorés). */
   wsOnly: boolean;
+  /** Fichier modifié qu'un outil de diff externe du projet sait ouvrir (voir `vcsOpenExternalDiff`). */
+  externalDiff: boolean;
 }
 
 /** Changelist p4 en attente (`change` : numéro ou `default`). */
@@ -560,8 +570,11 @@ export const api = {
   /** « Approuver » : commit et push (git) ou submit (p4). Renvoie la sortie des commandes. */
   /** Changelist de conversation (p4), si elle existe. */
   vcsConversationChangelist: (sessionId: string) => invoke<string | null>("vcs_conversation_changelist", { sessionId }),
-  vcsApprove: (path: string, change: string | null, message: string) =>
-    invoke<string>("vcs_approve", { path, change, message }),
+  /** « Ouvrir le diff » d'un fichier modifié avec l'outil externe du projet (`file` : relatif à la
+   * racine). `sessionId` : conversation de l'auteur (ses fichiers « avant » sont vidés à la clôture).
+   * Rend la main quand l'outil a démarré (~5 s au plus), ou en erreur s'il s'est arrêté en échec. */
+  vcsOpenExternalDiff: (path: string, sessionId: string, file: string) =>
+    invoke<void>("vcs_open_external_diff", { path, sessionId, file }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<Config>("archive_session", { projectKey, sessionId, force }),
   restoreArchive: (sessionId: string) => invoke<Config>("restore_archive", { sessionId }),

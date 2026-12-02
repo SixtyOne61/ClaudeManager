@@ -3,11 +3,12 @@
 //! défaut `HEAD`) : commits en avance, modifications non commitées et fichiers non suivis non
 //! ignorés.
 
-use super::{diff, failed, run, FileDiff, Output, Repo, Kind, Status};
+use super::{base_name, diff, failed, run, write_base, FileDiff, Output, Repo, Kind, Status};
 use crate::ui_error::ui_err;
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Arbre vide de git : base d'un dépôt sans aucun commit.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -89,14 +90,14 @@ pub fn files(root: &Path, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
         .map(|(status, path)| {
             let binary = binaries.contains(&path);
             let diff = if binary { None } else { chunks.iter().find(|(p, _)| *p == path).map(|(_, c)| diff::with_header(&path, c)) };
-            FileDiff { path, status, binary, diff, view: None, ws_only: false }
+            FileDiff { path, status, binary, diff, view: None, ws_only: false, external_diff: false }
         })
         .collect();
     for path in untracked.split('\0').filter(|p| !p.is_empty()) {
         let bytes = std::fs::read(root.join(path)).unwrap_or_default();
         let binary = diff::is_binary(&bytes);
         let diff = (!binary).then(|| diff::added(path, &String::from_utf8_lossy(&bytes)));
-        out.push(FileDiff { path: path.to_string(), status: Status::Added, binary, diff, view: None, ws_only: false });
+        out.push(FileDiff { path: path.to_string(), status: Status::Added, binary, diff, view: None, ws_only: false, external_diff: false });
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
@@ -147,6 +148,43 @@ fn split_diff(text: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// Version de base d'un fichier **modifié** (`rel_path` : relatif à la racine, séparateurs `/`),
+/// écrite dans `dest_dir` sous `<nom>#<sha court>.<ext>`. La base est celle du diff de la review
+/// ([`base`]). Les filtres du dépôt (git LFS, fins de ligne) sont appliqués, comme pour le fichier
+/// du disque. Fichier absent de la base (ajouté) ou du disque (supprimé) : erreur.
+pub fn base_file(root: &Path, rel_path: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    let base = base(root)?;
+    let spec = format!("{base}:{rel_path}");
+    if base == EMPTY_TREE || !git(root, &["cat-file", "-e", &spec])?.ok || !root.join(rel_path).is_file() {
+        return Err(ui_err("vcs.noBaseFile", json!({ "path": rel_path })));
+    }
+    let short = git_ok(root, &["rev-parse", "--short", &base])?.trim().to_string();
+    let bytes = git_bytes(root, &["cat-file", "--filters", &spec])?;
+    write_base(&dest_dir.join(base_name(rel_path, &short)), &bytes)
+}
+
+/// Comme [`git`], mais la sortie standard reste en octets (contenu d'un fichier binaire).
+fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false"])
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| ui_err("vcs.launchFailed", json!({ "program": "git", "detail": e.to_string() })))?;
+    if !out.status.success() {
+        return Err(ui_err("vcs.commandFailed", json!({ "detail": String::from_utf8_lossy(&out.stderr).trim() })));
+    }
+    Ok(out.stdout)
 }
 
 /// « Approuver » : tout ajouter, commiter si besoin, puis pousser. Refuse une HEAD détachée ;
@@ -307,6 +345,35 @@ mod tests {
         assert!(approve(&work, "  ").unwrap_err().contains("vcs.emptyMessage"));
         sh(&work, &["checkout", "-q", "--detach"]);
         assert!(approve(&work, "m").unwrap_err().contains("vcs.detachedHead"));
+    }
+
+    #[test]
+    fn base_file_writes_base_bytes() {
+        let (tmp, work) = repo_with_remote();
+        let old: Vec<u8> = vec![0, 1, 2, 0xFF, b'\r', b'\n', 0, 7];
+        fs::create_dir_all(work.join("Content/BP")).unwrap();
+        fs::write(work.join("Content/BP/Hero.uasset"), &old).unwrap();
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "bp"]);
+        sh(&work, &["push", "-q"]);
+        // Commit en avance, puis modification non commitée : la base reste le distant.
+        fs::write(work.join("Content/BP/Hero.uasset"), [9u8, 0, 9]).unwrap();
+        sh(&work, &["commit", "-q", "-am", "ahead"]);
+        fs::write(work.join("Content/BP/Hero.uasset"), [8u8, 0, 8, 8]).unwrap();
+        fs::write(work.join("new.bin"), [1u8, 0]).unwrap();
+        fs::remove_file(work.join("old.txt")).unwrap();
+
+        let dest = tmp.path().join("diff/conv");
+        let short = git_ok(&work, &["rev-parse", "--short", "@{u}"]).unwrap().trim().to_string();
+        let p = base_file(&work, "Content/BP/Hero.uasset", &dest).unwrap();
+        assert_eq!(p, dest.join(format!("Hero#{short}.uasset")));
+        assert_eq!(fs::read(&p).unwrap(), old);
+        // Réécrit à chaque appel.
+        fs::write(&p, b"x").unwrap();
+        assert_eq!(fs::read(base_file(&work, "Content/BP/Hero.uasset", &dest).unwrap()).unwrap(), old);
+
+        assert!(base_file(&work, "new.bin", &dest).unwrap_err().contains("vcs.noBaseFile"));
+        assert!(base_file(&work, "old.txt", &dest).unwrap_err().contains("vcs.noBaseFile"));
     }
 
     #[test]
