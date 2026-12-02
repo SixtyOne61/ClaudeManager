@@ -376,6 +376,11 @@ pub struct Config {
     pub show_temp_projects: bool,
     /// Onglets des conversations ouvertes regroupés par hub ou par projet (activé par défaut).
     pub group_tabs: bool,
+    /// Onglets inactifs mis en veille : `claude` arrêté, relancé au retour sur l'onglet
+    /// (activé par défaut, voir `src/sleep.ts`).
+    pub sleep_idle_tabs: bool,
+    /// Minutes d'inactivité avant la mise en veille d'un onglet.
+    pub sleep_idle_minutes: u32,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -408,6 +413,8 @@ impl Default for Config {
             archives: Vec::new(),
             show_temp_projects: false,
             group_tabs: true,
+            sleep_idle_tabs: true,
+            sleep_idle_minutes: 30,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -643,6 +650,9 @@ mod tests {
         assert!(cfg.show_temp_projects);
         // Réglage absent d'un vieux fichier : onglets regroupés.
         assert!(cfg.group_tabs);
+        // Mise en veille absente d'un vieux fichier : activée, 30 minutes.
+        assert!(cfg.sleep_idle_tabs);
+        assert_eq!(cfg.sleep_idle_minutes, 30);
 
         // Enregistrée puis relue au nouveau format : identique.
         save(&p, &cfg).unwrap();

@@ -33,6 +33,10 @@ _Éviter_ : statut, status, terminée, attend ta réponse
 Le terminal affiché dans Claude Manager où tourne la conversation, avec Claude Code tel qu'Anthropic le fournit.
 _Éviter_ : console, shell, chat
 
+**Veille** :
+Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review.
+_Éviter_ : suspendu, hibernation, endormi
+
 **Worktree** :
 Une copie de travail séparée d'un projet, dans laquelle une conversation peut tourner sans toucher au dossier principal.
 

@@ -19,6 +19,11 @@
 // Commandes de Claude Manager tapées dans la zone de saisie, interceptées avant Claude Code :
 // `/pair-review` (module Review) et `/kill-and-check-skill` (module Skills : ferme l'onglet et
 // lance l'analyse de fin de conversation, voir src/modules/skills/analysis.ts).
+//
+// Mise en veille (src/sleep.ts) : un onglet en arrière-plan dont l'agent attend le prochain
+// message depuis `sleepAfterMs` voit son `claude` arrêté pour libérer la mémoire ; il est
+// relancé (`--resume`) dès que l'onglet est réaffiché. Jamais pendant un tour, une permission
+// ou une question en attente, un hand off ou une boucle de review (auteur ou reviewer).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -26,8 +31,9 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { ArrowLeft, ArrowRight, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { api, errorMessage } from "../api";
-import { newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
-import { getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
+import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
+import { activityDisplay, getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
+import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
 import { ConversationFooter } from "./ConversationFooter";
@@ -43,7 +49,7 @@ import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import { tSplit } from "../i18n/rich";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
-import { useReviewRun } from "../modules/review/loop";
+import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
 
 
@@ -82,9 +88,17 @@ interface Props {
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
   /** Pied de conversation : « Mettre un prompt en attente » dans le projet de cette conversation. */
   onAddPrompt?: () => void;
+  /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
+  sleepAfterMs?: number | null;
 }
 
-type RunState = { kind: "starting" } | { kind: "running" } | { kind: "exited"; code: number | null } | { kind: "error"; message: string };
+type RunState =
+  | { kind: "starting" }
+  | { kind: "running" }
+  /** En veille : `claude` arrêté pour libérer la mémoire, relancé au retour sur l'onglet. */
+  | { kind: "asleep" }
+  | { kind: "exited"; code: number | null }
+  | { kind: "error"; message: string };
 
 /**
  * Pourquoi le terminal est affiché par-dessus la conversation (null : conversation affichée).
@@ -154,10 +168,14 @@ export function TerminalView({
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
+  sleepAfterMs = null,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
   const reviewRun = useReviewRun(sessionId);
+  /** Boucle de review dont cette conversation est le reviewer (la boucle lui écrit). */
+  const reviewerOf = reviewOfReviewer(useReviews(), sessionId);
+  const reviewerRun = useReviewRun(reviewerOf?.authorId ?? "");
   // Lu par le terminal (abonnement créé une fois) : toujours la version à jour.
   const onTypingRef = useRef(onTyping);
   onTypingRef.current = onTyping;
@@ -188,6 +206,10 @@ export function TerminalView({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [state, setState] = useState<RunState>({ kind: "starting" });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  /** `claude` est arrêté pour la mise en veille : sa fin n'est pas une sortie à signaler. */
+  const sleepingRef = useRef(false);
 
   // ---- Interface de conversation et terminal qui remonte --------------------------------
   const conversation = useConversation(sessionId, cwd);
@@ -203,6 +225,8 @@ export function TerminalView({
   // ---- Modification du dernier message (tant que Claude n'a pas commencé à répondre) ----
   /** L'agent travaille sur le dernier message (ou attend une permission pendant ce tour). */
   const [agentBusy, setAgentBusy] = useState(() => isBusy(getActivity(sessionId)));
+  /** État actuel de la conversation (mise en veille). */
+  const [activity, setActivity] = useState<Activity | null>(() => getActivity(sessionId));
   /** Message en cours de modification : l'agent a été interrompu, la zone de saisie le contient. */
   const [editing, setEditing] = useState<EditableMessage | null>(null);
   /** Messages remplacés par leur version modifiée (pendant que l'app est ouverte). */
@@ -261,6 +285,13 @@ export function TerminalView({
     const onActivity = (a: Activity | null) => {
       clearInterval(trustWatch);
       setAgentBusy(isBusy(a));
+      setActivity(a);
+      // Relancé ailleurs pendant la veille (boucle de review) : la conversation se réveille.
+      if (a && stateRef.current.kind === "asleep") {
+        sleepingRef.current = false;
+        setAsleep(sessionId, false);
+        setState({ kind: "running" });
+      }
       if (a && isAwaitingPermission(a)) {
         const reason = a.kind === "question" ? "question" : "permission";
         setUp((u) => (u === "manual" ? u : reason));
@@ -351,6 +382,8 @@ export function TerminalView({
   const start = useCallback(async () => {
     const term = termRef.current;
     if (!term) return;
+    sleepingRef.current = false;
+    setAsleep(sessionId, false);
     setState({ kind: "starting" });
     try {
       await (isNew ? newSessionInTerminal : resumeInTerminal)(sessionId, cwd, term.cols, term.rows);
@@ -367,7 +400,9 @@ export function TerminalView({
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
       fontSize: 13,
-      scrollback: 10000,
+      // La conversation complète est relue dans le `.jsonl` : inutile de tout garder ici
+      // (chaque ligne de défilement coûte de la mémoire, onglet par onglet).
+      scrollback: 3000,
       allowProposedApi: false,
       theme: { background: "#0f1115", foreground: "#e6e8ee", cursor: "#d97757", selectionBackground: "#3a4256" },
     });
@@ -408,7 +443,10 @@ export function TerminalView({
     let disposed = false;
     subscribePty(sessionId, {
       onData: (d) => term.write(d),
-      onExit: (code) => setState({ kind: "exited", code }),
+      onExit: (code) => {
+        if (sleepingRef.current) return;
+        setState({ kind: "exited", code });
+      },
     }).then((u) => {
       if (disposed) u();
       else {
@@ -419,6 +457,7 @@ export function TerminalView({
 
     return () => {
       disposed = true;
+      setAsleep(sessionId, false);
       unsubscribe?.();
       dataSub.dispose();
       resizeSub.dispose();
@@ -455,6 +494,42 @@ export function TerminalView({
     termRef.current?.reset();
     start();
   };
+
+  // ---- Mise en veille (src/sleep.ts) ----------------------------------------------------
+  /** Dernier moment où l'onglet était affiché. */
+  const shownAt = useRef(Date.now());
+  useEffect(() => {
+    shownAt.current = Date.now();
+  }, [active]);
+
+  // Onglet inactif dont l'agent attend le prochain message : `claude` est arrêté après le délai.
+  const canSleep =
+    sleepAfterMs !== null &&
+    !active &&
+    state.kind === "running" &&
+    activityDisplay(activity) === "yours" &&
+    !handoffPhase &&
+    !reviewRun &&
+    !reviewerRun;
+  useEffect(() => {
+    if (!canSleep || sleepAfterMs === null) return;
+    const idleSince = Math.max(shownAt.current, activity?.at ?? 0);
+    const timer = setTimeout(() => {
+      sleepingRef.current = true;
+      setAsleep(sessionId, true);
+      setState({ kind: "asleep" });
+      setUp(null);
+      killTerminal(sessionId).catch(() => {});
+      // Libère aussi l'historique du terminal ; la conversation reste lisible (`.jsonl`).
+      termRef.current?.reset();
+    }, Math.max(0, idleSince + sleepAfterMs - Date.now()));
+    return () => clearTimeout(timer);
+  }, [canSleep, sleepAfterMs, activity, sessionId]);
+
+  // Retour sur un onglet en veille : `claude --resume`.
+  useEffect(() => {
+    if (active && state.kind === "asleep") start();
+  }, [active, state.kind, start]);
 
   const parentText = tSplit("conversation.toolbar.parent", "title");
   const successorText = tSplit("conversation.toolbar.successor", "title");

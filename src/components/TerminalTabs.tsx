@@ -5,10 +5,11 @@
 // Quand chaque onglet a un groupe (réglage « Regrouper les onglets », calculé dans App.tsx),
 // les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut.
 
-import { FolderKanban, Network, SquareTerminal, X } from "lucide-react";
+import { FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { TerminalView } from "./TerminalView";
 import { ActivityDot } from "./Activity";
 import { useActivities } from "../activity";
+import { useAsleep } from "../sleep";
 import type { SearchFocus } from "./GlobalSearch";
 import type { SuggestionActionHandler } from "./Suggestions";
 import type { Suggestion } from "../suggestions";
@@ -63,6 +64,7 @@ interface BarProps {
 export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, extra }: BarProps) {
   // État de chaque conversation ouverte : pastille dans son onglet.
   const activities = useActivities();
+  const asleep = useAsleep();
   if (terminals.length === 0 && !extra) return null;
   const renderTab = (t: TabInfo) => (
     <div
@@ -79,7 +81,13 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       }
     >
       <SquareTerminal size={14} />
-      <ActivityDot activity={activities.get(t.sessionId)} compact />
+      {asleep.has(t.sessionId) ? (
+        <span className="terminal-tab-asleep" title={tr("conversation.tabs.asleep")}>
+          <Moon size={11} />
+        </span>
+      ) : (
+        <ActivityDot activity={activities.get(t.sessionId)} compact />
+      )}
       <span className="terminal-tab-title">{t.title}</span>
       <button
         className="icon-btn bare"
@@ -151,6 +159,8 @@ interface StackProps {
   onOpenConversation?: (sessionId: string) => void;
   /** Frappe dans une conversation (règle « conversation ancienne »). */
   onTyping?: (sessionId: string) => void;
+  /** Délai avant la mise en veille d'un onglet inactif (null : jamais), voir src/sleep.ts. */
+  sleepAfterMs?: (sessionId: string) => number | null;
 }
 
 export function TerminalStack({
@@ -170,6 +180,7 @@ export function TerminalStack({
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
+  sleepAfterMs,
 }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
@@ -194,6 +205,7 @@ export function TerminalStack({
           onOpenReview={onOpenReview}
           onOpenReviewer={onOpenReviewer}
           onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}
+          sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
         />
       ))}
     </div>

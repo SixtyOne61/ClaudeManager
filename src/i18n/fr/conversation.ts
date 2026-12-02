@@ -131,6 +131,7 @@ export default {
   "conversation.tabs.backToProject": "Revenir au projet",
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projets",
+  "conversation.tabs.asleep": "En veille : Claude Code sera relancé à l'ouverture de l'onglet",
   "conversation.tabs.groupHub": "Hub « {name} »",
   "conversation.tabs.groupProject": "Projet « {name} »",
 

@@ -33,6 +33,7 @@ import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../hand
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
 import { t } from "../i18n";
+import { SLEEP_MINUTES_DEFAULT, SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
 
 /** Onglets des réglages, dans l'ordre de la liste latérale. */
 const SETTINGS_TABS = [
@@ -99,13 +100,28 @@ export function SettingsDialog(props: {
     return prompt.trim() !== savedPrompt ? (c) => setHandoffPrompt(c, prompt) : null;
   };
 
+  // Délai de mise en veille des onglets inactifs, enregistré quand le champ perd le focus.
+  const savedSleep = config.sleepIdleMinutes ?? SLEEP_MINUTES_DEFAULT;
+  const [sleepMinutes, setSleepMinutes] = useState(String(savedSleep));
+  const sleepChange = (): Change => {
+    const n = Number(sleepMinutes);
+    if (!Number.isFinite(n) || sleepMinutes.trim() === "") {
+      setSleepMinutes(String(savedSleep));
+      return null;
+    }
+    const clamped = Math.round(Math.min(SLEEP_MINUTES_MAX, Math.max(SLEEP_MINUTES_MIN, n)));
+    setSleepMinutes(String(clamped));
+    return clamped !== savedSleep ? (c) => ({ ...c, sleepIdleMinutes: clamped }) : null;
+  };
+
   const commit = (change: Change) => change && onChange(change);
   const commitThreshold = () => commit(thresholdChange());
+  const commitSleep = () => commit(sleepChange());
   const commitPrompt = () => commit(promptChange());
 
   /** Fermeture : les champs pas encore enregistrés le sont en une seule fois. */
   const close = () => {
-    const changes = [thresholdChange(), promptChange()].filter((c): c is (c: Config) => Config => c !== null);
+    const changes = [thresholdChange(), sleepChange(), promptChange()].filter((c): c is (c: Config) => Config => c !== null);
     if (changes.length) onChange((c) => changes.reduce((acc, f) => f(acc), c));
     props.onClose();
   };
@@ -166,6 +182,31 @@ export function SettingsDialog(props: {
             {t("settings.display.groupTabs")}
           </label>
           <small className="settings-rule-help">{t("settings.display.groupTabsHelp")}</small>
+        </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={config.sleepIdleTabs !== false}
+              onChange={(e) => onChange((c) => ({ ...c, sleepIdleTabs: e.target.checked }))}
+            />
+            {t("settings.display.sleepIdleTabs")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.sleepIdleTabsHelp")}</small>
+          <label className="settings-inline">
+            {t("settings.display.sleepMinutesBefore")}
+            <input
+              type="number"
+              min={SLEEP_MINUTES_MIN}
+              max={SLEEP_MINUTES_MAX}
+              step={5}
+              value={sleepMinutes}
+              disabled={config.sleepIdleTabs === false}
+              onChange={(e) => setSleepMinutes(e.target.value)}
+              onBlur={commitSleep}
+            />
+            {t("settings.display.sleepMinutesAfter")}
+          </label>
         </div>
       </>
     ),

@@ -34,6 +34,7 @@ import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
 import { isTerminalRunning, killTerminal, ptyApi, startInNewWorktree, worktreeNameError } from "./pty";
+import { inActiveHub, sleepDelayMs } from "./sleep";
 import { putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
@@ -1293,6 +1294,7 @@ export default function App() {
         focus={searchFocus}
         onDismissSuggestion={(s) => (isLocalSuggestion(s) ? dismissStale(s.sessionId) : updateConfig((c) => dismissSuggestion(c, s)))}
         onTyping={(id) => noteTyping(id, config)}
+        sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
         onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}

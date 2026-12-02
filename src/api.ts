@@ -316,6 +316,10 @@ export interface Config {
   showTempProjects: boolean;
   /** Onglets des conversations ouvertes regroupés par hub ou par projet (absent : oui). */
   groupTabs?: boolean;
+  /** Onglets inactifs mis en veille (`claude` arrêté, relancé au retour) ; absent : oui. */
+  sleepIdleTabs?: boolean;
+  /** Minutes d'inactivité avant la mise en veille (absent : 30). */
+  sleepIdleMinutes?: number;
   /** Réglages des suggestions (absent dans un vieux fichier). */
   suggestions?: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */

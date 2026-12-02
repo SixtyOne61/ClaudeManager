@@ -98,6 +98,8 @@ let config: Config = {
   archives: [],
   showTempProjects: false,
   groupTabs: true,
+  sleepIdleTabs: true,
+  sleepIdleMinutes: 30,
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
     {
