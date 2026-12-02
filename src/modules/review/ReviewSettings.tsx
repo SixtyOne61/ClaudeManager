@@ -1,10 +1,10 @@
 // Onglet « Review » des réglages, visible quand le module est activé : pitch de base du
-// reviewer, nombre maximum d'itérations, modèle, puis, pour un projet choisi, l'ajout de pitch,
-// le modèle, le gestionnaire de versions (détecté ou forcé) et les outils de diff externes.
+// reviewer, nombre maximum d'itérations, modèle, puis la liste des projets ayant des réglages propres
+// (ajout au pitch, modèle, gestionnaire de versions, outils de diff), avec un bouton pour en ajouter un.
 
 import { ask } from "@tauri-apps/plugin-dialog";
-import { Pencil, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/Settings";
 import { t } from "../../i18n";
@@ -66,6 +66,21 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
   const [projectKey, setProjectKey] = useState<string>("");
   const project = projects.find((p) => p.key === projectKey) ?? null;
   const configured = projects.filter((p) => hasProjectReviewConfig(config, p.key));
+  // Le projet en cours d'ajout figure dans la liste tant qu'il est édité, même sans réglage encore.
+  const listed = project && !configured.includes(project) ? [...configured, project] : configured;
+  const addable = projects.filter((p) => !listed.includes(p));
+
+  // Bouton « + Ajouter » : remplacé par une liste des projets sans réglages propres, ouverte d'emblée.
+  const [adding, setAdding] = useState(false);
+  const addSelect = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (!adding) return;
+    try {
+      addSelect.current?.showPicker();
+    } catch {
+      // showPicker indisponible : la liste reste simplement focalisée.
+    }
+  }, [adding]);
 
   const clearProject = async (p: { key: string; name: string }) => {
     const ok = await ask(t("review.settings.projectClearConfirm", { name: p.name }), {
@@ -138,31 +153,65 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
       </div>
 
       <h4 className="settings-heading review-settings-project-heading">{t("review.settings.projectTitle")}</h4>
-      {configured.length > 0 && (
+      {listed.length > 0 && (
         <ul className="review-settings-configured" aria-label={t("review.settings.projectConfigured")}>
-          {configured.map((p) => (
-            <li key={p.key} className={p.key === projectKey ? "active" : undefined}>
-              <span className="review-settings-configured-name">{p.name}</span>
-              <button type="button" className="icon-btn bare" title={t("review.settings.projectEdit")} onClick={() => setProjectKey(p.key)}>
-                <Pencil size={13} />
-              </button>
-              <button type="button" className="icon-btn danger" title={t("review.settings.projectClear")} onClick={() => clearProject(p)}>
-                <Trash2 size={13} />
-              </button>
-            </li>
-          ))}
+          {listed.map((p) => {
+            const isNew = !hasProjectReviewConfig(config, p.key);
+            const active = p.key === projectKey;
+            return (
+              <li key={p.key} className={active ? "active" : undefined}>
+                <span className="review-settings-configured-name">{p.name}</span>
+                {isNew && <span className="review-settings-configured-new">{t("review.settings.projectNew")}</span>}
+                <button
+                  type="button"
+                  className={active ? "icon-btn bare on" : "icon-btn bare"}
+                  title={t(active ? "review.settings.projectEditClose" : "review.settings.projectEdit")}
+                  onClick={() => setProjectKey(active ? "" : p.key)}
+                >
+                  <Pencil size={13} />
+                </button>
+                {!isNew && (
+                  <button type="button" className="icon-btn danger" title={t("review.settings.projectClear")} onClick={() => clearProject(p)}>
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
-      <div className="settings-rule">
-        <select className="select" value={projectKey} onChange={(e) => setProjectKey(e.target.value)} aria-label={t("review.settings.projectChoose")}>
-          <option value="">{t("review.settings.projectChoose")}</option>
-          {projects.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
+      {addable.length > 0 && (
+        <div className="settings-inline-actions review-settings-add">
+          {adding ? (
+            <select
+              ref={addSelect}
+              className="select"
+              value=""
+              autoFocus
+              onChange={(e) => {
+                setProjectKey(e.target.value);
+                setAdding(false);
+              }}
+              onBlur={() => setAdding(false)}
+              onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+              aria-label={t("review.settings.projectChoose")}
+            >
+              <option value="" disabled>
+                {t("review.settings.projectChoose")}
+              </option>
+              {addable.map((p) => (
+                <option key={p.key} value={p.key}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <button type="button" className="btn small ghost" onClick={() => setAdding(true)}>
+              <Plus size={13} /> {t("review.settings.projectAdd")}
+            </button>
+          )}
+        </div>
+      )}
       {project && <ProjectSection key={project.key} config={config} projectKey={project.key} path={project.path} onChange={onChange} />}
     </>
   );
