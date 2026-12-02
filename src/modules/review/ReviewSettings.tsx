@@ -2,6 +2,8 @@
 // reviewer, nombre maximum d'itérations, modèle, puis, pour un projet choisi, l'ajout de pitch,
 // le modèle, le gestionnaire de versions (détecté ou forcé) et les outils de diff externes.
 
+import { ask } from "@tauri-apps/plugin-dialog";
+import { Pencil, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/Settings";
@@ -11,6 +13,8 @@ import {
   REVIEW_MAX_ITERATIONS_MAX,
   REVIEW_MAX_ITERATIONS_MIN,
   REVIEW_MODEL_ALIASES,
+  clearProjectReviewConfig,
+  hasProjectReviewConfig,
   reviewProject,
   reviewSettings,
   setProjectExternalDiffTools,
@@ -61,6 +65,19 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
   );
   const [projectKey, setProjectKey] = useState<string>("");
   const project = projects.find((p) => p.key === projectKey) ?? null;
+  const configured = projects.filter((p) => hasProjectReviewConfig(config, p.key));
+
+  const clearProject = async (p: { key: string; name: string }) => {
+    const ok = await ask(t("review.settings.projectClearConfirm", { name: p.name }), {
+      title: t("review.settings.projectClearTitle"),
+      kind: "warning",
+      okLabel: t("common.delete"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!ok) return;
+    onChange((c) => clearProjectReviewConfig(c, p.key));
+    if (projectKey === p.key) setProjectKey("");
+  };
 
   return (
     <>
@@ -121,6 +138,21 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
       </div>
 
       <h4 className="settings-heading review-settings-project-heading">{t("review.settings.projectTitle")}</h4>
+      {configured.length > 0 && (
+        <ul className="review-settings-configured" aria-label={t("review.settings.projectConfigured")}>
+          {configured.map((p) => (
+            <li key={p.key} className={p.key === projectKey ? "active" : undefined}>
+              <span className="review-settings-configured-name">{p.name}</span>
+              <button type="button" className="icon-btn bare" title={t("review.settings.projectEdit")} onClick={() => setProjectKey(p.key)}>
+                <Pencil size={13} />
+              </button>
+              <button type="button" className="icon-btn danger" title={t("review.settings.projectClear")} onClick={() => clearProject(p)}>
+                <Trash2 size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="settings-rule">
         <select className="select" value={projectKey} onChange={(e) => setProjectKey(e.target.value)} aria-label={t("review.settings.projectChoose")}>
           <option value="">{t("review.settings.projectChoose")}</option>

@@ -808,6 +808,10 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 
 /* ---------- Module Review (voir src/modules/review/) ---------- */
 .review-settings-project-heading { margin-top: 18px; }
+.review-settings-configured { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.review-settings-configured li { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-elev-2); }
+.review-settings-configured li.active { outline: 1px solid var(--accent); }
+.review-settings-configured-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-settings-detected { display: flex; gap: 8px; align-items: center; padding-left: 0; }
 .review-settings-difftool { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
 .review-settings-difftool input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); outline: none; font-size: 12.5px; }

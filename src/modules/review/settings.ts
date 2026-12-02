@@ -67,6 +67,24 @@ export function setReviewProject(cfg: Config, projectKey: string, change: Partia
   });
 }
 
+/** Le projet a-t-il des réglages de review propres (pitch, modèle, vérification, VCS forcé, outils de diff) ? */
+export function hasProjectReviewConfig(cfg: Config, projectKey: string): boolean {
+  const r = reviewProject(cfg, projectKey);
+  const p = cfg.projects[projectKey];
+  return !!(r.pitchAddition || r.model || r.checkCommand || p?.vcs || p?.externalDiffTools?.length);
+}
+
+/** Efface tous les réglages de review propres au projet (retour aux réglages globaux). */
+export function clearProjectReviewConfig(cfg: Config, projectKey: string): Config {
+  const c = withReview(cfg, (s) => {
+    const projects = { ...s.projects };
+    delete projects[projectKey];
+    return { ...s, projects };
+  });
+  if (!c.projects[projectKey]) return c;
+  return { ...c, projects: { ...c.projects, [projectKey]: { ...c.projects[projectKey], vcs: null, externalDiffTools: [] } } };
+}
+
 /** Gestionnaire de versions forcé pour un projet (`null` : détection automatique). */
 export function setProjectVcs(cfg: Config, projectKey: string, vcs: VcsKind | null): Config {
   return { ...cfg, projects: { ...cfg.projects, [projectKey]: { ...cfg.projects[projectKey], vcs } } };
