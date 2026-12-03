@@ -150,13 +150,26 @@ export function deleteSection(cfg: Config, projectKey: string, sectionId: string
   return withSections(cfg, projectKey, rest);
 }
 
+/** `ancestorId` contient-elle `sectionId`, à un niveau quelconque ? */
+export function isAncestorSection(sections: Section[], ancestorId: string, sectionId: string): boolean {
+  const parents = sectionParents(sections);
+  for (let cur = parents.get(sectionId) ?? null; cur; cur = parents.get(cur) ?? null) if (cur === ancestorId) return true;
+  return false;
+}
+
 /**
- * Déplace une section à la place d'une autre du même niveau (même section parente) ;
- * sans effet entre deux niveaux différents.
+ * Déplace une section à la place d'une autre du même niveau (même section parente). Déposée sur
+ * l'en-tête d'une de ses ancêtres, elle sort de cette ancêtre : elle prend son niveau (le premier
+ * si l'ancêtre y est), juste après elle. Sans effet dans les autres cas.
  */
 export function moveSection(cfg: Config, projectKey: string, sectionId: string, overId: string): Config {
   const list = [...projectSections(cfg, projectKey)];
   const parents = sectionParents(list);
+  if (isAncestorSection(list, overId, sectionId)) {
+    const [moved] = list.splice(list.findIndex((s) => s.id === sectionId), 1);
+    list.splice(list.findIndex((s) => s.id === overId) + 1, 0, { ...moved, parentId: parents.get(overId) ?? null });
+    return withSections(cfg, projectKey, list);
+  }
   if (parents.get(sectionId) !== parents.get(overId)) return cfg;
   const from = list.findIndex((s) => s.id === sectionId);
   const to = list.findIndex((s) => s.id === overId);
@@ -164,6 +177,39 @@ export function moveSection(cfg: Config, projectKey: string, sectionId: string, 
   const [moved] = list.splice(from, 1);
   list.splice(to, 0, moved);
   return withSections(cfg, projectKey, list);
+}
+
+/**
+ * Une section peut-elle être glissée dans `targetId` ? Non pour la section par défaut (toujours
+ * au premier niveau), pour elle-même, pour l'une de ses descendantes (cycle) ni pour l'une de
+ * ses ancêtres (elle y est déjà : déposer sur leur corps survolerait sans cesse ses voisines).
+ */
+export function canNestSection(sections: Section[], sectionId: string, targetId: string): boolean {
+  if (sectionId === DEFAULT_SECTION_ID || sectionId === targetId) return false;
+  const parents = sectionParents(sections);
+  if (!parents.has(targetId)) return false;
+  const chainOf = (id: string) => {
+    const chain = new Set<string>();
+    for (let cur: string | null = id; cur; cur = parents.get(cur) ?? null) chain.add(cur);
+    return chain;
+  };
+  // Descendante : `sectionId` figure parmi les ancêtres de la cible.
+  if (chainOf(targetId).has(sectionId)) return false;
+  // Ancêtre : la cible figure parmi les ancêtres de la section.
+  return !chainOf(sectionId).has(targetId);
+}
+
+/**
+ * Glisse une section dans une autre : elle devient sa sous-section, à la fin, avec tout ce
+ * qu'elle contient. La section d'arrivée est dépliée pour la voir. Sans effet si la section ne
+ * peut pas y aller (voir `canNestSection`).
+ */
+export function nestSection(cfg: Config, projectKey: string, sectionId: string, targetId: string): Config {
+  const list = projectSections(cfg, projectKey);
+  if (!canNestSection(list, sectionId, targetId)) return cfg;
+  const moved = list.find((s) => s.id === sectionId)!;
+  const next = withSections(cfg, projectKey, [...list.filter((s) => s.id !== sectionId), { ...moved, parentId: targetId }]);
+  return expandSection(next, projectKey, targetId);
 }
 
 /**

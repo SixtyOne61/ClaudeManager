@@ -16,6 +16,7 @@ import {
   type CollisionDetection,
   type DragEndEvent,
 } from "@dnd-kit/core";
+import { useDragExpand } from "../useDragExpand";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -56,7 +57,10 @@ import {
   expandSection,
   fallbackSection,
   groupBySection,
+  canNestSection,
+  isAncestorSection,
   moveSection,
+  nestSection,
   projectSections,
   putConversationInSection,
   renameSection,
@@ -364,6 +368,24 @@ export function ProjectView(props: Props) {
   const collision: CollisionDetection = (args) => {
     const parentOf = (id: string | number) => groups.sections.find((g) => "s:" + g.section.id === String(id))?.parentId ?? null;
     if (String(args.active.id).startsWith("s:")) {
+      // Sur le corps d'une autre section : on s'y imbrique (la plus profonde gagne). Ailleurs : réordonnancement.
+      const activeId = String(args.active.id).slice(2);
+      const all = groups.sections.map((g) => g.section);
+      const hits = pointerWithin(args);
+      const nest = hits.filter((h) => String(h.id).startsWith("zone:") && canNestSection(all, activeId, String(h.id).slice(5)));
+      if (nest.length) {
+        const size = (id: string | number) => {
+          const r = args.droppableRects.get(id);
+          return r ? r.width * r.height : Infinity;
+        };
+        return nest.sort((a, b) => size(a.id) - size(b.id));
+      }
+      // Sur l'en-tête d'une de ses ancêtres (pas sur son corps) : la section en sort.
+      const header = hits.find((h) => {
+        const id = String(h.id).slice(2);
+        return String(h.id).startsWith("s:") && isAncestorSection(all, id, activeId) && !hits.some((z) => z.id === "zone:" + id);
+      });
+      if (header) return [header];
       const level = parentOf(args.active.id);
       const secs = args.droppableContainers.filter((c) => String(c.id).startsWith("s:") && parentOf(c.id) === level);
       return closestCenter({ ...args, droppableContainers: secs });
@@ -387,6 +409,7 @@ export function ProjectView(props: Props) {
     const o = String(over.id);
     if (a.startsWith("s:")) {
       if (o.startsWith("s:")) change((c) => moveSection(c, p.key, a.slice(2), o.slice(2)));
+      else if (o.startsWith("zone:")) change((c) => nestSection(c, p.key, a.slice(2), o.slice(5)));
       return;
     }
     const target = o.startsWith("zone:") ? o.slice(5) : o.startsWith("s:") ? o.slice(2) : null;
@@ -422,6 +445,8 @@ export function ProjectView(props: Props) {
 
   const draggedSession = dragId?.startsWith("v:") ? p.sessions.find((s) => s.id === dragId.slice(2)) : undefined;
   const draggedSection = dragId?.startsWith("s:") ? groups.sections.find((g) => g.section.id === dragId.slice(2))?.section : undefined;
+  // Sections repliées dépliées le temps du survol d'un glisser-déposer.
+  const dragOpen = useDragExpand(dragId !== null, groups.sections.map((g) => g.section), draggedSection?.id ?? null);
   /** Nombre de conversations glissées ensemble (sélection). */
   const draggedCount = draggedSession ? draggedIds(draggedSession.id).length : 0;
   const draggingSelection = draggedCount > 1;
@@ -461,7 +486,7 @@ export function ProjectView(props: Props) {
     return (
       <SectionBlock
         key={section.id}
-        section={section}
+        section={dragOpen.has(section.id) ? { ...section, collapsed: false } : section}
         count={node.total}
         empty={node.sessions.length === 0 && node.children.length === 0}
         selectState={sectionSelectState(all)}

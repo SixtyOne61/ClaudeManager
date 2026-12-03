@@ -18,6 +18,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { useDragExpand } from "../useDragExpand";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -54,7 +55,11 @@ import {
   expandSection,
   fallbackSection,
   groupBySection,
+  canNestSection,
+  isAncestorSection,
   moveSection,
+  projectSections,
+  nestSection,
   putConversationInSection,
   renameSection,
   sectionName,
@@ -551,6 +556,8 @@ function ConversationsPanel(props: {
   const [dragId, setDragId] = useState<string | null>(null);
   // Un petit déplacement est nécessaire avant de commencer à glisser : les clics restent des clics.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  // Sections repliées dépliées le temps du survol d'un glisser-déposer (hook avant le retour anticipé).
+  const dragOpen = useDragExpand(dragId !== null, project ? projectSections(config, project.key) : [], dragId?.startsWith("s:") ? dragId.slice(2) : null);
   if (!project) return <div className="sidebar-scroll"><div className="empty-zone">{t("sidebar.conversations.noProject")}</div></div>;
   const list = [...project.sessions].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = groupBySection(config, project.key, list);
@@ -580,6 +587,24 @@ function ConversationsPanel(props: {
   const collision: CollisionDetection = (args) => {
     const parentOf = (id: string | number) => groups.sections.find((g) => "s:" + g.section.id === String(id))?.parentId ?? null;
     if (String(args.active.id).startsWith("s:")) {
+      // Sur le corps d'une autre section : on s'y imbrique (la plus profonde gagne). Ailleurs : réordonnancement.
+      const activeId = String(args.active.id).slice(2);
+      const all = groups.sections.map((g) => g.section);
+      const hits = pointerWithin(args);
+      const nest = hits.filter((h) => String(h.id).startsWith("zone:") && canNestSection(all, activeId, String(h.id).slice(5)));
+      if (nest.length) {
+        const size = (id: string | number) => {
+          const r = args.droppableRects.get(id);
+          return r ? r.width * r.height : Infinity;
+        };
+        return nest.sort((a, b) => size(a.id) - size(b.id));
+      }
+      // Sur l'en-tête d'une de ses ancêtres (pas sur son corps) : la section en sort.
+      const header = hits.find((h) => {
+        const id = String(h.id).slice(2);
+        return String(h.id).startsWith("s:") && isAncestorSection(all, id, activeId) && !hits.some((z) => z.id === "zone:" + id);
+      });
+      if (header) return [header];
       const level = parentOf(args.active.id);
       const secs = args.droppableContainers.filter((c) => String(c.id).startsWith("s:") && parentOf(c.id) === level);
       return closestCenter({ ...args, droppableContainers: secs });
@@ -603,6 +628,7 @@ function ConversationsPanel(props: {
     const o = String(over.id);
     if (a.startsWith("s:")) {
       if (o.startsWith("s:")) change((c) => moveSection(c, project.key, a.slice(2), o.slice(2)));
+      else if (o.startsWith("zone:")) change((c) => nestSection(c, project.key, a.slice(2), o.slice(5)));
       return;
     }
     const target = o.startsWith("zone:") ? o.slice(5) : o.startsWith("s:") ? o.slice(2) : null;
@@ -635,7 +661,7 @@ function ConversationsPanel(props: {
     return (
       <SectionBlock
         key={section.id}
-        section={section}
+        section={dragOpen.has(section.id) ? { ...section, collapsed: false } : section}
         count={node.total}
         empty={sessions.length === 0 && node.children.length === 0}
         onToggle={() => change((c) => setSectionCollapsed(c, project.key, section.id, !section.collapsed))}
@@ -787,6 +813,7 @@ function SectionBlock(props: {
   return (
     <section
       ref={sortable.setNodeRef}
+      data-section-id={section.id}
       style={style}
       className={"category" + (section.color ? " colored" : "") + (zone.isOver || sortable.isOver ? " drop-over" : "")}
     >
