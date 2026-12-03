@@ -402,7 +402,7 @@ export function TerminalView({
       fontSize: 13,
       // La conversation complète est relue dans le `.jsonl` : inutile de tout garder ici
       // (chaque ligne de défilement coûte de la mémoire, onglet par onglet).
-      scrollback: 3000,
+      scrollback: 1000,
       allowProposedApi: false,
       theme: { background: "#0f1115", foreground: "#e6e8ee", cursor: "#d97757", selectionBackground: "#3a4256" },
     });
