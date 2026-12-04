@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheState, cacheWarningTokens, contextTokens, formatRemaining, DEFAULT_CACHE_TTL_MS } from "../cacheWarning";
+import { cacheState, cacheWarningTokens, coldResumeCovers, contextTokens, formatRemaining, DEFAULT_CACHE_TTL_MS } from "../cacheWarning";
 
 const MIN = 60_000;
 const T0 = 1_700_000_000_000;
@@ -65,5 +65,16 @@ describe("formatRemaining", () => {
     expect(formatRemaining(2 * MIN + 1)).toEqual({ n: 3, unit: "min" });
     expect(formatRemaining(59_500)).toEqual({ n: 60, unit: "s" });
     expect(formatRemaining(0)).toEqual({ n: 0, unit: "s" });
+  });
+});
+
+describe("coldResumeCovers", () => {
+  it("bandeau « reprise sans cache » affiché, ou ignoré depuis la dernière réponse", () => {
+    expect(coldResumeCovers(true, null, T0)).toBe(true);
+    expect(coldResumeCovers(false, T0 + MIN, T0)).toBe(true);
+    expect(coldResumeCovers(false, T0, T0)).toBe(true);
+    // Ignoré avant une réponse plus récente, ou jamais : la règle « conversation ancienne » parle.
+    expect(coldResumeCovers(false, T0 - 1, T0)).toBe(false);
+    expect(coldResumeCovers(false, undefined, T0)).toBe(false);
   });
 });

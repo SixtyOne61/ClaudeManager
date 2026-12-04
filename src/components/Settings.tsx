@@ -18,6 +18,7 @@ import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
   RULE_CACHE,
+  RULE_COLD_RESUME,
   RULE_STALE,
   STALE_MINUTES_MAX,
   STALE_MINUTES_MIN,
@@ -306,7 +307,8 @@ export function SettingsDialog(props: {
                   max={CACHE_ALERT_TOKENS_MAX}
                   step={10_000}
                   value={suggestionSettings(config).cacheAlertTokens}
-                  disabled={!enabled}
+                  // Seuil partagé avec la règle « reprise sans cache » (juste en dessous).
+                  disabled={!enabled && !isRuleEnabled(config, RULE_COLD_RESUME)}
                   onCommit={(n) => onChange((c) => setCacheAlertTokens(c, n))}
                 />
               )}

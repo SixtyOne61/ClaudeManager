@@ -28,7 +28,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Config, SuggestionSettings } from "./api";
-import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN, DEFAULT_CACHE_ALERT_TOKENS } from "./cacheWarning";
+import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN, DEFAULT_CACHE_ALERT_TOKENS, coldResumeCovers } from "./cacheWarning";
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
@@ -117,6 +117,11 @@ export const RULE_P4 = "p4";
  *  gros contexte (carte au-dessus de la zone de saisie, voir src/cacheWarning.ts ; sans bandeau). */
 export const RULE_CACHE = "cache";
 
+/** Règle « Reprise sans cache » : conversation reprise (`claude --resume`) alors que son cache
+ *  avait expiré, sur un contexte de plus de `cacheAlertTokens` (seuil partagé avec RULE_CACHE) ;
+ *  détectée par suggestions.rs. Données : `tokens` (contexte), `idleMs` (pause avant la reprise). */
+export const RULE_COLD_RESUME = "cold_resume";
+
 /** Règle « Conversations qui ont échangé » : les regrouper dans un hub. */
 export const RULE_HUB = "hub";
 /** Identifiant de l'action « Créer un hub » / « Ajouter au hub » (règle « hub »). */
@@ -168,6 +173,9 @@ function staleText(s: Suggestion): string {
   const age = formatAge(Number(s.data.ageMs ?? 0));
   return t("suggestions.stale.text", { age, percent: percentOf(s) });
 }
+
+/** Contexte en milliers de jetons (donnée `tokens` de la règle « reprise sans cache »). */
+const kTokens = (s: Suggestion) => Math.round(Number(s.data.tokens ?? 0) / 1000);
 
 /** Présentation de chaque règle, par identifiant (le même que dans suggestions.rs). Les
  *  textes sont des accesseurs : lus dans la langue courante à chaque accès. */
@@ -239,6 +247,21 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
     },
     get description() {
       return t("suggestions.cache.description");
+    },
+  },
+  // Dès la reprise ; la carte avant l'envoi (RULE_CACHE) reste le dernier garde-fou.
+  [RULE_COLD_RESUME]: {
+    get label() {
+      return t("suggestions.coldResume.label");
+    },
+    get description() {
+      return t("suggestions.coldResume.description");
+    },
+    text: (s) => t("suggestions.coldResume.text", { age: formatAge(Number(s.data.idleMs ?? 0)), tokens: kTokens(s) }),
+    hint: (s) => t("suggestions.coldResume.hint", { tokens: kTokens(s) }),
+    action: { id: ACTION_HAND_OFF, label: () => t("suggestions.action.handOff") },
+    get dismissHint() {
+      return t("suggestions.coldResume.dismissHint");
     },
   },
   // Sans bandeau : fenêtre à la création d'une conversation (App.tsx, `newConversation`).
@@ -434,6 +457,9 @@ export function noteTyping(sessionId: string, cfg: Config, now = Date.now()) {
   // Vérifié à chaque frappe (simples lectures en mémoire) : un onglet resté ouvert sans
   // activité peut devenir ancien. Le bandeau n'est montré qu'une fois par ouverture.
   if (ageMs < settings.staleMinutes * 60_000 || ctx.usedPercentage < settings.stalePercent) return;
+  // Hand off déjà proposé à la reprise (règle « reprise sans cache ») : pas de second bandeau.
+  const shown = suggestionsOf(getSuggestions(), sessionId).some((s) => s.rule === RULE_COLD_RESUME);
+  if (coldResumeCovers(shown, cfg.conversations[sessionId]?.dismissedSuggestions?.[RULE_COLD_RESUME]?.at, ctx.at)) return;
   staleSeen.add(sessionId);
   stale.set(sessionId, { rule: RULE_STALE, sessionId, key: RULE_STALE, level: 0, since: ctx.at, data: { percent: ctx.usedPercentage, ageMs } });
   rebuild();
