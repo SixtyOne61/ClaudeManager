@@ -334,6 +334,8 @@ export interface Config {
   notifyTurnEnd?: boolean;
   /** Notification quand une action est requise ; absent : oui. */
   notifyActionRequired?: boolean;
+  /** Raisonnement de Claude affiché (replié) dans la conversation ; absent : oui. */
+  showThinking?: boolean;
   /** Réglages des suggestions (absent dans un vieux fichier). */
   suggestions?: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */

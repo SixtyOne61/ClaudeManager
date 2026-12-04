@@ -18,6 +18,8 @@ export default {
   "settings.display.notificationsHelp": "Une notification Windows / macOS quand une conversation ouverte que tu ne regardes pas (autre onglet, ou app en arrière-plan) a besoin de toi. Si tu reviens dans l'app juste après (par exemple en cliquant sur la notification), l'onglet de cette conversation s'affiche.",
   "settings.display.notifyTurnEnd": "Fin de tour",
   "settings.display.notifyActionRequired": "Action requise (permission, question ou erreur)",
+  "settings.display.showThinking": "Afficher le raisonnement de Claude",
+  "settings.display.showThinkingHelp": "Un bloc « Raisonnement », replié, dans les réponses de Claude, quand Claude Code l'écrit (selon sa version, seul un raisonnement vide est gardé : rien ne s'affiche alors).",
   "settings.suggestions.help": "L'app propose une bonne pratique quand elle repère une situation (icône 💡). Elle n'agit jamais d'elle-même.",
   "settings.suggestions.thresholdBefore": "Seuil :",
   "settings.suggestions.thresholdAfter": "% du contexte",

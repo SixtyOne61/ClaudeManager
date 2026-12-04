@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { groupEntries, regroup, type ConversationBlock, type ConversationEntry, type Grouping, type ToolResultEntry } from "../conversation";
+import { groupEntries, latestTodos, regroup, type ConversationBlock, type ConversationEntry, type Grouping, type Todo, type ToolResultEntry } from "../conversation";
 
 // Éléments fictifs : une ligne par élément, identifiants d'appel `t<ligne>`.
 let line = 0;
 const user = (text = "question"): ConversationEntry => ({ kind: "user", line: ++line, uuid: `u${line}`, text, command: false });
 const text = (t = "réponse"): ConversationEntry => ({ kind: "assistant", line: ++line, uuid: `a${line}`, text: t });
 const notice = (): ConversationEntry => ({ kind: "notice", line: ++line, uuid: null, text: "Interrompu" });
+const thinking = (): ConversationEntry => ({ kind: "thinking", line: ++line, uuid: `r${line}`, text: "je réfléchis", truncated: false });
 const tool = (id: string): ConversationEntry => ({
   kind: "tool",
   line: ++line,
@@ -52,6 +53,7 @@ function sample(): ConversationEntry[] {
     result("s1"),
     user("autre question"),
     message(false),
+    thinking(), // raisonnement en tête de tour
     text(),
     tool("t5"), // résultat arrivé après le message suivant de l'utilisateur
     user(),
@@ -60,6 +62,8 @@ function sample(): ConversationEntry[] {
     text(),
     tool("t9"),
     result("t4"), // résultat d'un tour déjà fermé
+    thinking(), // raisonnement entre deux actions : il les sépare
+    tool("t10"),
   ];
 }
 
@@ -92,6 +96,7 @@ function reference(entries: ConversationEntry[]): ConversationBlock[] {
       const last = turn.items[turn.items.length - 1];
       if (e.kind === "message") turn.items.push({ kind: "message", key, entry: e, result: e.id ? results.get(e.id) : undefined });
       else if (e.kind === "assistant") turn.items.push({ kind: "text", key, entry: e });
+      else if (e.kind === "thinking") turn.items.push({ kind: "thinking", key, entry: e });
       else if (last?.kind === "actions") last.actions.push({ tool: e, result: results.get(e.id) });
       else turn.items.push({ kind: "actions", key, actions: [{ tool: e, result: results.get(e.id) }] });
     }
@@ -123,6 +128,9 @@ describe("regroup", () => {
     expect(turn.items[4].kind === "actions" && turn.items[4].actions[0].result?.toolUseId).toBe("t4");
     const last = blocks[7] as Extract<ConversationBlock, { kind: "claude" }>;
     expect(last.items[1].kind === "actions" && last.items[1].actions[0].result?.toolUseId).toBe("t9");
+    // Raisonnement : à sa place dans le tour, il sépare les actions qui l'entourent.
+    expect((blocks[5] as Extract<ConversationBlock, { kind: "claude" }>).items.map((i) => i.kind)).toEqual(["thinking", "text", "actions"]);
+    expect(last.items.map((i) => i.kind)).toEqual(["text", "actions", "thinking", "actions"]);
   });
 
   it("garde l'identité des blocs que la suite ne touche pas", () => {
@@ -190,5 +198,58 @@ describe("regroup", () => {
     expect(g.blocks.slice(0, before.length).every((b, i) => b === before[i])).toBe(true);
     expect(g.blocks).toEqual(groupEntries(more));
     expect((g.results.get("g599") as ToolResultEntry).toolUseId).toBe("g599");
+  });
+
+  it("reconnaît la suite quand le raisonnement est filtré (réglage désactivé)", () => {
+    // ConversationView retire les éléments `thinking` avant le regroupement : nouveau tableau,
+    // mêmes objets.
+    line = 0;
+    const all = [user(), thinking(), text(), tool("a"), thinking(), tool("b")];
+    const visible = (es: ConversationEntry[]) => es.filter((e) => e.kind !== "thinking");
+    const g1 = regroup(null, visible(all));
+    const more = [...all, result("a"), thinking(), text("fin")];
+    const g2 = regroup(g1, visible(more));
+    expect(g2.blocks[0]).toBe(g1.blocks[0]);
+    expect(g2.blocks).toEqual(groupEntries(visible(more)));
+    // Sans raisonnement, les deux actions restent dans un même groupe.
+    const turn = g2.blocks[1] as Extract<ConversationBlock, { kind: "claude" }>;
+    expect(turn.items.map((i) => i.kind)).toEqual(["text", "actions", "text"]);
+    // Réglage réactivé : tout est recalculé, raisonnement compris.
+    expect(regroup(g2, more).blocks).toEqual(groupEntries(more));
+  });
+});
+
+describe("latestTodos", () => {
+  const todo = (content: string, status: string): Todo => ({ content, status, activeForm: status === "in_progress" ? `${content} en cours` : null });
+  const todoWrite = (todos: Todo[]): ConversationEntry => ({ ...(tool(`w${line}`) as Extract<ConversationEntry, { kind: "tool" }>), name: "TodoWrite", title: `${todos.length} tâche(s)`, todos });
+  const command = (): ConversationEntry => ({ kind: "user", line: ++line, uuid: null, text: "/cost", command: true });
+
+  it("prend la dernière liste, cherchée depuis la fin", () => {
+    line = 0;
+    const first = todoWrite([todo("a", "in_progress"), todo("b", "pending")]);
+    const second = todoWrite([todo("a", "completed"), todo("b", "in_progress")]);
+    const entries = [user(), first, result("x"), text(), second, tool("t"), text()];
+    const pinned = latestTodos(entries);
+    expect(pinned?.tool).toBe(second);
+    expect(pinned?.todos.map((t) => t.status)).toEqual(["completed", "in_progress"]);
+    expect(pinned?.settled).toBe(false);
+  });
+
+  it("rien sans liste, ou quand la dernière est vide", () => {
+    line = 0;
+    expect(latestTodos([user(), text(), tool("t")])).toBeNull();
+    expect(latestTodos([todoWrite([todo("a", "pending")]), todoWrite([])])).toBeNull();
+  });
+
+  it("se replie quand tout est terminé et que l'utilisateur a écrit depuis", () => {
+    line = 0;
+    const done = todoWrite([todo("a", "completed"), todo("b", "completed")]);
+    expect(latestTodos([user(), done, text()])?.settled).toBe(false);
+    // Une commande `/…` n'est pas un nouveau tour.
+    expect(latestTodos([user(), done, text(), command()])?.settled).toBe(false);
+    expect(latestTodos([user(), done, text(), user("merci")])?.settled).toBe(true);
+    // Liste pas finie : reste dépliée même plusieurs tours après.
+    const open = todoWrite([todo("a", "completed"), todo("b", "pending")]);
+    expect(latestTodos([user(), open, user(), user()])?.settled).toBe(false);
   });
 });

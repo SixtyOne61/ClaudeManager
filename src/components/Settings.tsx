@@ -244,6 +244,17 @@ export function SettingsDialog(props: {
             {t("settings.display.notifyActionRequired")}
           </label>
         </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={config.showThinking !== false}
+              onChange={(e) => onChange((c) => ({ ...c, showThinking: e.target.checked }))}
+            />
+            {t("settings.display.showThinking")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.showThinkingHelp")}</small>
+        </div>
       </>
     ),
     suggestions: (

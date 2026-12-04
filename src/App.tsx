@@ -53,6 +53,7 @@ import {
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog } from "./components/Settings";
+import { ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, onLoopFinished, recoverOrphanLoops, resumeReview, startReview } from "./modules/review/loop";
 import { openReviewWindow } from "./modules/review/window";
@@ -1259,6 +1260,7 @@ export default function App() {
 
   return (
     <ConversationLinksContext.Provider value={conversationLinks}>
+    <ShowThinkingContext.Provider value={config.showThinking !== false}>
     <div className="app">
       <Sidebar
         config={config}
@@ -1573,6 +1575,7 @@ export default function App() {
         ))}
       </div>
     </div>
+    </ShowThinkingContext.Provider>
     </ConversationLinksContext.Provider>
   );
 }

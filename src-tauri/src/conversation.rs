@@ -38,6 +38,17 @@ pub struct DiffLine {
     pub text: String,
 }
 
+/// Une tâche d'une liste `TodoWrite` (liste de tâches épinglée en haut de la conversation).
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Todo {
+    pub content: String,
+    /// `pending`, `in_progress` ou `completed` (repris tel quel : lecture tolérante).
+    pub status: String,
+    /// Forme « en cours » du texte (« Lancement des tests »), si Claude Code la donne.
+    pub active_form: Option<String>,
+}
+
 /// Un élément affiché de la conversation.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -52,6 +63,15 @@ pub enum Entry {
     },
     /// Texte de l'agent, en Markdown.
     Assistant { line: u32, uuid: Option<String>, text: String },
+    /// Raisonnement de l'agent (bloc `thinking`), seulement quand son texte est écrit : selon
+    /// la version de Claude Code, il est vide (seule la signature est gardée).
+    Thinking {
+        line: u32,
+        uuid: Option<String>,
+        text: String,
+        /// Tronqué ([`MAX_TEXT_CHARS`]).
+        truncated: bool,
+    },
     /// Action de l'agent (appel d'outil).
     Tool {
         line: u32,
@@ -69,6 +89,9 @@ pub enum Entry {
         diff: Option<Vec<DiffLine>>,
         /// La différence a été coupée.
         diff_truncated: bool,
+        /// Liste complète d'un appel `TodoWrite` (absente pour les autres outils).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        todos: Option<Vec<Todo>>,
     },
     /// Résultat d'un appel d'outil (rattaché à l'appel par `tool_use_id`).
     ToolResult {
@@ -616,7 +639,14 @@ fn parse_assistant(content: &Value, line: u32, uuid: Option<String>, timestamp: 
                 let input = b.get("input").cloned().unwrap_or(Value::Null);
                 out.push(tool_entry(line, uuid.clone(), str_at(b, "id").unwrap_or_default(), name, &input));
             }
-            _ => {} // thinking, server_tool_use… : non affichés
+            Some("thinking") => {
+                let text = str_at(b, "thinking").unwrap_or_default().trim();
+                if !text.is_empty() {
+                    let (text, truncated) = truncate(text);
+                    out.push(Entry::Thinking { line, uuid: uuid.clone(), text, truncated });
+                }
+            }
+            _ => {} // redacted_thinking, server_tool_use… : non affichés
         }
     }
 }
@@ -627,6 +657,7 @@ fn tool_entry(line: u32, uuid: Option<String>, id: &str, name: String, input: &V
     let path = s("file_path").or_else(|| s("notebook_path"));
     let mut detail = None;
     let mut diff = None;
+    let mut todos = None;
     let title = match name.as_str() {
         "Bash" | "PowerShell" => {
             detail = s("description");
@@ -662,8 +693,10 @@ fn tool_entry(line: u32, uuid: Option<String>, id: &str, name: String, input: &V
         "Task" | "Agent" => s("description").unwrap_or_default(),
         "Skill" => s("skill").unwrap_or_default(),
         "TodoWrite" => {
-            let n = input.get("todos").and_then(Value::as_array).map_or(0, Vec::len);
-            format!("{n} tâche(s)")
+            let list = todo_list(input);
+            let title = format!("{} tâche(s)", list.len());
+            todos = Some(list);
+            title
         }
         _ => compact_json(input),
     };
@@ -675,7 +708,25 @@ fn tool_entry(line: u32, uuid: Option<String>, id: &str, name: String, input: &V
         d => (d, false),
     };
     let path = path.filter(|_| diff.is_some());
-    Entry::Tool { line, uuid, id: id.to_string(), name, title, detail, path, diff, diff_truncated }
+    Entry::Tool { line, uuid, id: id.to_string(), name, title, detail, path, diff, diff_truncated, todos }
+}
+
+/// Tâches d'un appel `TodoWrite` (`input.todos`). Une tâche sans texte est ignorée ; un
+/// statut absent compte comme `pending`.
+fn todo_list(input: &Value) -> Vec<Todo> {
+    let items = input.get("todos").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|t| {
+            let content = str_at(t, "content")?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let (content, _) = truncate(content);
+            let active_form = str_at(t, "activeForm").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+            Some(Todo { content, status: str_at(t, "status").unwrap_or("pending").to_string(), active_form })
+        })
+        .collect()
 }
 
 /// Paramètres d'un outil inconnu, sur une ligne, raccourcis.
@@ -799,7 +850,7 @@ Bonjour
     const USER: &str = r#"{"parentUuid":null,"isSidechain":false,"promptId":"p1","type":"user","message":{"role":"user","content":"Corrige le menu\nsur mobile"},"uuid":"u1","timestamp":"2026-11-20T10:00:00.000Z","userType":"external","entrypoint":"cli","cwd":"C:\\Projets\\Site","sessionId":"s1","version":"2.1.0","gitBranch":"main"}"#;
     const COMMAND: &str = r#"{"type":"user","message":{"role":"user","content":"<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>main</command-args>"},"uuid":"u2"}"#;
     const META: &str = r#"{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill"}]},"uuid":"u3"}"#;
-    const THINKING: &str = r#"{"parentUuid":"u1","isSidechain":false,"message":{"model":"claude-opus","id":"msg_1","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"…","signature":"x"}]},"requestId":"r1","type":"assistant","uuid":"a0"}"#;
+    const THINKING: &str = r#"{"parentUuid":"u1","isSidechain":false,"message":{"model":"claude-opus","id":"msg_1","type":"message","role":"assistant","content":[{"type":"thinking","thinking":"","signature":"x"}]},"requestId":"r1","type":"assistant","uuid":"a0"}"#;
     const TEXT: &str = r#"{"parentUuid":"a0","isSidechain":false,"message":{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"Je regarde **le menu**."}]},"type":"assistant","uuid":"a1"}"#;
     const BASH: &str = r#"{"message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"git status","description":"État du dépôt"},"caller":{"type":"direct"}}]},"type":"assistant","uuid":"a2"}"#;
     const BASH_RESULT: &str = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"On branch main\nnothing to commit","is_error":false}]},"uuid":"u4","toolUseResult":{"stdout":"On branch main","stderr":"","interrupted":false}}"#;
@@ -877,6 +928,50 @@ Bonjour
         let mut lines = OTHER.to_vec();
         lines.extend([r#"{"type":"user","message":{"content":"#, "pas du json", "", r#"{"type":"nouveau-type","user":"x"}"#]);
         assert!(parse(&lines).is_empty());
+    }
+
+    #[test]
+    fn thinking_with_text_only() {
+        // Texte présent : une entrée, à sa place dans la réponse ; texte vide (seule la
+        // signature, versions récentes de Claude Code) ou masqué : rien.
+        let with_text = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"  Je vérifie d'abord le **menu**.\n","signature":"s"},{"type":"text","text":"Voilà."}]},"uuid":"a"}"#;
+        let empty = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"   ","signature":"s"},{"type":"redacted_thinking","data":"x"}]},"uuid":"b"}"#;
+        let e = parse(&[with_text, empty, THINKING]);
+        assert_eq!(
+            e,
+            [
+                Entry::Thinking { line: 0, uuid: Some("a".into()), text: "Je vérifie d'abord le **menu**.".into(), truncated: false },
+                Entry::Assistant { line: 0, uuid: Some("a".into()), text: "Voilà.".into() },
+            ]
+        );
+        let long = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"thinking","thinking":"{}"}}]}}}}"#, "x".repeat(MAX_TEXT_CHARS + 5));
+        let Entry::Thinking { text, truncated, .. } = &parse(&[&long])[0] else { panic!() };
+        assert_eq!((text.chars().count(), *truncated), (MAX_TEXT_CHARS, true));
+    }
+
+    #[test]
+    fn todo_write_keeps_the_full_list() {
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_t","name":"TodoWrite","input":{"todos":[{"content":"Lire le code","status":"completed","activeForm":"Lecture du code"},{"content":"Corriger le menu","status":"in_progress","activeForm":"Correction du menu"},{"content":"Lancer les tests","status":"pending"},{"content":"  ","status":"pending"},{"status":"pending"}]}}]},"uuid":"a"}"#;
+        let e = parse(&[line, BASH]);
+        let Entry::Tool { name, title, todos: Some(todos), .. } = &e[0] else { panic!("{:?}", e[0]) };
+        assert_eq!((name.as_str(), title.as_str()), ("TodoWrite", "3 tâche(s)"));
+        let todo = |c: &str, s: &str, a: Option<&str>| Todo { content: c.into(), status: s.into(), active_form: a.map(Into::into) };
+        assert_eq!(
+            todos,
+            &[
+                todo("Lire le code", "completed", Some("Lecture du code")),
+                todo("Corriger le menu", "in_progress", Some("Correction du menu")),
+                todo("Lancer les tests", "pending", None),
+            ]
+        );
+        // Les autres outils n'ont pas de liste, et le champ n'est pas envoyé à l'interface.
+        assert!(matches!(&e[1], Entry::Tool { todos: None, .. }));
+        let json = serde_json::to_value(&e[1]).unwrap();
+        assert!(json.get("todos").is_none());
+        assert_eq!(serde_json::to_value(&e[0]).unwrap()["todos"][1]["activeForm"], "Correction du menu");
+        // Liste absente ou illisible : liste vide, sans erreur.
+        let broken = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"TodoWrite","input":{"todos":"?"}}]}}"#;
+        assert!(matches!(&parse(&[broken])[0], Entry::Tool { todos: Some(t), .. } if t.is_empty()));
     }
 
     #[test]
@@ -1067,7 +1162,7 @@ Bonjour
             let t = std::time::Instant::now();
             let c = read_chunk(p, 0, 0);
             let kinds = c.entries.iter().fold(std::collections::BTreeMap::new(), |mut m, e| {
-                let k = match e { Entry::User { .. } => "user", Entry::Assistant { .. } => "assistant", Entry::Tool { .. } => "tool", Entry::ToolResult { .. } => "result", Entry::Notice { .. } => "notice", Entry::Message { .. } => "message" };
+                let k = match e { Entry::User { .. } => "user", Entry::Assistant { .. } => "assistant", Entry::Thinking { .. } => "thinking", Entry::Tool { .. } => "tool", Entry::ToolResult { .. } => "result", Entry::Notice { .. } => "notice", Entry::Message { .. } => "message" };
                 *m.entry(k).or_insert(0) += 1;
                 m
             });
