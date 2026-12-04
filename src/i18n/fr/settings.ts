@@ -42,7 +42,7 @@ export default {
   "settings.language.delete": "Supprimer cette traduction",
   "settings.language.deleteTitle": "Supprimer la langue",
   "settings.language.deleteConfirm": "Supprimer la traduction « {name} » ?\nIl faudra la refaire pour l'utiliser de nouveau.",
-  "settings.language.otherPlaceholder": "Autre langue… (ex. anglais, Deutsch, 日本語)",
+  "settings.language.otherPlaceholder": "Autre langue… (ex. espagnol, Deutsch, 日本語)",
   "settings.language.translate": "Traduire",
   "settings.language.identifying": "Recherche de la langue…",
   "settings.language.note": "Les consignes envoyées aux conversations (hand off…) restent telles qu'elles sont réglées.",

@@ -434,8 +434,10 @@ pub struct Config {
     /// Hubs, dans l'ordre d'affichage. Gérés uniquement par le backend (voir hubs.rs) ; un
     /// membre est gardé tant que sa conversation existe (sur le disque ou dans les archives).
     pub hubs: Vec<Hub>,
-    /// Langue de l'interface (code BCP 47) ; `None` : français, la langue intégrée. Les textes
-    /// traduits sont dans `languages\<code>.json` (voir languages.rs).
+    /// Langue de l'interface (code BCP 47) ; `None` : jamais choisie, l'interface prend celle
+    /// du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage`
+    /// dans src/i18n/index.ts). Le français et l'anglais sont livrés avec l'app ; les autres
+    /// textes traduits sont dans `languages\<code>.json` (voir languages.rs).
     pub language: Option<String>,
     /// Réglages des propositions de skills d'un fichier en version 6 ou moins : lus seulement,
     /// déplacés dans `modules.skills` par [`migrate`], jamais réécrits.

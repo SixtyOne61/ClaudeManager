@@ -74,7 +74,7 @@ import {
 import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modules/skills/analysis";
 import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
-import { t, useLanguage } from "./i18n";
+import { resolveLanguage, t, useLanguage } from "./i18n";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
@@ -112,10 +112,11 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
 
   // Langue de l'interface (voir src/i18n/translate.ts) : chargée au démarrage et à chaque choix
-  // dans les réglages. Une langue dont des textes manquent ou ont changé (nouvelle version de
-  // l'app) est complétée en arrière-plan, une fois par lancement ; en attendant, ces textes
-  // s'affichent en français.
-  const languageCode = config?.language ?? null;
+  // dans les réglages ; jamais choisie, celle du système si l'app la livre (anglais), sinon le
+  // français. Une langue traduite par Claude dont des textes manquent ou ont changé (nouvelle
+  // version de l'app) est complétée en arrière-plan, une fois par lancement ; en attendant, ces
+  // textes s'affichent en français.
+  const languageCode = resolveLanguage(config?.language);
   const configLoaded = config !== null;
   const languageCompleted = useRef(new Set<string>());
   useEffect(() => {

@@ -1,5 +1,7 @@
 # Claude Manager
 
+> **English** — Claude Manager is a Windows and macOS desktop app for working with **Claude Code**: chat with the agent right in the app, on the same conversations as Claude Desktop and the terminal, and organize projects and conversations your own way (categories, sections, colors, hubs, search). The interface is available in English and French (it follows your system language; change it in *Settings > Language*). Install it from the [latest release](https://github.com/SixtyOne61/ClaudeManager/releases/latest); you need Claude Code installed (the `claude` command must work in a terminal) and a Claude subscription. The rest of this README is in French.
+
 Application de bureau Windows et macOS pour travailler avec **Claude Code** : on discute avec l'agent directement dans l'app, sur les mêmes conversations que Claude Desktop et le terminal, avec en plus une organisation à soi.
 
 - **Discuter dans l'app** : chaque conversation s'ouvre dans un onglet. L'app affiche les messages et les actions de l'agent ; le vrai Claude Code tourne dans un terminal intégré, qui apparaît quand il faut valider quelque chose (permission, question, confiance dans un dossier).
