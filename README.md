@@ -76,6 +76,7 @@ Une app lancée depuis le Finder ou le Dock ne reçoit pas le `PATH` de votre sh
 - **Nouvelle conversation** : démarre `claude --session-id <id>` dans l'app. Le bouton **+** d'une section crée la conversation dans cette section. L'option **Dans un nouveau worktree** (`claude -w`) est proposée pour un projet sous git.
 - **Sections** : créer, renommer, colorer, replier, réordonner ; glisser une conversation dans une section. La section par défaut (« Général ») reçoit les conversations non rangées : elle se renomme et se déplace, mais ne se supprime pas. Supprimer une autre section renvoie ses conversations dans la section par défaut. Une case dans l'en-tête sélectionne toutes les conversations d'une section.
 - **Rechercher partout** (Ctrl+Maj+F, ⌘+Maj+F sur Mac) : cherche dans vos messages et dans les réponses de l'agent, sans les résultats d'outils, sans tenir compte des majuscules ni des accents.
+- **Palette de commandes** (Ctrl+K, ⌘K sur Mac) : une recherche floue au centre de l'écran pour ouvrir une conversation (celles ouvertes en onglet d'abord, puis les plus récentes), afficher un projet ou lancer une action : nouvelle conversation dans le projet courant, rechercher partout, fermer ou exporter l'onglet affiché, réglages, archives, usage, ajouter un projet, vérifier les mises à jour. ↑ ↓ pour choisir, Entrée pour lancer, Échap pour fermer.
 - **Archiver** : déplace le `.jsonl` et son dossier compagnon (`<id>\` : sous-agents, résultats d'outils) vers le dossier d'archive. Un manifeste `<id>.archive.json` est écrit à côté, et la vue **Archives** permet de restaurer. La conversation garde sa section et sa couleur.
 - **Archiver le projet** (en-tête du projet) : archive toutes ses conversations, worktrees compris, puis masque le projet de la barre latérale. Il garde sa catégorie, sa couleur et ses sections, et son dossier n'est pas touché. Si une conversation ne peut pas être archivée (ignorée ou en erreur), le projet ne l'est pas. Les onglets ouverts du projet doivent d'abord être fermés. **Restaurer le projet**, dans la vue **Archives**, remet en place les conversations archivées avec lui. Restaurer seule l'une d'elles, ou démarrer une nouvelle conversation dans ce dossier depuis Claude Desktop ou un terminal, fait aussi revenir le projet.
 - **Supprimer** : envoie le fichier et son dossier dans la **Corbeille** (de Windows ou de macOS), après confirmation. Ils restent récupérables.
@@ -194,6 +195,7 @@ src/                      Interface React + TypeScript
   activity.ts             État des conversations (pastilles, compteurs)
   sections.ts             Sections et couleurs des conversations
   util.ts                 Couleurs (contraste automatique), dates, noms
+  palette.ts              Palette de commandes : classement flou
   devMock.ts              Faux backend pour `npm run dev` dans un navigateur (faux terminal compris)
   components/
     Sidebar.tsx           Catégories et projets, glisser-déposer (dnd-kit)
@@ -203,6 +205,7 @@ src/                      Interface React + TypeScript
     CodeRunner.tsx        Bouton ▶ d'un bloc de commande et son terminal déplié
     Activity.tsx          Pastille d'activité et compteurs
     GlobalSearch.tsx      Recherche dans toutes les conversations
+    CommandPalette.tsx    Palette de commandes (Ctrl+K)
     ArchivesView.tsx      Archives
     ColorPicker.tsx       Sélecteur de couleur
     UpdateButton.tsx      Vérification et installation des mises à jour

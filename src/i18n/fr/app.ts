@@ -177,6 +177,17 @@ export default {
   "app.update.check": "Vérifier les mises à jour",
   "app.update.checkTooltip": "Interroge GitHub pour savoir si une nouvelle version existe",
 
+  // Palette de commandes (Ctrl+K)
+  "app.palette.title": "Palette de commandes",
+  "app.palette.placeholder": "Conversation, projet ou action…",
+  "app.palette.empty": "Aucun résultat",
+  "app.palette.help": "↑ ↓ pour choisir · Entrée pour lancer · Échap pour fermer",
+  "app.palette.openBadge": "ouverte",
+  "app.palette.newConversation": "Nouvelle conversation dans {project}",
+  "app.palette.closeTab": "Fermer l'onglet « {title} »",
+  "app.palette.exportTab": "Exporter « {title} » en Markdown…",
+  "app.palette.searchShortcut": "{mod}+Maj+F",
+
   // Limites d'utilisation
   "app.limits.tooltip":
     "Limites d'utilisation de ton forfait Claude (Pro, Max), telles que Claude Code les reçoit.\nLes chiffres ne se mettent à jour que pendant qu'une conversation tourne dans l'app.",

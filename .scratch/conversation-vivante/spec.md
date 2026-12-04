@@ -24,7 +24,7 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 | 04 | Liste de tâches (TodoWrite) épinglée | resolved |
 | 05 | Coloration syntaxique des blocs de code | resolved |
 | 06 | Sous-agents dépliables | ready-for-agent |
-| 07 | Palette de commandes (Ctrl+K) | ready-for-agent |
+| 07 | Palette de commandes (Ctrl+K) | resolved |
 | 08 | Export Markdown d'une conversation | resolved |
 | 09 | Dupliquer une conversation (fork) | ready-for-agent |
 | 10 | Autocomplétion `@fichier` dans la zone de saisie | ready-for-agent |

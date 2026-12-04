@@ -177,6 +177,17 @@ export default {
   "app.update.check": "Check for updates",
   "app.update.checkTooltip": "Asks GitHub whether a new version exists",
 
+  // Command palette (Ctrl+K)
+  "app.palette.title": "Command palette",
+  "app.palette.placeholder": "Conversation, project or action…",
+  "app.palette.empty": "No results",
+  "app.palette.help": "↑ ↓ to choose · Enter to run · Esc to close",
+  "app.palette.openBadge": "open",
+  "app.palette.newConversation": "New conversation in {project}",
+  "app.palette.closeTab": "Close tab “{title}”",
+  "app.palette.exportTab": "Export “{title}” as Markdown…",
+  "app.palette.searchShortcut": "{mod}+Shift+F",
+
   // Usage limits
   "app.limits.tooltip":
     "Usage limits of your Claude plan (Pro, Max), as Claude Code receives them.\nThe figures only update while a conversation is running in the app.",

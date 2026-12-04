@@ -28,7 +28,7 @@ import { ArchivesView } from "./components/ArchivesView";
 import { UsageView } from "./components/UsageView";
 import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
-import { newId, projectName, worktreePath } from "./util";
+import { modKey, newId, projectName, relativeDate, worktreePath } from "./util";
 import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
@@ -78,6 +78,9 @@ import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
 import { useStable } from "./useStable";
 import { exportConversation } from "./conversationExport";
+import { CommandPalette } from "./components/CommandPalette";
+import { checkForUpdates } from "./components/UpdateButton";
+import type { Command } from "./palette";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
@@ -152,6 +155,24 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Palette de commandes (Ctrl+K, ⌘K sur Mac ; voir src/components/CommandPalette.tsx). Écoutée
+  // à la capture, pour passer avant le terminal intégré. Pas d'ouverture par-dessus une boîte
+  // de dialogue. Seule l'ouverture redessine l'app : la frappe reste dans la palette.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const dialogOpen = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        e.stopPropagation();
+        setPaletteOpen((open) => !open && !dialogOpen.current);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  const closePalette = useCallback(() => setPaletteOpen(false), []);
 
   // Terminal intégré : conversations ouvertes (onglets) et onglet affiché (null = vue projet).
   const [terminals, setTerminals] = useState<OpenTerminal[]>([]);
@@ -377,6 +398,7 @@ export default function App() {
   }
 
   const selectedProject = selection?.kind === "project" ? projects.get(selection.key) : undefined;
+  dialogOpen.current = dialog !== null;
 
   // ---- Actions sur les projets / catégories -------------------------------------------
 
@@ -1277,6 +1299,73 @@ export default function App() {
     setActiveTerminal(null);
   };
 
+  // ---- Navigation (barre latérale, palette de commandes) --------------------------------
+
+  /** Affiche une vue de la zone principale (projet, hub, archives, usage). */
+  const selectView = (s: Selection) => {
+    setSearchOpen(false);
+    setSearchFocus(null);
+    setSelection(s);
+    setActiveTerminal(null);
+  };
+  const openGlobalSearch = () => {
+    setActiveTerminal(null);
+    setSearchOpen(true);
+  };
+  const openSettings = () => setDialog({ kind: "settings" });
+
+  /**
+   * Commandes de la palette (Ctrl+K), construites à l'ouverture seulement : conversations
+   * ouvertes, actions, autres conversations (les plus récentes d'abord), projets. Chacune
+   * appelle une action existante.
+   */
+  const paletteCommands = (): Command[] => {
+    const visible = [...projects.values()].filter((p) => !config.projects[p.key]?.archived && (!p.isTemp || config.showTempProjects));
+    const nameOf = new Map(visible.map((p) => [p.key, projectName(p, config)]));
+    const conversation = (s: SessionInfo, p: ProjectInfo, open: boolean): Command => ({
+      id: `conversation:${s.id}`,
+      kind: "conversation",
+      label: s.title,
+      hint: [nameOf.get(p.key) ?? projectName(p, config), relativeDate(s.updatedAt)].filter(Boolean).join(" · "),
+      badge: open ? t("app.palette.openBadge") : undefined,
+      run: () => void openInTerminal(s, p.path),
+    });
+    const openIds = new Set(terminals.map((tb) => tb.sessionId));
+    const opened = terminals.flatMap((tb) => {
+      const found = findSession(tb.sessionId);
+      return found ? [conversation(found.s, found.p, true)] : [];
+    });
+    const others = visible
+      .flatMap((p) => p.sessions.filter((s) => !openIds.has(s.id)).map((s) => ({ s, p })))
+      .sort((a, b) => (b.s.updatedAt ?? "").localeCompare(a.s.updatedAt ?? ""))
+      .map(({ s, p }) => conversation(s, p, false));
+
+    const action = (id: string, label: string, run: () => void, hint?: string): Command => ({ id: `action:${id}`, kind: "action", label, hint, run });
+    const tab = activeTerminal !== null ? tabs.find((tb) => tb.sessionId === activeTerminal) : undefined;
+    const actions: Command[] = [
+      ...(currentProject?.path
+        ? [action("new", t("app.palette.newConversation", { project: projectName(currentProject, config) }), () => void newConversation(currentProject.key, currentProject.path, null))]
+        : []),
+      action("search", t("sidebar.footer.searchAll"), openGlobalSearch, t("app.palette.searchShortcut", { mod: modKey })),
+      ...(tab
+        ? [
+            action("close", t("app.palette.closeTab", { title: tab.title }), () => void closeTerminal(tab)),
+            action("export", t("app.palette.exportTab", { title: tab.title }), () => void exportMarkdown(tab.sessionId, tab.cwd, tab.title)),
+          ]
+        : []),
+      action("settings", t("sidebar.header.settings"), openSettings),
+      action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
+      action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
+      ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
+      action("addProject", t("sidebar.header.addProject"), () => setDialog({ kind: "newProject" })),
+      action("update", t("app.update.check"), () => void checkForUpdates()),
+    ];
+    const projectCommands: Command[] = [...visible]
+      .sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""))
+      .map((p) => ({ id: `project:${p.key}`, kind: "project", label: nameOf.get(p.key)!, hint: p.path ?? undefined, run: () => selectView({ kind: "project", key: p.key }) }));
+    return [...opened, ...actions, ...others, ...projectCommands];
+  };
+
   // ---- Rendu ----------------------------------------------------------------------------
 
   // Projet courant de la barre latérale : celui de la conversation affichée, sinon le projet sélectionné.
@@ -1298,29 +1387,21 @@ export default function App() {
         projects={projects}
         selection={selection}
         loading={loading}
-        onSelect={stable.fn("sidebar.select", (s: Selection) => {
-          setSearchOpen(false);
-          setSearchFocus(null);
-          setSelection(s);
-          setActiveTerminal(null);
-        })}
+        onSelect={stable.fn("sidebar.select", selectView)}
         searchActive={searchOpen}
         currentProject={currentProject}
         activeSessionId={activeTerminal}
         onConfigChange={updateConfig}
         onNewConversation={stable.fn("sidebar.new", (p: ProjectInfo, sectionId: string | null) => newConversation(p.key, p.path, sectionId))}
         onOpenConversation={stable.fn("sidebar.open", (s: SessionInfo, p: ProjectInfo) => openInTerminal(s, p.path))}
-        onSearch={stable.fn("sidebar.search", () => {
-          setActiveTerminal(null);
-          setSearchOpen(true);
-        })}
+        onSearch={stable.fn("sidebar.search", openGlobalSearch)}
         onRefresh={refresh}
         onCategoriesChange={stable.fn("sidebar.categories", (categories: Category[]) => updateConfig((c) => ({ ...c, categories })))}
         onAddCategory={stable.fn("sidebar.addCategory", () => setDialog({ kind: "newCategory" }))}
         onRenameCategory={stable.fn("sidebar.renameCategory", (category: Category) => setDialog({ kind: "renameCategory", category }))}
         onDeleteCategory={stable.fn("sidebar.deleteCategory", deleteCategory)}
         onAddProject={stable.fn("sidebar.addProject", () => setDialog({ kind: "newProject" }))}
-        onSettings={stable.fn("sidebar.settings", () => setDialog({ kind: "settings" }))}
+        onSettings={stable.fn("sidebar.settings", openSettings)}
         onSkills={skillsEnabled(config) ? stable.fn("openSkills", openSkills) : undefined}
         onAddHub={stable.fn("sidebar.addHub", () => setDialog({ kind: "newHub" }))}
         hubActions={hubActions}
@@ -1597,6 +1678,7 @@ export default function App() {
           onClose={() => setDialog(null)}
         />
       )}
+      {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
       {dialog?.kind === "settings" && <SettingsDialog config={config} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
       <div className="toasts">
