@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ptyApi } from "./pty";
+import { getActivity, subscribeActivity } from "./activity";
 
 export interface DiffLine {
   /** " " inchangée, "-" retirée, "+" ajoutée, "~" séparation entre deux modifications. */
@@ -164,8 +165,14 @@ export interface ConversationData {
   meta: ConversationMeta;
 }
 
-/** Filet de sécurité si un évènement de changement est manqué (relecture de la fin seulement). */
-const POLL_MS = 3000;
+/**
+ * Filet de sécurité si un évènement `conversation-changed` est manqué (relecture de la fin
+ * seulement) : toutes les 3 s pendant un tour de Claude, toutes les 15 s sinon (la
+ * surveillance des fichiers suffit alors ; une relecture rapide ne servirait à rien).
+ */
+const POLL_BUSY_MS = 3000;
+const POLL_IDLE_MS = 15_000;
+const pollDelay = (sessionId: string) => (getActivity(sessionId)?.state === "running" ? POLL_BUSY_MS : POLL_IDLE_MS);
 
 /** Conversation lue dans son `.jsonl`, mise à jour à chaque écriture de Claude Code. */
 export function useConversation(sessionId: string, cwd: string | null): ConversationData {
@@ -220,10 +227,29 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
     const unlisten = listen<string>("conversation-changed", (e) => {
       if (e.payload === sessionId) pull();
     });
-    const timer = setInterval(pull, POLL_MS);
+    // Relecture de secours, au rythme de l'état de la conversation : un tour qui commence
+    // reprogramme tout de suite la prochaine relecture à 3 s.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pull();
+        schedule();
+      }, pollDelay(sessionId));
+    };
+    schedule();
+    let running = getActivity(sessionId)?.state === "running";
+    const unsubscribe = subscribeActivity(sessionId, (a) => {
+      const now = a?.state === "running";
+      if (now !== running) {
+        running = now;
+        schedule();
+      }
+    });
     return () => {
       disposed = true;
-      clearInterval(timer);
+      clearTimeout(timer);
+      unsubscribe();
       unlisten.then((f) => f());
     };
   }, [sessionId, cwd]);

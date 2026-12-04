@@ -140,6 +140,14 @@ function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undef
   return list.length ? list : undefined;
 }
 
+// Lectures de l'écran du terminal (xterm) : aucune ne tourne en continu.
+// - Confiance dans le dossier : seulement après le lancement de `claude` (évènement `Launch`),
+//   arrêtée dès que la question s'affiche, au premier hook reçu (`SessionStart`…) ou après
+//   TRUST_WATCH_MS.
+// - Boîte de confirmation (« Switch model? ») : seulement après l'envoi d'une commande
+//   « silencieuse » (`watchConfirm`), arrêtée quand la boîte disparaît ou si elle n'est pas
+//   apparue après CONFIRM_APPEAR_MS.
+// - Carte de permission : seulement pendant qu'une permission attend (hook `PermissionRequest`).
 const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
 /** Entre le lancement et le hook `SessionStart`, l'écran du terminal est relu à cet intervalle… */
 const TRUST_POLL_MS = 400;

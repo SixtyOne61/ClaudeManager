@@ -47,8 +47,29 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
   }
 });
 
+/**
+ * Cache des rendus, du moins récemment lu au plus récent (ordre d'insertion de la `Map`) :
+ * une lecture remet l'entrée à la fin, la plus ancienne sort quand le cache est plein. Les
+ * messages d'une conversation ouverte, relus à chaque rendu, restent donc en cache.
+ */
 const cache = new Map<string, string>();
 const CACHE_MAX = 2000;
+
+/** Valeur en cache, remise en tête des plus récentes. */
+function cacheGet(key: string): string | undefined {
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+  }
+  return hit;
+}
+
+function cacheSet(key: string, value: string) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
+}
 
 const SANITIZE = {
   FORBID_TAGS: ["img", "style", "form", "input", "button", "iframe", "object", "embed", "video", "audio", "svg", "math"],
@@ -59,12 +80,11 @@ const SANITIZE = {
 export function renderMarkdown(text: string): string {
   // Rendu brut et rendu coloré sont mis en cache séparément.
   const key = (getHighlighter() ? "h" : "-") + text;
-  const hit = cache.get(key);
+  const hit = cacheGet(key);
   if (hit !== undefined) return hit;
   const raw = marked.parse(text) as string;
   const html = DOMPurify.sanitize(raw, SANITIZE);
-  if (cache.size >= CACHE_MAX) cache.clear();
-  cache.set(key, html);
+  cacheSet(key, html);
   return html;
 }
 
