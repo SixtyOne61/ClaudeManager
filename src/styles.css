@@ -592,6 +592,16 @@ pre.viewer-text { font-family: "Cascadia Mono", Consolas, monospace; }
 .slash-empty { padding: 8px 10px; color: var(--text-muted); }
 .slash-help { flex: none; padding: 4px 10px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border); }
 
+/* Bandeau d'activité (état « en cours ») au-dessus de la zone de saisie. */
+.conv-activity {
+  display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; padding: 5px 16px;
+  border-top: 1px solid var(--border); background: var(--bg-elev); font-size: 12px; color: var(--text-muted); white-space: nowrap;
+}
+.conv-activity .spin { flex: none; color: var(--activity-running); }
+.conv-activity-label { color: var(--text); }
+.conv-activity-details { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .conv-activity .spin { animation: none; } }
+
 /* Pied de conversation : modèle, mode de permission, contexte utilisé. */
 .conv-footer {
   display: flex; align-items: center; gap: 8px; padding: 0 12px 8px; flex: none;

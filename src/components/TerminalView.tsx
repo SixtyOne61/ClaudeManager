@@ -37,6 +37,7 @@ import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
 import { ConversationFooter } from "./ConversationFooter";
+import { ActivityBanner } from "./ActivityBanner";
 import { GrillBackBar, GrillForm, useGrillMode } from "./Grill";
 import { pendingRound } from "../grill";
 import type { SearchFocus } from "./GlobalSearch";
@@ -645,6 +646,8 @@ export function TerminalView({
       {confirm && confirmVisible && (
         <ConfirmCard prompt={confirm} onAnswer={answerConfirm} autoFocus={active} />
       )}
+      {/* Bandeau d'activité : seulement pendant l'état « en cours » (voir ActivityBanner). */}
+      {state.kind === "running" && activityDisplay(activity) === "running" && <ActivityBanner key={sessionId} sessionId={sessionId} />}
       {/* Gardée montée sous le formulaire : son brouillon reste. */}
       <div className="conv-input-slot" hidden={formVisible || confirmVisible}>
       <ConversationInput

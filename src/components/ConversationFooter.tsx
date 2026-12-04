@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Cpu, NotebookPen, ShieldCheck } from "lucide-react";
 import type { ConversationMeta } from "../conversation";
 import { watchPtyOutput, writeToTerminal } from "../pty";
+import { plainText } from "../activityLine";
 import { locale, t } from "../i18n";
 import { useSuggestions } from "../suggestions";
 
@@ -137,15 +138,6 @@ const INDICATOR_RE = /(accept edits|plan mode|auto mode|bypass permissions|don.t
 const SHORTCUTS_RE = /\? for shortcuts/i;
 /** Durée pendant laquelle la sortie du terminal est attribuée au Maj+Tab envoyé. */
 const CYCLE_WINDOW_MS = 2500;
-
-/** Texte brut d'une sortie de terminal (séquences d'échappement retirées, déplacements → espace). */
-function plainText(data: string): string {
-  return data
-    .replace(/\x1b\[\d*C/g, " ")
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b[@-_]/g, "");
-}
 
 /** Dernier mode annoncé par le terminal dans `text`, ou null. */
 export function modeFromTerminal(text: string): string | null {

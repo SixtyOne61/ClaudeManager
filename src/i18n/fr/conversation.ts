@@ -37,6 +37,16 @@ export default {
   "conversation.input.send": "Envoyer",
   "conversation.input.resend": "Relancer",
 
+  // Bandeau d'activité au-dessus de la zone de saisie (src/components/ActivityBanner.tsx)
+  "conversation.activity.thinking": "Claude réfléchit…",
+  "conversation.activity.working": "Claude travaille…",
+  "conversation.activity.seconds": "{seconds} s",
+  "conversation.activity.minutes": "{minutes} min {seconds} s",
+  "conversation.activity.tokensDown": "↓ {tokens} jetons",
+  "conversation.activity.tokensUp": "↑ {tokens} jetons",
+  "conversation.activity.titleFromTerminal": "Indicateur de Claude Code : « {verb}… »",
+  "conversation.activity.titleApp": "Indicateur de Claude Code non reconnu : durée comptée par l'app",
+
   // Actions de l'agent (src/components/ConversationActions.tsx)
   "conversation.actions.command": "Commande",
   "conversation.actions.read": "Lecture",

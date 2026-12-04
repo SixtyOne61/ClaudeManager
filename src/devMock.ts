@@ -580,13 +580,25 @@ function fakeTurn(key: string, line: string) {
   bumpContext(key);
   clearTimeout(activityTimers.get(key));
   setActivity(key, { state: "running", kind: "prompt" });
-  activityTimers.set(
-    key,
-    setTimeout(() => {
-      if (!fakePtys.has(key)) return;
-      setActivity(key, line.includes("permission") ? { state: "waiting", kind: "permission", detail: "Bash" } : { state: "waiting", kind: "turn" });
-    }, 2500),
-  );
+  // Indicateur de Claude Code pendant le tour (bandeau d'activité) : redessiné toutes les
+  // 250 ms, sans jetons au début, puis effacé à la fin du tour.
+  const glyphs = ["·", "✢", "✳", "✶", "✻", "✽"];
+  let frame = 0;
+  const spinner = setInterval(() => {
+    // Tour terminé autrement (Échap, /exit, nouveau message) : l'indicateur s'arrête.
+    if (!fakePtys.has(key) || activities.get(key)?.state !== "running" || activityTimers.get(key) !== turnTimer) return clearInterval(spinner);
+    const s = Math.floor(frame / 4);
+    const tokens = frame < 4 ? "" : ` · ↓ ${(frame * 0.15).toFixed(1)}k tokens`;
+    ptyOut(key, `\r\x1b[2K\x1b[38;5;174m${glyphs[frame % glyphs.length]}\x1b[39m Pondering… \x1b[2m(${s}s${tokens} · esc to interrupt)\x1b[22m`);
+    frame++;
+  }, 250);
+  const turnTimer = setTimeout(() => {
+    clearInterval(spinner);
+    if (!fakePtys.has(key)) return;
+    ptyOut(key, "\r\x1b[2K> ");
+    setActivity(key, line.includes("permission") ? { state: "waiting", kind: "permission", detail: "Bash" } : { state: "waiting", kind: "turn" });
+  }, 5000);
+  activityTimers.set(key, turnTimer);
 }
 
 // Les quatre états : en cours, action requise (permission, question, erreur), à toi, fermée (null).
