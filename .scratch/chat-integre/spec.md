@@ -34,7 +34,7 @@ On discute avec l'agent directement dans Claude Manager, sur les mêmes conversa
 
 ## Hors périmètre
 
-- Répondre aux demandes de permission avec des boutons de l'app (option écartée, voir ADR 0001).
+- ~~Répondre aux demandes de permission avec des boutons de l'app~~ : décidé ensuite, voir [ADR 0008](../../docs/adr/0008-permissions-en-cartes-dans-la-conversation.md).
 - Synchroniser l'organisation de Claude Desktop (ses groupes, épingles, titres) : l'organisation de Claude Manager lui est propre.
 - Sections imbriquées.
 - Recherche dans les résultats d'outils.
