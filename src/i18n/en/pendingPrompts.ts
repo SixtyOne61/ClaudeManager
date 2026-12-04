@@ -1,0 +1,27 @@
+// Texts: pendingPrompts (a project's “Up next” list, see src/pendingPrompts.ts).
+
+export default {
+  "pendingPrompts.title": "Up next",
+  "pendingPrompts.add": "Prepare a prompt",
+  "pendingPrompts.addHint": "Write a prompt now that you'll launch later in a new conversation of this project",
+  "pendingPrompts.collapse": "Collapse list",
+  "pendingPrompts.expand": "Expand list",
+  "pendingPrompts.placeholder": "The prompt to launch later…",
+  "pendingPrompts.editorHint": "{mod}+Enter to confirm, Esc to cancel",
+  "pendingPrompts.save": "Save",
+  "pendingPrompts.launch": "Launch",
+  "pendingPrompts.launchHint": "Starts a new conversation with this prompt",
+  "pendingPrompts.launchDisabled": "The project folder can't be found: unable to launch",
+  "pendingPrompts.launching": "Launching…",
+  "pendingPrompts.error.notStarted": "Not sent: Claude didn't start in time or the terminal was closed",
+  "pendingPrompts.error.cancelled": "Launch cancelled",
+  "pendingPrompts.error.noFolder": "Project folder not found",
+  "pendingPrompts.countHint": "{count, plural, one {# future prompt} other {# future prompts}}",
+  "pendingPrompts.footer": "Prepare a prompt",
+  "pendingPrompts.footerHint": "Prepare a prompt for later: it joins this project's “Up next” list",
+  "pendingPrompts.dialogTitle": "Prepare a prompt: {project}",
+  "pendingPrompts.added": "Future prompt added to “Up next” ({project})",
+  "pendingPrompts.noProject": "This conversation's project can't be found",
+  "pendingPrompts.delete": "Delete prompt",
+  "pendingPrompts.drag": "Move prompt",
+} as const satisfies Record<string, string>;

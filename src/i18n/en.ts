@@ -1,0 +1,38 @@
+// Catalogue anglais, livré avec l'app : mêmes fichiers et mêmes clés que le français
+// (src/i18n/fr/, vérifié par TypeScript pour les clés manquantes et par
+// scripts/i18n-check.mjs pour les clés en trop et les variables).
+
+import type { MessageKey } from "./fr";
+import common from "./en/common";
+import app from "./en/app";
+import project from "./en/project";
+import sidebar from "./en/sidebar";
+import hubs from "./en/hubs";
+import conversation from "./en/conversation";
+import settings from "./en/settings";
+import suggestions from "./en/suggestions";
+import slash from "./en/slash";
+import tools from "./en/tools";
+import handoff from "./en/handoff";
+import skills from "./en/skills";
+import review from "./en/review";
+import pendingPrompts from "./en/pendingPrompts";
+import errors from "./en/errors";
+
+export const EN: Record<MessageKey, string> = {
+  ...common,
+  ...app,
+  ...project,
+  ...sidebar,
+  ...hubs,
+  ...conversation,
+  ...settings,
+  ...suggestions,
+  ...slash,
+  ...tools,
+  ...handoff,
+  ...skills,
+  ...review,
+  ...pendingPrompts,
+  ...errors,
+};

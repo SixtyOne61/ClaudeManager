@@ -5,6 +5,9 @@
 // - locale()                 langue pour `Intl` (dates, nombres)
 // - setLanguage(code, dict)  change de langue (dict : textes traduits, clé → texte)
 // - FR                       catalogue de référence (français), clé → texte
+// - BUILT_IN                 langues livrées avec l'app en plus du français (anglais)
+// - resolveLanguage(choix)   langue à afficher : celle choisie, sinon celle du système si
+//                            elle est livrée avec l'app (anglais), sinon le français
 //
 // Format des textes (sous-ensemble d'ICU MessageFormat, que les traducteurs connaissent) :
 // - `{name}` : variable ;
@@ -18,6 +21,7 @@
 
 import { useSyncExternalStore } from "react";
 import { FR, type MessageKey } from "./fr";
+import { EN } from "./en";
 
 export { FR, type MessageKey };
 
@@ -25,6 +29,37 @@ export type Vars = Record<string, string | number | null | undefined>;
 
 /** Langue intégrée à l'app. */
 export const SOURCE_LANGUAGE = "fr";
+
+/**
+ * Langues livrées avec l'app, en plus du français : code → nom (dans la langue elle-même)
+ * et textes. Les autres langues sont traduites par Claude (voir translate.ts).
+ */
+export const BUILT_IN: Record<string, { name: string; messages: Record<MessageKey, string> }> = {
+  en: { name: "English", messages: EN },
+};
+
+/** Langue intégrée à l'app (le français, ou une langue de `BUILT_IN`). */
+export const isBuiltIn = (code: string) => code === SOURCE_LANGUAGE || code in BUILT_IN;
+
+/** Langues préférées du système (celles de la webview, qui suit le système). */
+function systemLanguages(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  return navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : [];
+}
+
+/**
+ * Langue par défaut, quand l'utilisateur n'en a pas choisi : celle du système si l'app la
+ * livre (« en-US » → « en »), sinon le français.
+ */
+export function defaultLanguage(system: readonly string[] = systemLanguages()): string {
+  const primary = (system[0] ?? "").split(/[-_]/)[0].toLowerCase();
+  return primary in BUILT_IN ? primary : SOURCE_LANGUAGE;
+}
+
+/** Langue à afficher : celle choisie dans les réglages (`config.language`), sinon la langue par défaut. */
+export function resolveLanguage(chosen: string | null | undefined, system?: readonly string[]): string {
+  return chosen || defaultLanguage(system);
+}
 
 let language = SOURCE_LANGUAGE;
 let dict: Partial<Record<string, string>> = {};

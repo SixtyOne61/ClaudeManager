@@ -346,7 +346,7 @@ export interface Config {
   handoffPrompt?: string | null;
   /** Hubs, dans l'ordre d'affichage (absent dans un vieux fichier). Gérés par le backend : commandes `hub*`. */
   hubs?: Hub[];
-  /** Langue de l'interface (code BCP 47) ; absente ou null : français (voir src/i18n/translate.ts). */
+  /** Langue de l'interface (code BCP 47) ; absente ou null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */
   language?: string | null;
   /** Modules et leurs réglages (absent dans un vieux fichier). */
   modules?: Modules;

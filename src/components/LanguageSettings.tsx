@@ -1,5 +1,6 @@
-// Onglet « Langue » des réglages : langues disponibles (le français, intégré, et les langues
-// déjà traduites), choix de la langue, suppression, et traduction dans une autre langue
+// Onglet « Langue » des réglages : langues disponibles (le français et l'anglais, intégrés, et
+// les langues déjà traduites), choix de la langue (jamais choisie : celle du système si elle est
+// intégrée, sinon le français, voir `resolveLanguage`), suppression, et traduction dans une autre langue
 // tapée librement (voir src/i18n/translate.ts). La traduction continue si la fenêtre est
 // fermée ; la langue est choisie automatiquement quand elle se termine sans erreur.
 
@@ -7,7 +8,7 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Languages, Trash2, X } from "lucide-react";
 import { api, errorMessage, type Config, type LanguageInfo } from "../api";
-import { SOURCE_LANGUAGE, t } from "../i18n";
+import { BUILT_IN, SOURCE_LANGUAGE, isBuiltIn, resolveLanguage, t } from "../i18n";
 import {
   cancelTranslation,
   clearTranslationJob,
@@ -20,7 +21,7 @@ import {
 } from "../i18n/translate";
 
 export function LanguageSettings(props: { config: Config; onChange: (change: (c: Config) => Config) => void }) {
-  const current = props.config.language || SOURCE_LANGUAGE;
+  const current = resolveLanguage(props.config.language);
   const job = useTranslationJob();
   const [languages, setLanguages] = useState<LanguageInfo[]>([]);
   const [pending, setPending] = useState(0);
@@ -31,12 +32,13 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
   // Liste et textes à traduire, relus quand une traduction avance ou se termine.
   const progress = job ? `${job.code}:${job.done}:${job.finished ? 1 : 0}` : "";
   useEffect(() => {
-    api.languagesList().then(setLanguages).catch(() => {});
-    if (current === SOURCE_LANGUAGE) setPending(0);
+    api.languagesList().then((l) => setLanguages(l ?? [])).catch(() => {});
+    if (isBuiltIn(current)) setPending(0);
     else pendingCount(current).then(setPending).catch(() => setPending(0));
   }, [current, progress]);
 
-  const choose = (code: string) => props.onChange((c) => ({ ...c, language: code === SOURCE_LANGUAGE ? null : code }));
+  // Le choix est toujours enregistré, français compris : absent, la langue suit le système.
+  const choose = (code: string) => props.onChange((c) => ({ ...c, language: code }));
 
   /** Traduit (ou complète) une langue, puis la choisit si tout s'est bien passé. */
   const translate = async (code: string, name: string) => {
@@ -54,7 +56,7 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
     try {
       const lang = await identifyLanguage(text);
       setInput("");
-      if (lang.code === SOURCE_LANGUAGE) return choose(SOURCE_LANGUAGE);
+      if (isBuiltIn(lang.code)) return choose(lang.code);
       const known = languages.find((l) => l.code === lang.code);
       if (known && (await pendingCount(lang.code)) === 0) return choose(lang.code);
       await translate(lang.code, known?.name ?? lang.name);
@@ -83,7 +85,9 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
   };
 
   const running = job !== null && job.finished === null;
-  const currentName = languages.find((l) => l.code === current)?.name ?? current;
+  // Une traduction enregistrée d'une langue intégrée (faite avant qu'elle le soit) est ignorée.
+  const translated = languages.filter((l) => !isBuiltIn(l.code));
+  const currentName = translated.find((l) => l.code === current)?.name ?? current;
 
   return (
     <>
@@ -92,7 +96,10 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
 
       <div className="language-list" role="radiogroup" aria-label={t("settings.tab.language")}>
         <LanguageRow name="Français" hint={t("settings.language.builtIn")} active={current === SOURCE_LANGUAGE} onChoose={() => choose(SOURCE_LANGUAGE)} />
-        {languages.map((l) => (
+        {Object.entries(BUILT_IN).map(([code, l]) => (
+          <LanguageRow key={code} name={l.name} hint={t("settings.language.builtIn")} active={current === code} onChoose={() => choose(code)} />
+        ))}
+        {translated.map((l) => (
           <LanguageRow
             key={l.code}
             name={l.name}
@@ -104,7 +111,7 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
         ))}
       </div>
 
-      {current !== SOURCE_LANGUAGE && pending > 0 && !running && (
+      {!isBuiltIn(current) && pending > 0 && !running && (
         <div className="settings-rule language-pending">
           <span>{t("settings.language.pending", { count: pending, name: currentName })}</span>
           <button type="button" className="btn small" onClick={() => translate(current, currentName)}>
