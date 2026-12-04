@@ -1053,6 +1053,8 @@ export function installDevMock() {
         return "0.1.0";
       case "plugin:updater|check":
         return null; // « Vous utilisez la dernière version »
+      case "review_list":
+        return []; // aucune review en cours (sinon `recoverOrphanLoops` échoue au démarrage)
       default:
         return null;
     }
