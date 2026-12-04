@@ -955,6 +955,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-banner-text { flex: 1; min-width: 0; }
 .review-banner .btn { height: 24px; padding: 0 8px; }
 .review-banner-reviewer { color: var(--text-muted); }
+.review-cost { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; cursor: help; }
 
 /* Fenêtre de diff (voir src/modules/review/ReviewWindow.tsx) */
 .review-window { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); }

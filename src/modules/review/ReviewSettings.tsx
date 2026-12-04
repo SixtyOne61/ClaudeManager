@@ -145,6 +145,7 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
           value={settings.model ?? ""}
           onCommit={(m) => onChange((c) => setReviewModel(c, m))}
         />
+        <small className="settings-rule-help">{t("review.settings.modelCost")}</small>
         <div className="settings-inline-actions">
           <button type="button" className="btn small ghost" disabled={!settings.model} onClick={() => onChange((c) => setReviewModel(c, ""))}>
             {t("review.settings.resetModel")}

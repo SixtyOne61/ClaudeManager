@@ -395,6 +395,47 @@ impl UsageCache {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Coût d'une conversation depuis une date (coût d'une review)
+// ---------------------------------------------------------------------------
+
+/// Somme des réponses à partir de `from_ms` (comprise), une seule fois par `message.id`.
+fn sum_since<'a>(replies: impl IntoIterator<Item = &'a Reply>, from_ms: u64) -> Tokens {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut total = Tokens::default();
+    for r in replies {
+        if r.at_ms < from_ms || r.id.as_deref().is_some_and(|id| !seen.insert(id)) {
+            continue;
+        }
+        total.add(&r.tokens);
+    }
+    total
+}
+
+impl UsageCache {
+    /// Réponses d'un fichier, relues seulement s'il a changé (date de modification et taille).
+    fn replies(&self, path: &Path, subagent: bool) -> Arc<Vec<Reply>> {
+        let Some((mtime, size)) = file_stamp(path) else { return Arc::default() };
+        if let Some((_, _, r)) = self.files.lock().unwrap().get(path).filter(|(m, s, _)| *m == mtime && *s == size) {
+            return r.clone();
+        }
+        let replies = Arc::new(read_replies(path, subagent));
+        self.files.lock().unwrap().insert(path.to_path_buf(), (mtime, size, replies.clone()));
+        replies
+    }
+
+    /// Jetons consommés par une conversation (`<id>.jsonl`) et ses sous-agents
+    /// (`<id>/subagents/*.jsonl`) depuis `from_ms` : somme des `usage` des réponses écrites
+    /// après cette date.
+    pub fn tokens_since(&self, jsonl: &Path, from_ms: u64) -> Tokens {
+        let mut files = vec![self.replies(jsonl, false)];
+        for sub in subagent_files(&jsonl.with_extension("")) {
+            files.push(self.replies(&sub, true));
+        }
+        sum_since(files.iter().flat_map(|f| f.iter()), from_ms)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,6 +545,33 @@ mod tests {
         assert_eq!(r.files_read, 0, "fichiers inchangés : relus depuis le cache");
         assert_eq!(r.conversations.len(), 1);
         assert_eq!(r.conversations[0].session_id, "s2");
+    }
+
+    #[test]
+    fn tokens_since_a_line_counts_later_replies_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("C--p").join("auteur.jsonl");
+        write(
+            &file,
+            &[
+                // Avant le lancement de la review : ignorée.
+                reply("m0", "2026-12-02T09:59:59Z", OPUS, false, (100, 100, 100, 100)),
+                r#"{"type":"user","timestamp":"2026-12-02T10:00:00Z","message":{"content":"[Review #1] ..."}}"#.to_string(),
+                // Une réponse sur deux lignes : comptée une fois.
+                reply("m1", "2026-12-02T10:00:01Z", OPUS, false, (3, 1000, 0, 10)),
+                reply("m1", "2026-12-02T10:00:02Z", OPUS, false, (3, 1000, 0, 10)),
+                reply("m2", "2026-12-02T10:05:00Z", OPUS, false, (1, 50, 1000, 20)),
+            ],
+        );
+        write(&dir.path().join("C--p").join("auteur").join("subagents").join("agent-a.jsonl"), &[reply("a1", "2026-12-02T10:01:00Z", HAIKU, true, (2, 0, 0, 7))]);
+        let from = iso_ms("2026-12-02T10:00:00Z").unwrap();
+        let cache = UsageCache::default();
+        assert_eq!(cache.tokens_since(&file, from), t(3 + 1 + 2, 1050, 1000, 37));
+        // Depuis le début : la réponse d'avant compte aussi ; depuis plus tard : rien.
+        assert_eq!(cache.tokens_since(&file, 0), t(106, 1150, 1100, 137));
+        assert_eq!(cache.tokens_since(&file, from + 3_600_000), Tokens::default());
+        // Fichier absent : zéro.
+        assert_eq!(cache.tokens_since(&dir.path().join("absent.jsonl"), 0), Tokens::default());
     }
 
     #[test]

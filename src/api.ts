@@ -442,6 +442,14 @@ export interface Review {
   updatedAt: number;
 }
 
+/** Coût d'une review : jetons du reviewer et de l'auteur depuis `/pair-review`. */
+export interface ReviewCost {
+  reviewer: Tokens;
+  author: Tokens;
+  /** Passages du reviewer dans la boucle en cours (ou la dernière) ; 0 s'il n'a pas répondu. */
+  iterations: number;
+}
+
 /** Lecture du tour du reviewer. */
 export type ReviewerTurn =
   | { kind: "noReply" }
@@ -607,6 +615,7 @@ export const api = {
   reviewReviewerFollowup: (authorId: string) => invoke<string>("review_reviewer_followup", { authorId }),
   reviewStopLoop: (authorId: string, reason: ReviewStopReason) => invoke<Review>("review_stop_loop", { authorId, reason }),
   reviewCancel: (authorId: string) => invoke<Review>("review_cancel", { authorId }),
+  reviewCost: (authorId: string) => invoke<ReviewCost>("review_cost", { authorId }),
   reviewSetChange: (authorId: string, change: string) => invoke<Review>("review_set_change", { authorId, change }),
   reviewSetCommitMessage: (authorId: string, message: string) => invoke<Review>("review_set_commit_message", { authorId, message }),
   reviewCommitRequest: (authorId: string) => invoke<string>("review_commit_request", { authorId }),

@@ -4,11 +4,13 @@
 //   jamais, ADR 0004) ;
 // - chez l'auteur, après la boucle : la review attend ta relecture (« Ouvrir la review ») ;
 // - chez le reviewer : lien vers l'auteur.
+// Chez l'auteur, le bandeau affiche aussi le coût de la review (jetons depuis `/pair-review`).
 
 import { ArrowLeft, ArrowRight, FileDiff, Loader2, ShieldAlert, Square, X } from "lucide-react";
 import { useActivities, isAwaitingPermission } from "../../activity";
 import { api, type ReviewStopReason } from "../../api";
 import { t, type MessageKey } from "../../i18n";
+import { ReviewCostLabel } from "./ReviewCost";
 import { interruptReview, reviewOfAuthor, reviewOfReviewer, useReviewRun, useReviews, type LoopStep } from "./loop";
 
 /** Texte du bandeau après la boucle, selon la raison de l'arrêt. */
@@ -64,6 +66,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
                 ? t("review.banner.interrupting")
                 : t(STEP[run.step], vars)}
         </span>
+        <ReviewCostLabel review={asAuthor} />
         <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />
         </button>
@@ -84,6 +87,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
         <span className="review-banner-text">
           {t(STOPPED[asAuthor.stopReason ?? "approved"], { open, remarks, turns })}
         </span>
+        <ReviewCostLabel review={asAuthor} />
         <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />
         </button>

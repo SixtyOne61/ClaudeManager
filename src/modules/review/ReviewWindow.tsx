@@ -27,6 +27,7 @@ import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { parseUnified, toSplit, type DiffRow } from "./diff";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
+import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentComposer, ThreadView, sendThreadToAuthor } from "./ThreadView";
 import { ApproveBar } from "./ApproveBar";
@@ -216,6 +217,7 @@ function ReviewScreen({ review }: { review: Review }) {
         <strong className="review-header-title">{t("review.window.heading", { folder: folderName(cwd) })}</strong>
         {isP4 && <ChangelistPicker review={review} />}
         <span className="review-tag">{t("review.window.openThreads", { count: unresolved })}</span>
+        <ReviewCostLabel review={review} />
         <span className="review-header-spacer" />
         {review.phase === "loop" && (
           <span className="review-thread-state">

@@ -57,7 +57,7 @@ export function formatUsd(n: number): string {
 const formatPct = (r: number) => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 0 }).format(r);
 
 /** Infobulle détaillée d'un ensemble de jetons. */
-function tokensTitle(tk: Tokens, sub?: Tokens): string {
+export function tokensTitle(tk: Tokens, sub?: Tokens): string {
   const lines = [
     t("app.usage.detail.input", { tokens: formatTokens(tk.input) }),
     t("app.usage.detail.cacheWrite", { tokens: formatTokens(tk.cacheWrite) }),

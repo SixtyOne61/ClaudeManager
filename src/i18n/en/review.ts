@@ -15,6 +15,7 @@ export default {
   "review.settings.maxIterationsHelp": "Beyond that, the diff window opens with the remarks still open: you decide.",
   "review.settings.model": "Reviewer model",
   "review.settings.modelDefault": "default: {model}",
+  "review.settings.modelCost": "Opus reviews better but costs more tokens than Sonnet, at every iteration.",
   "review.settings.resetModel": "Restore default",
   "review.settings.projectTitle": "Per project",
   "review.settings.projectAdd": "Add a project",
@@ -158,4 +159,8 @@ export default {
   "review.banner.cancelTitle": "Cancel this review (nothing is pushed)",
   "review.banner.isReviewer": "This conversation is the reviewer of another conversation (read-only).",
   "review.banner.openAuthor": "View the author",
+  "review.cost.summary": "Cost: reviewer {reviewer} · author {author} tokens · {n, plural, =0 {no iteration} one {# iteration} other {# iterations}}",
+  "review.cost.title": "Tokens used since /pair-review (sum of the replies, subagents included).",
+  "review.cost.reviewer": "Reviewer",
+  "review.cost.author": "Author",
 } as const satisfies Record<string, string>;

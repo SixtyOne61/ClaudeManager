@@ -20,4 +20,4 @@ L'app ne dépense presque rien elle-même ; le levier est d'aider l'utilisateur 
 | 02 | Tableau de bord d'usage | resolved |
 | 03 | Poids du contexte de départ par projet | resolved |
 | 04 | Suggestion « reprise sans cache » | resolved |
-| 05 | Coût d'une review | ready-for-agent |
+| 05 | Coût d'une review | resolved |

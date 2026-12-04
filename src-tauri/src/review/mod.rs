@@ -417,6 +417,34 @@ pub mod commands {
         save(&app, r)
     }
 
+    /// Coût d'une review : jetons du reviewer et de l'auteur depuis `/pair-review`.
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct ReviewCost {
+        pub reviewer: crate::usage::Tokens,
+        pub author: crate::usage::Tokens,
+        /// Passages du reviewer dans la boucle en cours (ou la dernière) ; 0 s'il n'a pas répondu.
+        pub iterations: u32,
+    }
+
+    /// Jetons consommés par le reviewer et par l'auteur depuis le lancement de la review
+    /// (somme des `usage` de leurs réponses écrites après `started_at`, sous-agents compris).
+    #[tauri::command(async)]
+    pub fn review_cost(app: AppHandle, author_id: String) -> Result<ReviewCost, String> {
+        let r = load(&app, &author_id)?;
+        let state = app.state::<crate::AppState>();
+        let cache = app.state::<crate::usage::UsageCache>();
+        let tokens = |id: &str| {
+            crate::conversation::locate(state.scanner.root(), id, Some(&r.cwd))
+                .map(|path| cache.tokens_since(&path, r.started_at))
+                .unwrap_or_default()
+        };
+        let reviewer = tokens(&r.reviewer_id);
+        let author = tokens(&r.author_id);
+        let iterations = if reviewer == crate::usage::Tokens::default() { 0 } else { r.iteration + 1 };
+        Ok(ReviewCost { reviewer, author, iterations })
+    }
+
     /// Abandonne la review (elle reste lisible, mais close).
     #[tauri::command]
     pub fn review_cancel(app: AppHandle, author_id: String) -> Result<Review, String> {

@@ -15,6 +15,7 @@ export default {
   "review.settings.maxIterationsHelp": "Au-delà, la fenêtre de diff s'ouvre avec les remarques encore ouvertes : c'est toi qui tranches.",
   "review.settings.model": "Modèle du reviewer",
   "review.settings.modelDefault": "par défaut : {model}",
+  "review.settings.modelCost": "Opus relit mieux mais coûte plus cher en jetons que Sonnet, à chaque itération.",
   "review.settings.resetModel": "Rétablir le défaut",
   "review.settings.projectTitle": "Par projet",
   "review.settings.projectAdd": "Ajouter un projet",
@@ -158,4 +159,8 @@ export default {
   "review.banner.cancelTitle": "Abandonner cette review (rien n'est poussé)",
   "review.banner.isReviewer": "Cette conversation est le reviewer d'une autre conversation (lecture seule).",
   "review.banner.openAuthor": "Voir l'auteur",
+  "review.cost.summary": "Coût : reviewer {reviewer} · auteur {author} jetons · {n, plural, =0 {aucune itération} one {# itération} other {# itérations}}",
+  "review.cost.title": "Jetons consommés depuis /pair-review (somme des réponses, sous-agents compris).",
+  "review.cost.reviewer": "Reviewer",
+  "review.cost.author": "Auteur",
 } as const satisfies Record<string, string>;
