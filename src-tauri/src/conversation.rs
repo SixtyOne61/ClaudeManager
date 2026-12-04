@@ -287,6 +287,18 @@ pub fn locate(root: &Path, session_id: &str, cwd: Option<&str>) -> Option<PathBu
 /// Lit la conversation à partir de `offset` (numéro de ligne `line`). Ne plante jamais :
 /// une erreur de lecture arrête simplement le morceau.
 pub fn read_chunk(path: &Path, offset: u64, line: u32) -> Chunk {
+    read_from(path, offset, line, true)
+}
+
+/// Toute la conversation, depuis la première ligne, même pour un gros fichier (export
+/// Markdown, voir export.rs). Résultats d'outils complets (tronqués à [`MAX_TEXT_CHARS`]).
+pub fn read_all(path: &Path) -> Chunk {
+    read_from(path, 0, 0, false)
+}
+
+/// Lecture à partir de `offset` ; `tail` : à la première lecture d'un gros fichier, seule la
+/// fin ([`INITIAL_TAIL_BYTES`]).
+fn read_from(path: &Path, offset: u64, line: u32, tail: bool) -> Chunk {
     let Ok(mut file) = File::open(path) else { return Chunk::default() };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut chunk = Chunk { exists: true, ..Default::default() };
@@ -296,7 +308,7 @@ pub fn read_chunk(path: &Path, offset: u64, line: u32) -> Chunk {
         chunk.reset = true;
         (pos, line_no) = (0, 0);
     }
-    if pos == 0 && len > INITIAL_TAIL_BYTES {
+    if tail && pos == 0 && len > INITIAL_TAIL_BYTES {
         // Gros fichier : seulement la fin, en comptant les lignes sautées pour garder les
         // mêmes numéros que la recherche.
         let start = len - INITIAL_TAIL_BYTES;

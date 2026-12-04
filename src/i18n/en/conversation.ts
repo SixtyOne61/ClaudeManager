@@ -188,4 +188,14 @@ export default {
   "conversation.worktree.tooLong": "64 characters at most.",
   "conversation.worktree.invalidChars": "Letters, digits, “-”, “_” or “.” only, starting with a letter or digit.",
   "conversation.worktree.invalidEnd": "No “..”, and no “.” or “.lock” at the end.",
+  // Markdown export (src/conversationExport.ts, src-tauri/src/export.rs): menu, then file labels
+  "conversation.export.menu": "Export as Markdown…",
+  "conversation.export.dialogTitle": "Export the conversation as Markdown",
+  "conversation.export.done": "Conversation exported: {path}",
+  "conversation.export.project": "Project",
+  "conversation.export.date": "Date",
+  "conversation.export.user": "You",
+  "conversation.export.assistant": "Claude",
+  "conversation.export.sentTo": "Message sent to",
+  "conversation.export.receivedFrom": "Message received from",
 } as const satisfies Record<string, string>;

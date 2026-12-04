@@ -26,6 +26,7 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
+  FileDown,
   FolderPlus,
   FolderTree,
   GripVertical,
@@ -72,6 +73,7 @@ import {
 import { t } from "../i18n";
 import { TextPrompt } from "./Dialogs";
 import { ColorPicker } from "./ColorPicker";
+import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { UpdateButton } from "./UpdateButton";
 import { UsageLimits } from "./UsageLimits";
 import { ActivityCounts, ActivityDot } from "./Activity";
@@ -139,6 +141,8 @@ interface Props {
   hubActions: HubActions;
   /** Conversation déposée sur un hub (glisser un membre d'un hub à l'autre, onglet Hubs). */
   onDropOnHub: (hubId: string, sessionId: string) => void;
+  /** « Exporter en Markdown… » (menu contextuel d'une conversation). */
+  onExportConversation?: (s: SessionInfo, project: ProjectInfo) => void;
 }
 
 /** Vue de la barre latérale : projets, conversations du projet courant, ou hubs. */
@@ -430,6 +434,7 @@ function SidebarImpl(props: Props) {
           onOpen={props.onOpenConversation}
           onConfigChange={props.onConfigChange}
           onNew={props.onNewConversation}
+          onExport={props.onExportConversation}
         />
       )}
       {!reduced && view === "hubs" && (
@@ -580,6 +585,7 @@ function ConversationsPanel(props: {
   /** Nouvelle conversation dans le terminal intégré, rangée dans la section (null = section par défaut). */
   onNew: (project: ProjectInfo, sectionId: string | null) => void;
   onConfigChange: (change: (c: Config) => Config) => void;
+  onExport?: (s: SessionInfo, project: ProjectInfo) => void;
 }) {
   const { project, config } = props;
   /** `parentId` : section qui reçoit la nouvelle section (null = premier niveau). */
@@ -595,6 +601,8 @@ function ConversationsPanel(props: {
   const sameIds = useSameIds();
   const { onOpen } = props;
   const openRow = useCallback((s: SessionInfo) => projectRef.current && onOpen(s, projectRef.current), [onOpen]);
+  const { onExport } = props;
+  const exportRow = useCallback((s: SessionInfo) => projectRef.current && onExport?.(s, projectRef.current), [onExport]);
   if (!project) return <div className="sidebar-scroll"><div className="empty-zone">{t("sidebar.conversations.noProject")}</div></div>;
   const list = [...project.sessions].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = groupBySection(config, project.key, list);
@@ -686,6 +694,7 @@ function ConversationsPanel(props: {
       selected={props.activeSessionId === s.id}
       activity={props.activities.get(s.id)}
       onOpen={openRow}
+      onExport={props.onExport ? exportRow : undefined}
     />
   );
 
@@ -796,9 +805,20 @@ const ConversationRow = memo(function ConversationRow(props: {
   selected: boolean;
   activity?: import("../activity").Activity;
   onOpen: (s: SessionInfo) => void;
+  /** Menu contextuel « Exporter en Markdown… » (absent : pas de menu). */
+  onExport?: (s: SessionInfo) => void;
 }) {
-  const { session: s } = props;
+  const { session: s, onExport } = props;
   const drag = useDraggable({ id: "v:" + s.id });
+  const [menu, setMenu] = useState<MenuPosition | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  // Une conversation provisoire n'a pas encore de fichier : rien à exporter.
+  const onContextMenu = onExport && !s.provisional
+    ? (e: React.MouseEvent) => {
+        e.preventDefault();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }
+    : undefined;
   return (
     <div
       ref={drag.setNodeRef}
@@ -806,11 +826,19 @@ const ConversationRow = memo(function ConversationRow(props: {
       style={{ ...colorStyle(props.color), opacity: drag.isDragging ? 0.35 : 1 }}
       title={s.firstPrompt ?? s.title}
       onClick={() => props.onOpen(s)}
+      onContextMenu={onContextMenu}
       {...drag.attributes}
       {...drag.listeners}
     >
       <ActivityDot activity={props.activity} />
       <span className="project-name">{s.title}</span>
+      {menu && onExport && (
+        <ContextMenu at={menu} onClose={closeMenu}>
+          <button className="menu-item" role="menuitem" onClick={() => onExport(s)}>
+            <FileDown size={13} /> {t("conversation.export.menu")}
+          </button>
+        </ContextMenu>
+      )}
       <AnalysingBadge sessionId={s.id} />
       <HubLinkIcon config={props.config} sessionId={s.id} />
       <ConversationSuggestionIcon sessionId={s.id} />

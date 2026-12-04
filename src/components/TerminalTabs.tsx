@@ -5,7 +5,9 @@
 // Quand chaque onglet a un groupe (réglage « Regrouper les onglets », calculé dans App.tsx),
 // les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut.
 
-import { FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { useCallback, useState } from "react";
+import { FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView } from "./TerminalView";
 import { ActivityDot } from "./Activity";
 import { useActivities } from "../activity";
@@ -57,14 +59,19 @@ interface BarProps {
   active: string | null;
   onSelect: (tab: string | null) => void;
   onClose: (t: OpenTerminal) => void;
+  /** « Exporter en Markdown… » (menu contextuel d'un onglet). */
+  onExport?: (t: OpenTerminal) => void;
   /** Placé à droite des onglets (rappel « Skills proposés ») ; affiche la barre même sans onglet. */
   extra?: React.ReactNode;
 }
 
-export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, extra }: BarProps) {
+export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, extra }: BarProps) {
   // État de chaque conversation ouverte : pastille dans son onglet.
   const activities = useActivities();
   const asleep = useAsleep();
+  // Menu contextuel ouvert sur un onglet.
+  const [menu, setMenu] = useState<{ at: MenuPosition; tab: OpenTerminal } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
   if (terminals.length === 0 && !extra) return null;
   const renderTab = (t: TabInfo) => (
     <div
@@ -74,6 +81,14 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       className={"terminal-tab" + (active === t.sessionId ? " active" : "")}
       onClick={() => onSelect(t.sessionId)}
       onAuxClick={(e) => e.button === 1 && onClose(t)}
+      onContextMenu={
+        onExport
+          ? (e) => {
+              e.preventDefault();
+              setMenu({ at: { x: e.clientX, y: e.clientY }, tab: t });
+            }
+          : undefined
+      }
       title={
         t.group
           ? `${t.title}\n${tr(t.group.kind === "hub" ? "conversation.tabs.groupHub" : "conversation.tabs.groupProject", { name: t.group.name })}\n${t.cwd}`
@@ -125,6 +140,13 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
           ))
         : terminals.map(renderTab)}
       {extra && <span className="terminal-tabs-extra">{extra}</span>}
+      {menu && onExport && (
+        <ContextMenu at={menu.at} onClose={closeMenu}>
+          <button className="menu-item" role="menuitem" onClick={() => onExport(menu.tab)}>
+            <FileDown size={13} /> {tr("conversation.export.menu")}
+          </button>
+        </ContextMenu>
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ mod commands_list;
 mod config;
 mod context;
 mod conversation;
+mod export;
 mod handoff;
 mod hubs;
 mod languages;
@@ -223,6 +224,34 @@ fn tool_result_read(state: State<AppState>, session_id: String, cwd: Option<Stri
     conversation::locate(state.scanner.root(), &session_id, cwd.as_deref())
         .and_then(|path| conversation::read_tool_result(&path, offset, line, &tool_use_id))
         .ok_or_else(|| "tool result not found".to_string())
+}
+
+/// Export Markdown d'une conversation (conversation-vivante 08) : le `.jsonl` complet est
+/// relu et converti (voir export.rs), puis écrit à `path`, choisi par l'utilisateur dans la
+/// boîte d'enregistrement. `title` et `project` : tels qu'affichés ; la date vient du fichier.
+#[tauri::command(async)]
+fn conversation_export(
+    state: State<AppState>,
+    session_id: String,
+    cwd: Option<String>,
+    path: String,
+    title: String,
+    project: Option<String>,
+    labels: export::Labels,
+) -> Result<(), String> {
+    actions::validate_session_id(&session_id)?;
+    let file = conversation::locate(state.scanner.root(), &session_id, cwd.as_deref())
+        .ok_or_else(|| ui_err("export.notFound", json!({})))?;
+    let info = sessions::read_session(&file, "");
+    let chunk = conversation::read_all(&file);
+    let header = export::Header {
+        title: &title,
+        project: project.as_deref(),
+        created_at: info.as_ref().and_then(|i| i.created_at.as_deref()),
+        cwd: cwd.as_deref().or(info.as_ref().and_then(|i| i.cwd.as_deref())),
+    };
+    let md = export::to_markdown(&header, &chunk.entries, &labels);
+    std::fs::write(&path, md).map_err(|e| ui_err("export.writeFailed", json!({ "path": path, "detail": e.to_string() })))
 }
 
 /// Aperçu d'un appel d'outil demandé (carte de permission, ADR 0008) : titre, précision et
@@ -1113,6 +1142,7 @@ pub fn run() {
             search_all,
             conversation_read,
             tool_result_read,
+            conversation_export,
             conversation_tool_preview,
             list_slash_commands,
             get_config,

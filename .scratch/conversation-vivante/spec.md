@@ -25,7 +25,7 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 | 05 | Coloration syntaxique des blocs de code | resolved |
 | 06 | Sous-agents dépliables | ready-for-agent |
 | 07 | Palette de commandes (Ctrl+K) | ready-for-agent |
-| 08 | Export Markdown d'une conversation | ready-for-agent |
+| 08 | Export Markdown d'une conversation | resolved |
 | 09 | Dupliquer une conversation (fork) | ready-for-agent |
 | 10 | Autocomplétion `@fichier` dans la zone de saisie | ready-for-agent |
 | 11 | Demandes de permission en cartes dans la conversation (ADR 0008) | resolved |

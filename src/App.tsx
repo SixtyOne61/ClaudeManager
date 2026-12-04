@@ -77,6 +77,7 @@ import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
 import { useStable } from "./useStable";
+import { exportConversation } from "./conversationExport";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
@@ -685,6 +686,17 @@ export default function App() {
   const projectLabel = (key: string): string => {
     const p = projects.get(key);
     return p ? projectName(p, config) : key;
+  };
+
+  /** « Exporter en Markdown… » : boîte d'enregistrement puis écriture par le backend (src/conversationExport.ts). */
+  const exportMarkdown = async (sessionId: string, cwd: string | null, title: string) => {
+    const found = findSession(sessionId);
+    try {
+      const path = await exportConversation({ sessionId, cwd, title, project: found ? projectName(found.p, config) : null });
+      if (path) toast(t("conversation.export.done", { path }));
+    } catch (e) {
+      showError(e);
+    }
   };
 
   const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
@@ -1313,6 +1325,7 @@ export default function App() {
         onAddHub={stable.fn("sidebar.addHub", () => setDialog({ kind: "newHub" }))}
         hubActions={hubActions}
         onDropOnHub={stable.fn("sidebar.dropOnHub", dropOnHub)}
+        onExportConversation={stable.fn("sidebar.export", (s: SessionInfo, p: ProjectInfo) => exportMarkdown(s.id, s.cwd ?? p.path, s.title))}
       />
 
       <div className="main-column">
@@ -1323,7 +1336,7 @@ export default function App() {
           setSelection({ kind: "project", key: activeProject.key });
         }
         setActiveTerminal(id);
-      }} onClose={closeTerminal} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}

@@ -1378,6 +1378,13 @@ export function installDevMock() {
       }
       case "plugin:dialog|ask":
         return window.confirm(String(a.message));
+      case "plugin:dialog|save": {
+        // Export Markdown : chemin fictif, rien n'est écrit (voir `conversation_export`).
+        const name = (a.options as { defaultPath?: string } | undefined)?.defaultPath ?? "conversation.md";
+        return "C:\\Exports\\" + name;
+      }
+      case "conversation_export":
+        return null; // fichier « écrit » (rien sur le disque en mode démo)
       case "plugin:dialog|message": {
         // `ask` avec des libellés personnalisés passe par ici : renvoie le libellé choisi.
         const custom = (a.buttons as { OkCancelCustom?: [string, string] } | undefined)?.OkCancelCustom;
