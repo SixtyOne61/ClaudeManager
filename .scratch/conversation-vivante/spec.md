@@ -18,8 +18,8 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 
 | Ticket | Sujet | Statut |
 | --- | --- | --- |
-| 01 | Bandeau d'activité « Claude réfléchit » lu dans le terminal | ready-for-agent |
-| 02 | Notifications système, désactivables | ready-for-agent |
+| 01 | Bandeau d'activité « Claude réfléchit » lu dans le terminal | resolved |
+| 02 | Notifications système, désactivables | resolved |
 | 03 | Raisonnement repliable | ready-for-agent |
 | 04 | Liste de tâches (TodoWrite) épinglée | ready-for-agent |
 | 05 | Coloration syntaxique des blocs de code | ready-for-agent |
@@ -29,6 +29,7 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 | 09 | Dupliquer une conversation (fork) | ready-for-agent |
 | 10 | Autocomplétion `@fichier` dans la zone de saisie | ready-for-agent |
 | 11 | Permissions et `AskUserQuestion` en cartes cliquables | ready-for-human |
+| 12 | Instance unique de l'app (clic sur une notification) | ready-for-agent |
 
 ## Hors périmètre
 
