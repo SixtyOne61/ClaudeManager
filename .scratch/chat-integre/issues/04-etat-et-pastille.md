@@ -1,6 +1,6 @@
 # État des conversations et pastille d'activité
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 ## Ce qu'on veut
@@ -20,3 +20,7 @@ Chaque conversation affiche son **état** par une pastille colorée : *en cours*
 - La pastille passe à *en cours* quand on envoie un message, à *attend ta réponse* quand l'agent demande une permission ou finit son tour, sans délai visible.
 - Les compteurs du projet et de la catégorie suivent.
 - Les hooks déjà configurés par l'utilisateur continuent de fonctionner.
+
+## Comments
+
+- Fait : `d8f2795`, fusion `8f74f9c` ; quatre états ensuite (`2f8c916`, fusion `c238d61`). Statut mis à jour le 2026-12-04 après vérification du code.

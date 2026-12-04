@@ -1,6 +1,6 @@
 # Interface de conversation par-dessus le terminal
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 04
 
 ## Ce qu'on veut
@@ -25,3 +25,7 @@ Le terminal intégré est caché derrière une interface dessinée par l'app, pr
 ## Fait quand
 
 - On mène une conversation entière depuis la zone de saisie. Le terminal n'apparaît que pour valider une permission, puis redescend.
+
+## Comments
+
+- Fait : `d27e469`. Statut mis à jour le 2026-12-04 après vérification du code.

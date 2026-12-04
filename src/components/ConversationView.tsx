@@ -6,16 +6,20 @@
 // Les liens `http(s)` des réponses s'ouvrent dans le navigateur ; les blocs de commande
 // (`bash`, `powershell`, `cmd`…) ont un bouton ▶ pour les exécuter (`CodeRunner`).
 
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { baseName, composeMessage, isImagePath, splitAttachments } from "../attachments";
-import { ChevronDown, ChevronRight, File as FileIcon, Image as ImageIcon, Inbox, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, TriangleAlert, X } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, CircleDot, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
 import {
-  groupEntries,
+  latestTodos,
   messageKey,
+  regroup,
+  type ThinkingEntry,
+  type Todo,
+  type Grouping,
   type ClaudeItem,
   type ConversationData,
   type ConversationEntry,
@@ -25,6 +29,7 @@ import {
 } from "../conversation";
 import { ConversationLinksContext, resolvePeer, useMessagingDirectory } from "../messages";
 import { renderMarkdown } from "../markdown";
+import { useHighlighter } from "../highlight";
 import { GrillAnswers, grillHtml, isGrillAnswer } from "./Grill";
 import { ActionGroup } from "./ConversationActions";
 import type { SearchFocus } from "./GlobalSearch";
@@ -35,12 +40,15 @@ import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
 import { isRunnableLang } from "../runner";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
+import { tokens as formatTokens } from "./ConversationFooter";
 
 
 /** Dossier de la conversation : les commandes des blocs ▶ s'y exécutent. */
 const CwdContext = createContext<string | null>(null);
 /** Identifiant de la conversation : copie d'une image jointe disparue (visionneuse). */
 const SessionContext = createContext<string | null>(null);
+/** Réglage *Affichage* « Afficher le raisonnement de Claude » (fourni par App, oui par défaut). */
+export const ShowThinkingContext = createContext(true);
 
 interface Props {
   data: ConversationData;
@@ -63,14 +71,51 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
-  // Tours de Claude et groupes d'actions consécutives.
-  const blocks = useMemo(() => groupEntries(data.entries), [data.entries]);
+  // Raisonnement masqué par le réglage : ses éléments sont retirés avant le regroupement (les
+  // actions qu'il séparait restent ainsi dans un même groupe). Les objets gardés sont les mêmes :
+  // le regroupement incrémental reconnaît la suite.
+  const showThinking = useContext(ShowThinkingContext);
+  const entries = useMemo(
+    () => (showThinking ? data.entries : data.entries.filter((e) => e.kind !== "thinking")),
+    [data.entries, showThinking],
+  );
+
+  // Tours de Claude et groupes d'actions consécutives, regroupés au fil des lectures : les
+  // blocs déjà affichés gardent le même objet et leurs composants (`memo`) ne sont pas redessinés.
+  const grouping = useRef<Grouping | null>(null);
+  const blocks = useMemo(() => {
+    grouping.current = regroup(grouping.current, entries);
+    return grouping.current.blocks;
+  }, [entries]);
+
+  // Liste de tâches épinglée : dernier `TodoWrite`, cherché à part dans les éléments lus.
+  const pinned = useMemo(() => latestTodos(data.entries), [data.entries]);
+
+  // `onEdit` change à chaque rendu du parent : relais stable pour ne pas redessiner les bulles.
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  const editMessage = useCallback((m: EditableMessage) => onEditRef.current?.(m), []);
 
   // Reste collé en bas quand de nouveaux éléments arrivent, si on y était déjà.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [data.entries, hidden]);
+
+  // Les blocs hors de l'écran ne sont pas dessinés (`content-visibility: auto`, hauteur
+  // estimée) : leur vraie hauteur n'est connue qu'en arrivant près d'eux, et celle des derniers
+  // juste après le défilement en bas. Collé en bas, on y reste quand le contenu change de taille.
+  const innerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    const inner = innerRef.current;
+    if (!el || !inner) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
 
   // Résultat de la recherche globale : défile jusqu'au message, dès qu'il est affiché.
   const pendingFocus = useRef<SearchFocus | null>(null);
@@ -87,6 +132,9 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     pendingFocus.current = null;
     atBottom.current = false;
     el.scrollIntoView({ block: "center" });
+    // Les blocs traversés n'avaient qu'une hauteur estimée : une fois dessinés, le message a pu
+    // bouger. On recentre après deux images (blocs maintenant dessinés à leur vraie taille).
+    requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.scrollIntoView({ block: "center" })));
     el.classList.add("search-focused");
     setTimeout(() => el.classList.remove("search-focused"), 2500);
   }, [focus, data.entries, hidden]);
@@ -114,7 +162,8 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     >
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>
-      <div className="conversation-inner">
+      <div className="conversation-inner" ref={innerRef}>
+        {pinned && <PinnedTodos sessionKey={sessionId ?? ""} todos={pinned.todos} settled={pinned.settled} />}
         {data.headSkipped && <div className="conv-notice">{t("conversation.view.headSkipped")}</div>}
         {data.exists === false && <div className="conv-empty">{t("conversation.view.newConversation")}</div>}
         {data.exists && data.entries.length === 0 && <div className="conv-empty">{t("conversation.view.noMessages")}</div>}
@@ -126,19 +175,12 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
                   key={b.key}
                   entry={b.entry}
                   replaced={replaced?.has(messageKey(b.entry)) ?? false}
-                  onEdit={editable && onEdit && editable.line === b.entry.line ? () => onEdit(editable) : undefined}
+                  editable={editable && onEdit && editable.line === b.entry.line ? editable : null}
+                  onEdit={editMessage}
                 />
               );
             case "notice":
-              return (
-                <div key={b.key} className="conv-notice" data-line={b.entry.line} data-uuid={b.entry.uuid ?? undefined}>
-                  {b.entry.code === "compacted"
-                    ? t("conversation.notice.compacted")
-                    : b.entry.code === "interrupted"
-                      ? t("conversation.notice.interrupted")
-                      : b.entry.text}
-                </div>
-              );
+              return <Notice key={b.key} entry={b.entry} />;
             case "message":
               return <CrossMessage key={b.key} entry={b.entry} />;
             case "claude":
@@ -152,19 +194,32 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
   );
 }
 
+// Les blocs de premier niveau (bulle, notice, message reçu, tour de Claude) sont en `memo` :
+// un bloc que le regroupement n'a pas recréé (voir `regroup`) n'est pas redessiné.
+
+/** Notice de la conversation (interruption, compaction…). */
+const Notice = memo(function Notice({ entry }: { entry: Extract<ConversationEntry, { kind: "notice" }> }) {
+  return (
+    <div className="conv-notice" data-line={entry.line} data-uuid={entry.uuid ?? undefined}>
+      {entry.code === "compacted" ? t("conversation.notice.compacted") : entry.code === "interrupted" ? t("conversation.notice.interrupted") : entry.text}
+    </div>
+  );
+});
+
 interface BubbleProps {
   entry: Extract<ConversationEntry, { kind: "user" }>;
   /** Remplacé par une version modifiée (affiché en retrait). */
   replaced: boolean;
-  /** Présent tant que le message peut être modifié. */
-  onEdit?: () => void;
+  /** Ce message, tant qu'il peut être modifié (sinon null). */
+  editable: EditableMessage | null;
+  onEdit: (m: EditableMessage) => void;
 }
 
-function UserBubble({ entry, replaced, onEdit }: BubbleProps) {
+const UserBubble = memo(function UserBubble({ entry, replaced, editable, onEdit }: BubbleProps) {
   return (
     <div className={"conv-user" + (replaced ? " replaced" : "")} data-line={entry.line} data-uuid={entry.uuid ?? undefined}>
-      {onEdit && (
-        <button className="conv-edit-btn" onClick={onEdit} title={t("conversation.bubble.editTitle")}>
+      {editable && (
+        <button className="conv-edit-btn" onClick={() => onEdit(editable)} title={t("conversation.bubble.editTitle")}>
           <Pencil size={13} />
         </button>
       )}
@@ -182,7 +237,7 @@ function UserBubble({ entry, replaced, onEdit }: BubbleProps) {
       </div>
     </div>
   );
-}
+});
 
 /** Texte d'un message, ses pièces jointes (mentions `@"chemin"`) en pastilles au-dessus. */
 function UserText({ text }: { text: string }) {
@@ -210,21 +265,23 @@ function UserText({ text }: { text: string }) {
 
 const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: number; uuid: string | null; text: string }) {
   // Série de questions (skill « grilling ») : une carte par question.
-  const html = useMemo(() => grillHtml(text) ?? renderMarkdown(text), [text]);
+  // `hl` : rendu refait en couleur quand le moteur de coloration est chargé.
+  const hl = useHighlighter();
+  const html = useMemo(() => grillHtml(text) ?? renderMarkdown(text), [text, hl]);
   const ref = useRef<HTMLDivElement>(null);
   const cwd = useContext(CwdContext);
   const [blocks, setBlocks] = useState<RunnableBlock[]>([]);
 
-  // Blocs de commande : chacun est enveloppé (`.code-block`) et reçoit, sous son `<pre>`, un
-  // emplacement où `CodeRunner` dessine son bouton ▶ et son terminal. Refait quand le HTML
-  // change (React le remplace alors en entier).
+  // Blocs de code : chacun est enveloppé (`.code-block`) et reçoit, sous son `<pre>`, un
+  // emplacement où `CodeRunner` dessine son bouton « Copier » et, pour un bloc de commande
+  // (`.runnable`), son bouton ▶ et son terminal. Refait quand le HTML change (React le
+  // remplace alors en entier).
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     const found: RunnableBlock[] = [];
     root.querySelectorAll<HTMLElement>("pre > code").forEach((code, i) => {
       const lang = /(?:^|\s)language-([\w+-]+)/.exec(code.className)?.[1] ?? "";
-      if (!isRunnableLang(lang)) return;
       const pre = code.parentElement!;
       let wrap = pre.parentElement!;
       if (!wrap.classList.contains("code-block")) {
@@ -233,6 +290,7 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
         pre.replaceWith(wrap);
         wrap.appendChild(pre);
       }
+      wrap.classList.toggle("runnable", isRunnableLang(lang));
       let host = wrap.querySelector<HTMLElement>(":scope > .code-runner");
       if (!host) {
         host = document.createElement("div");
@@ -255,7 +313,7 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
 });
 
 /** Tour de Claude : étiquette « Claude », puis ses textes et groupes d'actions. */
-function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
+const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
   return (
     <div className="conv-claude">
       <div className="conv-claude-head">
@@ -269,13 +327,79 @@ function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
           <AssistantText key={it.key} line={it.entry.line} uuid={it.entry.uuid} text={it.entry.text} />
         ) : it.kind === "message" ? (
           <CrossMessage key={it.key} entry={it.entry} result={it.result} />
+        ) : it.kind === "thinking" ? (
+          <ThinkingBlock key={it.key} entry={it.entry} />
         ) : (
           <ActionGroup key={it.key} actions={it.actions} />
         ),
       )}
     </div>
   );
-}
+});
+
+/**
+ * Raisonnement de Claude, à sa place dans la réponse : replié par défaut, discret. Sans
+ * `data-uuid` : la recherche globale n'y pointe jamais, le texte de la même ligne doit rester
+ * la cible.
+ */
+const ThinkingBlock = memo(function ThinkingBlock({ entry }: { entry: ThinkingEntry }) {
+  const [open, setOpen] = useState(false);
+  const html = useMemo(() => (open ? renderMarkdown(entry.text) : ""), [open, entry.text]);
+  return (
+    <div className={"conv-thinking" + (open ? " open" : "")}>
+      <button className="conv-thinking-head" onClick={() => setOpen((o) => !o)} title={open ? t("conversation.thinking.collapse") : t("conversation.thinking.expand")}>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Brain size={12} />
+        {t("conversation.thinking.label")}
+      </button>
+      {open && <div className="conv-thinking-text markdown" dangerouslySetInnerHTML={{ __html: html }} />}
+      {open && entry.truncated && <div className="conv-message-more">{t("conversation.thinking.truncated")}</div>}
+    </div>
+  );
+});
+
+/**
+ * Liste de tâches épinglée : choix ouvert / replié de l'utilisateur, par conversation, pour la
+ * session. Il vaut pour l'état « terminée » où il a été fait : quand toutes les tâches sont
+ * terminées depuis un tour, le panneau se replie de lui-même (toujours dépliable).
+ */
+const todosOpen = new Map<string, { open: boolean; settled: boolean }>();
+
+const PinnedTodos = memo(function PinnedTodos({ sessionKey, todos, settled }: { sessionKey: string; todos: Todo[]; settled: boolean }) {
+  const [choice, setChoice] = useState(() => todosOpen.get(sessionKey));
+  const open = choice && choice.settled === settled ? choice.open : !settled;
+  const toggle = () => {
+    const next = { open: !open, settled };
+    todosOpen.set(sessionKey, next);
+    setChoice(next);
+  };
+  const done = todos.filter((td) => td.status === "completed").length;
+  const current = todos.find((td) => td.status === "in_progress");
+  return (
+    <div className={"conv-todos" + (open ? " open" : "")}>
+      <button className="conv-todos-head" onClick={toggle} title={open ? t("conversation.todos.collapse") : t("conversation.todos.expand")}>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <ListTodo size={13} />
+        <span className="conv-todos-title">{t("conversation.todos.title")}</span>
+        <span className="conv-todos-count">{t("conversation.todos.count", { done, total: todos.length })}</span>
+        {!open && current && <span className="conv-todos-current">{current.activeForm ?? current.content}</span>}
+      </button>
+      {open && (
+        <ul className="conv-todos-list">
+          {todos.map((td, i) => {
+            const state = td.status === "completed" ? "done" : td.status === "in_progress" ? "current" : "pending";
+            return (
+              <li key={i} className={"conv-todo " + state}>
+                {state === "done" ? <SquareCheck size={13} /> : state === "current" ? <CircleDot size={13} /> : <Square size={13} />}
+                <span>{state === "current" ? (td.activeForm ?? td.content) : td.content}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+});
 
 /** Au-delà, un message qui a un résumé est replié (le résumé reste visible). */
 const MESSAGE_FOLD_CHARS = 400;
@@ -285,11 +409,12 @@ const MESSAGE_FOLD_CHARS = 400;
  * « Message à … » (envoyé par Claude, dans son tour). Le nom de l'autre conversation est
  * cliquable quand elle est connue ; sinon son nom de messagerie brut est affiché.
  */
-function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolResultEntry }) {
+const CrossMessage = memo(function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolResultEntry }) {
   const links = useContext(ConversationLinksContext);
   const self = useContext(SessionContext);
   const names = useMessagingDirectory();
-  const html = useMemo(() => renderMarkdown(entry.text), [entry.text]);
+  const hl = useHighlighter();
+  const html = useMemo(() => renderMarkdown(entry.text), [entry.text, hl]);
   const [open, setOpen] = useState(!entry.summary || entry.text.length <= MESSAGE_FOLD_CHARS);
   const peerId = resolvePeer(names, entry.peer, entry.timestamp);
   const id = peerId && peerId !== self ? peerId : null;
@@ -325,7 +450,7 @@ function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolRes
       {open && entry.truncated && <div className="conv-message-more">{t("conversation.message.truncated")}</div>}
     </div>
   );
-}
+});
 
 // ---- Pièces jointes --------------------------------------------------------------------
 
@@ -377,9 +502,26 @@ interface InputProps {
   onTyping?: () => void;
   /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
   appCommands?: SlashEntry[];
+  /** Alerte avant envoi quand le cache a probablement expiré (voir src/cacheWarning.ts). */
+  cacheGuard?: CacheGuard;
+  /** Chaque changement de valeur met la zone au point (refus d'une permission : la consigne
+   *  s'écrit ici, voir PermissionCard). */
+  focusSignal?: number;
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands }: InputProps) {
+/** Alerte « cache expiré » de la zone de saisie : la décision vient de `cacheWarningTokens`. */
+export interface CacheGuard {
+  /** Jetons qui seraient relus sans cache si on envoyait maintenant, ou null (pas d'alerte). */
+  tokens: () => number | null;
+  /** Hand off de la conversation (action existante), absent s'il n'est pas proposé. */
+  onHandoff?: () => void;
+  /** Raison pour laquelle le hand off est indisponible (null : disponible). */
+  handoffDisabled?: string | null;
+  /** « Ne plus prévenir pour cette conversation ». */
+  onMute: () => void;
+}
+
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard, focusSignal }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -393,6 +535,10 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
+  useEffect(() => {
+    // La zone vient d'être réaffichée : le focus attend qu'elle soit visible.
+    if (focusSignal) requestAnimationFrame(() => ref.current?.focus());
+  }, [focusSignal]);
 
   // Début de modification : le texte et les pièces jointes du message remplacent le brouillon
   // (gardé de côté), curseur à la fin. Fin sans envoi : le brouillon revient.
@@ -484,10 +630,27 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   };
 
   const canSend = !!(text.trim() || attachments.length);
+  /** Carte « cache expiré » affichée : jetons à relire, et la case « Ne plus prévenir ». */
+  const [cacheCard, setCacheCard] = useState<number | null>(null);
+  const [cacheMute, setCacheMute] = useState(false);
+  const closeCacheCard = () => {
+    if (cacheMute) cacheGuard?.onMute();
+    setCacheCard(null);
+    setCacheMute(false);
+  };
 
-  const send = async () => {
+  /** `force` : « Envoyer quand même » (pas de nouvelle alerte). Les commandes `/…` ne sont pas
+   *  arrêtées : la plupart ne passent pas par le modèle. */
+  const send = async (force = false) => {
     const trimmed = text.trim();
     if (!canSend || !enabled || sending) return;
+    if (!force && cacheGuard && !trimmed.startsWith("/")) {
+      const tokens = cacheGuard.tokens();
+      if (tokens != null) {
+        setCacheCard(tokens);
+        return;
+      }
+    }
     setSending(true);
     try {
       await onSend(composeMessage(trimmed, attachments.map((a) => a.path)));
@@ -505,6 +668,11 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Menu des commandes `/…` ouvert : il prend ↑ ↓ Tab Entrée Échap.
     if (slash.onKeyDown(e)) return;
+    if (e.key === "Escape" && cacheCard != null) {
+      e.preventDefault();
+      closeCacheCard();
+      return;
+    }
     if (e.key === "Escape" && editing) {
       e.preventDefault();
       onCancelEdit?.();
@@ -532,6 +700,37 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
         <button className="btn small ghost" onClick={onCancelEdit} title={t("conversation.input.cancelEditTitle")}>
           <X size={12} />
         </button>
+      </div>
+    )}
+    {cacheCard != null && cacheGuard && enabled && (
+      <div className="conv-cache-card" role="alert">
+        <span className="conv-cache-card-title">
+          <TriangleAlert size={13} />
+          {t("conversation.input.cacheWarning", { tokens: formatTokens(cacheCard) })}
+        </span>
+        <span className="conv-cache-card-help">{t("conversation.input.cacheWarningHelp")}</span>
+        <div className="conv-cache-card-actions">
+          <label className="checkbox">
+            <input type="checkbox" checked={cacheMute} onChange={(e) => setCacheMute(e.target.checked)} />
+            {t("conversation.input.cacheMute")}
+          </label>
+          <button className="btn small ghost" onClick={() => { closeCacheCard(); ref.current?.focus(); }}>
+            {t("common.cancel")}
+          </button>
+          {cacheGuard?.onHandoff && (
+            <button
+              className="btn small"
+              disabled={!!cacheGuard.handoffDisabled}
+              title={cacheGuard.handoffDisabled ?? undefined}
+              onClick={() => { closeCacheCard(); cacheGuard.onHandoff?.(); }}
+            >
+              {t("suggestions.action.handOff")}
+            </button>
+          )}
+          <button className="btn small primary" onClick={() => { closeCacheCard(); send(true); }}>
+            {t("conversation.input.cacheSendAnyway")}
+          </button>
+        </div>
       </div>
     )}
     <div className="conv-input" ref={wrapRef}>
@@ -573,7 +772,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
       <button className="btn small" onClick={onStop} disabled={!enabled} title={t("conversation.input.stopTitle")}>
         <Square size={12} /> {t("conversation.input.stop")}
       </button>
-      <button className="btn small primary" onClick={send} disabled={!enabled || !canSend || sending} title={t("conversation.input.sendTitle")}>
+      <button className="btn small primary" onClick={() => send()} disabled={!enabled || !canSend || sending} title={t("conversation.input.sendTitle")}>
         <SendHorizontal size={13} /> {editing ? t("conversation.input.resend") : t("conversation.input.send")}
       </button>
     </div>

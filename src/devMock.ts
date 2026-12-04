@@ -5,7 +5,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { Config, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo } from "./api";
-import type { ChunkMeta, ConversationEntry, DiffLine } from "./conversation";
+import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { HubMessage, NameUse } from "./messages";
 import type { ContextInfo, Suggestion } from "./suggestions";
@@ -52,7 +52,8 @@ let scan: ScanResult = {
     project("SiteVitrine", [["Refonte de la page d'accueil", 1], ["Formulaire de contact", 30], ["Peux-tu corriger le bug du menu mobile qui ne se ferme pas ?", 80]]),
     // « Ouverte dans Desktop » : modifiée il y a 30 s (avertissement à la reprise).
     project("JeuDeCartes", [["Ouverte dans Desktop", 30 / 3600], ["Moteur de règles", 5], ["Deck builder", 50]]),
-    project("Scripts", [["Sauvegarde automatique", 200]]),
+    // « Grosse conversation » : ~3 000 éléments (mesure des performances, voir bigTranscript).
+    project("Scripts", [["Sauvegarde automatique", 200], ["Grosse conversation (3 000 éléments)", 150]]),
     project("AncienProjet", [["Migration", 900]], { exists: false }),
     project("Brouillon", [["Test", 3]], { isTemp: true, path: "C:\\Users\\moi\\AppData\\Local\\Temp\\Brouillon" }),
     project("Nouveau", []),
@@ -100,6 +101,10 @@ let config: Config = {
   groupTabs: true,
   sleepIdleTabs: true,
   sleepIdleMinutes: 30,
+  notificationsEnabled: true,
+  notifyTurnEnd: true,
+  notifyActionRequired: true,
+  showThinking: true,
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
     {
@@ -214,7 +219,21 @@ function fakeFirstMessage(id: string, cwd: string, text: string, worktree?: stri
 
 const transcripts = new Map<string, ConversationEntry[]>();
 
-/** Transcription de démonstration. Lignes 3 et 8 : messages trouvés par la fausse recherche. */
+/** Liste de tâches de la démonstration, `done` premières tâches terminées, la suivante en cours. */
+function demoTodos(done: number): Todo[] {
+  const list: [string, string][] = [
+    ["Lire le script du menu", "Lecture du script du menu"],
+    ["Corriger la fermeture du menu", "Correction de la fermeture du menu"],
+    ["Mettre à jour aria-expanded", "Mise à jour d'aria-expanded"],
+    ["Lancer les tests", "Lancement des tests"],
+  ];
+  return list.map(([content, activeForm], i) => ({ content, activeForm, status: i < done ? "completed" : i === done ? "in_progress" : "pending" }));
+}
+
+/**
+ * Transcription de démonstration. Lignes 3 et 8 : messages trouvés par la fausse recherche.
+ * Raisonnement repliable (ligne 4) et liste de tâches épinglée (dernier TodoWrite, ligne 8).
+ */
 function demoTranscript(): ConversationEntry[] {
   const diff: DiffLine[] = [
     { op: " ", text: "function toggleMenu() {" },
@@ -227,7 +246,16 @@ function demoTranscript(): ConversationEntry[] {
   return [
     { kind: "notice", line: 1, uuid: "d1", text: "Interrompu par l'utilisateur" },
     { kind: "user", line: 3, uuid: "d3", text: "Peux-tu regarder le menu principal ?\nIl ne se ferme pas sur mobile.", command: false },
+    {
+      kind: "thinking",
+      line: 4,
+      uuid: "d4",
+      text: "Le menu « ne se ferme pas » : sans doute un `classList.add` au lieu d'un `toggle`.\n\nJe vérifie d'abord l'état du dépôt, puis je lis `menu.js` avant de modifier quoi que ce soit.",
+      truncated: false,
+    },
     { kind: "assistant", line: 4, uuid: "d4", text: "Je regarde **le menu** et le script associé." },
+    { kind: "tool", line: 4, uuid: "d4t", id: "tw1", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(0) },
+    { kind: "toolResult", line: 4, toolUseId: "tw1", text: "Todos have been modified successfully.", isError: false, truncated: false },
     { kind: "tool", line: 5, uuid: "d5", id: "t1", name: "Bash", title: "git status --short", detail: "État du dépôt", path: null, diff: null, diffTruncated: false },
     { kind: "toolResult", line: 6, toolUseId: "t1", text: " M src/menu.js\n?? notes.txt", isError: false, truncated: false },
     { kind: "tool", line: 7, uuid: "d7", id: "t2", name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: null, diff: null, diffTruncated: false },
@@ -236,8 +264,10 @@ function demoTranscript(): ConversationEntry[] {
       kind: "assistant",
       line: 8,
       uuid: "d8",
-      text: "J'ai trouvé le problème :\n\n1. le menu est **ouvert** mais jamais refermé ;\n2. `aria-expanded` n'est pas mis à jour.\n\n```js\nmenu.classList.toggle('open');\n```\n\nPour vérifier :\n\n```bash\nnpm test -- menu\n```\n\n```powershell\nGet-ChildItem src\n```\n\n| Fichier | Changement |\n| --- | --- |\n| menu.js | bascule |\n\nVoir [la doc](https://example.com) (ouverte dans le navigateur).",
+      text: "J'ai trouvé le problème :\n\n1. le menu est **ouvert** mais jamais refermé ;\n2. `aria-expanded` n'est pas mis à jour.\n\n```js\nmenu.classList.toggle('open');\n```\n\nPour vérifier :\n\n```bash\nnpm test -- menu\n```\n\n```powershell\nGet-ChildItem src\n```\n\nCôté application, la même logique en TypeScript et en Rust :\n\n```ts\n// Bascule du menu\nexport function toggleMenu(menu: HTMLElement): boolean {\n  const open = menu.classList.toggle(\"open\");\n  menu.setAttribute(\"aria-expanded\", String(open));\n  return open;\n}\n```\n\n```rust\n/* État du menu */\nfn toggle(open: &mut bool) -> &'static str {\n    *open = !*open;\n    if *open { \"ouvert\" } else { \"fermé\" }\n}\n```\n\n```json\n{ \"menu\": { \"open\": false, \"items\": 3 } }\n```\n\n| Fichier | Changement |\n| --- | --- |\n| menu.js | bascule |\n\nVoir [la doc](https://example.com) (ouverte dans le navigateur).",
     },
+    { kind: "tool", line: 8, uuid: "d8t", id: "tw2", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(2) },
+    { kind: "toolResult", line: 8, toolUseId: "tw2", text: "Todos have been modified successfully.", isError: false, truncated: false },
     { kind: "tool", line: 9, uuid: "d9", id: "t3", name: "Edit", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", diff, diffTruncated: false },
     { kind: "toolResult", line: 10, toolUseId: "t3", text: "The file has been updated.", isError: false, truncated: false },
     { kind: "tool", line: 11, uuid: "d11", id: "t4", name: "Bash", title: "npm test", detail: "Lance les tests", path: null, diff: null, diffTruncated: false },
@@ -329,9 +359,41 @@ function fakeHubMessages(hubId: string): HubMessage[] {
   return list;
 }
 
+/**
+ * Grosse conversation fictive (perf-interface, ticket 01) : ~3 000 éléments, tours de Claude
+ * avec textes Markdown, actions (dont des différences de code et quelques erreurs), résultats
+ * et notices. Pour mesurer : nombre de nœuds (`document.querySelectorAll("*").length`), temps
+ * de rendu (React Profiler) à l'ouverture et quand un message envoyé ajoute une réponse.
+ */
+const BIG_TITLE = "Grosse conversation (3 000 éléments)";
+
+function bigTranscript(): ConversationEntry[] {
+  const t: ConversationEntry[] = [];
+  const tools = ["Read", "Bash", "Grep", "Edit", "Bash", "Read"];
+  let line = 0;
+  for (let turn = 0; t.length < 3000; turn++) {
+    t.push({ kind: "user", line: ++line, uuid: `g${line}`, text: `Étape ${turn + 1} : peux-tu continuer le refactoring du module ${turn % 7} ?`, command: false });
+    t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: `Je regarde **le module ${turn % 7}**.\n\n- point 1 : lecture des fichiers ;\n- point 2 : \`npm test\` ensuite.` });
+    for (let k = 0; k < 6; k++) {
+      const name = tools[(turn + k) % tools.length];
+      const id = `big${line + 1}`;
+      const path = `C:\\Users\\moi\\Projets\\Scripts\\src\\module${turn % 7}\\fichier${k}.ts`;
+      const diff: DiffLine[] | null = name === "Edit" ? [{ op: "-", text: `const a = ${k};` }, { op: "+", text: `const a = ${k + 1};` }] : null;
+      t.push({ kind: "tool", line: ++line, uuid: `g${line}`, id, name, title: name === "Bash" ? "npm test" : name === "Grep" ? `module${k}` : path, detail: null, path: name === "Edit" ? path : null, diff, diffTruncated: false });
+      const failed = name === "Bash" && turn % 5 === 0;
+      t.push({ kind: "toolResult", line: ++line, toolUseId: id, text: failed ? "Exit code 1\n1 test échoué" : `résultat ${k}\n`.repeat(8), isError: failed, truncated: false });
+      if (k === 2) t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: "Les tests passent ; je continue avec la suite.\n\n```bash\nnpm run build\n```" });
+    }
+    t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: `Étape ${turn + 1} terminée : **6 actions**, voir le détail ci-dessus.` });
+    if (turn % 25 === 24) t.push({ kind: "notice", line: ++line, uuid: null, text: "Interrompu par l'utilisateur" });
+  }
+  return t;
+}
+
 function fakeTranscript(id: string): ConversationEntry[] | null {
   let t = transcripts.get(id);
-  if (!t && scan.projects.some((p) => p.sessions.some((s) => s.id === id))) transcripts.set(id, (t = [...demoTranscript(), ...demoMessages(id)]));
+  const s = t ? null : scan.projects.flatMap((p) => p.sessions).find((x) => x.id === id);
+  if (s) transcripts.set(id, (t = s.title === BIG_TITLE ? bigTranscript() : [...demoTranscript(), ...demoMessages(id)]));
   return t ?? null;
 }
 
@@ -406,6 +468,7 @@ function fakeReply(id: string, text: string) {
   const steps: (() => void)[] = [
     () => {
       fakeTurns.set(id, (fakeTurns.get(id) ?? 0) + 1);
+      fakeReplyAt.set(id, Date.now());
       t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: `Je m'occupe de « ${text.split("\n")[0]} ».` });
     },
     () => t.push({ kind: "tool", line: next(), uuid: `m${next()}`, id: `x${next()}`, name: "Bash", title: "ls src", detail: null, path: null, diff: null, diffTruncated: false }),
@@ -438,6 +501,21 @@ const FAKE_INDICATORS: Record<string, string> = { acceptEdits: "⏵⏵ accept ed
 const fakeModes = new Map<string, { current: string; recorded: string; line: number; index: number }>();
 /** Nombre de réponses fictives (la consommation grandit à chacune). */
 const fakeTurns = new Map<string, number>();
+/** Heure de la dernière réponse fictive (cache de prompt « chaud » pendant 5 minutes). */
+const fakeReplyAt = new Map<string, number>();
+
+/**
+ * Heure de la dernière réponse principale d'une conversation fictive : celle de la dernière
+ * réponse fictive, sinon sa date de modification. Le contexte fictif dépasse 140 k jetons :
+ * « Refonte de la page d'accueil » (il y a 1 h) a un cache expiré, la pastille est grise et
+ * le premier envoi affiche l'alerte ; « Ouverte dans Desktop » (il y a 30 s) décompte encore.
+ */
+function fakeUsageAt(id: string): number | null {
+  const replied = fakeReplyAt.get(id);
+  if (replied) return replied;
+  const s = scan.projects.flatMap((p) => p.sessions).find((x) => x.id === id);
+  return s?.modifiedMs ?? null;
+}
 
 function fakeModeState(id: string) {
   let m = fakeModes.get(id);
@@ -467,6 +545,8 @@ function fakeMeta(id: string, from: number, t: ConversationEntry[]): ChunkMeta {
     permissionMode: recordedNow ? m.recorded : null,
     permissionModeLine: recordedNow ? m.line : null,
     usage: fresh || from < t.length ? { inputTokens: 6, cacheCreationInputTokens: 1_850, cacheReadInputTokens: cacheRead, outputTokens: 420 } : null,
+    usageAt: fresh || from < t.length ? fakeUsageAt(id) : null,
+    cacheTtlMs: fresh ? 5 * 60 * 1000 : null,
     outputs: fresh ? [{ id: "msg_d1", tokens: 1_210 }, { id: "msg_d2", tokens: 3_400 }, ...Array.from({ length: turns }, (_, i) => ({ id: `msg_r${i}`, tokens: 420 }))] : from < t.length && turns ? [{ id: `msg_r${turns - 1}`, tokens: 420 }] : [],
   };
 }
@@ -481,10 +561,11 @@ function fakeConversationRead(a: Record<string, unknown>) {
 
 // ---- Faux états des conversations (hooks) ---------------------------------------------
 // Une conversation reprise attend un message ; un message la passe « en cours », puis
-// elle est « à toi » (ou « action requise » si le message contient « permission »).
+// elle est « à toi » (ou « action requise » si le message contient « permission » : une
+// fausse boîte de permission s'affiche dans le terminal, voir fakePermission).
 // Deux conversations parcourent les quatre états (demoCycle) toutes les 3 s.
 
-type FakeActivity = { state: "running" | "waiting"; kind: string; detail?: string; event?: string };
+type FakeActivity = { state: "running" | "waiting"; kind: string; detail?: string; event?: string; request?: unknown };
 const activities = new Map<string, FakeActivity & { sessionId: string; event: string; at: number }>();
 const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -533,7 +614,36 @@ function fakeSuggestions() {
     suggestions.push({ rule: "context", sessionId: c.sessionId, key: "context", level, since: c.since, data: { percent: Math.round(c.usedPercentage) } });
   }
   suggestions.push(...fakeHubSuggestions(archivedIds));
+  suggestions.push(...fakeColdResumeSuggestions(archivedIds));
   return { contexts: [...contexts.values()], suggestions };
+}
+
+/** Dernière reprise de chaque conversation (`pty_resume`), comme `ResumeStore` (suggestions.rs). */
+const fakeResumes = new Map<string, { at: number; replyAt: number; tokens: number }>();
+
+/** Reprise d'une conversation fictive : « Refonte de la page d'accueil » (dernière réponse il y a
+ *  1 h, ~144 k jetons) montre la suggestion « reprise sans cache » dès l'ouverture. */
+function noteFakeResume(id: string) {
+  const replyAt = fakeUsageAt(id);
+  if (replyAt == null) return;
+  fakeResumes.set(id, { at: Date.now(), replyAt, tokens: 6 + 1_850 + 142_000 + (fakeTurns.get(id) ?? 0) * 9_000 });
+  emitSuggestions();
+}
+
+/** Même règle que `detect_cold_resume` (suggestions.rs) : cache de 5 minutes expiré à la reprise,
+ *  contexte au-dessus du seuil, aucune réponse depuis, « Ignorer » jusqu'à une nouvelle réponse. */
+function fakeColdResumeSuggestions(archivedIds: Set<string>): Suggestion[] {
+  if ((config.suggestions?.disabled ?? []).includes("cold_resume")) return [];
+  const threshold = config.suggestions?.cacheAlertTokens ?? 60_000;
+  const out: Suggestion[] = [];
+  for (const [id, r] of fakeResumes) {
+    if (r.at - r.replyAt <= 5 * 60_000 || r.tokens <= threshold || archivedIds.has(id)) continue;
+    if ((contexts.get(id)?.at ?? 0) > r.at) continue;
+    const d = config.conversations[id]?.dismissedSuggestions?.cold_resume;
+    if (d && d.at >= r.replyAt) continue;
+    out.push({ rule: "cold_resume", sessionId: id, key: "cold_resume", level: 1, since: r.replyAt, data: { tokens: r.tokens, idleMs: r.at - r.replyAt } });
+  }
+  return out;
 }
 
 // Échanges fictifs entre conversations (règle « hub ») : deux conversations hors de tout hub
@@ -580,13 +690,151 @@ function fakeTurn(key: string, line: string) {
   bumpContext(key);
   clearTimeout(activityTimers.get(key));
   setActivity(key, { state: "running", kind: "prompt" });
-  activityTimers.set(
-    key,
-    setTimeout(() => {
-      if (!fakePtys.has(key)) return;
-      setActivity(key, line.includes("permission") ? { state: "waiting", kind: "permission", detail: "Bash" } : { state: "waiting", kind: "turn" });
-    }, 2500),
-  );
+  // Indicateur de Claude Code pendant le tour (bandeau d'activité) : redessiné toutes les
+  // 250 ms, sans jetons au début, puis effacé à la fin du tour.
+  const glyphs = ["·", "✢", "✳", "✶", "✻", "✽"];
+  let frame = 0;
+  const spinner = setInterval(() => {
+    // Tour terminé autrement (Échap, /exit, nouveau message) : l'indicateur s'arrête.
+    if (!fakePtys.has(key) || activities.get(key)?.state !== "running" || activityTimers.get(key) !== turnTimer) return clearInterval(spinner);
+    const s = Math.floor(frame / 4);
+    const tokens = frame < 4 ? "" : ` · ↓ ${(frame * 0.15).toFixed(1)}k tokens`;
+    ptyOut(key, `\r\x1b[2K\x1b[38;5;174m${glyphs[frame % glyphs.length]}\x1b[39m Pondering… \x1b[2m(${s}s${tokens} · esc to interrupt)\x1b[22m`);
+    frame++;
+  }, 250);
+  const turnTimer = setTimeout(() => {
+    clearInterval(spinner);
+    if (!fakePtys.has(key)) return;
+    if (line.includes("permission")) return fakePermission(key, line);
+    ptyOut(key, "\r\x1b[2K> ");
+    setActivity(key, { state: "waiting", kind: "turn" });
+  }, 5000);
+  activityTimers.set(key, turnTimer);
+}
+
+// ---- Fausse demande de permission (carte de permission, ADR 0008) ----------------------
+// Un message contenant « permission » finit sur une demande : Bash par défaut, « edit »,
+// « write », « web » ou « mcp » dans le message pour les autres outils, « inconnue » pour une
+// boîte que l'app ne sait pas lire (repli sur le terminal). Le faux terminal dessine la boîte
+// de Claude Code et réagit aux touches : flèches, Entrée (Oui : le tour continue ; Non : retour
+// à la saisie, sans hook, comme Claude Code), Échap (refus).
+
+const FAKE_RULE = "─".repeat(72);
+const fakePermissions = new Map<string, { head: string[]; question: string; options: string[]; selected: number; unknown: boolean }>();
+
+function fakePermissionRequest(line: string, cwd: string): { tool: string; input: Record<string, unknown>; head: string[]; question: string; options: string[] } {
+  const no = "No, and tell Claude what to do differently (esc)";
+  if (/edit/i.test(line))
+    return {
+      tool: "Edit",
+      input: {
+        file_path: `${cwd}\\src\\menu.js`,
+        old_string: 'function toggleMenu() {\n  menu.classList.toggle("open");\n}',
+        new_string: 'function toggleMenu() {\n  menu.classList.toggle("is-open");\n  button.setAttribute("aria-expanded", menu.classList.contains("is-open"));\n}',
+      },
+      head: [" Edit file", " src\\menu.js", '   -  menu.classList.toggle("open");', '   +  menu.classList.toggle("is-open");'],
+      question: "Do you want to make this edit to menu.js?",
+      options: ["Yes", "Yes, allow all edits during this session (shift+tab)", no],
+    };
+  if (/write/i.test(line))
+    return {
+      tool: "Write",
+      input: { file_path: `${cwd}\\NOTES.md`, content: "# Notes\n\n- Menu mobile corrigé\n- Tests à relancer\n" },
+      head: [" Create file", " NOTES.md"],
+      question: "Do you want to create NOTES.md?",
+      options: ["Yes", "Yes, allow all edits during this session (shift+tab)", no],
+    };
+  if (/web/i.test(line))
+    return {
+      tool: "WebFetch",
+      input: { url: "https://developer.mozilla.org/fr/docs/Web/API/Element/classList", prompt: "Comment fonctionne toggle ?" },
+      head: [" Fetch", "", "   https://developer.mozilla.org/fr/docs/Web/API/Element/classList", "   Claude wants to fetch content from developer.mozilla.org"],
+      question: "Do you want to allow Claude to fetch this content?",
+      options: ["Yes", "Yes, and don't ask again for developer.mozilla.org", no],
+    };
+  if (/mcp/i.test(line))
+    return {
+      tool: "mcp__github__create_issue",
+      input: { owner: "moi", repo: "site-vitrine", title: "Menu mobile cassé", labels: ["bug"] },
+      head: [" Tool use", "", '   github - create_issue(owner: "moi", repo: "site-vitrine", title: "Menu mobile cassé") (MCP)'],
+      question: "Do you want to proceed?",
+      options: ["Yes", `Yes, and don't ask again for github - create_issue commands in ${cwd}`, no],
+    };
+  return {
+    tool: "Bash",
+    input: { command: "npm test -- --run menu", description: "Lance les tests du menu" },
+    head: [" Bash command", "", "   npm test -- --run menu", "   Lance les tests du menu"],
+    question: "Do you want to proceed?",
+    options: ["Yes", `Yes, and don't ask again for npm test commands in ${cwd}`, no],
+  };
+}
+
+function drawFakePermission(key: string) {
+  const p = fakePermissions.get(key);
+  if (!p) return;
+  const opts = p.unknown
+    ? ["  [o] Oui    [n] Non    (format inconnu : l'app remonte le terminal)"]
+    : p.options.map((o, i) => `${i === p.selected ? " ❯ " : "   "}${i + 1}. ${o}`);
+  ptyOut(key, "\x1b[2J\x1b[H" + [FAKE_RULE, ...p.head, "", ` ${p.question}`, ...opts, ""].join("\r\n"));
+}
+
+function fakePermission(key: string, line: string) {
+  const r = fakePermissionRequest(line, fakePtys.get(key)?.cwd ?? "C:\\Projets");
+  const unknown = /inconnue/i.test(line);
+  fakePermissions.set(key, { head: r.head, question: r.question, options: unknown ? ["Oui", "Non"] : r.options, selected: 0, unknown });
+  drawFakePermission(key);
+  setActivity(key, {
+    state: "waiting",
+    kind: "permission",
+    event: "PermissionRequest",
+    detail: r.tool,
+    request: { toolName: r.tool, toolInput: r.input, toolUseId: `toolu_${Date.now()}` },
+  });
+}
+
+/** Touches envoyées pendant une fausse demande de permission. */
+function fakePermissionKeys(key: string, data: string): void {
+  const p = fakePermissions.get(key)!;
+  if (p.unknown && /^[on]$/i.test(data)) return fakePermissionKeys(key, data.toLowerCase() === "o" ? "1" : "2");
+  if (data === "\x1b[A" || data === "\x1b[B") {
+    p.selected = Math.max(0, Math.min(p.options.length - 1, p.selected + (data === "\x1b[A" ? -1 : 1)));
+    return drawFakePermission(key);
+  }
+  // Flèches puis Entrée dans un seul envoi (carte de permission).
+  const moves = data.match(/\x1b\[[AB]/g) ?? [];
+  if (moves.length && data.endsWith("\r")) {
+    moves.forEach((m) => fakePermissionKeys(key, m));
+    return fakePermissionKeys(key, "\r");
+  }
+  const chosen = data === "\r" ? p.selected : data === "\x1b" ? p.options.length - 1 : /^[1-9]$/.test(data) ? Number(data) - 1 : -1;
+  if (chosen < 0 || chosen >= p.options.length) return;
+  fakePermissions.delete(key);
+  if (/^(no|non)\b/i.test(p.options[chosen])) {
+    // Refus : Claude Code attend la consigne (aucun hook, l'état reste « action requise »).
+    ptyOut(key, "\x1b[2J\x1b[H  ⎿  Interrupted · What should Claude do instead?\r\n\r\n> ");
+    return;
+  }
+  ptyOut(key, "\x1b[2J\x1b[H\x1b[2m(permission accordée)\x1b[0m\r\n");
+  setActivity(key, { state: "running", kind: "tool", event: "PostToolUse" });
+  const timer = setTimeout(() => {
+    if (!fakePtys.has(key)) return;
+    ptyOut(key, "\r\x1b[2K> ");
+    setActivity(key, { state: "waiting", kind: "turn" });
+  }, 1500);
+  activityTimers.set(key, timer);
+}
+
+/** Aperçu d'un appel d'outil (différence de code simplifiée : lignes retirées puis ajoutées). */
+function fakeToolPreview(a: Record<string, unknown>) {
+  const input = (a.input ?? {}) as Record<string, string | undefined>;
+  const lines = (s: string | undefined) => (s ? s.split("\n") : []);
+  const diff =
+    a.name === "Edit"
+      ? [...lines(input.old_string).map((text) => ({ op: "-", text })), ...lines(input.new_string).map((text) => ({ op: "+", text }))]
+      : a.name === "Write"
+        ? lines(input.content).map((text) => ({ op: "+", text }))
+        : null;
+  return { kind: "tool", line: 0, uuid: null, id: "", name: a.name, title: input.file_path ?? "", detail: null, path: input.file_path ?? null, diff, diffTruncated: false };
 }
 
 // Les quatre états : en cours, action requise (permission, question, erreur), à toi, fermée (null).
@@ -664,6 +912,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
         setActivity(key, { state: "waiting", kind: "start", event: "Launch" });
         if (!exists) ptyOut(key, "Faire confiance à ce dossier ? (fictif)\r\n> ");
         setTimeout(() => fakePtys.has(key) && setActivity(key, { state: "waiting", kind: "start", event: "SessionStart" }), exists ? 300 : 2500);
+        if (cmd === "pty_resume" && !a.headless) noteFakeResume(key);
       }
       return { key, cwd, running: true };
     }
@@ -671,6 +920,10 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
       const t = fakePtys.get(key);
       if (!t) throw "Ce terminal n'est pas ouvert.";
       const data = String(a.data);
+      if (fakePermissions.has(key)) {
+        fakePermissionKeys(key, data);
+        return null;
+      }
       if (data === "\x1b[Z") {
         fakeCycleMode(key);
         return null;
@@ -715,6 +968,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
     }
     case "pty_kill":
       fakePtys.delete(key);
+      fakePermissions.delete(key);
       setActivity(key, null);
       return null;
     case "pty_list":
@@ -744,6 +998,7 @@ export function installDevMock() {
     if (cmd === "usage_limits") return usageLimits;
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);
+    if (cmd === "conversation_tool_preview") return fakeToolPreview(a);
     if (cmd === "hub_messages") return fakeHubMessages(String(a.hubId));
     if (cmd === "messaging_directory") return fakeNames;
     // Nom de messagerie actuel : seulement si la conversation « tourne » (terminal fictif ouvert).
@@ -1008,9 +1263,27 @@ export function installDevMock() {
         return "0.1.0";
       case "plugin:updater|check":
         return null; // « Vous utilisez la dernière version »
+      case "review_list":
+        return []; // aucune review en cours (sinon `recoverOrphanLoops` échoue au démarrage)
       default:
         return null;
     }
   }, { shouldMockEvents: true }); // `listen`/`emit` simulés : le faux terminal émet ses évènements.
+  mockNotifications();
   startDemoActivity();
+}
+
+/**
+ * Notifications système simulées : `@tauri-apps/plugin-notification` passe par
+ * `window.Notification`, que Tauri remplace ; dans le navigateur, on l'écrit dans la console.
+ */
+function mockNotifications() {
+  class FakeNotification {
+    static permission: NotificationPermission = "granted";
+    static requestPermission = async (): Promise<NotificationPermission> => "granted";
+    constructor(title: string, options?: NotificationOptions) {
+      console.info("[mock] notification système :", title, "—", options?.body ?? "");
+    }
+  }
+  Object.defineProperty(window, "Notification", { value: FakeNotification, configurable: true, writable: true });
 }

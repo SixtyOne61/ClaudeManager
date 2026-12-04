@@ -246,6 +246,9 @@ pub const DEFAULT_CONTEXT_THRESHOLD: u32 = 60;
 /// inactivité minimale en minutes et contexte minimal en pourcentage, par défaut.
 pub const DEFAULT_STALE_MINUTES: u32 = 60;
 pub const DEFAULT_STALE_PERCENT: u32 = 30;
+/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts) : contexte minimal
+/// en jetons, par défaut (même valeur que `skills::LARGE_CONTEXT_TOKENS`).
+pub const DEFAULT_CACHE_ALERT_TOKENS: u32 = 60_000;
 
 /// Réglages des suggestions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -259,6 +262,9 @@ pub struct SuggestionSettings {
     pub stale_minutes: u32,
     /// Règle « Conversation ancienne » : contexte minimal, en pourcentage.
     pub stale_percent: u32,
+    /// Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une
+    /// alerte. Absent d'un fichier plus ancien : valeur par défaut (`serde(default)` du struct).
+    pub cache_alert_tokens: u32,
 }
 
 impl Default for SuggestionSettings {
@@ -268,6 +274,7 @@ impl Default for SuggestionSettings {
             context_threshold: DEFAULT_CONTEXT_THRESHOLD,
             stale_minutes: DEFAULT_STALE_MINUTES,
             stale_percent: DEFAULT_STALE_PERCENT,
+            cache_alert_tokens: DEFAULT_CACHE_ALERT_TOKENS,
         }
     }
 }
@@ -403,6 +410,19 @@ pub struct Config {
     pub sleep_idle_tabs: bool,
     /// Minutes d'inactivité avant la mise en veille d'un onglet.
     pub sleep_idle_minutes: u32,
+    /// Notifications système (activées par défaut, voir `src/notifications.ts`) : une
+    /// conversation qu'on ne regarde pas passe à l'état *à toi* ou *action requise*.
+    pub notifications_enabled: bool,
+    /// Notification à la fin d'un tour (état *à toi*).
+    pub notify_turn_end: bool,
+    /// Notification quand une permission, une question ou une erreur attend (*action requise*).
+    pub notify_action_required: bool,
+    /// Raisonnement de Claude (blocs `thinking`) affiché, replié, dans la conversation
+    /// (activé par défaut).
+    pub show_thinking: bool,
+    /// Demandes de permission affichées en carte dans la conversation (activé par défaut,
+    /// ADR 0008) ; coupé : le terminal intégré remonte, comme avant.
+    pub permission_cards: bool,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -414,8 +434,10 @@ pub struct Config {
     /// Hubs, dans l'ordre d'affichage. Gérés uniquement par le backend (voir hubs.rs) ; un
     /// membre est gardé tant que sa conversation existe (sur le disque ou dans les archives).
     pub hubs: Vec<Hub>,
-    /// Langue de l'interface (code BCP 47) ; `None` : français, la langue intégrée. Les textes
-    /// traduits sont dans `languages\<code>.json` (voir languages.rs).
+    /// Langue de l'interface (code BCP 47) ; `None` : jamais choisie, l'interface prend celle
+    /// du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage`
+    /// dans src/i18n/index.ts). Le français et l'anglais sont livrés avec l'app ; les autres
+    /// textes traduits sont dans `languages\<code>.json` (voir languages.rs).
     pub language: Option<String>,
     /// Réglages des propositions de skills d'un fichier en version 6 ou moins : lus seulement,
     /// déplacés dans `modules.skills` par [`migrate`], jamais réécrits.
@@ -437,6 +459,11 @@ impl Default for Config {
             group_tabs: true,
             sleep_idle_tabs: true,
             sleep_idle_minutes: 30,
+            notifications_enabled: true,
+            notify_turn_end: true,
+            notify_action_required: true,
+            show_thinking: true,
+            permission_cards: true,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -710,6 +737,38 @@ mod tests {
     }
 
     #[test]
+    fn notifications_default_when_missing() {
+        // Fichier d'avant les notifications système : tout activé.
+        let cfg: Config = serde_json::from_str(r#"{"version":7,"sleepIdleTabs":false}"#).unwrap();
+        assert!(cfg.notifications_enabled && cfg.notify_turn_end && cfg.notify_action_required);
+        let cfg: Config = serde_json::from_str(r#"{"notificationsEnabled":false,"notifyTurnEnd":false}"#).unwrap();
+        assert!(!cfg.notifications_enabled && !cfg.notify_turn_end && cfg.notify_action_required);
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["notificationsEnabled"], false);
+        assert_eq!(back["notifyActionRequired"], true);
+    }
+
+    #[test]
+    fn show_thinking_default_when_missing() {
+        // Fichier d'avant le raisonnement repliable : affiché.
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert!(cfg.show_thinking);
+        let cfg: Config = serde_json::from_str(r#"{"showThinking":false}"#).unwrap();
+        assert!(!cfg.show_thinking);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["showThinking"], false);
+    }
+
+    #[test]
+    fn permission_cards_default_when_missing() {
+        // Fichier d'avant les cartes de permission : activées.
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert!(cfg.permission_cards);
+        let cfg: Config = serde_json::from_str(r#"{"permissionCards":false}"#).unwrap();
+        assert!(!cfg.permission_cards);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["permissionCards"], false);
+    }
+
+    #[test]
     fn stale_settings_default_when_missing() {
         let s: SuggestionSettings = serde_json::from_str(r#"{"disabled":["hub"],"contextThreshold":70}"#).unwrap();
         assert_eq!(s.context_threshold, 70);
@@ -717,6 +776,10 @@ mod tests {
         let back = serde_json::to_value(&s).unwrap();
         assert_eq!(back["staleMinutes"], 60);
         assert_eq!(back["stalePercent"], 30);
+        assert_eq!(s.cache_alert_tokens, DEFAULT_CACHE_ALERT_TOKENS);
+        assert_eq!(back["cacheAlertTokens"], 60_000);
+        let s: SuggestionSettings = serde_json::from_str(r#"{"cacheAlertTokens":120000}"#).unwrap();
+        assert_eq!((s.cache_alert_tokens, s.context_threshold), (120_000, DEFAULT_CONTEXT_THRESHOLD));
     }
 
     #[test]

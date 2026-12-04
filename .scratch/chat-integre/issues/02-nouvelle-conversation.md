@@ -1,6 +1,6 @@
 # Nouvelle conversation dans le terminal intégré
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 ## Ce qu'on veut
@@ -17,3 +17,7 @@ Blocked by: 01
 ## Fait quand
 
 - Créer une conversation, envoyer un message, la fermer, la rouvrir : c'est la même conversation, au même endroit dans la liste.
+
+## Comments
+
+- Fait : `6c6bcfc` (avec le ticket 09). Commande `pty_new_session`. Statut mis à jour le 2026-12-04 après vérification du code.

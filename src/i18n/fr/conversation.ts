@@ -12,6 +12,18 @@ export default {
   "conversation.bubble.replaced": "Remplacé par la version modifiée",
   "conversation.attachment.title": "{path}\nCliquer pour afficher",
 
+  // Raisonnement de Claude (bloc repliable dans sa réponse)
+  "conversation.thinking.label": "Raisonnement",
+  "conversation.thinking.expand": "Afficher le raisonnement de Claude",
+  "conversation.thinking.collapse": "Replier le raisonnement",
+  "conversation.thinking.truncated": "Raisonnement tronqué : la suite est visible dans le terminal.",
+
+  // Liste de tâches (TodoWrite) épinglée en haut de la conversation
+  "conversation.todos.title": "Tâches",
+  "conversation.todos.count": "{done}/{total}",
+  "conversation.todos.expand": "Afficher la liste de tâches",
+  "conversation.todos.collapse": "Replier la liste de tâches",
+
   // Message entre conversations ({name} : nom de l'autre conversation, affiché à part)
   "conversation.message.sent": "Message à {name}",
   "conversation.message.received": "Message de {name}",
@@ -36,6 +48,20 @@ export default {
   "conversation.input.sendTitle": "Envoyer (Entrée)",
   "conversation.input.send": "Envoyer",
   "conversation.input.resend": "Relancer",
+  "conversation.input.cacheWarning": "Ce message relira ~{tokens} jetons sans cache.",
+  "conversation.input.cacheWarningHelp": "Le cache de la conversation a probablement expiré : tout son contexte sera relu au plein tarif. Un hand off le résume une seule fois et repart léger.",
+  "conversation.input.cacheSendAnyway": "Envoyer quand même",
+  "conversation.input.cacheMute": "Ne plus prévenir pour cette conversation",
+
+  // Bandeau d'activité au-dessus de la zone de saisie (src/components/ActivityBanner.tsx)
+  "conversation.activity.thinking": "Claude réfléchit…",
+  "conversation.activity.working": "Claude travaille…",
+  "conversation.activity.seconds": "{seconds} s",
+  "conversation.activity.minutes": "{minutes} min {seconds} s",
+  "conversation.activity.tokensDown": "↓ {tokens} jetons",
+  "conversation.activity.tokensUp": "↑ {tokens} jetons",
+  "conversation.activity.titleFromTerminal": "Indicateur de Claude Code : « {verb}… »",
+  "conversation.activity.titleApp": "Indicateur de Claude Code non reconnu : durée comptée par l'app",
 
   // Actions de l'agent (src/components/ConversationActions.tsx)
   "conversation.actions.command": "Commande",
@@ -97,6 +123,13 @@ export default {
   "conversation.footer.noReply": "Pas encore de réponse de l'agent.",
   "conversation.footer.tokens": "{used} jetons",
   "conversation.footer.tokensOfWindow": "{used} / {window} ({percent} %)",
+  "conversation.footer.cacheWarmMinutes": "Cache : {n} min",
+  "conversation.footer.cacheWarmSeconds": "Cache : {n} s",
+  "conversation.footer.cacheExpired": "Cache expiré",
+  "conversation.footer.cacheWarmTitle":
+    "Le contexte est encore dans le cache de prompt (durée de vie : {ttl} min après la dernière réponse). Passé ce délai, la prochaine question relira tout le contexte au plein tarif.",
+  "conversation.footer.cacheExpiredTitle":
+    "Le cache de prompt a probablement expiré (dernière réponse il y a plus de {ttl} min) : la prochaine question relira tout le contexte au plein tarif.",
 
   // Terminal et barre d'outils (src/components/TerminalView.tsx)
   "conversation.terminal.upPermission": "Claude Code demande une permission : réponds dans le terminal.",
@@ -104,6 +137,14 @@ export default {
   "conversation.terminal.upCommand": "Commande envoyée : termine-la dans le terminal si un menu s'est ouvert.",
   "conversation.confirm.label": "Claude Code demande une confirmation",
   "conversation.confirm.cancelTitle": "Ferme la question sans rien choisir (Échap)",
+  // Carte de permission (src/components/PermissionCard.tsx)
+  "conversation.permission.label": "Claude demande la permission",
+  "conversation.permission.reading": "Lecture de la demande dans le terminal…",
+  "conversation.permission.waiting": "Réponse envoyée, en attente de Claude Code…",
+  "conversation.permission.optionTitle": "Choisir cette option (touche {n} quand la carte a le focus)",
+  "conversation.permission.truncated": "Demande raccourcie : le terminal la montre en entier.",
+  "conversation.permission.openTerminal": "Ouvrir le terminal",
+  "conversation.permission.openTerminalTitle": "Répondre au clavier dans le terminal intégré",
   "conversation.terminal.upLaunch": "Claude Code demande si tu fais confiance à ce dossier : réponds dans le terminal.",
   "conversation.terminal.exited": "Claude Code s'est terminé.",
   "conversation.terminal.exitedWithCode": "Claude Code s'est terminé (code {code}).",

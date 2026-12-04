@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ptyApi } from "./pty";
+import { getActivity, subscribeActivity } from "./activity";
 
 export interface DiffLine {
   /** " " inchangée, "-" retirée, "+" ajoutée, "~" séparation entre deux modifications. */
@@ -17,10 +18,21 @@ export interface DiffLine {
   text: string;
 }
 
+/** Tâche d'une liste `TodoWrite` (voir `conversation::Todo` côté Rust). */
+export interface Todo {
+  content: string;
+  /** `pending`, `in_progress` ou `completed` (autre valeur : comme `pending`). */
+  status: string;
+  /** Forme « en cours » du texte (« Lancement des tests »), si Claude Code la donne. */
+  activeForm: string | null;
+}
+
 /** Élément affiché de la conversation (voir `conversation::Entry` côté Rust). */
 export type ConversationEntry =
   | { kind: "user"; line: number; uuid: string | null; text: string; command: boolean }
   | { kind: "assistant"; line: number; uuid: string | null; text: string }
+  /** Raisonnement de Claude (bloc `thinking` dont le texte est écrit). */
+  | { kind: "thinking"; line: number; uuid: string | null; text: string; truncated: boolean }
   | {
       kind: "tool";
       line: number;
@@ -32,6 +44,8 @@ export type ConversationEntry =
       path: string | null;
       diff: DiffLine[] | null;
       diffTruncated: boolean;
+      /** Liste complète d'un appel `TodoWrite` (absente pour les autres outils). */
+      todos?: Todo[];
     }
   | { kind: "toolResult"; line: number; toolUseId: string; text: string; isError: boolean; truncated: boolean }
   | { kind: "notice"; line: number; uuid: string | null; text: string; /** Notice de l'app, affichée dans la langue de l'interface. */ code?: "compacted" | "interrupted" }
@@ -70,6 +84,10 @@ export interface ChunkMeta {
   permissionMode: string | null;
   permissionModeLine: number | null;
   usage: Usage | null;
+  /** Horodatage de la dernière réponse (ms), hors sous-agent. */
+  usageAt: number | null;
+  /** Durée de vie du cache (ms), si la partie lue a écrit en cache. */
+  cacheTtlMs: number | null;
   outputs: { id: string; tokens: number }[];
 }
 
@@ -98,11 +116,16 @@ export interface ConversationMeta {
   permissionModeLine: number | null;
   /** Consommation de la dernière réponse (contexte utilisé). */
   usage: Usage | null;
+  /** Heure de la dernière réponse principale, hors sous-agent (ms depuis 1970), si lisible. */
+  usageAt: number | null;
+  /** Durée de vie du cache de prompt (ms) relevée dans `usage.cache_creation` ; null tant
+   *  qu'aucune écriture n'a été lue (5 minutes supposées, voir src/cacheWarning.ts). */
+  cacheTtlMs: number | null;
   /** Somme des jetons produits par les réponses lues. */
   outputTotal: number;
 }
 
-const EMPTY_META: ConversationMeta = { model: null, modelIdentity: null, modelLine: null, modelSwitch: null, permissionMode: null, permissionModeLine: null, usage: null, outputTotal: 0 };
+const EMPTY_META: ConversationMeta = { model: null, modelIdentity: null, modelLine: null, modelSwitch: null, permissionMode: null, permissionModeLine: null, usage: null, usageAt: null, cacheTtlMs: null, outputTotal: 0 };
 
 /** Ajoute à `prev` les valeurs d'une partie lue (`outputs` : jetons produits par message). */
 function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Map<string, number>): ConversationMeta {
@@ -118,6 +141,9 @@ function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Ma
     permissionMode: m.permissionMode ?? prev.permissionMode,
     permissionModeLine: m.permissionMode ? m.permissionModeLine : prev.permissionModeLine,
     usage: m.usage ?? prev.usage,
+    // L'heure va avec la consommation : même réponse.
+    usageAt: m.usage ? (m.usageAt ?? null) : prev.usageAt,
+    cacheTtlMs: m.cacheTtlMs ?? prev.cacheTtlMs,
     outputTotal,
   };
   const same = (Object.keys(next) as (keyof ConversationMeta)[]).every((k) => next[k] === prev[k]);
@@ -139,8 +165,14 @@ export interface ConversationData {
   meta: ConversationMeta;
 }
 
-/** Filet de sécurité si un évènement de changement est manqué (relecture de la fin seulement). */
-const POLL_MS = 3000;
+/**
+ * Filet de sécurité si un évènement `conversation-changed` est manqué (relecture de la fin
+ * seulement) : toutes les 3 s pendant un tour de Claude, toutes les 15 s sinon (la
+ * surveillance des fichiers suffit alors ; une relecture rapide ne servirait à rien).
+ */
+const POLL_BUSY_MS = 3000;
+const POLL_IDLE_MS = 15_000;
+const pollDelay = (sessionId: string) => (getActivity(sessionId)?.state === "running" ? POLL_BUSY_MS : POLL_IDLE_MS);
 
 /** Conversation lue dans son `.jsonl`, mise à jour à chaque écriture de Claude Code. */
 export function useConversation(sessionId: string, cwd: string | null): ConversationData {
@@ -195,10 +227,29 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
     const unlisten = listen<string>("conversation-changed", (e) => {
       if (e.payload === sessionId) pull();
     });
-    const timer = setInterval(pull, POLL_MS);
+    // Relecture de secours, au rythme de l'état de la conversation : un tour qui commence
+    // reprogramme tout de suite la prochaine relecture à 3 s.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pull();
+        schedule();
+      }, pollDelay(sessionId));
+    };
+    schedule();
+    let running = getActivity(sessionId)?.state === "running";
+    const unsubscribe = subscribeActivity(sessionId, (a) => {
+      const now = a?.state === "running";
+      if (now !== running) {
+        running = now;
+        schedule();
+      }
+    });
     return () => {
       disposed = true;
-      clearInterval(timer);
+      clearTimeout(timer);
+      unsubscribe();
       unlisten.then((f) => f());
     };
   }, [sessionId, cwd]);
@@ -211,6 +262,7 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
 export type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
 export type ToolResultEntry = Extract<ConversationEntry, { kind: "toolResult" }>;
 export type MessageEntry = Extract<ConversationEntry, { kind: "message" }>;
+export type ThinkingEntry = Extract<ConversationEntry, { kind: "thinking" }>;
 
 /** Une action de l'agent avec son résultat (absent tant que l'outil tourne). */
 export interface Action {
@@ -221,6 +273,8 @@ export interface Action {
 /** Élément d'un tour de Claude : un texte, ou les actions consécutives entre deux textes. */
 export type ClaudeItem =
   | { kind: "text"; key: string; entry: Extract<ConversationEntry, { kind: "assistant" }> }
+  /** Raisonnement, à sa place dans la réponse (bloc repliable). */
+  | { kind: "thinking"; key: string; entry: ThinkingEntry }
   | { kind: "actions"; key: string; actions: Action[] }
   /** Message envoyé à une autre conversation, avec le résultat de l'envoi. */
   | { kind: "message"; key: string; entry: MessageEntry; result: ToolResultEntry | undefined };
@@ -235,18 +289,95 @@ export type ConversationBlock =
   | { kind: "notice"; key: string; entry: Extract<ConversationEntry, { kind: "notice" }> }
   | { kind: "claude"; key: string; items: ClaudeItem[] };
 
+type ClaudeBlock = Extract<ConversationBlock, { kind: "claude" }>;
+
+/**
+ * Regroupement mémorisé d'une lecture à la suivante (voir `regroup`) : les éléments déjà
+ * regroupés, les blocs obtenus, et de quoi rattacher la suite sans tout refaire.
+ */
+export interface Grouping {
+  /** Éléments regroupés (tableau de `useConversation`, comparé à celui de la lecture suivante). */
+  entries: ConversationEntry[];
+  blocks: ConversationBlock[];
+  /** Résultats lus, par identifiant d'appel (un résultat peut précéder son appel). */
+  results: Map<string, ToolResultEntry>;
+  /** Indice du bloc de chaque appel (action ou message envoyé), par identifiant d'appel. */
+  owners: Map<string, number>;
+  /** Indice du tour de Claude encore ouvert (le dernier bloc), ou null. */
+  turn: number | null;
+}
+
+const EMPTY_GROUPING: Grouping = { entries: [], blocks: [], results: new Map(), owners: new Map(), turn: null };
+
 /**
  * Regroupe les éléments lus : les réponses et actions de Claude qui se suivent forment un
  * tour, et les actions consécutives (entre deux textes) un seul groupe. Les clés ne dépendent
  * que du premier élément de chaque bloc : elles restent stables quand la suite arrive.
  */
 export function groupEntries(entries: ConversationEntry[]): ConversationBlock[] {
-  const results = new Map<string, ToolResultEntry>();
-  for (const e of entries) if (e.kind === "toolResult") results.set(e.toolUseId, e);
+  return regroup(null, entries).blocks;
+}
 
-  const blocks: ConversationBlock[] = [];
-  let turn: Extract<ConversationBlock, { kind: "claude" }> | null = null;
-  entries.forEach((e, i) => {
+/**
+ * Regroupement incrémental : si `entries` prolonge les éléments de `prev` (mêmes objets, suite
+ * ajoutée à la fin, comme le fait `useConversation`), seule la suite est regroupée. Les blocs
+ * qu'elle ne touche pas gardent le même objet, pour que leurs composants `memo` ne soient pas
+ * redessinés : seuls le tour de Claude en cours et le bloc d'une action qui reçoit son
+ * résultat sont recréés. Sinon (relecture complète après un `reset`), tout est recalculé.
+ * Le résultat est le même qu'un regroupement complet ; `prev` n'est jamais modifié.
+ */
+export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Grouping {
+  const old = prev?.entries ?? [];
+  const continues =
+    prev != null &&
+    entries.length >= old.length &&
+    (old.length === 0 || (entries[0] === old[0] && entries[old.length - 1] === old[old.length - 1]));
+  if (prev && continues && entries.length === old.length) return prev.entries === entries ? prev : { ...prev, entries };
+  const base = prev && continues ? prev : EMPTY_GROUPING;
+
+  const blocks = base.blocks.slice();
+  const results = new Map(base.results);
+  const owners = new Map(base.owners);
+  let turn = base.turn;
+  /** Objets créés pendant ce regroupement : modifiés sur place (les autres sont d'abord copiés). */
+  const fresh = new WeakSet<object>();
+
+  /** Tour de Claude ouvert (créé au besoin), copié avant sa première modification. */
+  const openTurn = (key: string): [ClaudeBlock, number] => {
+    if (turn == null) {
+      const t: ClaudeBlock = { kind: "claude", key, items: [] };
+      fresh.add(t);
+      turn = blocks.push(t) - 1;
+      return [t, turn];
+    }
+    let t = blocks[turn] as ClaudeBlock;
+    if (!fresh.has(t)) {
+      t = { ...t, items: t.items.slice() };
+      fresh.add(t);
+      blocks[turn] = t;
+    }
+    return [t, turn];
+  };
+
+  /** Rattache un résultat à son appel déjà regroupé : seul le bloc de l'appel est recréé. */
+  const attach = (r: ToolResultEntry) => {
+    const at = owners.get(r.toolUseId);
+    const b = at == null ? null : blocks[at];
+    if (at == null || b?.kind !== "claude") return;
+    const items = b.items.map((it): ClaudeItem => {
+      if (it.kind === "message") return it.entry.id === r.toolUseId ? { ...it, result: r } : it;
+      if (it.kind !== "actions" || !it.actions.some((a) => a.tool.id === r.toolUseId)) return it;
+      const group = { ...it, actions: it.actions.map((a) => (a.tool.id === r.toolUseId ? { ...a, result: r } : a)) };
+      fresh.add(group);
+      return group;
+    });
+    const copy: ClaudeBlock = { ...b, items };
+    fresh.add(copy);
+    blocks[at] = copy;
+  };
+
+  for (let i = base.entries.length; i < entries.length; i++) {
+    const e = entries[i];
     const key = `${e.line}:${i}`;
     switch (e.kind) {
       case "user":
@@ -254,29 +385,78 @@ export function groupEntries(entries: ConversationEntry[]): ConversationBlock[] 
         turn = null;
         blocks.push(e.kind === "user" ? { kind: "user", key, entry: e } : { kind: "notice", key, entry: e });
         break;
-      case "message":
+      case "message": {
         if (!e.sent) {
           turn = null;
           blocks.push({ kind: "message", key, entry: e });
           break;
         }
-        if (!turn) blocks.push((turn = { kind: "claude", key, items: [] }));
-        turn.items.push({ kind: "message", key, entry: e, result: e.id ? results.get(e.id) : undefined });
-        break;
-      case "assistant":
-      case "tool": {
-        if (!turn) blocks.push((turn = { kind: "claude", key, items: [] }));
-        const last = turn.items[turn.items.length - 1];
-        if (e.kind === "assistant") turn.items.push({ kind: "text", key, entry: e });
-        else if (last?.kind === "actions") last.actions.push({ tool: e, result: results.get(e.id) });
-        else turn.items.push({ kind: "actions", key, actions: [{ tool: e, result: results.get(e.id) }] });
+        const [t, at] = openTurn(key);
+        t.items.push({ kind: "message", key, entry: e, result: e.id ? results.get(e.id) : undefined });
+        if (e.id) owners.set(e.id, at);
         break;
       }
-      default:
-        break; // résultats : rattachés à leur appel
+      case "assistant":
+        openTurn(key)[0].items.push({ kind: "text", key, entry: e });
+        break;
+      case "thinking":
+        openTurn(key)[0].items.push({ kind: "thinking", key, entry: e });
+        break;
+      case "tool": {
+        const [t, at] = openTurn(key);
+        const action: Action = { tool: e, result: results.get(e.id) };
+        owners.set(e.id, at);
+        const n = t.items.length - 1;
+        const last = t.items[n];
+        if (last?.kind === "actions") {
+          const group = fresh.has(last) ? last : { ...last, actions: last.actions.slice() };
+          fresh.add(group);
+          group.actions.push(action);
+          t.items[n] = group;
+        } else {
+          const group: ClaudeItem = { kind: "actions", key, actions: [action] };
+          fresh.add(group);
+          t.items.push(group);
+        }
+        break;
+      }
+      case "toolResult":
+        // Rattaché à son appel : déjà regroupé, son bloc est recréé ; sinon l'appel le trouvera.
+        results.set(e.toolUseId, e);
+        attach(e);
+        break;
     }
-  });
-  return blocks;
+  }
+  return { entries, blocks, results, owners, turn };
+}
+
+// ---- Liste de tâches épinglée ----------------------------------------------------------
+
+/** Dernière liste `TodoWrite` de la conversation (panneau épinglé en haut de la vue). */
+export interface PinnedTodos {
+  /** Appel `TodoWrite` d'où vient la liste (même objet d'une lecture à l'autre). */
+  tool: ToolEntry;
+  todos: Todo[];
+  /** Toutes les tâches sont terminées et l'utilisateur a écrit depuis : panneau replié d'office. */
+  settled: boolean;
+}
+
+/**
+ * Dernière liste de tâches, cherchée depuis la fin (indépendamment du regroupement en blocs).
+ * null s'il n'y en a pas, ou si la dernière est vide (liste effacée par Claude).
+ */
+export function latestTodos(entries: ConversationEntry[]): PinnedTodos | null {
+  let userTurns = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "user" && !e.command) userTurns++;
+    else if (e.kind === "tool" && e.name === "TodoWrite" && e.todos) {
+      if (e.todos.length === 0) return null;
+      const done = e.todos.every((td) => td.status === "completed");
+      return { tool: e, todos: e.todos, settled: done && userTurns > 0 };
+    }
+  }
+  return null;
 }
 
 // ---- Modification du dernier message ---------------------------------------------------
@@ -316,6 +496,7 @@ export function editableMessage(entries: ConversationEntry[]): EditableMessage |
         if (FILE_TOOLS.has(e.name)) fileChanges++;
         break;
       case "toolResult":
+      case "thinking": // raisonnement : pas encore de réponse écrite
         break;
       case "message":
         if (!e.sent) return null; // message reçu d'une autre conversation : nouveau tour

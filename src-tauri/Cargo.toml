@@ -29,8 +29,13 @@ dirs = "7.0.0"
 tauri-plugin-updater = "2"
 portable-pty = "0.9.0"
 tauri-plugin-opener = "2"
+# Notifications système (src/notify.ts), désactivables dans les réglages.
+tauri-plugin-notification = "2"
 # Diff dans l'éditeur Unreal ouvert (vcs/unreal.rs) : socket multicast partagée (SO_REUSEADDR).
 socket2 = "0.6"
+# Instance unique : une seconde ouverture (clic sur une notification, raccourci) ramène la
+# fenêtre ouverte au lieu d'en lancer une autre (lib.rs, `on_second_instance`).
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
 # Sous-commande `statusline` : sortie standard non héritée par la ligne d'état de l'utilisateur.

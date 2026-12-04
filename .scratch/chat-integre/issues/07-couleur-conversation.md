@@ -1,6 +1,6 @@
 # Couleur par conversation
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -16,3 +16,7 @@ Comme les catégories et les projets, chaque conversation peut avoir sa couleur,
 ## Données
 
 Dans `config.json`, une table « id de conversation → préférences » (couleur, et la place pour d'autres préférences plus tard).
+
+## Comments
+
+- Fait : `c1f307c`, fusion `d6e5697`. Statut mis à jour le 2026-12-04 après vérification du code.

@@ -1,6 +1,6 @@
 # Ouvrir dans Desktop
 
-Status: ready-for-agent
+Status: wontfix
 
 ## Ce qu'on veut
 
@@ -16,3 +16,7 @@ Un bouton **Ouvrir dans Desktop** sur chaque conversation, qui la rouvre dans Cl
 ## Fait quand
 
 - Depuis l'app, une conversation existante s'ouvre dans Desktop, avec son historique.
+
+## Comments
+
+- Fait (`a76f4a2`, fusion `81adef3`) puis retiré (`5b26251`) : une fois la conversation affichée dans l'app, le bouton ne servait plus. Desktop reprend toujours les conversations de lui-même. Voir ADR 0001. Statut mis à jour le 2026-12-04 après vérification du code.

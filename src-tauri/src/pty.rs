@@ -664,7 +664,14 @@ pub mod commands {
     ) -> Result<PtyInfo, String> {
         let args = resume_args(&session_id)?;
         let headless = headless.unwrap_or(false);
-        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })
+        // Vraie reprise (pas un terminal qui tourne déjà), affichée : suggestion « reprise sans cache ».
+        let resumed = !headless && !ptys.is_running(&session_id);
+        let (id, dir) = (session_id.clone(), cwd.clone());
+        let info = ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })?;
+        if resumed {
+            crate::suggestions::note_resume(&app, id, dir);
+        }
+        Ok(info)
     }
 
     /// Nouvelle conversation créée par l'app : lance `claude --session-id <id>` (identifiant

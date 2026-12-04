@@ -208,6 +208,13 @@ fn conversation_read(state: State<AppState>, session_id: String, cwd: Option<Str
     })
 }
 
+/// Aperçu d'un appel d'outil demandé (carte de permission, ADR 0008) : titre, précision et
+/// différence de code, calculés comme pour la conversation.
+#[tauri::command]
+fn conversation_tool_preview(name: String, input: serde_json::Value) -> conversation::Entry {
+    conversation::tool_preview(&name, &input)
+}
+
 /// Pièce jointe d'un message pour la visionneuse ; une image disparue est cherchée dans le
 /// `.jsonl` de la conversation (voir `attachments::preview`).
 #[tauri::command(async)]
@@ -297,7 +304,8 @@ fn suggestions_snapshot(app: &AppHandle) -> suggestions::Snapshot {
     let exchanges = app.state::<messages::ExchangeTracker>().exchanges();
     let cfg = app.state::<AppState>().config.lock().unwrap().clone();
     let vcs_errors = vcs::changelist::errors(&app.state::<AppState>().paths.app_dir);
-    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors })
+    let resumes = app.state::<suggestions::ResumeStore>().all();
+    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors, resumes: &resumes })
 }
 
 /// Prend en compte des `.jsonl` qui ont changé pour la règle « hub » (voir
@@ -960,6 +968,47 @@ mod tests {
     }
 }
 
+/// Évènement `second-instance` : arguments d'une seconde ouverture de l'app (sans le chemin
+/// de l'exécutable), émis vers la fenêtre principale seulement s'il y en a. Sans usage côté
+/// interface pour l'instant (prévu : ouvrir une conversation depuis la ligne de commande).
+const SECOND_INSTANCE_EVENT: &str = "second-instance";
+
+/// Arguments utiles d'une seconde ouverture : `argv` sans l'exécutable (premier élément).
+fn second_instance_args(argv: Vec<String>) -> Vec<String> {
+    argv.into_iter().skip(1).collect()
+}
+
+/// Seconde ouverture de l'app (clic sur une notification qui relance l'exécutable, raccourci,
+/// menu Démarrer) : elle se termine (plugin `single-instance`) et la fenêtre déjà ouverte
+/// revient au premier plan, restaurée si elle était réduite. Ce retour du focus est aussi ce
+/// qui fait afficher l'onglet signalé par une notification (src/notify.ts).
+fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    let args = second_instance_args(argv);
+    if !args.is_empty() {
+        let _ = win.emit(SECOND_INSTANCE_EVENT, args);
+    }
+}
+
+#[cfg(test)]
+mod second_instance_tests {
+    use super::second_instance_args;
+
+    #[test]
+    fn retire_l_executable_des_arguments() {
+        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(second_instance_args(argv(&["claude-manager.exe"])).is_empty());
+        assert!(second_instance_args(Vec::new()).is_empty());
+        assert_eq!(
+            second_instance_args(argv(&["claude-manager.exe", "--session", "abc"])),
+            argv(&["--session", "abc"])
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant tout autre thread : `PATH` du shell de l'utilisateur (voir shell_env.rs).
@@ -976,11 +1025,18 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        // En premier (recommandation du plugin) : une seconde instance se termine avant
+        // d'initialiser quoi que ce soit d'autre. Les sous-commandes `hook` / `statusline`
+        // ne passent jamais ici (traitées dans main.rs avant `run`) : elles tournent toujours
+        // en parallèle de l'app.
+        .plugin(tauri_plugin_single_instance::init(on_second_instance))
         .plugin(tauri_plugin_dialog::init())
         // Liens des réponses de l'agent ouverts dans le navigateur (http/https uniquement).
         .plugin(tauri_plugin_opener::init())
         // Mises à jour : uniquement quand l'utilisateur clique sur « Vérifier les mises à jour ».
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Notifications système : fin de tour, action requise (réglage « Affichage »).
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         // Terminaux intégrés (voir pty.rs).
         .manage(pty::PtyManager::default())
@@ -991,6 +1047,8 @@ pub fn run() {
         .manage(messages::ExchangeTracker::default())
         // Dernier remplissage du contexte de chaque conversation (voir context.rs).
         .manage(context::ContextStore::load(&app_dir))
+        // Dernière reprise de chaque conversation, pour la suggestion « reprise sans cache ».
+        .manage(suggestions::ResumeStore::default())
         // Langues traduites et appels `claude -p` (voir languages.rs).
         .manage(languages::LanguageStore::new(&app_dir))
         // Propositions de skills (voir skills.rs).
@@ -1025,6 +1083,7 @@ pub fn run() {
             search_sessions,
             search_all,
             conversation_read,
+            conversation_tool_preview,
             list_slash_commands,
             get_config,
             save_config,

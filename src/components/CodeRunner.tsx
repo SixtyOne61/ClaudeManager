@@ -1,5 +1,6 @@
 // Bouton ▶ d'un bloc de commande (`bash`, `powershell`, `cmd`…) d'une réponse de l'agent,
 // et terminal intégré qui se déplie sous le bloc pour l'exécuter (voir `runner.ts`).
+// Les autres blocs de code n'ont que le bouton « Copier » (texte brut du bloc).
 //
 // - ▶ (clic) : exécute dans le terminal intégré, dans le dossier de la conversation ;
 // - clic droit sur ▶, ou bouton « fenêtre » : exécute dans un nouveau terminal externe.
@@ -13,25 +14,53 @@ import "@xterm/xterm/css/xterm.css";
 import { Check, Copy, Play, RotateCcw, Square, SquareArrowOutUpRight, X } from "lucide-react";
 import { errorMessage } from "../api";
 import { t } from "../i18n";
-import { attachRun, closeRun, launchRun, prepareRun, resizeRun, runExternal, shellLabel, stopRun, useRun, writeRun, type Run } from "../runner";
+import { attachRun, closeRun, isRunnableLang, launchRun, prepareRun, resizeRun, runExternal, shellLabel, stopRun, useRun, writeRun, type Run } from "../runner";
 
 export interface RunnableBlock {
   /** Identifiant stable du bloc (message + rang du bloc dans le message). */
   id: string;
+  /** Langage du bloc ; s'il n'est pas exécutable (`isRunnableLang`), seule la copie est proposée. */
   lang: string;
+  /** Texte brut du bloc (sans la coloration). */
   code: string;
   /** Élément placé sous le `<pre>` du bloc, où le composant est dessiné. */
   host: HTMLElement;
 }
 
 export function CodeRunnerPortal({ block, cwd }: { block: RunnableBlock; cwd: string | null }) {
-  return createPortal(<CodeRunner block={block} cwd={cwd} />, block.host);
+  return createPortal(isRunnableLang(block.lang) ? <CodeRunner block={block} cwd={cwd} /> : <CodeCopy code={block.code} />, block.host);
+}
+
+/** Copie le texte dans le presse-papiers ; `copied` reste vrai un court instant. */
+function useCopy(text: string) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => {});
+  };
+  return { copied, copy };
+}
+
+function CodeCopy({ code }: { code: string }) {
+  const { copied, copy } = useCopy(code);
+  return (
+    <div className="code-tools">
+      <button className="icon-btn bare" title={t("tools.runner.copy")} onClick={copy}>
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+      </button>
+    </div>
+  );
 }
 
 function CodeRunner({ block, cwd }: { block: RunnableBlock; cwd: string | null }) {
   const run = useRun(block.id);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy(block.code);
   const shell = shellLabel(block.lang);
   const disabled = !cwd;
 
@@ -46,16 +75,6 @@ function CodeRunner({ block, cwd }: { block: RunnableBlock; cwd: string | null }
     setError(null);
     runExternal(block.lang, block.code, cwd).catch((err) => setError(errorMessage(err)));
   };
-  const copy = () => {
-    navigator.clipboard
-      ?.writeText(block.code)
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1200);
-      })
-      .catch(() => {});
-  };
-
   const running = run?.state.kind === "running" || run?.state.kind === "pending";
   const where = disabled ? t("tools.runner.cwdUnknown") : t("tools.runner.inCwd", { cwd });
 

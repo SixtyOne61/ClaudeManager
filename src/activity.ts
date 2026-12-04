@@ -17,11 +17,14 @@
 //                                 tourne encore (analyse de fin de conversation, src/modules/skills/analysis.ts) :
 //                                 masquée de useActivities/getActivities, pas de getActivity
 //                                 ni subscribeActivity
+// - onActivityChange(f)           appelé à chaque changement d'état, avec l'état d'avant
+//                                 (notifications système, src/notifications.ts)
 
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "./i18n";
+import type { PermissionRequest } from "./permissionPrompt";
 
 export type ActivityState = "running" | "waiting" | "ended";
 
@@ -46,6 +49,8 @@ export interface Activity {
   detail?: string | null;
   /** Millisecondes depuis 1970. */
   at: number;
+  /** Demande de permission en attente (outil et paramètres), pour la carte de permission (ADR 0008). */
+  request?: PermissionRequest | null;
 }
 
 /** Conversations dont le terminal intégré tourne (les autres sont fermées). */
@@ -56,16 +61,32 @@ let hidden: ReadonlySet<string> = new Set();
 let visible: ReadonlyMap<string, Activity> = store;
 const listeners = new Set<() => void>();
 const perSession = new Map<string, Set<(a: Activity | null) => void>>();
+const changeListeners = new Set<(sessionId: string, prev: Activity | null, next: Activity | null) => void>();
 let started = false;
 
 function set(sessionId: string, a: Activity | null) {
+  const prev = store.get(sessionId) ?? null;
   const next = new Map(store);
   if (a && a.state !== "ended") next.set(sessionId, a);
   else next.delete(sessionId);
   store = next;
   refreshVisible();
   listeners.forEach((f) => f());
-  perSession.get(sessionId)?.forEach((f) => f(a && a.state !== "ended" ? a : null));
+  const now = a && a.state !== "ended" ? a : null;
+  perSession.get(sessionId)?.forEach((f) => f(now));
+  changeListeners.forEach((f) => f(sessionId, prev, now));
+}
+
+/**
+ * Appelé à chaque changement d'état de n'importe quelle conversation, masquée comprise, avec
+ * l'état d'avant (notifications système, src/notifications.ts). Renvoie le désabonnement.
+ */
+export function onActivityChange(f: (sessionId: string, prev: Activity | null, next: Activity | null) => void): () => void {
+  ensureStarted();
+  changeListeners.add(f);
+  return () => {
+    changeListeners.delete(f);
+  };
 }
 
 function refreshVisible() {

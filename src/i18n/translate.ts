@@ -8,8 +8,10 @@
 //                                  interrompue reprend où elle s'était arrêtée)
 // - cancelTranslation()            arrête la traduction en cours
 // - useTranslationJob()            avancement (composants React)
-// - applyLanguage(code)            charge une langue enregistrée et l'affiche (null : français)
-// - pendingCount(code)             textes encore à traduire pour une langue enregistrée
+// - applyLanguage(code)            affiche une langue intégrée (français, anglais) ou charge
+//                                  et affiche une langue enregistrée
+// - pendingCount(code)             textes encore à traduire pour une langue enregistrée (0 pour
+//                                  une langue intégrée)
 //
 // Fichier d'une langue : `{ code, name, entries: { clé: { text, hash } } }`. `hash` est
 // l'empreinte du texte français traduit : quand une nouvelle version de l'app modifie un
@@ -19,7 +21,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api, errorMessage } from "../api";
-import { FR, SOURCE_LANGUAGE, currentLanguage, format, setLanguage, t, variablesOf, type MessageKey } from "./index";
+import { BUILT_IN, FR, SOURCE_LANGUAGE, currentLanguage, isBuiltIn, format, setLanguage, t, variablesOf, type MessageKey } from "./index";
 import glossary from "../../GLOSSARY.md?raw";
 
 /** Modèle des traductions : les textes d'interface ont des variables à ne pas casser. */
@@ -91,10 +93,14 @@ async function readFile(code: string): Promise<LanguageFile | null> {
 
 // ---- Langue affichée -------------------------------------------------------------------
 
-/** Charge et affiche une langue enregistrée (`null` ou absente : français). */
+/** Affiche une langue intégrée, ou charge et affiche une langue enregistrée (`null` : français). */
 export async function applyLanguage(code: string | null | undefined): Promise<void> {
   if (!code || code === SOURCE_LANGUAGE) {
     setLanguage(SOURCE_LANGUAGE);
+    return;
+  }
+  if (BUILT_IN[code]) {
+    setLanguage(code, BUILT_IN[code].messages);
     return;
   }
   const file = await readFile(code).catch(() => null);
@@ -103,6 +109,7 @@ export async function applyLanguage(code: string | null | undefined): Promise<vo
 
 /** Textes encore à traduire pour une langue enregistrée. */
 export async function pendingCount(code: string): Promise<number> {
+  if (isBuiltIn(code)) return 0;
   return pendingKeys(await readFile(code).catch(() => null)).length;
 }
 
@@ -195,7 +202,7 @@ export function clearTranslationJob() {
  * au fur et à mesure. Une seule traduction à la fois.
  */
 export async function startTranslation(code: string, name: string): Promise<void> {
-  if (translationRunning()) return;
+  if (translationRunning() || isBuiltIn(code)) return;
   cancelled = false;
   const file: LanguageFile = (await readFile(code).catch(() => null)) ?? { code, name, entries: {} };
   file.name = file.name || name;

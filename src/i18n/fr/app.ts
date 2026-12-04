@@ -154,6 +154,13 @@ export default {
   "app.activity.error": "Action requise : erreur, relance ton message",
   "app.activity.errorDetail": "Action requise : erreur ({detail}), relance ton message",
 
+  // Notifications système (src/notify.ts), sous le titre de la conversation
+  "app.notification.turnEnd": "A fini son tour",
+  "app.notification.permission": "Attend ta permission",
+  "app.notification.question": "Attend ta réponse",
+  "app.notification.error": "Tour interrompu par une erreur : relance ton message",
+  "app.notification.untitled": "Conversation",
+
   // Mises à jour
   "app.update.title": "Mises à jour",
   "app.update.upToDate": "Vous utilisez la dernière version.",

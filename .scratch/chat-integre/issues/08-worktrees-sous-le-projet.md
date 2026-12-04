@@ -1,6 +1,6 @@
 # Conversations de worktree sous leur projet parent
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -16,3 +16,7 @@ Une conversation dont le dossier est un worktree (par exemple `WorkAtHome\.claud
 ## Fait quand
 
 - Les worktrees de `WorkAtHome` n'apparaissent plus comme des projets, et leurs conversations sont sous `WorkAtHome` avec un badge.
+
+## Comments
+
+- Fait : `45d98e6`, fusion `e6b3ecd`. Statut mis à jour le 2026-12-04 après vérification du code.

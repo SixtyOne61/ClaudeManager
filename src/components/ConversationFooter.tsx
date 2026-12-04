@@ -12,11 +12,16 @@
 // - Contexte : entrée + cache écrit + cache lu de la dernière réponse, rapportés à la fenêtre
 //   de contexte que Claude Code applique (relevée par la ligne d'état, voir context.rs) ; à
 //   défaut (pas encore de relevé), à celle que donne `contextWindow` pour le modèle.
+// - Cache : pastille « Cache : 3 min » qui décompte la durée de vie du cache de prompt depuis
+//   la dernière réponse, puis « Cache expiré » (voir src/cacheWarning.ts).
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Cpu, NotebookPen, ShieldCheck } from "lucide-react";
+import { Check, Cpu, NotebookPen, ShieldCheck, Timer } from "lucide-react";
 import type { ConversationMeta } from "../conversation";
+import { DEFAULT_CACHE_TTL_MS, cacheState, formatRemaining } from "../cacheWarning";
 import { watchPtyOutput, writeToTerminal } from "../pty";
+import { modelIdFromName, modelLabel, contextWindow } from "../models";
+import { modeFromOutput } from "../permissionMode";
 import { locale, t } from "../i18n";
 import { useSuggestions } from "../suggestions";
 
@@ -35,40 +40,6 @@ interface Props {
 
 // ---- Modèle ----------------------------------------------------------------------------
 
-/** « claude-opus-5-5 » → « Opus 5.5 », « claude-opus-5[1m] » → « Opus 5 (1M) ». */
-export function modelLabel(id: string): string {
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
-  if (!m) return id.replace(/^claude-/, "");
-  const family = m[1][0].toUpperCase() + m[1].slice(1);
-  return `${family} ${m[2]}${m[3] ? "." + m[3] : ""}${m[4] ? " (1M)" : ""}`;
-}
-
-/**
- * Fenêtre de contexte (en jetons) quand la ligne d'état ne l'a pas encore donnée, d'après la
- * documentation de l'API Claude (tableau des modèles, novembre 2026) : 1 M pour Fable / Mythos, Opus et Sonnet à partir de 4.6, Haiku à
- * partir de 5 ; 200 k pour les modèles plus anciens (Haiku 4.5, Opus / Sonnet 4.5…) ; 1 M pour
- * une variante `[1m]`. Inconnue : null (le pourcentage n'est pas affiché).
- */
-export function contextWindow(id: string): number | null {
-  if (/\[1m\]$/i.test(id)) return 1_000_000;
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/i.exec(id);
-  if (!m) return null;
-  const family = m[1].toLowerCase();
-  const version = Number(m[2]) + (m[3] ? Number(m[3]) / 10 : 0);
-  switch (family) {
-    case "fable":
-    case "mythos":
-      return 1_000_000;
-    case "opus":
-    case "sonnet":
-      return version >= 4.6 ? 1_000_000 : version >= 4 ? 200_000 : null;
-    case "haiku":
-      return version >= 5 ? 1_000_000 : version >= 4 ? 200_000 : null;
-    default:
-      return null;
-  }
-}
-
 /** Choix du menu : argument de `/model`, libellé (lu à l'affichage). */
 const MODEL_CHOICES: { arg: string; label: () => string; family: string | null; oneM: boolean }[] = [
   { arg: "default", label: () => t("conversation.footer.modelDefault"), family: null, oneM: false },
@@ -78,13 +49,6 @@ const MODEL_CHOICES: { arg: string; label: () => string; family: string | null; 
   { arg: "opus[1m]", label: () => t("conversation.footer.modelOpus1m"), family: "opus", oneM: true },
   { arg: "sonnet[1m]", label: () => t("conversation.footer.modelSonnet1m"), family: "sonnet", oneM: true },
 ];
-
-/** « Sonnet 5.5 (1M context) » → « claude-sonnet-5-5[1m] » (pour la fenêtre de contexte). */
-export function modelIdFromName(name: string): string | null {
-  const m = /^([A-Za-z]+) (\d+)(?:\.(\d+))?( \(1M.*\))?$/.exec(name.trim());
-  if (!m) return null;
-  return `claude-${m[1].toLowerCase()}-${m[2]}${m[3] ? "-" + m[3] : ""}${m[4] ? "[1m]" : ""}`;
-}
 
 /** Modèle affiché : le dernier changement par `/model` s'il est plus récent que la dernière
  *  réponse ou annonce ; sinon l'annonce de Claude Code (nom lisible, `[1m]`) si elle porte sur
@@ -123,47 +87,49 @@ function modeInfo(id: string): { label: string; tone: string; hint: string } | n
   }
 }
 
-/** Indicateur affiché par Claude Code sous sa zone de saisie → mode. */
-const INDICATORS: [RegExp, string][] = [
-  [/accept edits/i, "acceptEdits"],
-  [/plan mode/i, "plan"],
-  [/auto mode/i, "auto"],
-  [/bypass permissions/i, "bypassPermissions"],
-  [/don.t ask/i, "dontAsk"],
-  [/manual mode/i, "default"],
-];
-const INDICATOR_RE = /(accept edits|plan mode|auto mode|bypass permissions|don.t ask|manual mode) on\s*\(shift\+tab/gi;
-/** Après un Maj+Tab, l'absence d'indicateur avec « ? for shortcuts » signifie le mode normal. */
-const SHORTCUTS_RE = /\? for shortcuts/i;
 /** Durée pendant laquelle la sortie du terminal est attribuée au Maj+Tab envoyé. */
 const CYCLE_WINDOW_MS = 2500;
-
-/** Texte brut d'une sortie de terminal (séquences d'échappement retirées, déplacements → espace). */
-function plainText(data: string): string {
-  return data
-    .replace(/\x1b\[\d*C/g, " ")
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b[@-_]/g, "");
-}
-
-/** Dernier mode annoncé par le terminal dans `text`, ou null. */
-export function modeFromTerminal(text: string): string | null {
-  const all = [...plainText(text).matchAll(INDICATOR_RE)];
-  const last = all[all.length - 1]?.[1];
-  if (!last) return null;
-  return INDICATORS.find(([re]) => re.test(last))?.[1] ?? null;
-}
 
 // ---- Contexte --------------------------------------------------------------------------
 
 const nbsp = " ";
-function tokens(n: number): string {
+/** « 180 k », « 1,2 M » : nombre de jetons abrégé (aussi pour l'alerte avant envoi). */
+export function tokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(locale(), { maximumFractionDigits: 1 })}${nbsp}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}${nbsp}k`;
   return String(n);
 }
 const exact = (n: number) => n.toLocaleString(locale());
+
+// ---- Cache de prompt -------------------------------------------------------------------
+
+/** Pastille du cache : redessinée chaque seconde tant qu'il est chaud ; rien sans réponse. */
+function CachePill({ meta }: { meta: ConversationMeta }) {
+  const [now, setNow] = useState(() => Date.now());
+  const state = cacheState(meta, now);
+  const warm = state?.warm ?? false;
+  useEffect(() => {
+    setNow(Date.now());
+    if (!warm) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [warm, meta.usageAt, meta.cacheTtlMs]);
+  if (!state) return null;
+  const ttl = Math.round((meta.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS) / 60_000);
+  if (!state.warm) {
+    return (
+      <span className="conv-footer-item conv-cache expired" title={t("conversation.footer.cacheExpiredTitle", { ttl })}>
+        <Timer size={12} /> {t("conversation.footer.cacheExpired")}
+      </span>
+    );
+  }
+  const left = formatRemaining(state.remainingMs);
+  return (
+    <span className="conv-footer-item conv-cache warm" title={t("conversation.footer.cacheWarmTitle", { ttl })}>
+      <Timer size={12} /> {t(left.unit === "min" ? "conversation.footer.cacheWarmMinutes" : "conversation.footer.cacheWarmSeconds", { n: left.n })}
+    </span>
+  );
+}
 
 // ---- Composant -------------------------------------------------------------------------
 
@@ -185,9 +151,7 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
     buffer.current = "";
     const stop = watchPtyOutput(sessionId, (data) => {
       buffer.current = (buffer.current + data).slice(-6000);
-      let mode = modeFromTerminal(buffer.current);
-      const inWindow = Date.now() - cycleAt.current < CYCLE_WINDOW_MS;
-      if (!mode && inWindow && SHORTCUTS_RE.test(plainText(buffer.current))) mode = "default";
+      const mode = modeFromOutput(buffer.current, Date.now() - cycleAt.current < CYCLE_WINDOW_MS);
       if (!mode) return;
       buffer.current = "";
       clearTimeout(pendingTimer.current);
@@ -311,6 +275,7 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
           <NotebookPen size={12} /> {t("pendingPrompts.footer")}
         </button>
       )}
+      <CachePill meta={meta} />
       {used != null && (
         <span className="conv-footer-item conv-context" title={contextTitle}>
           {ratio != null && (

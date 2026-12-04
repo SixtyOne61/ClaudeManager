@@ -38,18 +38,22 @@ import { inActiveHub, sleepDelayMs } from "./sleep";
 import { putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
+import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
   RULE_WORKTREE,
+  cacheAlertThreshold,
   dismissStale,
   dismissSuggestion,
   hubSuggestionData,
   isLocalSuggestion,
   isRuleEnabled,
+  muteCacheAlert,
   noteTyping,
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog } from "./components/Settings";
+import { ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, onLoopFinished, recoverOrphanLoops, resumeReview, startReview } from "./modules/review/loop";
 import { openReviewWindow } from "./modules/review/window";
@@ -70,7 +74,7 @@ import {
 import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modules/skills/analysis";
 import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
-import { t, useLanguage } from "./i18n";
+import { resolveLanguage, t, useLanguage } from "./i18n";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
@@ -108,10 +112,11 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
 
   // Langue de l'interface (voir src/i18n/translate.ts) : chargée au démarrage et à chaque choix
-  // dans les réglages. Une langue dont des textes manquent ou ont changé (nouvelle version de
-  // l'app) est complétée en arrière-plan, une fois par lancement ; en attendant, ces textes
-  // s'affichent en français.
-  const languageCode = config?.language ?? null;
+  // dans les réglages ; jamais choisie, celle du système si l'app la livre (anglais), sinon le
+  // français. Une langue traduite par Claude dont des textes manquent ou ont changé (nouvelle
+  // version de l'app) est complétée en arrière-plan, une fois par lancement ; en attendant, ces
+  // textes s'affichent en français.
+  const languageCode = resolveLanguage(config?.language);
   const configLoaded = config !== null;
   const languageCompleted = useRef(new Set<string>());
   useEffect(() => {
@@ -343,6 +348,10 @@ export default function App() {
     );
     return () => void off.then((f) => f());
   }, [showError]);
+
+  // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
+  const notifyTarget = useRef<NotifyTarget | null>(null);
+  useEffect(() => startNotifications(() => notifyTarget.current), []);
 
   if (!config || !scan) {
     return <div className="loading-screen">{t("app.loading")}</div>;
@@ -640,6 +649,16 @@ export default function App() {
     const folder = t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
     return { ...tab, group: { key: `cwd:${t.cwd}`, kind: "project", name: folder, color: null } };
   });
+  notifyTarget.current = {
+    config,
+    activeTab: searchOpen ? null : activeTerminal,
+    titleOf: (id) => tabs.find((tb) => tb.sessionId === id)?.title ?? findSession(id)?.s.title ?? null,
+    openTab: (id) => {
+      if (!terminals.some((tb) => tb.sessionId === id)) return;
+      setSearchOpen(false);
+      setActiveTerminal(id);
+    },
+  };
 
   // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
 
@@ -1242,6 +1261,7 @@ export default function App() {
 
   return (
     <ConversationLinksContext.Provider value={conversationLinks}>
+    <ShowThinkingContext.Provider value={config.showThinking !== false}>
     <div className="app">
       <Sidebar
         config={config}
@@ -1295,6 +1315,9 @@ export default function App() {
         onDismissSuggestion={(s) => (isLocalSuggestion(s) ? dismissStale(s.sessionId) : updateConfig((c) => dismissSuggestion(c, s)))}
         onTyping={(id) => noteTyping(id, config)}
         sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
+        cacheAlertTokens={(id) => cacheAlertThreshold(config, id)}
+        onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
+        permissionCards={config?.permissionCards !== false}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
         onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}
@@ -1554,6 +1577,7 @@ export default function App() {
         ))}
       </div>
     </div>
+    </ShowThinkingContext.Provider>
     </ConversationLinksContext.Provider>
   );
 }

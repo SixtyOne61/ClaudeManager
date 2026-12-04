@@ -242,6 +242,8 @@ export interface SuggestionSettings {
   staleMinutes?: number;
   /** Règle « Conversation ancienne » : contexte minimal, en pourcentage (absent : 30). */
   stalePercent?: number;
+  /** Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une alerte (absent : 60 000). */
+  cacheAlertTokens?: number;
 }
 
 /** Lien d'un hand off, rangé sous l'identifiant de la parente (voir src/handoff.ts). */
@@ -326,6 +328,16 @@ export interface Config {
   sleepIdleTabs?: boolean;
   /** Minutes d'inactivité avant la mise en veille (absent : 30). */
   sleepIdleMinutes?: number;
+  /** Notifications système (voir src/notifications.ts) ; absent : oui. */
+  notificationsEnabled?: boolean;
+  /** Notification à la fin d'un tour ; absent : oui. */
+  notifyTurnEnd?: boolean;
+  /** Notification quand une action est requise ; absent : oui. */
+  notifyActionRequired?: boolean;
+  /** Raisonnement de Claude affiché (replié) dans la conversation ; absent : oui. */
+  showThinking?: boolean;
+  /** Demandes de permission en carte dans la conversation (ADR 0008) ; absent : oui. */
+  permissionCards?: boolean;
   /** Réglages des suggestions (absent dans un vieux fichier). */
   suggestions?: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */
@@ -334,7 +346,7 @@ export interface Config {
   handoffPrompt?: string | null;
   /** Hubs, dans l'ordre d'affichage (absent dans un vieux fichier). Gérés par le backend : commandes `hub*`. */
   hubs?: Hub[];
-  /** Langue de l'interface (code BCP 47) ; absente ou null : français (voir src/i18n/translate.ts). */
+  /** Langue de l'interface (code BCP 47) ; absente ou null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */
   language?: string | null;
   /** Modules et leurs réglages (absent dans un vieux fichier). */
   modules?: Modules;
