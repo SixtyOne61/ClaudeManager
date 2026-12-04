@@ -1,6 +1,6 @@
 # Avertissement « peut-être ouverte ailleurs » à la reprise
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 
 ## Ce qu'on veut
@@ -12,3 +12,7 @@ Quand on ouvre une conversation dans le terminal intégré alors que son fichier
 - Même seuil et même ton que la confirmation qui existe déjà pour l'archivage et la corbeille.
 - On peut continuer quand même : on prévient sans bloquer.
 - Une conversation déjà ouverte dans l'app ne déclenche pas l'avertissement : on bascule simplement sur son onglet.
+
+## Comments
+
+- Fait : `6c6bcfc` (avec le ticket 02). Statut mis à jour le 2026-12-04 après vérification du code.

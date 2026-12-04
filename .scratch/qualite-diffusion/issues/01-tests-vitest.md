@@ -13,3 +13,7 @@ Spec : [../spec.md](../spec.md)
 ## Vérifications
 
 - `npm test` passe, `npm run build` aussi (les tests ne sont pas inclus dans le bundle).
+
+## Comments
+
+- Fait en partie (`81c32d8`, `338ad58`) : Vitest et `npm test` en place ; testés : `parseConfirmPrompt`/`answerKeys` (`terminalPrompt`), `groupEntries`, plus d'autres modules ajoutés depuis (activity, cacheWarning, highlight, notifications, permissionPrompt). Reste : `npm test` dans `.github/workflows/release.yml`, lecture du mode de `ConversationFooter.tsx`, `modelLabel`, `contextWindow`, `modelIdFromName`, `grill.ts`, `attachments.ts`, `sections.ts`, et les fixtures d'écran réelles dans `src/__fixtures__/`. Statut mis à jour le 2026-12-04 après vérification du code.

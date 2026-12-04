@@ -1,6 +1,6 @@
 # Terminal intégré pour reprendre une conversation
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -27,3 +27,7 @@ Cliquer sur une conversation l'ouvre dans un terminal intégré à Claude Manage
 - On reprend une vraie conversation dans l'app, on discute, on passe à une autre conversation et on revient : rien n'est perdu.
 - Fermer l'app avec un agent en cours demande confirmation.
 - `npm run dev` (navigateur, données fictives) affiche un faux terminal, pour pouvoir travailler l'interface sans Claude.
+
+## Comments
+
+- Fait : `7e4e2ec`, fusion `729060a`. Commande `pty_resume` (`lib.rs`, `src/pty.ts`). Statut mis à jour le 2026-12-04 après vérification du code.

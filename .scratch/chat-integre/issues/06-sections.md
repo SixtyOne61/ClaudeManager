@@ -1,6 +1,6 @@
 # Sections dans un projet
 
-Status: ready-for-agent
+Status: resolved
 
 ## Ce qu'on veut
 
@@ -24,3 +24,7 @@ Dans `config.json`, sous les préférences du projet : la liste ordonnée des se
 ## Fait quand
 
 - Les sections survivent au redémarrage de l'app, et une conversation qui n'existe plus est retirée de sa section sans erreur.
+
+## Comments
+
+- Fait : `c1f307c`, fusion `d6e5697` ; sous-sections et glisser-déposer ensuite (`0e50dfa`, `97bfd55`). Statut mis à jour le 2026-12-04 après vérification du code.
