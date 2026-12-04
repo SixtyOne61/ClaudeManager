@@ -19,7 +19,7 @@ const tool = (id: string): ConversationEntry => ({
   diff: null,
   diffTruncated: false,
 });
-const result = (id: string, isError = false): ConversationEntry => ({ kind: "toolResult", line: ++line, toolUseId: id, text: "ok", isError, truncated: false });
+const result = (id: string, isError = false): ConversationEntry => ({ kind: "toolResult", line: ++line, toolUseId: id, text: "ok", isError, truncated: false, size: 0, offset: 0, partial: false });
 const message = (sent: boolean, id: string | null = null): ConversationEntry => ({
   kind: "message",
   line: ++line,

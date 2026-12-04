@@ -23,7 +23,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import type { Action, DiffLine, Todo } from "../conversation";
+import { useToolResultText, type Action, type DiffLine, type Todo } from "../conversation";
 import { t } from "../i18n";
 import { highlightDiff, langFromPath, loadHighlighter, useHighlighter } from "../highlight";
 
@@ -185,12 +185,20 @@ function ActionDetails({ action, display }: { action: Action; display: ToolDispl
   // Lecture de fichier : contenu replié entièrement ; modification réussie : message de l'outil masqué.
   const isRead = tool.name === "Read";
   const hideResult = tool.diff != null && result != null && !result.isError;
+  // Seul l'aperçu du résultat est lu avec la conversation : le texte complet est demandé ici.
+  const full = useToolResultText(hideResult ? undefined : result);
   return (
     <div className="action-details">
       {tool.detail && <div className="action-detail">{toolDetail(tool.name, tool.detail)}</div>}
       {display.input && <pre className="action-input">{display.input}</pre>}
       {tool.diff && <DiffView lines={tool.diff} truncated={tool.diffTruncated} path={tool.path} />}
-      {result && !hideResult && <FoldedText text={result.text} truncated={result.truncated} startFolded={isRead} error={result.isError} />}
+      {result && !hideResult && <FoldedText text={full.text} truncated={result.truncated} startFolded={isRead} error={result.isError} />}
+      {result && !hideResult && full.loading && (
+        <div className="action-detail">
+          <Loader2 size={12} className="spin" /> {t("conversation.actions.resultLoading", { count: result.size })}
+        </div>
+      )}
+      {result && !hideResult && full.failed && <div className="tool-truncated">{t("conversation.actions.resultUnavailable")}</div>}
       {!result && <div className="action-detail">{t("conversation.actions.running")}</div>}
     </div>
   );

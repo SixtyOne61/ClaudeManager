@@ -203,9 +203,24 @@ fn search_sessions(state: State<AppState>, project_key: String, query: String) -
 fn conversation_read(state: State<AppState>, session_id: String, cwd: Option<String>, offset: u64, line: u32) -> Result<conversation::Chunk, String> {
     actions::validate_session_id(&session_id)?;
     Ok(match conversation::locate(state.scanner.root(), &session_id, cwd.as_deref()) {
-        Some(path) => conversation::read_chunk(&path, offset, line),
+        Some(path) => {
+            // Résultats d'outils : aperçu seulement, le texte complet au dépliage.
+            let mut chunk = conversation::read_chunk(&path, offset, line);
+            conversation::preview_tool_results(&mut chunk.entries);
+            chunk
+        }
         None => conversation::Chunk::default(),
     })
+}
+
+/// Texte complet d'un résultat d'outil, demandé au dépliage (`conversation_read` n'en envoie
+/// que l'aperçu) : la ligne est relue à `offset` (octets), sinon retrouvée par son numéro.
+#[tauri::command(async)]
+fn tool_result_read(state: State<AppState>, session_id: String, cwd: Option<String>, offset: u64, line: u32, tool_use_id: String) -> Result<String, String> {
+    actions::validate_session_id(&session_id)?;
+    conversation::locate(state.scanner.root(), &session_id, cwd.as_deref())
+        .and_then(|path| conversation::read_tool_result(&path, offset, line, &tool_use_id))
+        .ok_or_else(|| "tool result not found".to_string())
 }
 
 /// Aperçu d'un appel d'outil demandé (carte de permission, ADR 0008) : titre, précision et
@@ -1083,6 +1098,7 @@ pub fn run() {
             search_sessions,
             search_all,
             conversation_read,
+            tool_result_read,
             conversation_tool_preview,
             list_slash_commands,
             get_config,

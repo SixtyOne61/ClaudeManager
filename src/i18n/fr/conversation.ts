@@ -82,6 +82,8 @@ export default {
   "conversation.actions.showAll": "Afficher tout ({count, plural, one {# ligne} other {# lignes}})",
   "conversation.actions.showAllTruncated": "Afficher tout ({count, plural, one {# ligne} other {# lignes}}, tronqué)",
   "conversation.actions.showContent": "Afficher le contenu ({count, plural, one {# ligne} other {# lignes}})",
+  "conversation.actions.resultLoading": "Chargement du résultat ({count} caractères)…",
+  "conversation.actions.resultUnavailable": "Résultat complet introuvable : seul son début est affiché (le terminal le montre en entier).",
   "conversation.actions.resultTruncated": "Résultat tronqué : la suite est visible dans le terminal.",
 
   // Pied de la conversation (src/components/ConversationFooter.tsx)

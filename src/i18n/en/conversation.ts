@@ -82,6 +82,8 @@ export default {
   "conversation.actions.showAll": "Show all ({count, plural, one {# line} other {# lines}})",
   "conversation.actions.showAllTruncated": "Show all ({count, plural, one {# line} other {# lines}}, truncated)",
   "conversation.actions.showContent": "Show content ({count, plural, one {# line} other {# lines}})",
+  "conversation.actions.resultLoading": "Loading the result ({count} characters)…",
+  "conversation.actions.resultUnavailable": "Full result not found: only its beginning is shown (the terminal shows all of it).",
   "conversation.actions.resultTruncated": "Result truncated: the rest is visible in the terminal.",
 
   // Conversation footer (src/components/ConversationFooter.tsx)

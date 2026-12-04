@@ -255,11 +255,11 @@ function demoTranscript(): ConversationEntry[] {
     },
     { kind: "assistant", line: 4, uuid: "d4", text: "Je regarde **le menu** et le script associé." },
     { kind: "tool", line: 4, uuid: "d4t", id: "tw1", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(0) },
-    { kind: "toolResult", line: 4, toolUseId: "tw1", text: "Todos have been modified successfully.", isError: false, truncated: false },
+    { kind: "toolResult", line: 4, toolUseId: "tw1", text: "Todos have been modified successfully.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 5, uuid: "d5", id: "t1", name: "Bash", title: "git status --short", detail: "État du dépôt", path: null, diff: null, diffTruncated: false },
-    { kind: "toolResult", line: 6, toolUseId: "t1", text: " M src/menu.js\n?? notes.txt", isError: false, truncated: false },
+    { kind: "toolResult", line: 6, toolUseId: "t1", text: " M src/menu.js\n?? notes.txt", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 7, uuid: "d7", id: "t2", name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: null, diff: null, diffTruncated: false },
-    { kind: "toolResult", line: 7, toolUseId: "t2", text: longOutput, isError: false, truncated: false },
+    { kind: "toolResult", line: 7, toolUseId: "t2", text: longOutput, isError: false, truncated: false, size: 0, offset: 0, partial: false },
     {
       kind: "assistant",
       line: 8,
@@ -267,13 +267,13 @@ function demoTranscript(): ConversationEntry[] {
       text: "J'ai trouvé le problème :\n\n1. le menu est **ouvert** mais jamais refermé ;\n2. `aria-expanded` n'est pas mis à jour.\n\n```js\nmenu.classList.toggle('open');\n```\n\nPour vérifier :\n\n```bash\nnpm test -- menu\n```\n\n```powershell\nGet-ChildItem src\n```\n\nCôté application, la même logique en TypeScript et en Rust :\n\n```ts\n// Bascule du menu\nexport function toggleMenu(menu: HTMLElement): boolean {\n  const open = menu.classList.toggle(\"open\");\n  menu.setAttribute(\"aria-expanded\", String(open));\n  return open;\n}\n```\n\n```rust\n/* État du menu */\nfn toggle(open: &mut bool) -> &'static str {\n    *open = !*open;\n    if *open { \"ouvert\" } else { \"fermé\" }\n}\n```\n\n```json\n{ \"menu\": { \"open\": false, \"items\": 3 } }\n```\n\n| Fichier | Changement |\n| --- | --- |\n| menu.js | bascule |\n\nVoir [la doc](https://example.com) (ouverte dans le navigateur).",
     },
     { kind: "tool", line: 8, uuid: "d8t", id: "tw2", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(2) },
-    { kind: "toolResult", line: 8, toolUseId: "tw2", text: "Todos have been modified successfully.", isError: false, truncated: false },
+    { kind: "toolResult", line: 8, toolUseId: "tw2", text: "Todos have been modified successfully.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 9, uuid: "d9", id: "t3", name: "Edit", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", diff, diffTruncated: false },
-    { kind: "toolResult", line: 10, toolUseId: "t3", text: "The file has been updated.", isError: false, truncated: false },
+    { kind: "toolResult", line: 10, toolUseId: "t3", text: "The file has been updated.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 11, uuid: "d11", id: "t4", name: "Bash", title: "npm test", detail: "Lance les tests", path: null, diff: null, diffTruncated: false },
-    { kind: "toolResult", line: 12, toolUseId: "t4", text: "Exit code 1\n1 test échoué : menu.test.js", isError: true, truncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "t4", text: "Exit code 1\n1 test échoué : menu.test.js", isError: true, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 12, uuid: "d12a", id: "t5", name: "Grep", title: "toggleMenu", detail: "src", path: null, diff: null, diffTruncated: false },
-    { kind: "toolResult", line: 12, toolUseId: "t5", text: "src/menu.js:3\nsrc/menu.test.js:8", isError: false, truncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "t5", text: "src/menu.js:3\nsrc/menu.test.js:8", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     {
       kind: "tool",
       line: 12,
@@ -286,9 +286,9 @@ function demoTranscript(): ConversationEntry[] {
       diff: null,
       diffTruncated: false,
     },
-    { kind: "toolResult", line: 12, toolUseId: "t6", text: "Capture d'écran prise.", isError: false, truncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "t6", text: "Capture d'écran prise.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 12, uuid: "d12c", id: "t7", name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.test.js", detail: null, path: null, diff: null, diffTruncated: false },
-    { kind: "toolResult", line: 12, toolUseId: "t7", text: "1\timport { toggleMenu } from './menu.js';", isError: false, truncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "t7", text: "1\timport { toggleMenu } from './menu.js';", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "assistant", line: 12, uuid: "d12d", text: "Le test attendait l'ancien comportement : je le mets à jour." },
     { kind: "user", line: 13, uuid: "d13", text: "/model opus", command: true },
     { kind: "notice", line: 14, uuid: "d14", text: "Modèle : opus" },
@@ -381,7 +381,7 @@ function bigTranscript(): ConversationEntry[] {
       const diff: DiffLine[] | null = name === "Edit" ? [{ op: "-", text: `const a = ${k};` }, { op: "+", text: `const a = ${k + 1};` }] : null;
       t.push({ kind: "tool", line: ++line, uuid: `g${line}`, id, name, title: name === "Bash" ? "npm test" : name === "Grep" ? `module${k}` : path, detail: null, path: name === "Edit" ? path : null, diff, diffTruncated: false });
       const failed = name === "Bash" && turn % 5 === 0;
-      t.push({ kind: "toolResult", line: ++line, toolUseId: id, text: failed ? "Exit code 1\n1 test échoué" : `résultat ${k}\n`.repeat(8), isError: failed, truncated: false });
+      t.push({ kind: "toolResult", line: ++line, toolUseId: id, text: failed ? "Exit code 1\n1 test échoué" : `résultat ${k}\n`.repeat(8), isError: failed, truncated: false, size: 0, offset: 0, partial: false });
       if (k === 2) t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: "Les tests passent ; je continue avec la suite.\n\n```bash\nnpm run build\n```" });
     }
     t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: `Étape ${turn + 1} terminée : **6 actions**, voir le détail ci-dessus.` });
@@ -474,13 +474,13 @@ function fakeReply(id: string, text: string) {
     () => t.push({ kind: "tool", line: next(), uuid: `m${next()}`, id: `x${next()}`, name: "Bash", title: "ls src", detail: null, path: null, diff: null, diffTruncated: false }),
     () => {
       const tool = [...t].reverse().find((e) => e.kind === "tool")!;
-      t.push({ kind: "toolResult", line: next(), toolUseId: (tool as { id: string }).id, text: "menu.js\nstyles.css", isError: false, truncated: false });
+      t.push({ kind: "toolResult", line: next(), toolUseId: (tool as { id: string }).id, text: "menu.js\nstyles.css", isError: false, truncated: false, size: 0, offset: 0, partial: false });
     },
     // Deuxième action du même groupe : la ligne repliée suit la dernière action en direct.
     () => t.push({ kind: "tool", line: next(), uuid: `m${next()}`, id: `x${next()}`, name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: null, diff: null, diffTruncated: false }),
     () => {
       const tool = [...t].reverse().find((e) => e.kind === "tool")!;
-      t.push({ kind: "toolResult", line: next(), toolUseId: (tool as { id: string }).id, text: "1\tfunction toggleMenu() {}", isError: false, truncated: false });
+      t.push({ kind: "toolResult", line: next(), toolUseId: (tool as { id: string }).id, text: "1\tfunction toggleMenu() {}", isError: false, truncated: false, size: 0, offset: 0, partial: false });
     },
     () => t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: "C'est fait. *Réponse fictive* du faux backend." }),
   ];
@@ -556,7 +556,19 @@ function fakeConversationRead(a: Record<string, unknown>) {
   const t = fakeTranscript(id);
   if (!t) return { exists: false, reset: false, headSkipped: false, entries: [], offset: 0, line: 0 };
   const from = Number(a.offset ?? 0);
-  return { exists: true, reset: false, headSkipped: false, entries: t.slice(from), offset: t.length, line: t.length, meta: fakeMeta(id, from, t) };
+  // Comme conversation_read : les résultats d'outils n'envoient que leur aperçu (300 caractères).
+  const entries = t.slice(from).map((e) =>
+    e.kind === "toolResult" ? { ...e, size: e.text.length, partial: e.text.length > 300, text: e.text.slice(0, 300) } : e,
+  );
+  return { exists: true, reset: false, headSkipped: false, entries, offset: t.length, line: t.length, meta: fakeMeta(id, from, t) };
+}
+
+/** Comme tool_result_read : texte complet d'un résultat, avec un petit délai (indicateur visible). */
+async function fakeToolResultRead(a: Record<string, unknown>): Promise<string> {
+  const r = fakeTranscript(String(a.sessionId))?.find((e) => e.kind === "toolResult" && e.toolUseId === a.toolUseId);
+  if (!r || r.kind !== "toolResult") throw new Error("tool result not found");
+  await new Promise((done) => setTimeout(done, 600));
+  return r.text;
 }
 
 // ---- Faux états des conversations (hooks) ---------------------------------------------
@@ -998,6 +1010,7 @@ export function installDevMock() {
     if (cmd === "usage_limits") return usageLimits;
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);
+    if (cmd === "tool_result_read") return fakeToolResultRead(a);
     if (cmd === "conversation_tool_preview") return fakeToolPreview(a);
     if (cmd === "hub_messages") return fakeHubMessages(String(a.hubId));
     if (cmd === "messaging_directory") return fakeNames;

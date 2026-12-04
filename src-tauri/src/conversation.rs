@@ -24,6 +24,9 @@ pub const INITIAL_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 /// Longueur maximale (en caractères) d'un texte envoyé à l'interface : résultat d'outil,
 /// contenu d'un fichier écrit… Au-delà, il est tronqué (le terminal garde tout).
 const MAX_TEXT_CHARS: usize = 20_000;
+/// Aperçu d'un résultat d'outil envoyé à la première lecture (caractères) : le texte complet
+/// n'est demandé qu'au dépliage ([`read_tool_result`]).
+pub const RESULT_PREVIEW_CHARS: usize = 300;
 /// Nombre maximal de lignes d'une différence de code.
 const MAX_DIFF_LINES: usize = 600;
 /// Au-delà de ce produit (lignes avant × lignes après), pas de calcul fin de la différence :
@@ -97,10 +100,18 @@ pub enum Entry {
     ToolResult {
         line: u32,
         tool_use_id: String,
+        /// Texte complet (tronqué à [`MAX_TEXT_CHARS`]) ; pour l'interface, seulement son
+        /// aperçu ([`preview_tool_results`], `partial`).
         text: String,
         is_error: bool,
         /// Le texte a été tronqué ([`MAX_TEXT_CHARS`]).
         truncated: bool,
+        /// Longueur du texte complet, en caractères (avant toute coupe).
+        size: usize,
+        /// Position (octets) de la ligne dans le `.jsonl`, pour la relire ([`read_tool_result`]).
+        offset: u64,
+        /// `text` n'est que l'aperçu ([`RESULT_PREVIEW_CHARS`]) : le reste est à demander.
+        partial: bool,
     },
     /// Remarque discrète : interruption, sortie d'une commande `/…`, conversation compactée.
     /// `code` : notice produite par l'app (« compacted », « interrupted »), que l'interface
@@ -308,7 +319,9 @@ pub fn read_chunk(path: &Path, offset: u64, line: u32) -> Chunk {
             break; // Ligne en cours d'écriture : relue la prochaine fois.
         }
         if let Ok(text) = std::str::from_utf8(&buf) {
+            let first = chunk.entries.len();
             parse_line_meta(text, line_no, &mut chunk.entries, &mut chunk.meta);
+            set_result_offsets(&mut chunk.entries[first..], pos);
         }
         pos += n as u64;
         line_no += 1;
@@ -316,6 +329,65 @@ pub fn read_chunk(path: &Path, offset: u64, line: u32) -> Chunk {
     chunk.offset = pos;
     chunk.line = line_no;
     chunk
+}
+
+/// Position de leur ligne pour les résultats d'outils qui viennent d'être lus.
+fn set_result_offsets(entries: &mut [Entry], pos: u64) {
+    for e in entries {
+        if let Entry::ToolResult { offset, .. } = e {
+            *offset = pos;
+        }
+    }
+}
+
+/// Pour l'interface : les résultats d'outils ne gardent que leur aperçu
+/// ([`RESULT_PREVIEW_CHARS`]) ; le texte complet est demandé au dépliage.
+pub fn preview_tool_results(entries: &mut [Entry]) {
+    for e in entries {
+        if let Entry::ToolResult { text, partial, .. } = e {
+            if let Some((i, _)) = text.char_indices().nth(RESULT_PREVIEW_CHARS) {
+                text.truncate(i);
+                *partial = true;
+            }
+        }
+    }
+}
+
+/// Texte complet (tronqué à [`MAX_TEXT_CHARS`]) du résultat `tool_use_id`, relu à sa ligne :
+/// à la position `offset` si elle y commence toujours, sinon en comptant les lignes jusqu'à
+/// `line` (fichier réécrit). None : résultat introuvable.
+pub fn read_tool_result(path: &Path, offset: u64, line: u32, tool_use_id: &str) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let find = |text: &str| {
+        let mut out = Vec::new();
+        parse_line_meta(text, line, &mut out, &mut Meta::default());
+        out.into_iter().find_map(|e| match e {
+            Entry::ToolResult { tool_use_id: id, text, .. } if id == tool_use_id => Some(text),
+            _ => None,
+        })
+    };
+    let read_line = |reader: &mut BufReader<File>| {
+        let mut buf = Vec::new();
+        reader.read_until(b'\n', &mut buf).ok()?;
+        String::from_utf8(buf).ok()
+    };
+    if file.seek(SeekFrom::Start(offset)).is_ok() {
+        let mut reader = BufReader::new(file);
+        if let Some(found) = read_line(&mut reader).as_deref().and_then(find) {
+            return Some(found);
+        }
+        file = reader.into_inner();
+    }
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut skip = Vec::new();
+    for _ in 0..line {
+        skip.clear();
+        if reader.read_until(b'\n', &mut skip).ok()? == 0 {
+            return None;
+        }
+    }
+    read_line(&mut reader).as_deref().and_then(find)
 }
 
 /// Entrées du début de la conversation, jusqu'à environ `max_bytes` lus : utile quand
@@ -518,13 +590,18 @@ fn parse_user(content: &Value, line: u32, uuid: Option<String>, out: &mut Vec<En
                 match str_at(b, "type") {
                     Some("text") => texts.extend(str_at(b, "text")),
                     Some("tool_result") => {
-                        let (text, truncated) = truncate(&result_text(b.get("content")));
+                        let full = result_text(b.get("content"));
+                        let size = full.chars().count();
+                        let (text, truncated) = truncate(&full);
                         out.push(Entry::ToolResult {
                             line,
                             tool_use_id: str_at(b, "tool_use_id").unwrap_or_default().to_string(),
                             text,
                             is_error: b.get("is_error").and_then(Value::as_bool) == Some(true),
                             truncated,
+                            size,
+                            offset: 0,
+                            partial: false,
                         });
                     }
                     _ => {} // image, document… : non affichés
@@ -1099,6 +1176,44 @@ Bonjour
         let d = line_diff("a\nb\nc\nd", "a\nc\nd\ne");
         let s: Vec<_> = d.iter().map(|l| format!("{}{}", l.op, l.text)).collect();
         assert_eq!(s, [" a", "-b", " c", " d", "+e"]);
+    }
+
+    #[test]
+    fn tool_results_preview_then_full_text_on_demand() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.jsonl");
+        let long = "ligne de sortie\\n".repeat(100);
+        let result = BASH_RESULT.replace("On branch main\\nnothing to commit", &long);
+        std::fs::write(&path, format!("{USER}\n{BASH}\n{result}\n")).unwrap();
+        let mut c = read_chunk(&path, 0, 0);
+        preview_tool_results(&mut c.entries);
+        let Entry::ToolResult { text, size, offset, partial, line, tool_use_id, .. } = c.entries.last().unwrap() else { panic!() };
+        let full = "ligne de sortie\n".repeat(100);
+        assert_eq!((text.chars().count(), *size, *partial, *line), (RESULT_PREVIEW_CHARS, full.chars().count(), true, 2));
+        assert_eq!(*offset as usize, USER.len() + BASH.len() + 2);
+        // Relue à sa position…
+        assert_eq!(read_tool_result(&path, *offset, *line, tool_use_id).as_deref(), Some(full.as_str()));
+        // …ou par son numéro de ligne si la position ne tombe plus sur elle.
+        assert_eq!(read_tool_result(&path, 3, *line, tool_use_id).as_deref(), Some(full.as_str()));
+        assert_eq!(read_tool_result(&path, *offset, *line, "autre"), None);
+        // Un résultat court reste entier.
+        std::fs::write(&path, format!("{BASH_RESULT}\n")).unwrap();
+        let mut short = read_chunk(&path, 0, 0).entries;
+        preview_tool_results(&mut short);
+        assert!(matches!(&short[0], Entry::ToolResult { partial: false, size: 32, .. }));
+    }
+
+    /// Mesure (perf-interface 02) : taille JSON d'une première lecture, avant / après l'aperçu
+    /// des résultats d'outils. `CM_MEASURE_JSONL=<fichier> cargo test measure -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn measure_first_read_payload() {
+        let Ok(path) = std::env::var("CM_MEASURE_JSONL") else { return };
+        let mut c = read_chunk(Path::new(&path), 0, 0);
+        let before = serde_json::to_string(&c).unwrap().len();
+        preview_tool_results(&mut c.entries);
+        let after = serde_json::to_string(&c).unwrap().len();
+        println!("{} entrées : {before} octets avant, {after} après", c.entries.len());
     }
 
     #[test]

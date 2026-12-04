@@ -5,8 +5,10 @@
 //                              du fichier est relue à chaque changement, voir conversation.rs)
 // - sendMessage(key, texte)    envoie un message au terminal (collage encadré puis Entrée)
 // - sendInterrupt(key)         Échap : interrompt l'agent, comme dans Claude Code
+// - useToolResultText(result)  texte complet d'un résultat d'outil, demandé au dépliage
+//                              (la lecture n'en envoie que l'aperçu, voir conversation.rs)
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ptyApi } from "./pty";
@@ -47,7 +49,22 @@ export type ConversationEntry =
       /** Liste complète d'un appel `TodoWrite` (absente pour les autres outils). */
       todos?: Todo[];
     }
-  | { kind: "toolResult"; line: number; toolUseId: string; text: string; isError: boolean; truncated: boolean }
+  | {
+      kind: "toolResult";
+      line: number;
+      toolUseId: string;
+      /** Texte, ou seulement son aperçu si `partial` (voir useToolResultText). */
+      text: string;
+      isError: boolean;
+      /** Le texte complet a été tronqué côté Rust (20 000 caractères). */
+      truncated: boolean;
+      /** Longueur du texte complet, en caractères. */
+      size: number;
+      /** Position de la ligne dans le `.jsonl` (relecture du texte complet). */
+      offset: number;
+      /** `text` n'est que l'aperçu (300 caractères). */
+      partial: boolean;
+    }
   | { kind: "notice"; line: number; uuid: string | null; text: string; /** Notice de l'app, affichée dans la langue de l'interface. */ code?: "compacted" | "interrupted" }
   | {
       /** Message entre conversations (voir src/messages.ts) : envoyé (`SendMessage`) ou reçu. */
@@ -153,7 +170,47 @@ function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Ma
 export const conversationApi = {
   read: (sessionId: string, cwd: string | null, offset: number, line: number) =>
     invoke<Chunk>("conversation_read", { sessionId, cwd, offset, line }),
+  toolResult: (sessionId: string, cwd: string | null, r: ToolResultEntry) =>
+    invoke<string>("tool_result_read", { sessionId, cwd, offset: r.offset, line: r.line, toolUseId: r.toolUseId }),
 };
+
+// ---- Résultats d'outils chargés au dépliage ----------------------------------------------
+
+/** Conversation affichée, pour demander le texte complet d'un résultat d'outil. */
+export const ToolResultSource = createContext<{ sessionId: string; cwd: string | null } | null>(null);
+
+/** Textes complets déjà demandés, par conversation, tant qu'elle est ouverte (`useConversation`). */
+const fullResults = new Map<string, Map<string, string>>();
+
+/** Texte complet d'un résultat d'outil : tout de suite s'il est déjà là, sinon demandé au backend.
+ *  `loading` : demande en cours ; en cas d'échec, l'aperçu reste affiché (`failed`). */
+export function useToolResultText(result: ToolResultEntry | undefined): { text: string; loading: boolean; failed: boolean } {
+  const source = useContext(ToolResultSource);
+  const cached = result?.partial && source ? fullResults.get(source.sessionId)?.get(result.toolUseId) : undefined;
+  const [state, setState] = useState<{ id: string; text: string | null; failed: boolean } | null>(null);
+  const needed = !!result?.partial && !!source && cached === undefined;
+  useEffect(() => {
+    if (!needed || !result || !source) return;
+    let alive = true;
+    conversationApi
+      .toolResult(source.sessionId, source.cwd, result)
+      .then((text) => {
+        let byId = fullResults.get(source.sessionId);
+        if (!byId) fullResults.set(source.sessionId, (byId = new Map()));
+        byId.set(result.toolUseId, text);
+        if (alive) setState({ id: result.toolUseId, text, failed: false });
+      })
+      .catch(() => alive && setState({ id: result.toolUseId, text: null, failed: true }));
+    return () => {
+      alive = false;
+    };
+  }, [needed, result, source]);
+  if (!result) return { text: "", loading: false, failed: false };
+  if (!result.partial || !source) return { text: result.text, loading: false, failed: false };
+  if (cached !== undefined) return { text: cached, loading: false, failed: false };
+  const mine = state?.id === result.toolUseId ? state : null;
+  return { text: mine?.text ?? result.text, loading: !mine, failed: mine?.failed ?? false };
+}
 
 export interface ConversationData {
   entries: ConversationEntry[];
@@ -203,7 +260,10 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
           const unchanged = !fresh && c.entries.length === 0;
           offset = c.offset;
           line = c.line;
-          if (fresh) outputs.clear();
+          if (fresh) {
+            outputs.clear();
+            fullResults.delete(sessionId);
+          }
           setData((d) => {
             const meta = mergeMeta(fresh ? EMPTY_META : d.meta, c.meta, outputs);
             return unchanged && d.exists === c.exists && meta === d.meta
@@ -251,6 +311,7 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
       clearTimeout(timer);
       unsubscribe();
       unlisten.then((f) => f());
+      fullResults.delete(sessionId);
     };
   }, [sessionId, cwd]);
 

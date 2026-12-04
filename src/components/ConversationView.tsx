@@ -26,6 +26,7 @@ import {
   type EditableMessage,
   type MessageEntry,
   type ToolResultEntry,
+  ToolResultSource,
 } from "../conversation";
 import { ConversationLinksContext, resolvePeer, useMessagingDirectory } from "../messages";
 import { renderMarkdown } from "../markdown";
@@ -70,6 +71,8 @@ interface Props {
 export function ConversationView({ data, focus, hidden, cwd = null, sessionId = null, editable = null, onEdit, replaced }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  /** Texte complet des résultats d'outils, demandé au dépliage (voir useToolResultText). */
+  const resultSource = useMemo(() => (sessionId ? { sessionId, cwd } : null), [sessionId, cwd]);
 
   // Raisonnement masqué par le réglage : ses éléments sont retirés avant le regroupement (les
   // actions qu'il séparait restent ainsi dans un même groupe). Les objets gardés sont les mêmes :
@@ -162,6 +165,7 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     >
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>
+      <ToolResultSource.Provider value={resultSource}>
       <div className="conversation-inner" ref={innerRef}>
         {pinned && <PinnedTodos sessionKey={sessionId ?? ""} todos={pinned.todos} settled={pinned.settled} />}
         {data.headSkipped && <div className="conv-notice">{t("conversation.view.headSkipped")}</div>}
@@ -188,6 +192,7 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
           }
         })}
       </div>
+      </ToolResultSource.Provider>
       </SessionContext.Provider>
       </CwdContext.Provider>
     </div>
