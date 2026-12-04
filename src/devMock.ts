@@ -5,7 +5,7 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { Config, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo } from "./api";
-import type { ChunkMeta, ConversationEntry, DiffLine } from "./conversation";
+import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { HubMessage, NameUse } from "./messages";
 import type { ContextInfo, Suggestion } from "./suggestions";
@@ -104,6 +104,7 @@ let config: Config = {
   notificationsEnabled: true,
   notifyTurnEnd: true,
   notifyActionRequired: true,
+  showThinking: true,
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
     {
@@ -218,7 +219,21 @@ function fakeFirstMessage(id: string, cwd: string, text: string, worktree?: stri
 
 const transcripts = new Map<string, ConversationEntry[]>();
 
-/** Transcription de démonstration. Lignes 3 et 8 : messages trouvés par la fausse recherche. */
+/** Liste de tâches de la démonstration, `done` premières tâches terminées, la suivante en cours. */
+function demoTodos(done: number): Todo[] {
+  const list: [string, string][] = [
+    ["Lire le script du menu", "Lecture du script du menu"],
+    ["Corriger la fermeture du menu", "Correction de la fermeture du menu"],
+    ["Mettre à jour aria-expanded", "Mise à jour d'aria-expanded"],
+    ["Lancer les tests", "Lancement des tests"],
+  ];
+  return list.map(([content, activeForm], i) => ({ content, activeForm, status: i < done ? "completed" : i === done ? "in_progress" : "pending" }));
+}
+
+/**
+ * Transcription de démonstration. Lignes 3 et 8 : messages trouvés par la fausse recherche.
+ * Raisonnement repliable (ligne 4) et liste de tâches épinglée (dernier TodoWrite, ligne 8).
+ */
 function demoTranscript(): ConversationEntry[] {
   const diff: DiffLine[] = [
     { op: " ", text: "function toggleMenu() {" },
@@ -231,7 +246,16 @@ function demoTranscript(): ConversationEntry[] {
   return [
     { kind: "notice", line: 1, uuid: "d1", text: "Interrompu par l'utilisateur" },
     { kind: "user", line: 3, uuid: "d3", text: "Peux-tu regarder le menu principal ?\nIl ne se ferme pas sur mobile.", command: false },
+    {
+      kind: "thinking",
+      line: 4,
+      uuid: "d4",
+      text: "Le menu « ne se ferme pas » : sans doute un `classList.add` au lieu d'un `toggle`.\n\nJe vérifie d'abord l'état du dépôt, puis je lis `menu.js` avant de modifier quoi que ce soit.",
+      truncated: false,
+    },
     { kind: "assistant", line: 4, uuid: "d4", text: "Je regarde **le menu** et le script associé." },
+    { kind: "tool", line: 4, uuid: "d4t", id: "tw1", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(0) },
+    { kind: "toolResult", line: 4, toolUseId: "tw1", text: "Todos have been modified successfully.", isError: false, truncated: false },
     { kind: "tool", line: 5, uuid: "d5", id: "t1", name: "Bash", title: "git status --short", detail: "État du dépôt", path: null, diff: null, diffTruncated: false },
     { kind: "toolResult", line: 6, toolUseId: "t1", text: " M src/menu.js\n?? notes.txt", isError: false, truncated: false },
     { kind: "tool", line: 7, uuid: "d7", id: "t2", name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: null, diff: null, diffTruncated: false },
@@ -242,6 +266,8 @@ function demoTranscript(): ConversationEntry[] {
       uuid: "d8",
       text: "J'ai trouvé le problème :\n\n1. le menu est **ouvert** mais jamais refermé ;\n2. `aria-expanded` n'est pas mis à jour.\n\n```js\nmenu.classList.toggle('open');\n```\n\nPour vérifier :\n\n```bash\nnpm test -- menu\n```\n\n```powershell\nGet-ChildItem src\n```\n\n| Fichier | Changement |\n| --- | --- |\n| menu.js | bascule |\n\nVoir [la doc](https://example.com) (ouverte dans le navigateur).",
     },
+    { kind: "tool", line: 8, uuid: "d8t", id: "tw2", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(2) },
+    { kind: "toolResult", line: 8, toolUseId: "tw2", text: "Todos have been modified successfully.", isError: false, truncated: false },
     { kind: "tool", line: 9, uuid: "d9", id: "t3", name: "Edit", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", diff, diffTruncated: false },
     { kind: "toolResult", line: 10, toolUseId: "t3", text: "The file has been updated.", isError: false, truncated: false },
     { kind: "tool", line: 11, uuid: "d11", id: "t4", name: "Bash", title: "npm test", detail: "Lance les tests", path: null, diff: null, diffTruncated: false },

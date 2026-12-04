@@ -12,10 +12,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { baseName, composeMessage, isImagePath, splitAttachments } from "../attachments";
-import { ChevronDown, ChevronRight, File as FileIcon, Image as ImageIcon, Inbox, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, TriangleAlert, X } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, CircleDot, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
 import {
+  latestTodos,
   messageKey,
   regroup,
+  type ThinkingEntry,
+  type Todo,
   type Grouping,
   type ClaudeItem,
   type ConversationData,
@@ -43,6 +46,8 @@ import { tokens as formatTokens } from "./ConversationFooter";
 const CwdContext = createContext<string | null>(null);
 /** Identifiant de la conversation : copie d'une image jointe disparue (visionneuse). */
 const SessionContext = createContext<string | null>(null);
+/** Réglage *Affichage* « Afficher le raisonnement de Claude » (fourni par App, oui par défaut). */
+export const ShowThinkingContext = createContext(true);
 
 interface Props {
   data: ConversationData;
@@ -65,13 +70,25 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
+  // Raisonnement masqué par le réglage : ses éléments sont retirés avant le regroupement (les
+  // actions qu'il séparait restent ainsi dans un même groupe). Les objets gardés sont les mêmes :
+  // le regroupement incrémental reconnaît la suite.
+  const showThinking = useContext(ShowThinkingContext);
+  const entries = useMemo(
+    () => (showThinking ? data.entries : data.entries.filter((e) => e.kind !== "thinking")),
+    [data.entries, showThinking],
+  );
+
   // Tours de Claude et groupes d'actions consécutives, regroupés au fil des lectures : les
   // blocs déjà affichés gardent le même objet et leurs composants (`memo`) ne sont pas redessinés.
   const grouping = useRef<Grouping | null>(null);
   const blocks = useMemo(() => {
-    grouping.current = regroup(grouping.current, data.entries);
+    grouping.current = regroup(grouping.current, entries);
     return grouping.current.blocks;
-  }, [data.entries]);
+  }, [entries]);
+
+  // Liste de tâches épinglée : dernier `TodoWrite`, cherché à part dans les éléments lus.
+  const pinned = useMemo(() => latestTodos(data.entries), [data.entries]);
 
   // `onEdit` change à chaque rendu du parent : relais stable pour ne pas redessiner les bulles.
   const onEditRef = useRef(onEdit);
@@ -145,6 +162,7 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>
       <div className="conversation-inner" ref={innerRef}>
+        {pinned && <PinnedTodos sessionKey={sessionId ?? ""} todos={pinned.todos} settled={pinned.settled} />}
         {data.headSkipped && <div className="conv-notice">{t("conversation.view.headSkipped")}</div>}
         {data.exists === false && <div className="conv-empty">{t("conversation.view.newConversation")}</div>}
         {data.exists && data.entries.length === 0 && <div className="conv-empty">{t("conversation.view.noMessages")}</div>}
@@ -305,9 +323,75 @@ const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) 
           <AssistantText key={it.key} line={it.entry.line} uuid={it.entry.uuid} text={it.entry.text} />
         ) : it.kind === "message" ? (
           <CrossMessage key={it.key} entry={it.entry} result={it.result} />
+        ) : it.kind === "thinking" ? (
+          <ThinkingBlock key={it.key} entry={it.entry} />
         ) : (
           <ActionGroup key={it.key} actions={it.actions} />
         ),
+      )}
+    </div>
+  );
+});
+
+/**
+ * Raisonnement de Claude, à sa place dans la réponse : replié par défaut, discret. Sans
+ * `data-uuid` : la recherche globale n'y pointe jamais, le texte de la même ligne doit rester
+ * la cible.
+ */
+const ThinkingBlock = memo(function ThinkingBlock({ entry }: { entry: ThinkingEntry }) {
+  const [open, setOpen] = useState(false);
+  const html = useMemo(() => (open ? renderMarkdown(entry.text) : ""), [open, entry.text]);
+  return (
+    <div className={"conv-thinking" + (open ? " open" : "")}>
+      <button className="conv-thinking-head" onClick={() => setOpen((o) => !o)} title={open ? t("conversation.thinking.collapse") : t("conversation.thinking.expand")}>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <Brain size={12} />
+        {t("conversation.thinking.label")}
+      </button>
+      {open && <div className="conv-thinking-text markdown" dangerouslySetInnerHTML={{ __html: html }} />}
+      {open && entry.truncated && <div className="conv-message-more">{t("conversation.thinking.truncated")}</div>}
+    </div>
+  );
+});
+
+/**
+ * Liste de tâches épinglée : choix ouvert / replié de l'utilisateur, par conversation, pour la
+ * session. Il vaut pour l'état « terminée » où il a été fait : quand toutes les tâches sont
+ * terminées depuis un tour, le panneau se replie de lui-même (toujours dépliable).
+ */
+const todosOpen = new Map<string, { open: boolean; settled: boolean }>();
+
+const PinnedTodos = memo(function PinnedTodos({ sessionKey, todos, settled }: { sessionKey: string; todos: Todo[]; settled: boolean }) {
+  const [choice, setChoice] = useState(() => todosOpen.get(sessionKey));
+  const open = choice && choice.settled === settled ? choice.open : !settled;
+  const toggle = () => {
+    const next = { open: !open, settled };
+    todosOpen.set(sessionKey, next);
+    setChoice(next);
+  };
+  const done = todos.filter((td) => td.status === "completed").length;
+  const current = todos.find((td) => td.status === "in_progress");
+  return (
+    <div className={"conv-todos" + (open ? " open" : "")}>
+      <button className="conv-todos-head" onClick={toggle} title={open ? t("conversation.todos.collapse") : t("conversation.todos.expand")}>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <ListTodo size={13} />
+        <span className="conv-todos-title">{t("conversation.todos.title")}</span>
+        <span className="conv-todos-count">{t("conversation.todos.count", { done, total: todos.length })}</span>
+        {!open && current && <span className="conv-todos-current">{current.activeForm ?? current.content}</span>}
+      </button>
+      {open && (
+        <ul className="conv-todos-list">
+          {todos.map((td, i) => {
+            const state = td.status === "completed" ? "done" : td.status === "in_progress" ? "current" : "pending";
+            return (
+              <li key={i} className={"conv-todo " + state}>
+                {state === "done" ? <SquareCheck size={13} /> : state === "current" ? <CircleDot size={13} /> : <Square size={13} />}
+                <span>{state === "current" ? (td.activeForm ?? td.content) : td.content}</span>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

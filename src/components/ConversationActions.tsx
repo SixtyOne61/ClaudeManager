@@ -23,7 +23,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import type { Action, DiffLine } from "../conversation";
+import type { Action, DiffLine, Todo } from "../conversation";
 import { t } from "../i18n";
 
 /** Lignes affichées d'un résultat ou d'une différence replié. */
@@ -55,8 +55,24 @@ function mcpName(name: string): string | null {
   return sep < 0 ? rest : `${rest.slice(0, sep)} · ${rest.slice(sep + 2)}`;
 }
 
+/**
+ * TodoWrite : ligne compacte « Tâches 3/7 » (la liste complète est épinglée en haut de la
+ * conversation), liste en texte dans les détails.
+ */
+function todosDisplay(title: string, todos: Todo[] | undefined): ToolDisplay {
+  if (!todos) return { label: t("conversation.actions.todos"), Icon: ListTodo, summary: title, input: title || null };
+  const done = todos.filter((td) => td.status === "completed").length;
+  const mark = (s: string) => (s === "completed" ? "[x]" : s === "in_progress" ? "[~]" : "[ ]");
+  return {
+    label: t("conversation.actions.todos"),
+    Icon: ListTodo,
+    summary: t("conversation.todos.count", { done, total: todos.length }),
+    input: todos.map((td) => `${mark(td.status)} ${td.content}`).join("\n") || null,
+  };
+}
+
 /** Libellé, icône et résumé d'une action, d'après le nom de l'outil. */
-function toolDisplay(name: string, title: string): ToolDisplay {
+function toolDisplay(name: string, title: string, todos?: Todo[]): ToolDisplay {
   const file = (label: string, Icon: LucideIcon): ToolDisplay => ({ label, Icon, summary: title ? baseName(title) : "", input: title || null });
   const plain = (label: string, Icon: LucideIcon): ToolDisplay => ({ label, Icon, summary: title, input: title || null });
   switch (name) {
@@ -84,7 +100,7 @@ function toolDisplay(name: string, title: string): ToolDisplay {
     case "Skill":
       return plain(t("conversation.actions.skill"), Sparkles);
     case "TodoWrite":
-      return plain(t("conversation.actions.todos"), ListTodo);
+      return todosDisplay(title, todos);
   }
   // Outils MCP et inconnus : le titre est le JSON des paramètres, gardé pour les détails.
   const mcp = mcpName(name);
@@ -121,7 +137,7 @@ function ActionLine({ action, display }: { action: Action; display: ToolDisplay 
 /** Actions consécutives de l'agent, repliées en une seule ligne. */
 export const ActionGroup = memo(function ActionGroup({ actions }: { actions: Action[] }) {
   const [open, setOpen] = useState(false);
-  const displays = useMemo(() => actions.map((a) => toolDisplay(a.tool.name, a.tool.title)), [actions]);
+  const displays = useMemo(() => actions.map((a) => toolDisplay(a.tool.name, a.tool.title, a.tool.todos)), [actions]);
   const last = actions[actions.length - 1];
   const errors = actions.filter((a) => a.result?.isError).length;
   const first = actions[0].tool;

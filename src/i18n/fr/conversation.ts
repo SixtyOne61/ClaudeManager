@@ -12,6 +12,18 @@ export default {
   "conversation.bubble.replaced": "Remplacé par la version modifiée",
   "conversation.attachment.title": "{path}\nCliquer pour afficher",
 
+  // Raisonnement de Claude (bloc repliable dans sa réponse)
+  "conversation.thinking.label": "Raisonnement",
+  "conversation.thinking.expand": "Afficher le raisonnement de Claude",
+  "conversation.thinking.collapse": "Replier le raisonnement",
+  "conversation.thinking.truncated": "Raisonnement tronqué : la suite est visible dans le terminal.",
+
+  // Liste de tâches (TodoWrite) épinglée en haut de la conversation
+  "conversation.todos.title": "Tâches",
+  "conversation.todos.count": "{done}/{total}",
+  "conversation.todos.expand": "Afficher la liste de tâches",
+  "conversation.todos.collapse": "Replier la liste de tâches",
+
   // Message entre conversations ({name} : nom de l'autre conversation, affiché à part)
   "conversation.message.sent": "Message à {name}",
   "conversation.message.received": "Message de {name}",

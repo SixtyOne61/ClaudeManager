@@ -419,6 +419,40 @@ span.session-check { visibility: hidden !important; }
 /* De l'air entre les actions de l'agent et ses textes de réponse. */
 .conv-assistant + .action-group, .action-group + .conv-assistant { margin-top: 10px; }
 
+/* Raisonnement de Claude : bloc replié, gris, plus petit. */
+.conv-thinking { font-size: 12px; color: var(--text-muted); min-width: 0; }
+.conv-thinking-head {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; margin-left: -6px;
+  border: none; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.conv-thinking-head:hover { background: var(--bg-hover); color: var(--text); }
+.conv-thinking-text {
+  margin: 2px 0 4px 6px; padding-left: 10px; border-left: 1px solid var(--border);
+  line-height: 1.5; overflow-wrap: anywhere; font-style: italic;
+}
+.conv-assistant + .conv-thinking, .conv-thinking + .conv-assistant { margin-top: 6px; }
+
+/* Liste de tâches (TodoWrite) épinglée en haut de la conversation : reste visible au défilement,
+   hors des blocs à `content-visibility`. */
+.conv-todos {
+  position: sticky; top: 0; z-index: 2; margin-top: -10px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev);
+  font-size: 12.5px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+}
+.conv-todos-head {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 5px 10px;
+  border: none; background: transparent; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer;
+}
+.conv-todos-head:hover { color: var(--text); }
+.conv-todos-title { flex: none; font-weight: 600; }
+.conv-todos-count { flex: none; font-variant-numeric: tabular-nums; }
+.conv-todos-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.conv-todos-list { list-style: none; margin: 0; padding: 0 10px 8px 29px; display: flex; flex-direction: column; gap: 3px; max-height: 40vh; overflow-y: auto; }
+.conv-todo { display: flex; align-items: flex-start; gap: 6px; color: var(--text); }
+.conv-todo > svg { flex: none; margin-top: 2px; }
+.conv-todo.done { color: var(--text-muted); text-decoration: line-through; }
+.conv-todo.current { color: var(--accent); font-weight: 600; }
+
 /* Actions de l'agent : lignes compactes et discrètes, dépliables. */
 .action-group { font-size: 12.5px; color: var(--text-muted); min-width: 0; }
 .action-row {

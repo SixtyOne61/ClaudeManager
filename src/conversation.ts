@@ -17,10 +17,21 @@ export interface DiffLine {
   text: string;
 }
 
+/** Tâche d'une liste `TodoWrite` (voir `conversation::Todo` côté Rust). */
+export interface Todo {
+  content: string;
+  /** `pending`, `in_progress` ou `completed` (autre valeur : comme `pending`). */
+  status: string;
+  /** Forme « en cours » du texte (« Lancement des tests »), si Claude Code la donne. */
+  activeForm: string | null;
+}
+
 /** Élément affiché de la conversation (voir `conversation::Entry` côté Rust). */
 export type ConversationEntry =
   | { kind: "user"; line: number; uuid: string | null; text: string; command: boolean }
   | { kind: "assistant"; line: number; uuid: string | null; text: string }
+  /** Raisonnement de Claude (bloc `thinking` dont le texte est écrit). */
+  | { kind: "thinking"; line: number; uuid: string | null; text: string; truncated: boolean }
   | {
       kind: "tool";
       line: number;
@@ -32,6 +43,8 @@ export type ConversationEntry =
       path: string | null;
       diff: DiffLine[] | null;
       diffTruncated: boolean;
+      /** Liste complète d'un appel `TodoWrite` (absente pour les autres outils). */
+      todos?: Todo[];
     }
   | { kind: "toolResult"; line: number; toolUseId: string; text: string; isError: boolean; truncated: boolean }
   | { kind: "notice"; line: number; uuid: string | null; text: string; /** Notice de l'app, affichée dans la langue de l'interface. */ code?: "compacted" | "interrupted" }
@@ -223,6 +236,7 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
 export type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
 export type ToolResultEntry = Extract<ConversationEntry, { kind: "toolResult" }>;
 export type MessageEntry = Extract<ConversationEntry, { kind: "message" }>;
+export type ThinkingEntry = Extract<ConversationEntry, { kind: "thinking" }>;
 
 /** Une action de l'agent avec son résultat (absent tant que l'outil tourne). */
 export interface Action {
@@ -233,6 +247,8 @@ export interface Action {
 /** Élément d'un tour de Claude : un texte, ou les actions consécutives entre deux textes. */
 export type ClaudeItem =
   | { kind: "text"; key: string; entry: Extract<ConversationEntry, { kind: "assistant" }> }
+  /** Raisonnement, à sa place dans la réponse (bloc repliable). */
+  | { kind: "thinking"; key: string; entry: ThinkingEntry }
   | { kind: "actions"; key: string; actions: Action[] }
   /** Message envoyé à une autre conversation, avec le résultat de l'envoi. */
   | { kind: "message"; key: string; entry: MessageEntry; result: ToolResultEntry | undefined };
@@ -357,6 +373,9 @@ export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Gr
       case "assistant":
         openTurn(key)[0].items.push({ kind: "text", key, entry: e });
         break;
+      case "thinking":
+        openTurn(key)[0].items.push({ kind: "thinking", key, entry: e });
+        break;
       case "tool": {
         const [t, at] = openTurn(key);
         const action: Action = { tool: e, result: results.get(e.id) };
@@ -383,6 +402,35 @@ export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Gr
     }
   }
   return { entries, blocks, results, owners, turn };
+}
+
+// ---- Liste de tâches épinglée ----------------------------------------------------------
+
+/** Dernière liste `TodoWrite` de la conversation (panneau épinglé en haut de la vue). */
+export interface PinnedTodos {
+  /** Appel `TodoWrite` d'où vient la liste (même objet d'une lecture à l'autre). */
+  tool: ToolEntry;
+  todos: Todo[];
+  /** Toutes les tâches sont terminées et l'utilisateur a écrit depuis : panneau replié d'office. */
+  settled: boolean;
+}
+
+/**
+ * Dernière liste de tâches, cherchée depuis la fin (indépendamment du regroupement en blocs).
+ * null s'il n'y en a pas, ou si la dernière est vide (liste effacée par Claude).
+ */
+export function latestTodos(entries: ConversationEntry[]): PinnedTodos | null {
+  let userTurns = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "user" && !e.command) userTurns++;
+    else if (e.kind === "tool" && e.name === "TodoWrite" && e.todos) {
+      if (e.todos.length === 0) return null;
+      const done = e.todos.every((td) => td.status === "completed");
+      return { tool: e, todos: e.todos, settled: done && userTurns > 0 };
+    }
+  }
+  return null;
 }
 
 // ---- Modification du dernier message ---------------------------------------------------
@@ -422,6 +470,7 @@ export function editableMessage(entries: ConversationEntry[]): EditableMessage |
         if (FILE_TOOLS.has(e.name)) fileChanges++;
         break;
       case "toolResult":
+      case "thinking": // raisonnement : pas encore de réponse écrite
         break;
       case "message":
         if (!e.sent) return null; // message reçu d'une autre conversation : nouveau tour

@@ -417,6 +417,9 @@ pub struct Config {
     pub notify_turn_end: bool,
     /// Notification quand une permission, une question ou une erreur attend (*action requise*).
     pub notify_action_required: bool,
+    /// Raisonnement de Claude (blocs `thinking`) affiché, replié, dans la conversation
+    /// (activé par défaut).
+    pub show_thinking: bool,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -454,6 +457,7 @@ impl Default for Config {
             notifications_enabled: true,
             notify_turn_end: true,
             notify_action_required: true,
+            show_thinking: true,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -736,6 +740,16 @@ mod tests {
         let back = serde_json::to_value(&cfg).unwrap();
         assert_eq!(back["notificationsEnabled"], false);
         assert_eq!(back["notifyActionRequired"], true);
+    }
+
+    #[test]
+    fn show_thinking_default_when_missing() {
+        // Fichier d'avant le raisonnement repliable : affiché.
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert!(cfg.show_thinking);
+        let cfg: Config = serde_json::from_str(r#"{"showThinking":false}"#).unwrap();
+        assert!(!cfg.show_thinking);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["showThinking"], false);
     }
 
     #[test]
