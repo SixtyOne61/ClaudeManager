@@ -7,15 +7,44 @@
 // liens `http(s)` s'ouvrent dans le navigateur, les autres ne sont pas suivis (voir
 // `ConversationView`). La classe `language-…` des blocs de code est gardée : elle dit si un
 // bloc est une commande exécutable (bouton ▶, voir `CodeRunner`).
+//
+// Coloration syntaxique (voir `highlight.ts`) : quand le moteur est chargé, les blocs dont
+// le langage est connu sont colorés au rendu (`<span class="hljs-…">`) ; sinon le premier
+// bloc rencontré lance son chargement et reste brut. Le cache distingue les deux rendus ;
+// les composants abonnés (`useHighlighter`) refont leur rendu une fois le moteur chargé.
 
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
+import { getHighlighter, infoLang, keptClasses, loadHighlighter } from "./highlight";
 
 const marked = new Marked({ gfm: true, breaks: true, async: false });
 
-// Seule exception aux attributs interdits : `class="language-…"` d'un `<code>`.
+marked.use({
+  renderer: {
+    code({ text, lang }) {
+      const name = infoLang(lang);
+      if (!name || name === "text" || name === "plaintext") return false;
+      const hl = getHighlighter();
+      if (!hl) {
+        void loadHighlighter();
+        return false;
+      }
+      if (!hl.getLanguage(name)) return false;
+      const body = hl.highlight(text.replace(/\n$/, ""), { language: name, ignoreIllegals: true }).value;
+      return `<pre><code class="hljs language-${name.replace(/[^\w+-]/g, "")}">${body}\n</code></pre>\n`;
+    },
+  },
+});
+
+// Seule exception aux attributs interdits : les classes de `keptClasses` (`language-…` d'un
+// `<code>`, `hljs` / `hljs-…` de la coloration) ; les autres classes sont retirées.
 DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
-  if (data.attrName === "class" && node.nodeName === "CODE" && /^language-[\w+-]+$/.test(data.attrValue)) data.forceKeepAttr = true;
+  if (data.attrName !== "class") return;
+  const kept = keptClasses(node.nodeName, data.attrValue);
+  if (kept) {
+    data.attrValue = kept;
+    data.forceKeepAttr = true;
+  }
 });
 
 const cache = new Map<string, string>();
@@ -28,12 +57,14 @@ const SANITIZE = {
 
 /** HTML nettoyé d'un texte Markdown. */
 export function renderMarkdown(text: string): string {
-  const hit = cache.get(text);
+  // Rendu brut et rendu coloré sont mis en cache séparément.
+  const key = (getHighlighter() ? "h" : "-") + text;
+  const hit = cache.get(key);
   if (hit !== undefined) return hit;
   const raw = marked.parse(text) as string;
   const html = DOMPurify.sanitize(raw, SANITIZE);
   if (cache.size >= CACHE_MAX) cache.clear();
-  cache.set(text, html);
+  cache.set(key, html);
   return html;
 }
 

@@ -22,7 +22,7 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 | 02 | Notifications système, désactivables | resolved |
 | 03 | Raisonnement repliable | ready-for-agent |
 | 04 | Liste de tâches (TodoWrite) épinglée | ready-for-agent |
-| 05 | Coloration syntaxique des blocs de code | ready-for-agent |
+| 05 | Coloration syntaxique des blocs de code | resolved |
 | 06 | Sous-agents dépliables | ready-for-agent |
 | 07 | Palette de commandes (Ctrl+K) | ready-for-agent |
 | 08 | Export Markdown d'une conversation | ready-for-agent |

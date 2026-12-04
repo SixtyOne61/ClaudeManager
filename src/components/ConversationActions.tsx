@@ -4,7 +4,7 @@
 // une action dépliée montre ses détails (paramètres, sortie, différence de code).
 // Les erreurs restent visibles sur la ligne repliée.
 
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { Action, DiffLine } from "../conversation";
 import { t } from "../i18n";
+import { highlightDiff, langFromPath, loadHighlighter, useHighlighter } from "../highlight";
 
 /** Lignes affichées d'un résultat ou d'une différence replié. */
 const FOLD_LINES = 12;
@@ -172,17 +173,28 @@ function ActionDetails({ action, display }: { action: Action; display: ToolDispl
     <div className="action-details">
       {tool.detail && <div className="action-detail">{toolDetail(tool.name, tool.detail)}</div>}
       {display.input && <pre className="action-input">{display.input}</pre>}
-      {tool.diff && <DiffView lines={tool.diff} truncated={tool.diffTruncated} />}
+      {tool.diff && <DiffView lines={tool.diff} truncated={tool.diffTruncated} path={tool.path} />}
       {result && !hideResult && <FoldedText text={result.text} truncated={result.truncated} startFolded={isRead} error={result.isError} />}
       {!result && <div className="action-detail">{t("conversation.actions.running")}</div>}
     </div>
   );
 }
 
-function DiffView({ lines, truncated }: { lines: DiffLine[]; truncated: boolean }) {
+function DiffView({ lines, truncated, path }: { lines: DiffLine[]; truncated: boolean; path: string | null }) {
   const [open, setOpen] = useState(false);
   const long = lines.length > FOLD_LINES * 2;
   const shown = long && !open ? lines.slice(0, FOLD_LINES * 2) : lines;
+  // Coloration syntaxique d'après l'extension du fichier (moteur chargé à la demande).
+  // Le HTML vient de highlight.js, qui échappe le texte : seuls des `<span class="hljs-…">`.
+  const lang = langFromPath(path);
+  const hl = useHighlighter();
+  useEffect(() => {
+    if (lang) void loadHighlighter();
+  }, [lang]);
+  const colored = useMemo(
+    () => (hl && lang && hl.getLanguage(lang) ? highlightDiff(lines, (code) => hl.highlight(code, { language: lang, ignoreIllegals: true }).value) : null),
+    [hl, lang, lines],
+  );
   return (
     <div className="tool-output diff">
       {shown.map((l, i) =>
@@ -191,7 +203,7 @@ function DiffView({ lines, truncated }: { lines: DiffLine[]; truncated: boolean 
         ) : (
           <div key={i} className={"diff-line" + (l.op === "+" ? " add" : l.op === "-" ? " del" : "")}>
             <span className="diff-op">{l.op}</span>
-            {l.text}
+            {colored?.[i] != null ? <span className="hljs" dangerouslySetInnerHTML={{ __html: colored[i]! }} /> : l.text}
           </div>
         ),
       )}
