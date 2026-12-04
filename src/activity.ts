@@ -24,6 +24,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "./i18n";
+import type { PermissionRequest } from "./permissionPrompt";
 
 export type ActivityState = "running" | "waiting" | "ended";
 
@@ -48,6 +49,8 @@ export interface Activity {
   detail?: string | null;
   /** Millisecondes depuis 1970. */
   at: number;
+  /** Demande de permission en attente (outil et paramètres), pour la carte de permission (ADR 0008). */
+  request?: PermissionRequest | null;
 }
 
 /** Conversations dont le terminal intégré tourne (les autres sont fermées). */

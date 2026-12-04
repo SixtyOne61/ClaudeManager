@@ -729,6 +729,12 @@ fn todo_list(input: &Value) -> Vec<Todo> {
         .collect()
 }
 
+/// Aperçu d'un appel d'outil pas encore fait (carte de permission, ADR 0008) : la même carte
+/// que dans la conversation, différence de code comprise.
+pub fn tool_preview(name: &str, input: &Value) -> Entry {
+    tool_entry(0, None, "", name.to_string(), input)
+}
+
 /// Paramètres d'un outil inconnu, sur une ligne, raccourcis.
 fn compact_json(v: &Value) -> String {
     if v.is_null() || v.as_object().is_some_and(|o| o.is_empty()) {
@@ -994,6 +1000,18 @@ Bonjour
         assert_eq!(d.iter().map(|l| l.op).collect::<String>(), "++");
         let Entry::Tool { diff: Some(d), .. } = &e[1] else { panic!() };
         assert_eq!(d.iter().map(|l| l.op).collect::<String>(), "-+~-");
+    }
+
+    #[test]
+    fn previews_tool_call() {
+        let edit = serde_json::json!({"file_path": "C:\\p\\menu.js", "old_string": "a\nb", "new_string": "a\nc"});
+        let Entry::Tool { name, title, path, diff: Some(d), diff_truncated, .. } = tool_preview("Edit", &edit) else { panic!() };
+        assert_eq!((name.as_str(), title.as_str(), path.as_deref(), diff_truncated), ("Edit", "C:\\p\\menu.js", Some("C:\\p\\menu.js"), false));
+        assert_eq!(d.iter().map(|l| format!("{}{}", l.op, l.text)).collect::<Vec<_>>(), [" a", "-b", "+c"]);
+        let Entry::Tool { title, detail, diff, .. } = tool_preview("Bash", &serde_json::json!({"command": "npm test", "description": "Tests"})) else { panic!() };
+        assert_eq!((title.as_str(), detail.as_deref(), diff), ("npm test", Some("Tests"), None));
+        // Paramètres absents : carte vide, sans erreur.
+        assert!(matches!(tool_preview("Write", &Value::Null), Entry::Tool { diff: Some(d), .. } if d.is_empty()));
     }
 
     #[test]

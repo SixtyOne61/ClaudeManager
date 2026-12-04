@@ -20,6 +20,8 @@ export default {
   "settings.display.notifyActionRequired": "Action requise (permission, question ou erreur)",
   "settings.display.showThinking": "Afficher le raisonnement de Claude",
   "settings.display.showThinkingHelp": "Un bloc « Raisonnement », replié, dans les réponses de Claude, quand Claude Code l'écrit (selon sa version, seul un raisonnement vide est gardé : rien ne s'affiche alors).",
+  "settings.display.permissionCards": "Demandes de permission dans la conversation",
+  "settings.display.permissionCardsHelp": "Quand Claude Code demande une permission, la demande s'affiche en carte à la place de la zone de saisie, avec les options de Claude Code : c'est ton clic qui répond. Décoché, ou si la demande n'est pas reconnue, le terminal intégré remonte pour que tu répondes au clavier.",
   "settings.suggestions.help": "L'app propose une bonne pratique quand elle repère une situation (icône 💡). Elle n'agit jamais d'elle-même.",
   "settings.suggestions.thresholdBefore": "Seuil :",
   "settings.suggestions.thresholdAfter": "% du contexte",

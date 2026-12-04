@@ -561,10 +561,11 @@ function fakeConversationRead(a: Record<string, unknown>) {
 
 // ---- Faux états des conversations (hooks) ---------------------------------------------
 // Une conversation reprise attend un message ; un message la passe « en cours », puis
-// elle est « à toi » (ou « action requise » si le message contient « permission »).
+// elle est « à toi » (ou « action requise » si le message contient « permission » : une
+// fausse boîte de permission s'affiche dans le terminal, voir fakePermission).
 // Deux conversations parcourent les quatre états (demoCycle) toutes les 3 s.
 
-type FakeActivity = { state: "running" | "waiting"; kind: string; detail?: string; event?: string };
+type FakeActivity = { state: "running" | "waiting"; kind: string; detail?: string; event?: string; request?: unknown };
 const activities = new Map<string, FakeActivity & { sessionId: string; event: string; at: number }>();
 const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -704,10 +705,136 @@ function fakeTurn(key: string, line: string) {
   const turnTimer = setTimeout(() => {
     clearInterval(spinner);
     if (!fakePtys.has(key)) return;
+    if (line.includes("permission")) return fakePermission(key, line);
     ptyOut(key, "\r\x1b[2K> ");
-    setActivity(key, line.includes("permission") ? { state: "waiting", kind: "permission", detail: "Bash" } : { state: "waiting", kind: "turn" });
+    setActivity(key, { state: "waiting", kind: "turn" });
   }, 5000);
   activityTimers.set(key, turnTimer);
+}
+
+// ---- Fausse demande de permission (carte de permission, ADR 0008) ----------------------
+// Un message contenant « permission » finit sur une demande : Bash par défaut, « edit »,
+// « write », « web » ou « mcp » dans le message pour les autres outils, « inconnue » pour une
+// boîte que l'app ne sait pas lire (repli sur le terminal). Le faux terminal dessine la boîte
+// de Claude Code et réagit aux touches : flèches, Entrée (Oui : le tour continue ; Non : retour
+// à la saisie, sans hook, comme Claude Code), Échap (refus).
+
+const FAKE_RULE = "─".repeat(72);
+const fakePermissions = new Map<string, { head: string[]; question: string; options: string[]; selected: number; unknown: boolean }>();
+
+function fakePermissionRequest(line: string, cwd: string): { tool: string; input: Record<string, unknown>; head: string[]; question: string; options: string[] } {
+  const no = "No, and tell Claude what to do differently (esc)";
+  if (/edit/i.test(line))
+    return {
+      tool: "Edit",
+      input: {
+        file_path: `${cwd}\\src\\menu.js`,
+        old_string: 'function toggleMenu() {\n  menu.classList.toggle("open");\n}',
+        new_string: 'function toggleMenu() {\n  menu.classList.toggle("is-open");\n  button.setAttribute("aria-expanded", menu.classList.contains("is-open"));\n}',
+      },
+      head: [" Edit file", " src\\menu.js", '   -  menu.classList.toggle("open");', '   +  menu.classList.toggle("is-open");'],
+      question: "Do you want to make this edit to menu.js?",
+      options: ["Yes", "Yes, allow all edits during this session (shift+tab)", no],
+    };
+  if (/write/i.test(line))
+    return {
+      tool: "Write",
+      input: { file_path: `${cwd}\\NOTES.md`, content: "# Notes\n\n- Menu mobile corrigé\n- Tests à relancer\n" },
+      head: [" Create file", " NOTES.md"],
+      question: "Do you want to create NOTES.md?",
+      options: ["Yes", "Yes, allow all edits during this session (shift+tab)", no],
+    };
+  if (/web/i.test(line))
+    return {
+      tool: "WebFetch",
+      input: { url: "https://developer.mozilla.org/fr/docs/Web/API/Element/classList", prompt: "Comment fonctionne toggle ?" },
+      head: [" Fetch", "", "   https://developer.mozilla.org/fr/docs/Web/API/Element/classList", "   Claude wants to fetch content from developer.mozilla.org"],
+      question: "Do you want to allow Claude to fetch this content?",
+      options: ["Yes", "Yes, and don't ask again for developer.mozilla.org", no],
+    };
+  if (/mcp/i.test(line))
+    return {
+      tool: "mcp__github__create_issue",
+      input: { owner: "moi", repo: "site-vitrine", title: "Menu mobile cassé", labels: ["bug"] },
+      head: [" Tool use", "", '   github - create_issue(owner: "moi", repo: "site-vitrine", title: "Menu mobile cassé") (MCP)'],
+      question: "Do you want to proceed?",
+      options: ["Yes", `Yes, and don't ask again for github - create_issue commands in ${cwd}`, no],
+    };
+  return {
+    tool: "Bash",
+    input: { command: "npm test -- --run menu", description: "Lance les tests du menu" },
+    head: [" Bash command", "", "   npm test -- --run menu", "   Lance les tests du menu"],
+    question: "Do you want to proceed?",
+    options: ["Yes", `Yes, and don't ask again for npm test commands in ${cwd}`, no],
+  };
+}
+
+function drawFakePermission(key: string) {
+  const p = fakePermissions.get(key);
+  if (!p) return;
+  const opts = p.unknown
+    ? ["  [o] Oui    [n] Non    (format inconnu : l'app remonte le terminal)"]
+    : p.options.map((o, i) => `${i === p.selected ? " ❯ " : "   "}${i + 1}. ${o}`);
+  ptyOut(key, "\x1b[2J\x1b[H" + [FAKE_RULE, ...p.head, "", ` ${p.question}`, ...opts, ""].join("\r\n"));
+}
+
+function fakePermission(key: string, line: string) {
+  const r = fakePermissionRequest(line, fakePtys.get(key)?.cwd ?? "C:\\Projets");
+  const unknown = /inconnue/i.test(line);
+  fakePermissions.set(key, { head: r.head, question: r.question, options: unknown ? ["Oui", "Non"] : r.options, selected: 0, unknown });
+  drawFakePermission(key);
+  setActivity(key, {
+    state: "waiting",
+    kind: "permission",
+    event: "PermissionRequest",
+    detail: r.tool,
+    request: { toolName: r.tool, toolInput: r.input, toolUseId: `toolu_${Date.now()}` },
+  });
+}
+
+/** Touches envoyées pendant une fausse demande de permission. */
+function fakePermissionKeys(key: string, data: string): void {
+  const p = fakePermissions.get(key)!;
+  if (p.unknown && /^[on]$/i.test(data)) return fakePermissionKeys(key, data.toLowerCase() === "o" ? "1" : "2");
+  if (data === "\x1b[A" || data === "\x1b[B") {
+    p.selected = Math.max(0, Math.min(p.options.length - 1, p.selected + (data === "\x1b[A" ? -1 : 1)));
+    return drawFakePermission(key);
+  }
+  // Flèches puis Entrée dans un seul envoi (carte de permission).
+  const moves = data.match(/\x1b\[[AB]/g) ?? [];
+  if (moves.length && data.endsWith("\r")) {
+    moves.forEach((m) => fakePermissionKeys(key, m));
+    return fakePermissionKeys(key, "\r");
+  }
+  const chosen = data === "\r" ? p.selected : data === "\x1b" ? p.options.length - 1 : /^[1-9]$/.test(data) ? Number(data) - 1 : -1;
+  if (chosen < 0 || chosen >= p.options.length) return;
+  fakePermissions.delete(key);
+  if (/^(no|non)\b/i.test(p.options[chosen])) {
+    // Refus : Claude Code attend la consigne (aucun hook, l'état reste « action requise »).
+    ptyOut(key, "\x1b[2J\x1b[H  ⎿  Interrupted · What should Claude do instead?\r\n\r\n> ");
+    return;
+  }
+  ptyOut(key, "\x1b[2J\x1b[H\x1b[2m(permission accordée)\x1b[0m\r\n");
+  setActivity(key, { state: "running", kind: "tool", event: "PostToolUse" });
+  const timer = setTimeout(() => {
+    if (!fakePtys.has(key)) return;
+    ptyOut(key, "\r\x1b[2K> ");
+    setActivity(key, { state: "waiting", kind: "turn" });
+  }, 1500);
+  activityTimers.set(key, timer);
+}
+
+/** Aperçu d'un appel d'outil (différence de code simplifiée : lignes retirées puis ajoutées). */
+function fakeToolPreview(a: Record<string, unknown>) {
+  const input = (a.input ?? {}) as Record<string, string | undefined>;
+  const lines = (s: string | undefined) => (s ? s.split("\n") : []);
+  const diff =
+    a.name === "Edit"
+      ? [...lines(input.old_string).map((text) => ({ op: "-", text })), ...lines(input.new_string).map((text) => ({ op: "+", text }))]
+      : a.name === "Write"
+        ? lines(input.content).map((text) => ({ op: "+", text }))
+        : null;
+  return { kind: "tool", line: 0, uuid: null, id: "", name: a.name, title: input.file_path ?? "", detail: null, path: input.file_path ?? null, diff, diffTruncated: false };
 }
 
 // Les quatre états : en cours, action requise (permission, question, erreur), à toi, fermée (null).
@@ -793,6 +920,10 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
       const t = fakePtys.get(key);
       if (!t) throw "Ce terminal n'est pas ouvert.";
       const data = String(a.data);
+      if (fakePermissions.has(key)) {
+        fakePermissionKeys(key, data);
+        return null;
+      }
       if (data === "\x1b[Z") {
         fakeCycleMode(key);
         return null;
@@ -837,6 +968,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
     }
     case "pty_kill":
       fakePtys.delete(key);
+      fakePermissions.delete(key);
       setActivity(key, null);
       return null;
     case "pty_list":
@@ -866,6 +998,7 @@ export function installDevMock() {
     if (cmd === "usage_limits") return usageLimits;
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);
+    if (cmd === "conversation_tool_preview") return fakeToolPreview(a);
     if (cmd === "hub_messages") return fakeHubMessages(String(a.hubId));
     if (cmd === "messaging_directory") return fakeNames;
     // Nom de messagerie actuel : seulement si la conversation « tourne » (terminal fictif ouvert).

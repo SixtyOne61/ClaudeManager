@@ -420,6 +420,9 @@ pub struct Config {
     /// Raisonnement de Claude (blocs `thinking`) affiché, replié, dans la conversation
     /// (activé par défaut).
     pub show_thinking: bool,
+    /// Demandes de permission affichées en carte dans la conversation (activé par défaut,
+    /// ADR 0008) ; coupé : le terminal intégré remonte, comme avant.
+    pub permission_cards: bool,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -458,6 +461,7 @@ impl Default for Config {
             notify_turn_end: true,
             notify_action_required: true,
             show_thinking: true,
+            permission_cards: true,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -750,6 +754,16 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{"showThinking":false}"#).unwrap();
         assert!(!cfg.show_thinking);
         assert_eq!(serde_json::to_value(&cfg).unwrap()["showThinking"], false);
+    }
+
+    #[test]
+    fn permission_cards_default_when_missing() {
+        // Fichier d'avant les cartes de permission : activées.
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert!(cfg.permission_cards);
+        let cfg: Config = serde_json::from_str(r#"{"permissionCards":false}"#).unwrap();
+        assert!(!cfg.permission_cards);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["permissionCards"], false);
     }
 
     #[test]

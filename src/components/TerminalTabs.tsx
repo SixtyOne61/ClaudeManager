@@ -165,6 +165,8 @@ interface StackProps {
   cacheAlertTokens?: (sessionId: string) => number | null;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: (sessionId: string) => void;
+  /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
+  permissionCards?: boolean;
 }
 
 export function TerminalStack({
@@ -187,6 +189,7 @@ export function TerminalStack({
   sleepAfterMs,
   cacheAlertTokens,
   onMuteCacheAlert,
+  permissionCards = true,
 }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
@@ -214,6 +217,7 @@ export function TerminalStack({
           sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
           cacheAlertTokens={cacheAlertTokens?.(t.sessionId) ?? null}
           onMuteCacheAlert={onMuteCacheAlert && (() => onMuteCacheAlert(t.sessionId))}
+          permissionCards={permissionCards}
         />
       ))}
     </div>

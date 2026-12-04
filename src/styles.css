@@ -837,6 +837,40 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .confirm-detail { color: var(--text-muted); font-size: 12.5px; }
 .confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
+/* ---------- Carte de permission (voir PermissionCard, ADR 0008) ---------- */
+.permission-card {
+  flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px;
+  border-top: 2px solid var(--activity-action); background: var(--bg-elev); outline: none;
+  max-height: 60vh; overflow: auto;
+}
+.permission-card:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.permission-head { display: flex; align-items: center; gap: 8px; color: var(--activity-action); font-size: 12.5px; }
+.permission-label { font-weight: 600; }
+.permission-tool { color: var(--text-muted); }
+.permission-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.permission-body .tool-output { max-height: 32vh; overflow: auto; border-radius: 6px; }
+.permission-code {
+  margin: 0; padding: 6px 9px; border-radius: 6px; background: var(--bg); font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12.5px; white-space: pre; overflow: auto; max-height: 32vh; user-select: text;
+}
+.permission-code.wrap { white-space: pre-wrap; }
+.permission-path { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; word-break: break-all; user-select: text; }
+.permission-detail { color: var(--text-muted); font-size: 12.5px; }
+.permission-question { font-weight: 600; margin-top: 2px; }
+.permission-options { display: flex; flex-direction: column; gap: 4px; }
+.permission-option {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 10px; text-align: left;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elev-2); color: var(--text); cursor: pointer;
+}
+.permission-option:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
+.permission-option:disabled { opacity: .55; cursor: default; }
+.permission-option.negative { color: var(--danger); }
+.permission-option.negative:hover:not(:disabled) { border-color: var(--danger); }
+.permission-num { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.permission-option-label { overflow-wrap: anywhere; }
+.permission-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.permission-status { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12.5px; margin-right: auto; }
+
 /* ---------- Suggestions (voir src/suggestions.ts) ---------- */
 .suggestion-icon { flex: none; font-size: 12px; line-height: 1; cursor: default; }
 .suggestion-banners { flex: none; display: flex; flex-direction: column; }

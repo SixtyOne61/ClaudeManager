@@ -255,6 +255,17 @@ export function SettingsDialog(props: {
           </label>
           <small className="settings-rule-help">{t("settings.display.showThinkingHelp")}</small>
         </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={config.permissionCards !== false}
+              onChange={(e) => onChange((c) => ({ ...c, permissionCards: e.target.checked }))}
+            />
+            {t("settings.display.permissionCards")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.permissionCardsHelp")}</small>
+        </div>
       </>
     ),
     suggestions: (

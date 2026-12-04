@@ -33,6 +33,10 @@
 //! - L'app surveille ce dossier ([`start_watcher`]) et émet [`EVT_ACTIVITY`] vers
 //!   l'interface. Une conversation dont le terminal intégré ne tourne pas est *fermée*,
 //!   quoi que dise son fichier : l'évènement porte alors `activity: null`.
+//! - `PermissionRequest` garde aussi un résumé de la demande ([`PermissionRequest`] :
+//!   outil, paramètres raccourcis, identifiant de l'appel), repris par la `Notification`
+//!   permission_prompt qui suit ([`carry_request`]) : l'interface l'affiche en carte dans la
+//!   conversation (ADR 0008).
 //!
 //! Pas de réseau, pas de port local.
 
@@ -40,7 +44,7 @@ use crate::config::AppPaths;
 use crate::pty::PtyManager;
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -105,6 +109,70 @@ pub struct Activity {
     pub detail: Option<String>,
     /// Horodatage, en millisecondes depuis 1970.
     pub at: u64,
+    /// Demande de permission en attente (hook `PermissionRequest`, gardée par la
+    /// `Notification` permission_prompt qui suit) : de quoi l'afficher en carte dans la
+    /// conversation (ADR 0008). Absente des fichiers d'avant les cartes de permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<PermissionRequest>,
+}
+
+/// Résumé d'une demande de permission, lu dans l'entrée du hook `PermissionRequest`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRequest {
+    pub tool_name: String,
+    /// Paramètres de l'outil, textes raccourcis ([`MAX_REQUEST_CHARS`] au total).
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub tool_input: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_use_id: Option<String>,
+    /// Un texte de `tool_input` a été raccourci.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+/// Nombre maximal de caractères gardés dans les textes de `tool_input` (tous ensemble).
+const MAX_REQUEST_CHARS: usize = 20_000;
+
+/// Copie de `v` dont les textes, pris dans l'ordre, ne dépassent pas `budget` caractères au
+/// total (les suivants sont vidés). `cut` passe à vrai si un texte a été raccourci.
+fn truncate_json(v: &Value, budget: &mut usize, cut: &mut bool) -> Value {
+    match v {
+        Value::String(s) => {
+            let n = s.chars().count();
+            if n <= *budget {
+                *budget -= n;
+                v.clone()
+            } else {
+                *cut = true;
+                let kept: String = s.chars().take(*budget).collect();
+                *budget = 0;
+                Value::String(kept)
+            }
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| truncate_json(x, budget, cut)).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), truncate_json(x, budget, cut))).collect()),
+        _ => v.clone(),
+    }
+}
+
+impl PermissionRequest {
+    fn from_hook(tool_name: &str, tool_input: Option<&Value>, tool_use_id: Option<String>) -> Self {
+        let (mut budget, mut truncated) = (MAX_REQUEST_CHARS, false);
+        let tool_input = tool_input.map_or(Value::Null, |v| truncate_json(v, &mut budget, &mut truncated));
+        Self { tool_name: tool_name.to_string(), tool_input, tool_use_id, truncated }
+    }
+}
+
+/// La `Notification` permission_prompt ne porte pas la demande : elle garde celle du
+/// `PermissionRequest` qui l'a précédée (même conversation, toujours en attente).
+pub fn carry_request(prev: Option<&Activity>, mut next: Activity) -> Activity {
+    if next.kind == Kind::Permission && next.request.is_none() {
+        if let Some(p) = prev.filter(|p| p.session_id == next.session_id && p.state == State::Waiting && p.kind == Kind::Permission) {
+            next.request = p.request.clone();
+        }
+    }
+    next
 }
 
 /// Évènement envoyé à l'interface. `activity: None` : conversation fermée.
@@ -122,6 +190,8 @@ struct HookInput {
     hook_event_name: Option<String>,
     notification_type: Option<String>,
     tool_name: Option<String>,
+    tool_input: Option<Value>,
+    tool_use_id: Option<String>,
     error: Option<String>,
     reason: Option<String>,
 }
@@ -136,6 +206,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
     let h: HookInput = serde_json::from_str(input).ok()?;
     let session_id = h.session_id.filter(|id| crate::actions::validate_session_id(id).is_ok())?;
     let event = h.hook_event_name?;
+    let mut request = None;
     let (state, kind, detail) = match event.as_str() {
         "SessionStart" => (State::Waiting, Kind::Start, None),
         "UserPromptSubmit" => (State::Running, Kind::Prompt, None),
@@ -143,6 +214,9 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
         "PreToolUse" | "PostToolUse" => (State::Running, Kind::Tool, h.tool_name),
         "PermissionRequest" => {
             let kind = if h.tool_name.as_deref() == Some("AskUserQuestion") { Kind::Question } else { Kind::Permission };
+            if let Some(name) = h.tool_name.as_deref() {
+                request = Some(PermissionRequest::from_hook(name, h.tool_input.as_ref(), h.tool_use_id.clone()));
+            }
             (State::Waiting, kind, h.tool_name)
         }
         "Notification" => {
@@ -159,7 +233,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
         "SessionEnd" => (State::Ended, Kind::End, h.reason),
         _ => return None,
     };
-    Some(Activity { session_id, state, kind, event, detail, at })
+    Some(Activity { session_id, state, kind, event, detail, at, request })
 }
 
 /// Types de notification suivis (filtre des hooks `Notification`, pour ne pas lancer
@@ -245,7 +319,9 @@ pub fn run_hook() {
         return;
     }
     if let Some(a) = activity_from_hook(&input, now_ms()) {
-        let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
+        let dir = state_dir(&AppPaths::detect().app_dir);
+        let a = carry_request(read_activity(&dir, &a.session_id).as_ref(), a);
+        let _ = write_activity(&dir, &a);
     }
     // Changelist de conversation (p4) : ouvre le fichier que l'agent modifie.
     crate::vcs::changelist::on_hook(&input, now_ms());
@@ -273,7 +349,7 @@ pub fn settings_args() -> Vec<String> {
 /// (question de confiance du dossier, ou attente du premier message), qui remplace un
 /// éventuel état périmé d'un lancement précédent. Le hook `SessionStart` suivra.
 pub fn on_launched(session_id: &str) {
-    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms() };
+    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None };
     let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
 }
 
@@ -407,7 +483,7 @@ mod tests {
         write_activity(dir.path(), &a).unwrap();
         let text = std::fs::read_to_string(dir.path().join(format!("{ID}.json"))).unwrap();
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v, json!({"sessionId": ID, "state": "waiting", "kind": "permission", "event": "PermissionRequest", "detail": "Bash", "at": 42}));
+        assert_eq!(v, json!({"sessionId": ID, "state": "waiting", "kind": "permission", "event": "PermissionRequest", "detail": "Bash", "at": 42, "request": {"toolName": "Bash"}}));
         assert_eq!(read_activity(dir.path(), ID), Some(a));
         // Réécriture : remplace le fichier, sans laisser de fichier temporaire.
         let b = hook("Stop", "").unwrap();
@@ -415,6 +491,70 @@ mod tests {
         assert_eq!(read_activity(dir.path(), ID), Some(b));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         assert_eq!(read_activity(dir.path(), "../x"), None);
+    }
+
+    #[test]
+    fn keeps_permission_request() {
+        let input = r#","tool_name":"Bash","tool_input":{"command":"npm test","description":"Lance les tests"},"tool_use_id":"toolu_1","permission_suggestions":[]"#;
+        let a = hook("PermissionRequest", input).unwrap();
+        let r = a.request.clone().unwrap();
+        assert_eq!(r.tool_name, "Bash");
+        assert_eq!(r.tool_input, json!({"command": "npm test", "description": "Lance les tests"}));
+        assert_eq!(r.tool_use_id.as_deref(), Some("toolu_1"));
+        assert!(!r.truncated);
+        // Sans tool_input ni tool_use_id (anciennes versions de Claude Code).
+        let r = hook("PermissionRequest", r#","tool_name":"Edit""#).unwrap().request.unwrap();
+        assert_eq!((r.tool_input, r.tool_use_id), (Value::Null, None));
+        // Les autres hooks n'en ont pas.
+        assert_eq!(hook("PreToolUse", input).unwrap().request, None);
+        let notif = hook("Notification", r#","notification_type":"permission_prompt""#).unwrap();
+        assert_eq!(notif.request, None);
+
+        // La notification qui suit garde la demande ; un autre état la perd.
+        let kept = carry_request(Some(&a), notif.clone());
+        assert_eq!(kept.request, a.request);
+        assert_eq!((kept.event.as_str(), kept.detail.as_deref()), ("Notification", Some("permission_prompt")));
+        assert_eq!(carry_request(None, notif.clone()).request, None);
+        assert_eq!(carry_request(Some(&a), hook("Stop", "").unwrap()).request, None);
+        // Une demande déjà passée (outil lancé entre-temps) n'est pas reprise.
+        let post = hook("PostToolUse", input).unwrap();
+        assert_eq!(carry_request(Some(&post), notif.clone()).request, None);
+        // Autre conversation : rien n'est repris.
+        let mut other = a.clone();
+        other.session_id = "0e1f2a3b-0000-4000-8000-000000000000".into();
+        assert_eq!(carry_request(Some(&other), notif).request, None);
+    }
+
+    #[test]
+    fn truncates_long_request() {
+        let long = "a".repeat(MAX_REQUEST_CHARS - 5);
+        let input = format!(r#","tool_name":"Write","tool_input":{{"file_path":"C:\\p\\x.txt","content":"{long}","n":3,"edits":[{{"old_string":"0123456789"}}]}}"#);
+        let r = hook("PermissionRequest", &input).unwrap().request.unwrap();
+        assert!(r.truncated);
+        let len = |v: &Value| v.as_str().unwrap().chars().count();
+        let total = len(&r.tool_input["file_path"]) + len(&r.tool_input["content"]) + len(&r.tool_input["edits"][0]["old_string"]);
+        assert_eq!(total, MAX_REQUEST_CHARS);
+        assert_eq!(r.tool_input["n"], 3);
+        // Caractères multi-octets : coupés sur un caractère entier.
+        let (mut budget, mut cut) = (3, false);
+        assert_eq!(truncate_json(&json!(["éàü€", "x"]), &mut budget, &mut cut), json!(["éàü", ""]));
+        assert!(cut);
+    }
+
+    #[test]
+    fn reads_old_and_new_state_files() {
+        let dir = tempfile::tempdir().unwrap();
+        // Fichier d'avant les cartes de permission : lu, sans demande.
+        let old = format!(r#"{{"sessionId":"{ID}","state":"waiting","kind":"permission","event":"PermissionRequest","detail":"Bash","at":42}}"#);
+        std::fs::write(dir.path().join(format!("{ID}.json")), old).unwrap();
+        let a = read_activity(dir.path(), ID).unwrap();
+        assert_eq!((a.kind, a.request), (Kind::Permission, None));
+        // Avec la demande : relue à l'identique.
+        let a = hook("PermissionRequest", r#","tool_name":"WebFetch","tool_input":{"url":"https://example.com","prompt":"Résume"},"tool_use_id":"t9""#).unwrap();
+        write_activity(dir.path(), &a).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(format!("{ID}.json"))).unwrap()).unwrap();
+        assert_eq!(v["request"], json!({"toolName": "WebFetch", "toolInput": {"url": "https://example.com", "prompt": "Résume"}, "toolUseId": "t9"}));
+        assert_eq!(read_activity(dir.path(), ID), Some(a));
     }
 
     #[test]

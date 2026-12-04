@@ -11,7 +11,14 @@
 //   reçu après un court délai et, pour une nouvelle conversation, tant que son fichier n'a
 //   pas de première ligne.
 // Il redescend dès que l'agent reprend son travail. L'app ne répond jamais elle-même à une
-// demande de permission : c'est l'utilisateur qui valide dans le terminal.
+// demande de permission : c'est l'utilisateur qui valide.
+//
+// Carte de permission (ADR 0008, réglage « Demandes de permission dans la conversation ») :
+// une permission s'affiche en carte à la place de la zone de saisie (PermissionCard), avec les
+// options lues sur l'écran du terminal ; un clic envoie les mêmes touches qu'au clavier. Si la
+// boîte n'est pas reconnue à l'écran (PERMISSION_APPEAR_MS), le terminal remonte comme avant.
+// Tant qu'une boîte de permission est à l'écran, la zone de saisie n'envoie rien (Entrée la
+// validerait).
 //
 // La barre d'outils porte aussi le bouton Hand off (voir src/handoff.ts) et, après un hand
 // off, les liens « ← Suite de … » (vers la parente) et « Suite : … → » (vers la suite).
@@ -45,8 +52,17 @@ import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, dismissStale, forgetStale, type Suggestion } from "../suggestions";
 import { cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
-import { parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
+import { answerKeys, CANCEL_KEYS, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
+import { PermissionCard } from "./PermissionCard";
+import {
+  asConfirm,
+  isNegativeOption,
+  parsePermissionPrompt,
+  permissionCardVisible,
+  stepPermissionWatch,
+  type PermissionWatch,
+} from "../permissionPrompt";
 import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import { tSplit } from "../i18n/rich";
@@ -96,6 +112,8 @@ interface Props {
   cacheAlertTokens?: number | null;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: () => void;
+  /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
+  permissionCards?: boolean;
 }
 
 type RunState =
@@ -133,6 +151,8 @@ const COMMAND_GRACE_MS = 2000;
 const CONFIRM_POLL_MS = 150;
 /** …pendant ce délai pour voir la confirmation apparaître (elle s'affiche en moins d'une seconde). */
 const CONFIRM_APPEAR_MS = 3000;
+/** Pendant une demande de permission, l'écran est relu à cet intervalle (carte de permission). */
+const PERMISSION_POLL_MS = 150;
 
 /** Explication affichée au-dessus du terminal remonté tout seul. */
 function upReason(up: TerminalUp): string | null {
@@ -177,6 +197,7 @@ export function TerminalView({
   sleepAfterMs = null,
   cacheAlertTokens = null,
   onMuteCacheAlert,
+  permissionCards = true,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
@@ -241,6 +262,10 @@ export function TerminalView({
   const [replaced, setReplaced] = useState<ReadonlySet<string>>(() => new Set());
   const editable = useMemo(() => (agentBusy && !editing ? editableMessage(conversation.entries) : null), [agentBusy, editing, conversation.entries]);
 
+  /** Lu par le suivi de l'état (abonnement créé une fois). */
+  const permissionCardsRef = useRef(permissionCards);
+  permissionCardsRef.current = permissionCards;
+
   /** Fait redescendre le terminal s'il était remonté tout seul. */
   const lowerAuto = useCallback(() => {
     setUp((u) => (u === "manual" ? u : null));
@@ -301,8 +326,11 @@ export function TerminalView({
         setState({ kind: "running" });
       }
       if (a && isAwaitingPermission(a)) {
-        const reason = a.kind === "question" ? "question" : "permission";
-        setUp((u) => (u === "manual" ? u : reason));
+        // Permission en carte : le terminal ne remonte qu'en repli (boîte non reconnue).
+        if (a.kind !== "permission" || !permissionCardsRef.current) {
+          const reason = a.kind === "question" ? "question" : "permission";
+          setUp((u) => (u === "manual" ? u : reason));
+        }
       } else if (a?.state === "running") {
         // Le message de la commande `/…` elle-même ne compte pas (son menu est peut-être ouvert).
         const ownCommand = a.kind === "prompt" && Date.now() - commandSentAt.current < COMMAND_GRACE_MS;
@@ -352,8 +380,60 @@ export function TerminalView({
     setEditing(m);
   };
 
+  // ---- Carte de permission (ADR 0008, voir src/permissionPrompt.ts) ---------------------
+  /** Une permission attend et doit s'afficher en carte. */
+  const awaitingPermission = permissionCards && state.kind === "running" && activity?.state === "waiting" && activity.kind === "permission";
+  const [perm, setPerm] = useState<PermissionWatch | null>(null);
+  const permRef = useRef(perm);
+  permRef.current = perm;
+  /** Change à chaque refus : la zone de saisie reprend le focus pour la consigne. */
+  const [inputFocus, setInputFocus] = useState(0);
+  useEffect(() => {
+    if (!awaitingPermission) {
+      setPerm(null);
+      return;
+    }
+    setPerm({ phase: "reading", since: Date.now() });
+    const timer = setInterval(() => {
+      const prompt = parsePermissionPrompt(screenLines());
+      setPerm((w) => (w ? stepPermissionWatch(w, prompt, Date.now()) : w));
+    }, PERMISSION_POLL_MS);
+    return () => clearInterval(timer);
+  }, [awaitingPermission, screenLines]);
+  // Boîte non reconnue à temps : repli sur le terminal, comme avant les cartes.
+  const permFallback = perm?.phase === "fallback";
+  useEffect(() => {
+    if (permFallback) setUp((u) => u ?? "permission");
+  }, [permFallback]);
+  /** Clic sur une option (ou Échap : `index` null) : touches envoyées, carte en attente du hook suivant. */
+  const answerPermission = (index: number | null) => {
+    const w = permRef.current;
+    if (w?.phase !== "shown") return;
+    const negative = index === null || isNegativeOption(w.prompt.options[index]);
+    const next: PermissionWatch = { phase: "answered", prompt: w.prompt, at: Date.now(), negative, misses: 0 };
+    permRef.current = next; // un double clic n'envoie pas deux fois les touches
+    setPerm(next);
+    ptyApi.write(sessionId, index === null ? CANCEL_KEYS : answerKeys(asConfirm(w.prompt), index)).catch(() => {});
+    // Refus : Claude Code attend la consigne, écrite dans la zone de saisie.
+    if (negative) setInputFocus((n) => n + 1);
+  };
+  /**
+   * Boîte de permission encore à l'écran : un message envoyé maintenant la validerait (Entrée).
+   * Rien n'est envoyé, la carte (ou le terminal) revient ; le texte reste dans la zone de saisie.
+   */
+  const guardPermission = () => {
+    const a = getActivity(sessionId);
+    if (a?.state !== "waiting" || a.kind !== "permission") return;
+    const prompt = parsePermissionPrompt(screenLines());
+    if (!prompt) return;
+    if (permissionCards) setPerm({ phase: "shown", prompt, misses: 0 });
+    else setUp((u) => u ?? "permission");
+    throw new Error("permission pending");
+  };
+
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
   const send = async (text: string, opts?: { quiet?: boolean }) => {
+    guardPermission();
     if (onReview && /^\/pair-review\s*$/.test(text.trim())) {
       onReview();
       return;
@@ -379,10 +459,12 @@ export function TerminalView({
     else if (isCommand) watchConfirm();
   };
   const terminalShown = up !== null;
+  /** Carte de permission à la place de la zone de saisie (le terminal remonté montre déjà la boîte). */
+  const permissionVisible = permissionCardVisible(perm) && !terminalShown;
   /** Série de questions affichée en formulaire plein espace (la conversation et le terminal sont repliés). */
-  const formVisible = grillMode.showForm && !terminalShown && !confirm;
+  const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
-  const confirmVisible = !!confirm && !terminalShown;
+  const confirmVisible = !!confirm && !terminalShown && !permissionVisible;
   const onStartedRef = useRef(onStarted);
   onStartedRef.current = onStarted;
 
@@ -653,10 +735,20 @@ export function TerminalView({
       {confirm && confirmVisible && (
         <ConfirmCard prompt={confirm} onAnswer={answerConfirm} autoFocus={active} />
       )}
+      {perm && permissionVisible && (
+        <PermissionCard
+          prompt={perm.phase === "shown" || perm.phase === "answered" ? perm.prompt : null}
+          request={activity?.request ?? null}
+          answered={perm.phase === "answered"}
+          onAnswer={answerPermission}
+          onCancel={() => answerPermission(null)}
+          onOpenTerminal={() => setUp("permission")}
+        />
+      )}
       {/* Bandeau d'activité : seulement pendant l'état « en cours » (voir ActivityBanner). */}
       {state.kind === "running" && activityDisplay(activity) === "running" && <ActivityBanner key={sessionId} sessionId={sessionId} />}
       {/* Gardée montée sous le formulaire : son brouillon reste. */}
-      <div className="conv-input-slot" hidden={formVisible || confirmVisible}>
+      <div className="conv-input-slot" hidden={formVisible || confirmVisible || permissionVisible}>
       <ConversationInput
         enabled={state.kind === "running" && !reviewRun}
         onSend={send}
@@ -667,6 +759,7 @@ export function TerminalView({
         editing={editing}
         onCancelEdit={() => setEditing(null)}
         onTyping={onTyping}
+        focusSignal={inputFocus}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
         cacheGuard={
           // Jamais pendant un hand off ou une boucle de review (auteur ou reviewer).

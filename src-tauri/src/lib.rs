@@ -208,6 +208,13 @@ fn conversation_read(state: State<AppState>, session_id: String, cwd: Option<Str
     })
 }
 
+/// Aperçu d'un appel d'outil demandé (carte de permission, ADR 0008) : titre, précision et
+/// différence de code, calculés comme pour la conversation.
+#[tauri::command]
+fn conversation_tool_preview(name: String, input: serde_json::Value) -> conversation::Entry {
+    conversation::tool_preview(&name, &input)
+}
+
 /// Pièce jointe d'un message pour la visionneuse ; une image disparue est cherchée dans le
 /// `.jsonl` de la conversation (voir `attachments::preview`).
 #[tauri::command(async)]
@@ -1076,6 +1083,7 @@ pub fn run() {
             search_sessions,
             search_all,
             conversation_read,
+            conversation_tool_preview,
             list_slash_commands,
             get_config,
             save_config,

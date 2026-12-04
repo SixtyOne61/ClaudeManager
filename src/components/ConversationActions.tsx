@@ -32,7 +32,7 @@ const FOLD_LINES = 12;
 /** Au-delà de ces caractères, un résultat est aussi replié (lignes très longues). */
 const FOLD_CHARS = 1500;
 
-interface ToolDisplay {
+export interface ToolDisplay {
   /** Type d'action (« Commande », « Lecture »…) ou nom lisible de l'outil MCP. */
   label: string;
   Icon: LucideIcon;
@@ -49,7 +49,7 @@ function baseName(path: string): string {
 }
 
 /** Outil MCP (`mcp__serveur__outil`) : « serveur · outil ». */
-function mcpName(name: string): string | null {
+export function mcpName(name: string): string | null {
   if (!name.startsWith("mcp__")) return null;
   const rest = name.slice(5);
   const sep = rest.indexOf("__");
@@ -73,7 +73,7 @@ function todosDisplay(title: string, todos: Todo[] | undefined): ToolDisplay {
 }
 
 /** Libellé, icône et résumé d'une action, d'après le nom de l'outil. */
-function toolDisplay(name: string, title: string, todos?: Todo[]): ToolDisplay {
+export function toolDisplay(name: string, title: string, todos?: Todo[]): ToolDisplay {
   const file = (label: string, Icon: LucideIcon): ToolDisplay => ({ label, Icon, summary: title ? baseName(title) : "", input: title || null });
   const plain = (label: string, Icon: LucideIcon): ToolDisplay => ({ label, Icon, summary: title, input: title || null });
   switch (name) {
@@ -196,7 +196,7 @@ function ActionDetails({ action, display }: { action: Action; display: ToolDispl
   );
 }
 
-function DiffView({ lines, truncated, path }: { lines: DiffLine[]; truncated: boolean; path: string | null }) {
+export function DiffView({ lines, truncated, path }: { lines: DiffLine[]; truncated: boolean; path: string | null }) {
   const [open, setOpen] = useState(false);
   const long = lines.length > FOLD_LINES * 2;
   const shown = long && !open ? lines.slice(0, FOLD_LINES * 2) : lines;
