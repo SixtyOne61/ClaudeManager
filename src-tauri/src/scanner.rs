@@ -162,24 +162,14 @@ impl Scanner {
 
     /// Lit les fichiers demandés sur plusieurs threads (les gros fichiers dominent le temps).
     fn read_parallel(&self, files: &[(String, PathBuf)], todo: &[usize]) -> Vec<(usize, Option<SessionInfo>)> {
-        if todo.is_empty() {
-            return Vec::new();
-        }
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(todo.len());
-        let next = AtomicUsize::new(0);
-        let results = Mutex::new(Vec::with_capacity(todo.len()));
-        std::thread::scope(|s| {
-            for _ in 0..threads {
-                s.spawn(|| loop {
-                    let n = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&i) = todo.get(n) else { break };
-                    let (key, path) = &files[i];
-                    let info = read_session(path, key);
-                    results.lock().unwrap().push((i, info));
-                });
-            }
-        });
-        results.into_inner().unwrap()
+        parallel_map(todo.len(), |n| {
+            let i = todo[n];
+            let (key, path) = &files[i];
+            (i, read_session(path, key))
+        })
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect()
     }
 
     /// Ajoute des noms de messagerie à ceux déjà vus (gardés dans le cache) et les renvoie tous.
@@ -209,6 +199,30 @@ impl Scanner {
     pub fn forget(&self, file: &Path) {
         self.cache.lock().unwrap().remove(&file.to_string_lossy().to_string());
     }
+}
+
+/// Calcule `f(0)`, …, `f(n - 1)` sur plusieurs threads (lecture de fichiers : scan, usage).
+/// Renvoie les couples (indice, résultat), dans un ordre quelconque.
+pub(crate) fn parallel_map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<(usize, T)> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(n);
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(Vec::with_capacity(n));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                let r = f(i);
+                results.lock().unwrap().push((i, r));
+            });
+        }
+    });
+    results.into_inner().unwrap()
 }
 
 /// Clé de tri : dernière activité, puis date de modification du fichier.

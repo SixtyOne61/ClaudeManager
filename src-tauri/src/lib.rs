@@ -30,6 +30,7 @@ mod shell_env;
 mod skills;
 mod suggestions;
 mod ui_error;
+mod usage;
 mod vcs;
 mod worktrees;
 
@@ -281,6 +282,16 @@ fn search_all(state: State<AppState>, query: String) -> search::SearchResult {
     let archives = state.config.lock().unwrap().archives.clone();
     let targets = search::targets(state.scanner.root(), &projects, &archives);
     search::search(&targets, &query)
+}
+
+/// Tableau de bord d'usage : jetons de la période `[from, to[` (ms depuis 1970), archives et
+/// sous-agents compris. `offset_min` : décalage du fuseau local, pour ranger par jour.
+#[tauri::command(async)]
+fn usage_report(state: State<AppState>, cache: State<usage::UsageCache>, from: u64, to: u64, offset_min: i32) -> usage::UsageReport {
+    let projects = state.scanner.scan();
+    let archives = state.config.lock().unwrap().archives.clone();
+    let known = usage::known_sessions(&projects, &archives);
+    cache.report(state.scanner.root(), &archives, &known, from, to, offset_min)
 }
 
 // ---------------------------------------------------------------------------
@@ -1071,6 +1082,8 @@ pub fn run() {
         .manage(skills::SkillStore::load(&app_dir))
         // Gestionnaires de versions détectés, par dossier (voir vcs/mod.rs).
         .manage(vcs::VcsCache::default())
+        // Réponses déjà lues pour le tableau de bord d'usage (voir usage.rs).
+        .manage(usage::UsageCache::default())
         .on_window_event(pty::on_window_event)
         .setup(|app| {
             // Restes d'une fermeture brutale (plantage, arrêt forcé).
@@ -1153,6 +1166,7 @@ pub fn run() {
             run::commands::run_external,
             activity::activity_list,
             limits::usage_limits,
+            usage_report,
             suggestions_list,
             worktrees::commands::is_git_repo,
             mcp::commands::mcp_servers,

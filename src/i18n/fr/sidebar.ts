@@ -20,6 +20,8 @@ export default {
   "sidebar.projects.noProjects": "Aucun projet",
   "sidebar.footer.searchAll": "Rechercher partout",
   "sidebar.footer.searchAllHint": "Chercher dans le contenu de toutes les conversations ({mod}+Maj+F)",
+  "sidebar.footer.usage": "Usage",
+  "sidebar.footer.usageHint": "Jetons consommés sur 7 ou 30 jours : par jour, conversation, projet et modèle",
   "sidebar.conversations.noProject": "Aucun projet courant",
   "sidebar.conversations.empty": "Aucune conversation",
   "sidebar.conversations.new": "nouveau",

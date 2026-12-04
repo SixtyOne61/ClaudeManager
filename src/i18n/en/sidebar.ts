@@ -20,6 +20,8 @@ export default {
   "sidebar.projects.noProjects": "No projects",
   "sidebar.footer.searchAll": "Search everywhere",
   "sidebar.footer.searchAllHint": "Search the content of all conversations ({mod}+Shift+F)",
+  "sidebar.footer.usage": "Usage",
+  "sidebar.footer.usageHint": "Tokens used over 7 or 30 days: by day, conversation, project and model",
   "sidebar.conversations.noProject": "No current project",
   "sidebar.conversations.empty": "No conversations",
   "sidebar.conversations.new": "new",

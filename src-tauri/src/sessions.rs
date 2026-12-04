@@ -95,54 +95,61 @@ where
 /// Sous-ensemble utile d'une ligne `.jsonl`. Tous les champs sont facultatifs.
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-struct RawLine {
+pub(crate) struct RawLine {
     #[serde(rename = "type", deserialize_with = "lenient")]
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     #[serde(deserialize_with = "lenient")]
     is_meta: Option<bool>,
     #[serde(deserialize_with = "lenient")]
-    is_sidechain: Option<bool>,
+    pub(crate) is_sidechain: Option<bool>,
     #[serde(deserialize_with = "lenient")]
     cwd: Option<String>,
     #[serde(deserialize_with = "lenient")]
-    timestamp: Option<String>,
+    pub(crate) timestamp: Option<String>,
     #[serde(deserialize_with = "lenient")]
     custom_title: Option<String>,
     #[serde(deserialize_with = "lenient")]
     ai_title: Option<String>,
-    /// Gardé brut : on ne le décode que pour les messages utilisateur.
-    message: Option<Box<RawValue>>,
+    /// Gardé brut : décodé seulement pour les messages utilisateur et l'en-tête des réponses.
+    pub(crate) message: Option<Box<RawValue>>,
 }
 
 /// Message de l'assistant : l'id, le modèle et la consommation (le contenu reste ignoré).
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct AssistantMessage {
+pub(crate) struct AssistantMessage {
     #[serde(deserialize_with = "lenient")]
-    id: Option<String>,
+    pub(crate) id: Option<String>,
     #[serde(deserialize_with = "lenient")]
-    model: Option<String>,
+    pub(crate) model: Option<String>,
     #[serde(deserialize_with = "lenient")]
-    usage: Option<RawUsage>,
+    pub(crate) usage: Option<RawUsage>,
 }
 
-/// `message.usage` d'une réponse : les jetons lus en entrée.
+/// `message.usage` d'une réponse : jetons lus en entrée et écrits en sortie.
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct RawUsage {
+pub(crate) struct RawUsage {
     #[serde(deserialize_with = "lenient")]
-    input_tokens: Option<u64>,
+    pub(crate) input_tokens: Option<u64>,
     #[serde(deserialize_with = "lenient")]
-    cache_creation_input_tokens: Option<u64>,
+    pub(crate) cache_creation_input_tokens: Option<u64>,
     #[serde(deserialize_with = "lenient")]
-    cache_read_input_tokens: Option<u64>,
+    pub(crate) cache_read_input_tokens: Option<u64>,
+    #[serde(deserialize_with = "lenient")]
+    pub(crate) output_tokens: Option<u64>,
 }
 
 impl AssistantMessage {
+    /// Vraie réponse du modèle (`<synthetic>` : message d'erreur fabriqué par Claude Code).
+    pub(crate) fn is_model_reply(&self) -> bool {
+        self.model.as_deref().is_some_and(|m| !m.is_empty() && !m.starts_with('<'))
+    }
+
     /// Jetons lus en entrée par cette réponse (entrée + cache écrit + cache lu), si c'est une
-    /// vraie réponse du modèle (`<synthetic>` : message d'erreur fabriqué par Claude Code).
+    /// vraie réponse du modèle.
     fn input_total(&self) -> Option<u64> {
-        if self.model.as_deref().is_none_or(|m| m.is_empty() || m.starts_with('<')) {
+        if !self.is_model_reply() {
             return None;
         }
         let u = self.usage.as_ref()?;
@@ -166,7 +173,7 @@ const INTERESTING: [&str; 4] = ["user", "assistant", "custom-title", "ai-title"]
 
 /// Repère rapidement (sans décoder le JSON) une ligne contenant `"type": "<intéressant>"`,
 /// espaces autour des deux-points tolérés. Un faux positif ne coûte qu'un décodage.
-fn is_interesting(line: &str) -> bool {
+pub(crate) fn is_interesting(line: &str) -> bool {
     let mut rest = line;
     while let Some(pos) = rest.find("\"type\"") {
         rest = &rest[pos + 6..];

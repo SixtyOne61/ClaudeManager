@@ -510,6 +510,41 @@ export interface UsageLimits {
   at: number;
 }
 
+/** Jetons d'une ou plusieurs réponses (voir src-tauri/src/usage.rs). */
+export interface Tokens {
+  input: number;
+  cacheWrite: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** Jetons d'un jour (date locale AAAA-MM-JJ) ; `subagents` est la part des sous-agents. */
+export interface DayUsage {
+  day: string;
+  tokens: Tokens;
+  subagents: Tokens;
+}
+
+/** Jetons d'une conversation sur la période (sous-agents compris), avec le détail par modèle. */
+export interface ConversationUsage {
+  sessionId: string;
+  projectKey: string;
+  projectPath: string | null;
+  title: string;
+  archived: boolean;
+  tokens: Tokens;
+  subagents: Tokens;
+  models: { model: string; tokens: Tokens }[];
+}
+
+/** Tableau de bord d'usage : jours avec des réponses, conversations (la plus consommatrice d'abord). */
+export interface UsageReport {
+  days: DayUsage[];
+  conversations: ConversationUsage[];
+  filesRead: number;
+  elapsedMs: number;
+}
+
 /** Évènement émis quand `limits.json` change (charge utile : UsageLimits). */
 export const EVT_USAGE_LIMITS = "usage-limits";
 
@@ -680,6 +715,9 @@ export const api = {
   claudeCancel: (job: string) => invoke<void>("claude_cancel", { job }),
   /** Dernières limites d'utilisation connues (null : aucune encore). */
   usageLimits: () => invoke<UsageLimits | null>("usage_limits"),
+  /** Jetons consommés sur `[from, to[` (ms) ; `offsetMin` : décalage du fuseau local (minutes). */
+  usageReport: (from: number, to: number, offsetMin: number) =>
+    invoke<UsageReport>("usage_report", { from, to, offsetMin }),
 };
 
 /** Convertit une erreur Tauri (chaîne) ou JS en message lisible. */

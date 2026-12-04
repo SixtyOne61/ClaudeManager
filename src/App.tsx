@@ -25,6 +25,7 @@ import {
 import { Sidebar, type Selection } from "./components/Sidebar";
 import { ProjectView } from "./components/ProjectView";
 import { ArchivesView } from "./components/ArchivesView";
+import { UsageView } from "./components/UsageView";
 import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { newId, projectName, worktreePath } from "./util";
@@ -1372,6 +1373,8 @@ export default function App() {
           lineageOf={lineageOf}
           onOpenConversation={openConversationById}
         />
+      ) : selection?.kind === "usage" ? (
+        <UsageView config={config} projects={projects} onOpenConversation={openConversationById} onError={showError} />
       ) : selectedProject ? (
         <ProjectView
           project={selectedProject}

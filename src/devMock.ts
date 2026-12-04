@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Config, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo } from "./api";
+import type { Config, ConversationUsage, DayUsage, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo, Tokens, UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { PtyMessage } from "./pty";
@@ -613,6 +613,78 @@ function bumpUsage() {
   setTimeout(() => emit("usage-limits", usageLimits), 0);
 }
 
+// ---- Faux tableau de bord d'usage (usage_report) ----------------------------------------
+// Chaque conversation fictive consomme un peu chaque jour où elle a été « active » (pseudo-
+// aléatoire mais stable). « Refonte de la page d'accueil » relit beaucoup sans cache (taux de
+// cache bas) ; « Moteur de règles » lance des sous-agents sur Haiku.
+function fakeUsageReport(a: Record<string, unknown>): UsageReport {
+  const from = Number(a.from);
+  const to = Math.min(Number(a.to), Date.now());
+  const dayMs = 86_400_000;
+  const key = (ms: number) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const zero = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+  const add = (x: Tokens, y: Tokens) => {
+    x.input += y.input;
+    x.cacheWrite += y.cacheWrite;
+    x.cacheRead += y.cacheRead;
+    x.output += y.output;
+  };
+  const days = new Map<string, DayUsage>();
+  const conversations: ConversationUsage[] = [];
+  const sessions = scan.projects.flatMap((p) => p.sessions.map((s, i) => ({ p, s, n: i + 1 + p.sessions.length * 7 })));
+  for (const { p, s, n } of sessions) {
+    const conv: ConversationUsage = {
+      sessionId: s.id, projectKey: p.key, projectPath: p.path, title: s.title, archived: false,
+      tokens: zero(), subagents: zero(), models: [],
+    };
+    const opus = zero();
+    const haiku = zero();
+    const cold = s.title.startsWith("Refonte");
+    const withAgents = s.title === "Moteur de règles";
+    for (let t = from; t < to; t += dayMs) {
+      const seed = (n * 31 + Math.floor(t / dayMs) * 17) % 97;
+      // Conversation active environ un jour sur trois (toujours le jour de sa dernière activité).
+      const last = s.modifiedMs >= t && s.modifiedMs < t + dayMs;
+      if (!last && seed % 3 !== 0) continue;
+      if (s.modifiedMs < t) continue;
+      const scale = 1 + (seed % 7);
+      const main: Tokens = {
+        input: 200 * scale,
+        cacheWrite: (cold ? 180_000 : 40_000) * scale,
+        cacheRead: (cold ? 300_000 : 1_400_000) * scale,
+        output: 9_000 * scale,
+      };
+      add(opus, main);
+      const day = days.get(key(t)) ?? { day: key(t), tokens: zero(), subagents: zero() };
+      add(day.tokens, main);
+      if (withAgents) {
+        const sub: Tokens = { input: 50 * scale, cacheWrite: 20_000 * scale, cacheRead: 600_000 * scale, output: 4_000 * scale };
+        add(haiku, sub);
+        add(day.tokens, sub);
+        add(day.subagents, sub);
+        add(conv.subagents, sub);
+      }
+      days.set(day.day, day);
+    }
+    add(conv.tokens, opus);
+    add(conv.tokens, haiku);
+    if (opus.cacheRead > 0) conv.models.push({ model: "claude-opus-5-5", tokens: opus });
+    if (haiku.cacheRead > 0) conv.models.push({ model: "claude-haiku-5-5", tokens: haiku });
+    if (conv.models.length) conversations.push(conv);
+  }
+  const weight = (t: Tokens) => t.input + t.cacheWrite + t.cacheRead + t.output;
+  conversations.sort((x, y) => weight(y.tokens) - weight(x.tokens));
+  return {
+    days: [...days.values()].sort((x, y) => x.day.localeCompare(y.day)),
+    conversations,
+    filesRead: 0,
+    elapsedMs: 12,
+  };
+}
+
 // Contexte de chaque conversation (ligne d'état) : « Refonte de la page d'accueil » est déjà
 // remplie à 72 % (suggestion de hand off) ; chaque message envoyé ajoute 9 points. Seule la
 // première a une fenêtre relevée (400 k) : l'autre montre la fenêtre devinée par modèle.
@@ -1039,6 +1111,7 @@ export function installDevMock() {
     if (cmd.startsWith("hub_") && cmd !== "hub_messages") emitSuggestions();
     if (cmd === "activity_list") return [...activities.values()];
     if (cmd === "usage_limits") return usageLimits;
+    if (cmd === "usage_report") return fakeUsageReport(a);
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);
     if (cmd === "tool_result_read") return fakeToolResultRead(a);

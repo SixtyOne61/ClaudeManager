@@ -23,6 +23,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import {
   Archive,
+  ChartColumn,
   ChevronDown,
   ChevronRight,
   FolderPlus,
@@ -101,7 +102,7 @@ function useSameIds() {
   };
 }
 
-export type Selection = { kind: "project"; key: string } | { kind: "hub"; id: string } | { kind: "archives" } | null;
+export type Selection = { kind: "project"; key: string } | { kind: "hub"; id: string } | { kind: "archives" } | { kind: "usage" } | null;
 
 interface Props {
   config: Config;
@@ -524,6 +525,13 @@ function SidebarImpl(props: Props) {
           </button>
         )}
         <UsageLimits />
+        <button
+          className={"nav-item small" + (props.selection?.kind === "usage" && !props.searchActive ? " selected" : "")}
+          onClick={() => props.onSelect({ kind: "usage" })}
+          title={t("sidebar.footer.usageHint")}
+        >
+          <ChartColumn size={14} /> {t("sidebar.footer.usage")}
+        </button>
         <UpdateButton />
       </div>
       )}
