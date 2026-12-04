@@ -15,7 +15,6 @@ import {
   type Hub,
   type PendingPrompt,
   type ProjectInfo,
-  type ScanResult,
   type SessionInfo,
   type SearchHit,
   type SessionHits,
@@ -75,6 +74,8 @@ import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modu
 import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
+import { setScan, useScan } from "./scanStore";
+import { useStable } from "./useStable";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
@@ -107,7 +108,8 @@ type DialogState =
 export default function App() {
   // Changement de langue : toute l'interface se redessine.
   useLanguage();
-  const [scan, setScan] = useState<ScanResult | null>(null);
+  // Projets et conversations : store à part (src/scanStore.ts), objets inchangés conservés.
+  const scan = useScan();
   const [config, setConfig] = useState<Config | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
 
@@ -273,15 +275,26 @@ export default function App() {
   /** Identifiants des conversations qui ont un fichier. */
   const knownIds = useMemo(() => new Set((scan?.projects ?? []).flatMap((p) => p.sessions.map((s) => s.id))), [scan]);
 
-  // Projets, avec en tête les nouvelles conversations qui n'ont pas encore de fichier.
+  // Projets, avec en tête les nouvelles conversations qui n'ont pas encore de fichier. Mêmes
+  // projets qu'avant (le scan garde les objets inchangés) : la même Map, pour les composants
+  // mémorisés.
+  const projectsRef = useRef(new Map<string, ProjectInfo>());
   const projects = useMemo(() => {
     const map = new Map((scan?.projects ?? []).map((p) => [p.key, p]));
+    const prev = projectsRef.current;
     for (const s of pending) {
       const p = map.get(s.projectKey);
-      if (p && !knownIds.has(s.id)) map.set(p.key, { ...p, sessions: [s, ...p.sessions] });
+      if (!p || knownIds.has(s.id)) continue;
+      // Projet avec une nouvelle conversation : l'objet construit au rendu précédent s'il est équivalent.
+      const old = prev.get(p.key);
+      const sessions = [s, ...p.sessions];
+      const same = old && old.sessions.length === sessions.length && old.sessions.every((x, i) => x === sessions[i]) && old.key === p.key && old.path === p.path && old.exists === p.exists && old.isTemp === p.isTemp && old.lastActivity === p.lastActivity;
+      map.set(p.key, same ? old : { ...p, sessions });
     }
-    return map;
+    const unchanged = map.size === prev.size && [...map].every(([k, v]) => prev.get(k) === v);
+    return unchanged ? prev : map;
   }, [scan, pending, knownIds]);
+  projectsRef.current = projects;
 
   // Le fichier d'une nouvelle conversation est apparu : son vrai titre prend le relais.
   useEffect(() => {
@@ -352,6 +365,10 @@ export default function App() {
   // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
   const notifyTarget = useRef<NotifyTarget | null>(null);
   useEffect(() => startNotifications(() => notifyTarget.current), []);
+
+  // Fonctions stables passées à la barre latérale et à la vue projet (mémorisées) : elles
+  // appellent toujours la version du dernier rendu (voir src/useStable.ts).
+  const stable = useStable();
 
   if (!config || !scan) {
     return <div className="loading-screen">{t("app.loading")}</div>;
@@ -1172,7 +1189,7 @@ export default function App() {
     setActiveTerminal(null);
   };
 
-  const hubActions: HubActions = {
+  const hubActions: HubActions = stable.group("hub", {
     onOpenConversation: openConversationById,
     onOpenHub: openHub,
     onRename: (hub) => setDialog({ kind: "renameHub", hub }),
@@ -1186,7 +1203,7 @@ export default function App() {
       if (blocked) toast(blocked, true);
       else setDialog({ kind: "addExecutor", hubId: hub.id });
     },
-  };
+  });
 
   // ---- Propositions de skills (module Skills, src/modules/skills/) -------------------------------------
 
@@ -1268,33 +1285,33 @@ export default function App() {
         projects={projects}
         selection={selection}
         loading={loading}
-        onSelect={(s) => {
+        onSelect={stable.fn("sidebar.select", (s: Selection) => {
           setSearchOpen(false);
           setSearchFocus(null);
           setSelection(s);
           setActiveTerminal(null);
-        }}
+        })}
         searchActive={searchOpen}
         currentProject={currentProject}
         activeSessionId={activeTerminal}
         onConfigChange={updateConfig}
-        onNewConversation={(p, sectionId) => newConversation(p.key, p.path, sectionId)}
-        onOpenConversation={(s, p) => openInTerminal(s, p.path)}
-        onSearch={() => {
+        onNewConversation={stable.fn("sidebar.new", (p: ProjectInfo, sectionId: string | null) => newConversation(p.key, p.path, sectionId))}
+        onOpenConversation={stable.fn("sidebar.open", (s: SessionInfo, p: ProjectInfo) => openInTerminal(s, p.path))}
+        onSearch={stable.fn("sidebar.search", () => {
           setActiveTerminal(null);
           setSearchOpen(true);
-        }}
+        })}
         onRefresh={refresh}
-        onCategoriesChange={(categories) => updateConfig((c) => ({ ...c, categories }))}
-        onAddCategory={() => setDialog({ kind: "newCategory" })}
-        onRenameCategory={(category) => setDialog({ kind: "renameCategory", category })}
-        onDeleteCategory={deleteCategory}
-        onAddProject={() => setDialog({ kind: "newProject" })}
-        onSettings={() => setDialog({ kind: "settings" })}
-        onSkills={skillsEnabled(config) ? openSkills : undefined}
-        onAddHub={() => setDialog({ kind: "newHub" })}
+        onCategoriesChange={stable.fn("sidebar.categories", (categories: Category[]) => updateConfig((c) => ({ ...c, categories })))}
+        onAddCategory={stable.fn("sidebar.addCategory", () => setDialog({ kind: "newCategory" }))}
+        onRenameCategory={stable.fn("sidebar.renameCategory", (category: Category) => setDialog({ kind: "renameCategory", category }))}
+        onDeleteCategory={stable.fn("sidebar.deleteCategory", deleteCategory)}
+        onAddProject={stable.fn("sidebar.addProject", () => setDialog({ kind: "newProject" }))}
+        onSettings={stable.fn("sidebar.settings", () => setDialog({ kind: "settings" }))}
+        onSkills={skillsEnabled(config) ? stable.fn("openSkills", openSkills) : undefined}
+        onAddHub={stable.fn("sidebar.addHub", () => setDialog({ kind: "newHub" }))}
         hubActions={hubActions}
-        onDropOnHub={dropOnHub}
+        onDropOnHub={stable.fn("sidebar.dropOnHub", dropOnHub)}
       />
 
       <div className="main-column">
@@ -1360,22 +1377,22 @@ export default function App() {
           project={selectedProject}
           config={config}
           terminal={scan.terminal}
-          onLaunch={(id, path) => launch(path ?? selectedProject.path, id)}
-          onNew={(sectionId, worktree) => newConversation(selectedProject.key, selectedProject.path, sectionId, worktree)}
+          onLaunch={stable.fn("pv.launch", (id?: string, path?: string) => launch(path ?? selectedProject.path, id))}
+          onNew={stable.fn("pv.new", (sectionId: string | null, worktree?: string) => newConversation(selectedProject.key, selectedProject.path, sectionId, worktree))}
           promptRuns={promptRuns}
-          onLaunchPrompt={(prompt) => launchPendingPrompt(selectedProject.key, selectedProject.path, prompt)}
-          onOpen={(s) => openInTerminal(s, selectedProject.path)}
-          onArchive={archiveSession}
-          onTrash={trashSession}
-          onHandoff={(s) => startHandoff(s.id)}
-          onAddToHub={(s) => setDialog({ kind: "addToHub", session: s })}
-          onArchiveMany={(list) => bulkSessionAction(list, "archive").then((r) => r !== null)}
-          onTrashMany={(list) => bulkSessionAction(list, "trash").then((r) => r !== null)}
-          onArchiveProject={() => archiveProject(selectedProject)}
-          onRename={() => setDialog({ kind: "renameProject", project: selectedProject })}
-          onColor={(color) => setProjectPref(selectedProject.key, { color })}
-          onMove={(cat) => moveProject(selectedProject.key, cat)}
-          onForget={() => forgetProject(selectedProject)}
+          onLaunchPrompt={stable.fn("pv.launchPrompt", (prompt: PendingPrompt) => launchPendingPrompt(selectedProject.key, selectedProject.path, prompt))}
+          onOpen={stable.fn("pv.open", (s: SessionInfo) => openInTerminal(s, selectedProject.path))}
+          onArchive={stable.fn("pv.archive", archiveSession)}
+          onTrash={stable.fn("pv.trash", trashSession)}
+          onHandoff={stable.fn("pv.handoff", (s: SessionInfo) => startHandoff(s.id))}
+          onAddToHub={stable.fn("pv.addToHub", (s: SessionInfo) => setDialog({ kind: "addToHub", session: s }))}
+          onArchiveMany={stable.fn("pv.archiveMany", (list: SessionInfo[]) => bulkSessionAction(list, "archive").then((r) => r !== null))}
+          onTrashMany={stable.fn("pv.trashMany", (list: SessionInfo[]) => bulkSessionAction(list, "trash").then((r) => r !== null))}
+          onArchiveProject={stable.fn("pv.archiveProject", () => archiveProject(selectedProject))}
+          onRename={stable.fn("pv.rename", () => setDialog({ kind: "renameProject", project: selectedProject }))}
+          onColor={stable.fn("pv.color", (color: string | null) => setProjectPref(selectedProject.key, { color }))}
+          onMove={stable.fn("pv.move", (cat: string | null) => moveProject(selectedProject.key, cat))}
+          onForget={stable.fn("pv.forget", () => forgetProject(selectedProject))}
           onError={showError}
           focus={searchFocus && !searchFocus.archived && searchFocus.projectKey === selectedProject.key ? searchFocus : null}
           onConfigChange={updateConfig}

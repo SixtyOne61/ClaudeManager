@@ -2,7 +2,7 @@
 // regroupées en sections dans l'ordre choisi, dont la section par défaut (voir src/sections.ts).
 // Chaque en-tête de section a une case pour sélectionner toutes ses conversations.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -128,7 +128,10 @@ interface Props {
   onConfigChange: (change: (c: Config) => Config) => void;
 }
 
-export function ProjectView(props: Props) {
+/** Mémorisée : `App` lui passe des fonctions stables et un projet inchangé d'un scan à l'autre. */
+export const ProjectView = memo(ProjectViewImpl);
+
+function ProjectViewImpl(props: Props) {
   const { project: p, config } = props;
   const [query, setQuery] = useState("");
   /** Saisie d'un prompt en attente ouverte (bouton de l'en-tête ou « + » du bloc « À lancer »). */

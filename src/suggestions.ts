@@ -375,6 +375,8 @@ let started = false;
 let backend: Payload = { contexts: [], suggestions: [] };
 
 function set(p: Payload) {
+  // Même contenu qu'avant (le backend réémet à chaque recalcul) : rien ne se redessine.
+  if (JSON.stringify(p) === JSON.stringify(backend)) return;
   backend = p;
   rebuild();
 }

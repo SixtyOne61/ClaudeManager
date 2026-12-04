@@ -3,7 +3,7 @@
 // (déplaçables entre catégories), section « Non classés », accès aux archives et aux réglages. Icône 💡 sur une conversation
 // qui a une suggestion, et sur son projet et sa catégorie (voir src/suggestions.ts).
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -86,6 +86,21 @@ const sessionIds = (list: ProjectInfo[]) => list.flatMap((p) => p.sessions.map((
 /** Conteneur « Non classés » (pas une vraie catégorie). */
 const NONE = "none";
 
+/**
+ * Même tableau d'identifiants qu'au rendu précédent (par clé) tant que son contenu ne change
+ * pas : `SortableContext` recrée son contexte à chaque nouveau tableau, ce qui redessinerait
+ * toutes les lignes triables même mémorisées.
+ */
+function useSameIds() {
+  const cache = useRef(new Map<string, string[]>());
+  return (key: string, ids: string[]): string[] => {
+    const prev = cache.current.get(key);
+    if (prev && prev.length === ids.length && prev.every((x, i) => x === ids[i])) return prev;
+    cache.current.set(key, ids);
+    return ids;
+  };
+}
+
 export type Selection = { kind: "project"; key: string } | { kind: "hub"; id: string } | { kind: "archives" } | null;
 
 interface Props {
@@ -161,7 +176,14 @@ function saveCollapsed(s: Set<string>) {
   }
 }
 
-export function Sidebar(props: Props) {
+/**
+ * Mémorisée : `App` lui passe des fonctions stables (src/useStable.ts) et des projets
+ * inchangés d'un scan à l'autre (src/scanStore.ts) ; elle ne se redessine que si ce qu'elle
+ * affiche a changé. Les lignes (projets, conversations) le sont aussi.
+ */
+export const Sidebar = memo(SidebarImpl);
+
+function SidebarImpl(props: Props) {
   const { config, projects } = props;
   const [dragId, setDragId] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(loadCollapsed);
@@ -179,6 +201,7 @@ export function Sidebar(props: Props) {
   const activities = useActivities();
   // Suggestions : icône 💡 sur les projets et catégories concernés.
   const suggestions = useSuggestions();
+  const sameIds = useSameIds();
 
   // Un petit déplacement est nécessaire avant de commencer à glisser : les clics restent des clics.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -296,7 +319,7 @@ export function Sidebar(props: Props) {
       activity={countActivities(activities, sessionIds([p]))}
       suggested={hasSuggestion(suggestions, sessionIds([p]))}
       pending={pendingPromptsOf(config, p.key).length}
-      onClick={() => props.onSelect({ kind: "project", key: p.key })}
+      onSelect={props.onSelect}
     />
   );
 
@@ -432,7 +455,7 @@ export function Sidebar(props: Props) {
 
       <div className="sidebar-scroll">
         <DndContext sensors={sensors} collisionDetection={collision} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
-          <SortableContext items={config.categories.map((c) => "c:" + c.id)} strategy={verticalListSortingStrategy}>
+          <SortableContext items={sameIds("categories", config.categories.map((c) => "c:" + c.id))} strategy={verticalListSortingStrategy}>
             {config.categories.map((cat) => {
               const list = categoryProjects(cat);
               return (
@@ -450,7 +473,7 @@ export function Sidebar(props: Props) {
                     props.onCategoriesChange(config.categories.map((c) => (c.id === cat.id ? { ...c, color } : c)))
                   }
                 >
-                  <SortableContext items={list.map((p) => "p:" + p.key)} strategy={verticalListSortingStrategy}>
+                  <SortableContext items={sameIds("c:" + cat.id, list.map((p) => "p:" + p.key))} strategy={verticalListSortingStrategy}>
                     {list.map((p) => row(p, cat.id))}
                   </SortableContext>
                 </CategoryBlock>
@@ -465,7 +488,7 @@ export function Sidebar(props: Props) {
               <ActivityCounts {...countActivities(activities, sessionIds(uncategorized))} />
               <span className="count">{uncategorized.length}</span>
             </div>
-            <SortableContext items={uncategorized.map((p) => "p:" + p.key)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={sameIds(NONE, uncategorized.map((p) => "p:" + p.key))} strategy={verticalListSortingStrategy}>
               {uncategorized.map((p) => row(p, NONE))}
             </SortableContext>
             {uncategorized.length === 0 && <div className="empty-zone">{t("sidebar.projects.noProjects")}</div>}
@@ -558,6 +581,12 @@ function ConversationsPanel(props: {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   // Sections repliées dépliées le temps du survol d'un glisser-déposer (hook avant le retour anticipé).
   const dragOpen = useDragExpand(dragId !== null, project ? projectSections(config, project.key) : [], dragId?.startsWith("s:") ? dragId.slice(2) : null);
+  // Même fonction pour toutes les lignes, d'un rendu à l'autre (lignes mémorisées).
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const sameIds = useSameIds();
+  const { onOpen } = props;
+  const openRow = useCallback((s: SessionInfo) => projectRef.current && onOpen(s, projectRef.current), [onOpen]);
   if (!project) return <div className="sidebar-scroll"><div className="empty-zone">{t("sidebar.conversations.noProject")}</div></div>;
   const list = [...project.sessions].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = groupBySection(config, project.key, list);
@@ -648,7 +677,7 @@ function ConversationsPanel(props: {
       color={config.conversations[s.id]?.color}
       selected={props.activeSessionId === s.id}
       activity={props.activities.get(s.id)}
-      onClick={() => props.onOpen(s, project)}
+      onOpen={openRow}
     />
   );
 
@@ -680,7 +709,7 @@ function ConversationsPanel(props: {
       >
         {sessions.map(convRow)}
         {node.children.length > 0 && (
-          <SortableContext items={node.children.map((n) => "s:" + n.section.id)} strategy={verticalListSortingStrategy}>
+          <SortableContext items={sameIds("s:" + section.id, node.children.map((n) => "s:" + n.section.id))} strategy={verticalListSortingStrategy}>
             {node.children.map(renderSection)}
           </SortableContext>
         )}
@@ -706,7 +735,7 @@ function ConversationsPanel(props: {
           {list.length === 0 && <div className="empty-zone">{t("sidebar.conversations.empty")}</div>}
           {/* Largeur minimale selon la profondeur : au-delà de la barre, défilement horizontal plutôt que des noms écrasés. */}
           <div style={{ minWidth: 220 + Math.max(0, ...groups.sections.map((g) => g.depth)) * 12 }}>
-            <SortableContext items={groups.roots.map((n) => "s:" + n.section.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={sameIds("roots", groups.roots.map((n) => "s:" + n.section.id))} strategy={verticalListSortingStrategy}>
               {groups.roots.map(renderSection)}
             </SortableContext>
           </div>
@@ -751,14 +780,14 @@ function ConversationsPanel(props: {
   );
 }
 
-/** Conversation de la liste (glissable vers une section). */
-function ConversationRow(props: {
+/** Conversation de la liste (glissable vers une section) ; redessinée seulement si elle change. */
+const ConversationRow = memo(function ConversationRow(props: {
   session: SessionInfo;
   config: Config;
   color?: string | null;
   selected: boolean;
   activity?: import("../activity").Activity;
-  onClick: () => void;
+  onOpen: (s: SessionInfo) => void;
 }) {
   const { session: s } = props;
   const drag = useDraggable({ id: "v:" + s.id });
@@ -768,7 +797,7 @@ function ConversationRow(props: {
       className={"project-row conv-row" + (props.selected ? " selected" : "") + (props.color ? " colored" : "")}
       style={{ ...colorStyle(props.color), opacity: drag.isDragging ? 0.35 : 1 }}
       title={s.firstPrompt ?? s.title}
-      onClick={props.onClick}
+      onClick={() => props.onOpen(s)}
       {...drag.attributes}
       {...drag.listeners}
     >
@@ -780,7 +809,7 @@ function ConversationRow(props: {
       <span className="project-meta">{s.provisional ? t("sidebar.conversations.new") : relativeDate(s.updatedAt)}</span>
     </div>
   );
-}
+});
 
 /** Section réordonnable, qui reçoit des conversations. */
 function SectionBlock(props: {
@@ -920,7 +949,8 @@ function CategoryBlock(props: {
   );
 }
 
-function ProjectRow(props: {
+/** Ligne d'un projet ; redessinée seulement si ce qu'elle affiche change (compteurs comparés par valeur). */
+const ProjectRow = memo(function ProjectRow(props: {
   project: ProjectInfo;
   container: string;
   name: string;
@@ -932,7 +962,7 @@ function ProjectRow(props: {
   suggested: boolean;
   /** Nombre de prompts en attente (liste « À lancer »). */
   pending: number;
-  onClick: () => void;
+  onSelect: (s: Selection) => void;
 }) {
   const { project: p } = props;
   const s = useSortable({ id: "p:" + p.key, data: { container: props.container } });
@@ -947,7 +977,7 @@ function ProjectRow(props: {
       ref={s.setNodeRef}
       style={style}
       className={"project-row" + (props.selected ? " selected" : "") + (props.color ? " colored" : "")}
-      onClick={props.onClick}
+      onClick={() => props.onSelect({ kind: "project", key: p.key })}
       title={p.path ?? p.key}
       {...s.attributes}
       {...s.listeners}
@@ -962,7 +992,13 @@ function ProjectRow(props: {
       </span>
     </div>
   );
-}
+}, (a, b) => {
+  const keys = Object.keys(a) as (keyof typeof a)[];
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((k) => (k === "activity" ? a.activity.running === b.activity.running && a.activity.action === b.activity.action : a[k] === b[k]))
+  );
+});
 
 /** Compteur de prompts en attente à côté d'un projet (absent à zéro). */
 function PendingCount({ count }: { count: number }) {

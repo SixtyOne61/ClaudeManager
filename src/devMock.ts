@@ -1008,7 +1008,27 @@ function fakeRun(a: Record<string, unknown>) {
   return { key, cwd: a.cwd, running: true };
 }
 
+/**
+ * Console du navigateur : `__devTouchSession()` simule une écriture de Claude Code dans une
+ * conversation (la plus récente du premier projet par défaut) puis émet `sessions-changed`.
+ */
+function devTouchSession(id?: string) {
+  const p = id ? scan.projects.find((x) => x.sessions.some((s) => s.id === id)) : scan.projects[0];
+  const target = p?.sessions.find((s) => !id || s.id === id);
+  if (!p || !target) return;
+  const at = new Date();
+  const touched = { ...target, updatedAt: at.toISOString(), modifiedMs: at.getTime(), fileSize: target.fileSize + 100, messageCount: target.messageCount + 1 };
+  scan = {
+    ...scan,
+    projects: scan.projects.map((x) =>
+      x === p ? { ...x, lastActivity: touched.updatedAt, sessions: [touched, ...x.sessions.filter((s) => s !== target)] } : x,
+    ),
+  };
+  void emit("sessions-changed", null);
+}
+
 export function installDevMock() {
+  (window as unknown as { __devTouchSession: typeof devTouchSession }).__devTouchSession = devTouchSession;
   mockWindows("main");
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -1034,7 +1054,8 @@ export function installDevMock() {
     console.info("[mock]", cmd, a);
     switch (cmd) {
       case "scan":
-        return scan;
+        // Copie neuve à chaque appel, comme le JSON du vrai backend (mesure du partage d'objets).
+        return structuredClone(scan);
       case "get_config":
         return config;
       case "is_git_repo":

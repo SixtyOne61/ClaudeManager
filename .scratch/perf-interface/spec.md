@@ -27,7 +27,7 @@ Garder l'interface fluide sur les longues conversations (jusqu'à 4 Mo de `.json
 | 02 | Résultats d'outils chargés au dépliage | resolved |
 | 03 | Sortie des terminaux par `ipc::Channel` | resolved |
 | 04 | Lectures périodiques et cache Markdown | ready-for-agent |
-| 05 | Découper l'état d'`App.tsx` | ready-for-agent |
+| 05 | Découper l'état d'`App.tsx` | resolved |
 
 ## Hors périmètre
 

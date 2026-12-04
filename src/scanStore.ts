@@ -1,0 +1,94 @@
+// Résultat du scan (projets et conversations), hors d'`App.tsx` : relu au démarrage, à chaque
+// `sessions-changed` et après les actions qui déplacent des fichiers. Chaque nouveau résultat
+// garde les objets inchangés du précédent (projets, conversations, worktrees) : un composant
+// mémorisé (`memo`) qui reçoit un projet ou une conversation intacte ne se redessine pas, et un
+// scan identique ne redessine rien du tout.
+//
+// - setScan(next)       remplace le résultat (en gardant les objets inchangés)
+// - getScan()           résultat courant (null avant le premier scan)
+// - useScan()           résultat courant (composants React)
+// - mergeScan(prev, next)  partage des objets inchangés (pur, testé)
+
+import { useSyncExternalStore } from "react";
+import type { ProjectInfo, ScanResult, SessionInfo, WorktreeInfo } from "./api";
+
+let current: ScanResult | null = null;
+const listeners = new Set<() => void>();
+
+/** Remplace le résultat du scan ; rien n'est notifié s'il n'a pas changé. */
+export function setScan(next: ScanResult) {
+  const merged = mergeScan(current, next);
+  if (merged === current) return;
+  current = merged;
+  listeners.forEach((f) => f());
+}
+
+export function getScan(): ScanResult | null {
+  return current;
+}
+
+function subscribe(f: () => void) {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+}
+
+/** Résultat du scan courant (null avant le premier). */
+export function useScan(): ScanResult | null {
+  return useSyncExternalStore(subscribe, getScan);
+}
+
+const sameWorktree = (a: WorktreeInfo | null | undefined, b: WorktreeInfo | null | undefined) =>
+  a === b || (!!a && !!b && a.name === b.name && a.path === b.path && a.exists === b.exists) || (!a && !b);
+
+/**
+ * Même conversation : le fichier n'a pas changé (`modifiedMs`, `fileSize`) et rien de ce qui
+ * est calculé à côté non plus (titre personnalisé, worktree…).
+ */
+function sameSession(a: SessionInfo, b: SessionInfo): boolean {
+  return (
+    a.modifiedMs === b.modifiedMs &&
+    a.fileSize === b.fileSize &&
+    a.id === b.id &&
+    a.projectKey === b.projectKey &&
+    a.cwd === b.cwd &&
+    a.title === b.title &&
+    a.titleSource === b.titleSource &&
+    a.firstPrompt === b.firstPrompt &&
+    a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt &&
+    a.messageCount === b.messageCount &&
+    a.skippedLines === b.skippedLines &&
+    a.provisional === b.provisional &&
+    sameWorktree(a.worktree, b.worktree)
+  );
+}
+
+/** Garde les éléments inchangés de `prev` ; renvoie `prev` lui-même si rien n'a changé. */
+function mergeList<T>(prev: readonly T[] | undefined, next: T[], keyOf: (x: T) => string, merge: (a: T, b: T) => T): T[] {
+  const old = new Map((prev ?? []).map((x) => [keyOf(x), x]));
+  let changed = !prev || prev.length !== next.length;
+  const out = next.map((x, i) => {
+    const before = old.get(keyOf(x));
+    const kept = before ? merge(before, x) : x;
+    if (!changed && prev![i] !== kept) changed = true;
+    return kept;
+  });
+  return changed ? out : (prev as T[]);
+}
+
+function mergeProject(a: ProjectInfo, b: ProjectInfo): ProjectInfo {
+  const sessions = mergeList(a.sessions, b.sessions, (s) => s.id, (x, y) => (sameSession(x, y) ? x : y));
+  const same =
+    sessions === a.sessions && a.key === b.key && a.path === b.path && a.exists === b.exists && a.isTemp === b.isTemp && a.lastActivity === b.lastActivity;
+  return same ? a : { ...b, sessions };
+}
+
+/** Nouveau résultat du scan, avec les objets inchangés de `prev` ; `prev` si tout est identique. */
+export function mergeScan(prev: ScanResult | null, next: ScanResult): ScanResult {
+  if (!prev) return next;
+  const projects = mergeList(prev.projects, next.projects, (p) => p.key, mergeProject);
+  const same = projects === prev.projects && prev.terminal === next.terminal && prev.claudeRoot === next.claudeRoot && prev.appDir === next.appDir;
+  return same ? prev : { ...next, projects };
+}
