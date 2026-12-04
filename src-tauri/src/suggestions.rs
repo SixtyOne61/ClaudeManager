@@ -32,6 +32,7 @@ use crate::messages::Exchange;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 /// Évènement : les suggestions ont changé (charge utile : [`Snapshot`]).
 pub const EVT_SUGGESTIONS: &str = "suggestions";
@@ -50,6 +51,11 @@ pub const RULE_HUB: &str = "hub";
 /// p4 expirée, serveur injoignable…), voir vcs/changelist.rs.
 pub const RULE_P4: &str = "p4";
 
+/// Règle « Reprise sans cache » : une conversation reprise (`claude --resume`) dont le cache a
+/// probablement expiré et dont le contexte est gros ; proposer un hand off avant de tout relire
+/// au plein tarif (voir `.scratch/couts-tokens`, ticket 04).
+pub const RULE_COLD_RESUME: &str = "cold_resume";
+
 /// Données disponibles pour la détection.
 pub struct Inputs<'a> {
     pub config: &'a Config,
@@ -60,6 +66,8 @@ pub struct Inputs<'a> {
     pub exchanges: &'a [Exchange],
     /// Dernière erreur p4 de chaque conversation (voir vcs/changelist.rs).
     pub vcs_errors: &'a [(String, crate::vcs::changelist::VcsError)],
+    /// Dernière reprise de chaque conversation dans le terminal intégré ([`ResumeStore`]).
+    pub resumes: &'a HashMap<String, Resume>,
 }
 
 /// Une suggestion pour une conversation.
@@ -93,6 +101,7 @@ pub const RULES: &[Rule] = &[
     Rule { id: RULE_CONTEXT, detect: detect_context },
     Rule { id: RULE_HUB, detect: detect_hub },
     Rule { id: RULE_P4, detect: detect_p4 },
+    Rule { id: RULE_COLD_RESUME, detect: detect_cold_resume },
 ];
 
 /// Ce que l'interface reçoit : le contexte de chaque conversation et les suggestions à afficher.
@@ -208,6 +217,101 @@ fn detect_p4(i: &Inputs) -> Vec<Suggestion> {
 }
 
 // ---------------------------------------------------------------------------
+// Règle « Reprise sans cache »
+// ---------------------------------------------------------------------------
+
+/// Reprise d'une conversation dans le terminal intégré (`claude --resume`), avec ce que son
+/// `.jsonl` disait à ce moment-là de la dernière réponse (voir `conversation::Meta`).
+///
+/// Source choisie : le `.jsonl`, lu une fois à la reprise, plutôt que la ligne d'état
+/// (`ContextInfo`) : il donne l'heure exacte de la dernière réponse principale (sous-agents
+/// exclus), la durée de vie réelle du cache (5 min ou 1 h, `usage.cache_creation`) et le
+/// contexte en jetons ; la ligne d'état n'a qu'un pourcentage, daté de son dernier changement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resume {
+    /// Heure de la reprise (ms).
+    pub at: u64,
+    /// Heure de la dernière réponse avant la reprise (ms).
+    pub reply_at: u64,
+    /// Durée de vie du cache de cette réponse (ms, `conversation::cache_ttl_ms`).
+    pub ttl_ms: u64,
+    /// Contexte de cette réponse, en jetons (entrée + cache écrit + cache lu).
+    pub tokens: u64,
+}
+
+impl Resume {
+    /// Reprise à `at` d'une conversation dont le `.jsonl` donne `meta` ; `None` sans réponse
+    /// datée (rien à relire).
+    pub fn from_meta(meta: &crate::conversation::Meta, at: u64) -> Option<Self> {
+        let (reply_at, u) = (meta.usage_at?, meta.usage.as_ref()?);
+        let tokens = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
+        Some(Self { at, reply_at, ttl_ms: crate::conversation::cache_ttl_ms(meta), tokens })
+    }
+
+    /// Le cache avait expiré à la reprise et le contexte dépasse `threshold` jetons : même
+    /// décision que l'alerte avant envoi (`src/cacheWarning.ts`, `cacheWarningTokens`).
+    pub fn is_cold(&self, threshold: u64) -> bool {
+        self.at.saturating_sub(self.reply_at) > self.ttl_ms && self.tokens > threshold
+    }
+}
+
+/// Dernière reprise de chaque conversation, gardée en mémoire par l'app (remplie par
+/// `pty_resume`, voir [`note_resume`]).
+#[derive(Default)]
+pub struct ResumeStore(Mutex<HashMap<String, Resume>>);
+
+impl ResumeStore {
+    pub fn all(&self) -> HashMap<String, Resume> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// Enregistre (ou oublie, sans réponse datée) la reprise d'une conversation.
+    pub fn set(&self, session_id: &str, resume: Option<Resume>) {
+        let mut map = self.0.lock().unwrap();
+        match resume {
+            Some(r) => map.insert(session_id.to_string(), r),
+            None => map.remove(session_id),
+        };
+    }
+}
+
+/// Conversation reprise dans le terminal intégré : lit son `.jsonl` (hors du fil de la
+/// commande), enregistre la reprise et émet les suggestions.
+pub fn note_resume(app: &tauri::AppHandle, session_id: String, cwd: String) {
+    use tauri::Manager;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let root = app.state::<crate::AppState>().scanner.root().to_path_buf();
+        let resume = crate::conversation::locate(&root, &session_id, Some(&cwd))
+            .and_then(|p| Resume::from_meta(&crate::conversation::read_chunk(&p, 0, 0).meta, crate::actions::now_ms()));
+        app.state::<ResumeStore>().set(&session_id, resume);
+        crate::emit_suggestions(&app);
+    });
+}
+
+/// Une conversation reprise alors que son cache avait expiré, sur un contexte de plus de
+/// `cache_alert_tokens` jetons (seuil partagé avec l'alerte avant envoi) : proposer un hand
+/// off. La suggestion disparaît dès la réponse suivante (le contexte relevé par la ligne
+/// d'état est plus récent que la reprise : le prix est payé, le cache est de nouveau chaud).
+/// « Ignorer » vaut jusqu'à une nouvelle réponse (`since` : la dernière réponse), même si la
+/// conversation est reprise de nouveau (sortie de veille…).
+fn detect_cold_resume(i: &Inputs) -> Vec<Suggestion> {
+    let threshold = u64::from(i.config.suggestions.cache_alert_tokens);
+    i.resumes
+        .iter()
+        .filter(|(id, r)| r.is_cold(threshold) && i.contexts.get(*id).is_none_or(|c| c.at <= r.at))
+        .map(|(id, r)| Suggestion {
+            rule: RULE_COLD_RESUME,
+            session_id: id.clone(),
+            key: RULE_COLD_RESUME.into(),
+            level: 1,
+            since: Some(r.reply_at),
+            data: json!({ "tokens": r.tokens, "idleMs": r.at.saturating_sub(r.reply_at) }),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
 // Moteur
 // ---------------------------------------------------------------------------
 
@@ -265,7 +369,7 @@ mod tests {
     }
 
     fn levels(cfg: &Config, ctxs: &HashMap<String, ContextInfo>) -> Vec<(String, u32)> {
-        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[] }).into_iter().map(|s| (s.session_id, s.level)).collect()
+        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.level)).collect()
     }
 
     #[test]
@@ -294,7 +398,7 @@ mod tests {
     fn context_rule_suggests_hand_off() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 72.4, 10), ctx("b", 12.0, 10), ctx("c", 91.0, 10)]);
-        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[] });
+        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() });
         assert_eq!(got.len(), 2);
         assert_eq!(
             got[0],
@@ -366,7 +470,7 @@ mod tests {
         let mut cfg = Config::default();
         let none = HashMap::new();
         let keys = |cfg: &Config| -> Vec<(String, String)> {
-            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[], vcs_errors: &[] }).into_iter().map(|s| (s.session_id, s.key)).collect()
+            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.key)).collect()
         };
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(keys(&cfg), vec![pair("a", "first"), pair("a", "second:x"), pair("a", "second:y"), pair("b", "first")]);
@@ -380,7 +484,7 @@ mod tests {
     fn snapshot_serializes_for_the_interface() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 80.0, 3)]);
-        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[] })).unwrap();
+        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() })).unwrap();
         assert_eq!(
             v,
             json!({
@@ -399,7 +503,7 @@ mod tests {
 
     fn hub_suggestions(cfg: &Config, exchanges: &[Exchange]) -> Vec<HubSuggestion> {
         let none = HashMap::new();
-        compute(&Inputs { config: cfg, contexts: &none, exchanges, vcs_errors: &[] })
+        compute(&Inputs { config: cfg, contexts: &none, exchanges, vcs_errors: &[], resumes: &HashMap::new() })
             .into_iter()
             .filter(|s| s.rule == RULE_HUB)
             .map(|s| {
@@ -425,7 +529,7 @@ mod tests {
         assert_eq!(hub_suggestions(&cfg, &ex), vec![s("a", "hub:b"), s("b", "hub:a")]);
         // Données : l'autre conversation, l'expéditeur et le destinataire du premier message.
         let none = HashMap::new();
-        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex, vcs_errors: &[] });
+        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex, vcs_errors: &[], resumes: &HashMap::new() });
         assert_eq!(
             all[1].data,
             json!({"other": "a", "from": "a", "to": "b", "hubId": null, "hubName": null, "joiner": null, "leaves": null})
@@ -479,13 +583,91 @@ mod tests {
         let mut cfg = Config::default();
         let none = HashMap::new();
         let errs = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "session expired".into(), at: 100 })];
-        let got = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs });
+        let got = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new() });
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].rule, RULE_P4);
         assert_eq!(got[0].data["message"], "session expired");
         cfg.conversations.entry("s1".into()).or_default().dismissed_suggestions.insert(RULE_P4.into(), crate::config::Dismissal { level: 1, at: 150 });
-        assert!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs }).is_empty());
+        assert!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new() }).is_empty());
         let later = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "x".into(), at: 200 })];
-        assert_eq!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &later }).len(), 1);
+        assert_eq!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &later, resumes: &HashMap::new() }).len(), 1);
+    }
+
+    fn cold_suggestions(cfg: &Config, ctxs: &HashMap<String, ContextInfo>, resumes: &HashMap<String, Resume>) -> Vec<Suggestion> {
+        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes }).into_iter().filter(|s| s.rule == RULE_COLD_RESUME).collect()
+    }
+
+    #[test]
+    fn cold_resume_decision() {
+        const MIN: u64 = 60_000;
+        let r = |idle: u64, ttl: u64, tokens: u64| Resume { at: 1_000 * MIN + idle, reply_at: 1_000 * MIN, ttl_ms: ttl, tokens };
+        let five = crate::conversation::CACHE_TTL_5M_MS;
+        let hour = crate::conversation::CACHE_TTL_1H_MS;
+        // Cache de 5 minutes : expiré au-delà (strictement), contexte au-dessus du seuil (strictement).
+        assert!(!r(5 * MIN, five, 100_000).is_cold(60_000));
+        assert!(r(5 * MIN + 1, five, 100_000).is_cold(60_000));
+        assert!(!r(10 * MIN, five, 60_000).is_cold(60_000));
+        // Cache d'une heure : encore chaud après 30 minutes.
+        assert!(!r(30 * MIN, hour, 100_000).is_cold(60_000));
+        assert!(r(61 * MIN, hour, 100_000).is_cold(60_000));
+    }
+
+    #[test]
+    fn resume_reads_the_transcript_meta() {
+        use crate::conversation::{Meta, Usage, CACHE_TTL_5M_MS};
+        assert_eq!(Resume::from_meta(&Meta::default(), 10), None);
+        let meta = Meta {
+            usage: Some(Usage { input_tokens: 5, cache_creation_input_tokens: 1_000, cache_read_input_tokens: 90_000, output_tokens: 7 }),
+            usage_at: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(Resume::from_meta(&meta, 10), Some(Resume { at: 10, reply_at: 3, ttl_ms: CACHE_TTL_5M_MS, tokens: 91_005 }));
+    }
+
+    #[test]
+    fn cold_resume_suggests_hand_off_until_next_reply() {
+        let hour = 60 * 60_000;
+        let mut cfg = Config::default();
+        let resumes: HashMap<String, Resume> = [
+            ("cold".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 144_000 }),
+            ("small".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 20_000 }),
+            ("warm".to_string(), Resume { at: 2 * hour, reply_at: 2 * hour - 60_000, ttl_ms: 5 * 60_000, tokens: 144_000 }),
+        ]
+        .into();
+        let none = HashMap::new();
+        assert_eq!(
+            cold_suggestions(&cfg, &none, &resumes),
+            vec![Suggestion {
+                rule: RULE_COLD_RESUME,
+                session_id: "cold".into(),
+                key: RULE_COLD_RESUME.into(),
+                level: 1,
+                since: Some(hour - 1),
+                data: json!({"tokens": 144_000, "idleMs": hour + 1}),
+            }]
+        );
+        // Seuil partagé avec l'alerte avant envoi.
+        cfg.suggestions.cache_alert_tokens = 10_000;
+        assert_eq!(cold_suggestions(&cfg, &none, &resumes).len(), 2);
+        cfg.suggestions.cache_alert_tokens = 200_000;
+        assert!(cold_suggestions(&cfg, &none, &resumes).is_empty());
+        cfg.suggestions.cache_alert_tokens = crate::config::DEFAULT_CACHE_ALERT_TOKENS;
+        // Contexte relevé avant la reprise : la suggestion reste ; après (nouvelle réponse) : elle disparaît.
+        assert_eq!(cold_suggestions(&cfg, &contexts(&[ctx("cold", 70.0, hour - 10)]), &resumes).len(), 1);
+        assert!(cold_suggestions(&cfg, &contexts(&[ctx("cold", 71.0, 2 * hour)]), &resumes).is_empty());
+        // « Ignorer » : vaut jusqu'à une nouvelle réponse, même après une autre reprise (sortie de veille).
+        dismiss(&mut cfg, "cold", RULE_COLD_RESUME, 1, 2 * hour + 5);
+        assert!(cold_suggestions(&cfg, &none, &resumes).is_empty());
+        let mut later = resumes.clone();
+        later.get_mut("cold").unwrap().at = 3 * hour;
+        assert!(cold_suggestions(&cfg, &none, &later).is_empty());
+        later.get_mut("cold").unwrap().reply_at = 2 * hour + 10;
+        assert_eq!(cold_suggestions(&cfg, &none, &later).len(), 1);
+        // Règle coupée, conversation archivée.
+        cfg.suggestions.disabled.push(RULE_COLD_RESUME.into());
+        assert!(cold_suggestions(&cfg, &none, &later).is_empty());
+        cfg.suggestions.disabled.clear();
+        cfg.archives.push(ArchiveEntry { session_id: "cold".into(), ..Default::default() });
+        assert!(cold_suggestions(&cfg, &none, &later).is_empty());
     }
 }

@@ -297,7 +297,8 @@ fn suggestions_snapshot(app: &AppHandle) -> suggestions::Snapshot {
     let exchanges = app.state::<messages::ExchangeTracker>().exchanges();
     let cfg = app.state::<AppState>().config.lock().unwrap().clone();
     let vcs_errors = vcs::changelist::errors(&app.state::<AppState>().paths.app_dir);
-    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors })
+    let resumes = app.state::<suggestions::ResumeStore>().all();
+    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors, resumes: &resumes })
 }
 
 /// Prend en compte des `.jsonl` qui ont changé pour la règle « hub » (voir
@@ -1039,6 +1040,8 @@ pub fn run() {
         .manage(messages::ExchangeTracker::default())
         // Dernier remplissage du contexte de chaque conversation (voir context.rs).
         .manage(context::ContextStore::load(&app_dir))
+        // Dernière reprise de chaque conversation, pour la suggestion « reprise sans cache ».
+        .manage(suggestions::ResumeStore::default())
         // Langues traduites et appels `claude -p` (voir languages.rs).
         .manage(languages::LanguageStore::new(&app_dir))
         // Propositions de skills (voir skills.rs).

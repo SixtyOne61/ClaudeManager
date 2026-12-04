@@ -587,7 +587,36 @@ function fakeSuggestions() {
     suggestions.push({ rule: "context", sessionId: c.sessionId, key: "context", level, since: c.since, data: { percent: Math.round(c.usedPercentage) } });
   }
   suggestions.push(...fakeHubSuggestions(archivedIds));
+  suggestions.push(...fakeColdResumeSuggestions(archivedIds));
   return { contexts: [...contexts.values()], suggestions };
+}
+
+/** Dernière reprise de chaque conversation (`pty_resume`), comme `ResumeStore` (suggestions.rs). */
+const fakeResumes = new Map<string, { at: number; replyAt: number; tokens: number }>();
+
+/** Reprise d'une conversation fictive : « Refonte de la page d'accueil » (dernière réponse il y a
+ *  1 h, ~144 k jetons) montre la suggestion « reprise sans cache » dès l'ouverture. */
+function noteFakeResume(id: string) {
+  const replyAt = fakeUsageAt(id);
+  if (replyAt == null) return;
+  fakeResumes.set(id, { at: Date.now(), replyAt, tokens: 6 + 1_850 + 142_000 + (fakeTurns.get(id) ?? 0) * 9_000 });
+  emitSuggestions();
+}
+
+/** Même règle que `detect_cold_resume` (suggestions.rs) : cache de 5 minutes expiré à la reprise,
+ *  contexte au-dessus du seuil, aucune réponse depuis, « Ignorer » jusqu'à une nouvelle réponse. */
+function fakeColdResumeSuggestions(archivedIds: Set<string>): Suggestion[] {
+  if ((config.suggestions?.disabled ?? []).includes("cold_resume")) return [];
+  const threshold = config.suggestions?.cacheAlertTokens ?? 60_000;
+  const out: Suggestion[] = [];
+  for (const [id, r] of fakeResumes) {
+    if (r.at - r.replyAt <= 5 * 60_000 || r.tokens <= threshold || archivedIds.has(id)) continue;
+    if ((contexts.get(id)?.at ?? 0) > r.at) continue;
+    const d = config.conversations[id]?.dismissedSuggestions?.cold_resume;
+    if (d && d.at >= r.replyAt) continue;
+    out.push({ rule: "cold_resume", sessionId: id, key: "cold_resume", level: 1, since: r.replyAt, data: { tokens: r.tokens, idleMs: r.at - r.replyAt } });
+  }
+  return out;
 }
 
 // Échanges fictifs entre conversations (règle « hub ») : deux conversations hors de tout hub
@@ -730,6 +759,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
         setActivity(key, { state: "waiting", kind: "start", event: "Launch" });
         if (!exists) ptyOut(key, "Faire confiance à ce dossier ? (fictif)\r\n> ");
         setTimeout(() => fakePtys.has(key) && setActivity(key, { state: "waiting", kind: "start", event: "SessionStart" }), exists ? 300 : 2500);
+        if (cmd === "pty_resume" && !a.headless) noteFakeResume(key);
       }
       return { key, cwd, running: true };
     }

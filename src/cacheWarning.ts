@@ -8,6 +8,7 @@
 // - contextTokens(meta)          contexte de la dernière réponse (entrée + cache écrit + lu)
 // - cacheWarningTokens(input)    alerte avant envoi : jetons qui seront relus sans cache, ou null
 // - formatRemaining(ms)          « 3 min », « 45 s » : compte à rebours de la pastille
+// - coldResumeCovers(…)          la règle « reprise sans cache » a déjà proposé le hand off
 
 import type { ConversationMeta } from "./conversation";
 
@@ -64,4 +65,14 @@ export function cacheWarningTokens({ meta, now, threshold, busy }: CacheWarningI
 export function formatRemaining(ms: number): { n: number; unit: "min" | "s" } {
   if (ms >= 60_000) return { n: Math.ceil(ms / 60_000), unit: "min" };
   return { n: Math.max(0, Math.ceil(ms / 1000)), unit: "s" };
+}
+
+/**
+ * Règle « conversation ancienne » (à la première frappe) : se tait si la règle « reprise sans
+ * cache » a déjà proposé le hand off pour la même pause, son bandeau étant affiché (`shown`) ou
+ * ignoré depuis la dernière réponse (`dismissedAt` ≥ `lastReplyAt`). Une seule proposition par
+ * reprise ; la carte avant envoi reste le dernier garde-fou.
+ */
+export function coldResumeCovers(shown: boolean, dismissedAt: number | null | undefined, lastReplyAt: number): boolean {
+  return shown || (dismissedAt != null && dismissedAt >= lastReplyAt);
 }
