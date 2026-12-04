@@ -36,6 +36,8 @@ export interface ContextInfo {
   sessionId: string;
   /** Part du contexte utilisée, de 0 à 100. */
   usedPercentage: number;
+  /** Taille de la fenêtre de contexte (tokens) appliquée par Claude Code, si connue. */
+  contextWindowSize?: number;
   /** Dernière mise à jour (ms depuis 1970). */
   at: number;
   /** Début du remplissage en cours : dernière baisse nette (`/compact`). */

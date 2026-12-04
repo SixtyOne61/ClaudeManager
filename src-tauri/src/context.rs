@@ -4,10 +4,13 @@
 //!
 //! - La sous-commande `statusline` (voir limits.rs) reçoit de Claude Code, après chaque
 //!   réponse, le `session_id` de la conversation et `context_window.used_percentage` (de 0
-//!   à 100, absent ou `null` avant le premier appel à l'API). [`record`] l'écrit dans
+//!   à 100, absent ou `null` avant le premier appel à l'API), avec la taille de la fenêtre
+//!   (`context_window.context_window_size`). [`record`] les écrit dans
 //!   `%APPDATA%\claude-manager\context\<session_id>.json` ([`ContextInfo`]), seulement si
 //!   la valeur a changé. Un fichier par conversation : deux conversations qui répondent en
 //!   même temps ne se gênent pas.
+//! - La taille de la fenêtre sert au pied de la conversation : c'est celle que Claude Code
+//!   applique vraiment, qu'une table par modèle ne peut pas deviner à coup sûr.
 //! - Le fichier reste quand le terminal intégré est fermé : c'est la dernière valeur connue.
 //! - [`ContextInfo::since`] marque le début du remplissage en cours : il est remis à l'heure
 //!   de la mise à jour quand le contexte baisse nettement (`/compact`). Une suggestion
@@ -39,29 +42,42 @@ pub struct ContextInfo {
     pub session_id: String,
     /// Part du contexte utilisée, de 0 à 100.
     pub used_percentage: f64,
+    /// Taille de la fenêtre de contexte en tokens, telle que Claude Code la donne (absente
+    /// dans les fichiers écrits par une version plus ancienne de l'app).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window_size: Option<u64>,
     /// Dernière mise à jour, en millisecondes depuis 1970.
     pub at: u64,
     /// Début du remplissage en cours (dernière baisse nette du contexte), en millisecondes.
     pub since: u64,
 }
 
+/// Relevé lu dans l'entrée de la ligne d'état.
+#[derive(Debug, PartialEq)]
+pub struct Reading {
+    pub session_id: String,
+    pub pct: f64,
+    pub window: Option<u64>,
+}
+
 /// Lit la conversation et le remplissage de son contexte dans l'entrée de la ligne d'état.
 /// `None` : identifiant absent ou invalide, ou pourcentage absent (pas encore d'appel à l'API).
-pub fn parse_input(input: &Value) -> Option<(String, f64)> {
+pub fn parse_input(input: &Value) -> Option<Reading> {
     let id = input.get("session_id")?.as_str()?;
     crate::actions::validate_session_id(id).ok()?;
     let pct = input.pointer("/context_window/used_percentage")?.as_f64().filter(|p| p.is_finite() && *p >= 0.0)?;
+    let window = input.pointer("/context_window/context_window_size").and_then(Value::as_u64).filter(|w| *w > 0);
     // Au dixième près : de petites variations d'arrondi ne réécrivent pas le fichier.
-    Some((id.to_string(), ((pct.min(100.0)) * 10.0).round() / 10.0))
+    Some(Reading { session_id: id.to_string(), pct: ((pct.min(100.0)) * 10.0).round() / 10.0, window })
 }
 
 /// Nouvelle valeur, à partir de la précédente : `since` est gardé, sauf après une baisse nette.
-pub fn merge(prev: Option<&ContextInfo>, session_id: &str, pct: f64, at: u64) -> ContextInfo {
+pub fn merge(prev: Option<&ContextInfo>, r: &Reading, at: u64) -> ContextInfo {
     let since = match prev {
-        Some(p) if pct > p.used_percentage - DROP_RESTART => p.since,
+        Some(p) if r.pct > p.used_percentage - DROP_RESTART => p.since,
         _ => at,
     };
-    ContextInfo { session_id: session_id.into(), used_percentage: pct, at, since }
+    ContextInfo { session_id: r.session_id.clone(), used_percentage: r.pct, context_window_size: r.window, at, since }
 }
 
 pub fn context_dir(app_dir: &Path) -> PathBuf {
@@ -91,23 +107,23 @@ pub fn read_all(dir: &Path) -> HashMap<String, ContextInfo> {
 }
 
 /// Enregistre le remplissage d'une conversation, d'un coup (fichier temporaire puis
-/// renommage). `None` : valeur inchangée, rien n'est écrit.
-pub fn record(dir: &Path, session_id: &str, pct: f64, at: u64) -> std::io::Result<Option<ContextInfo>> {
-    let prev = read(dir, session_id);
-    if prev.as_ref().is_some_and(|p| p.used_percentage == pct) {
+/// renommage). `None` : valeurs inchangées, rien n'est écrit.
+pub fn record(dir: &Path, r: &Reading, at: u64) -> std::io::Result<Option<ContextInfo>> {
+    let prev = read(dir, &r.session_id);
+    if prev.as_ref().is_some_and(|p| p.used_percentage == r.pct && p.context_window_size == r.window) {
         return Ok(None);
     }
-    let info = merge(prev.as_ref(), session_id, pct, at);
+    let info = merge(prev.as_ref(), r, at);
     std::fs::create_dir_all(dir)?;
     let data = serde_json::to_vec(&info).map_err(std::io::Error::other)?;
-    crate::activity::write_atomic(&dir.join(format!("{session_id}.json")), &data)?;
+    crate::activity::write_atomic(&dir.join(format!("{}.json", r.session_id)), &data)?;
     Ok(Some(info))
 }
 
 /// Appelé par la sous-commande `statusline` avec son entrée. Toute erreur est ignorée.
 pub fn record_from_statusline(app_dir: &Path, input: &Value) {
-    if let Some((id, pct)) = parse_input(input) {
-        let _ = record(&context_dir(app_dir), &id, pct, crate::activity::now_ms());
+    if let Some(r) = parse_input(input) {
+        let _ = record(&context_dir(app_dir), &r, crate::activity::now_ms());
     }
 }
 
@@ -185,11 +201,17 @@ mod tests {
     const ID: &str = "28cde7fb-e61a-4bd9-a66f-10ba27d395a5";
     const ID2: &str = "0f2c1a9e-1111-4222-8333-444455556666";
 
+    fn reading(id: &str, pct: f64, window: Option<u64>) -> Reading {
+        Reading { session_id: id.into(), pct, window }
+    }
+
     #[test]
     fn parses_statusline_input() {
         let input = json!({"session_id": ID, "context_window": {"used_percentage": 42.36, "context_window_size": 200000}});
-        assert_eq!(parse_input(&input), Some((ID.to_string(), 42.4)));
-        assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": 130}})), Some((ID.to_string(), 100.0)));
+        assert_eq!(parse_input(&input), Some(reading(ID, 42.4, Some(200_000))));
+        assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": 130}})), Some(reading(ID, 100.0, None)));
+        // Taille absurde : ignorée, le pourcentage reste.
+        assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": 5, "context_window_size": 0}})), Some(reading(ID, 5.0, None)));
         // Pas encore d'appel à l'API, valeur invalide, identifiant absent ou dangereux.
         assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": null}})), None);
         assert_eq!(parse_input(&json!({"session_id": ID})), None);
@@ -200,15 +222,15 @@ mod tests {
 
     #[test]
     fn since_restarts_after_a_clear_drop() {
-        let a = merge(None, ID, 20.0, 100);
+        let a = merge(None, &reading(ID, 20.0, None), 100);
         assert_eq!(a.since, 100);
-        let b = merge(Some(&a), ID, 65.0, 200);
+        let b = merge(Some(&a), &reading(ID, 65.0, None), 200);
         assert_eq!((b.used_percentage, b.at, b.since), (65.0, 200, 100));
         // Petite baisse (arrondi, changement de modèle mineur) : même remplissage.
-        let c = merge(Some(&b), ID, 61.0, 300);
+        let c = merge(Some(&b), &reading(ID, 61.0, None), 300);
         assert_eq!(c.since, 100);
         // `/compact` : le contexte retombe, le remplissage repart.
-        let d = merge(Some(&c), ID, 18.0, 400);
+        let d = merge(Some(&c), &reading(ID, 18.0, None), 400);
         assert_eq!(d.since, 400);
     }
 
@@ -216,27 +238,31 @@ mod tests {
     fn records_per_conversation_and_keeps_last_value() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().join("context");
-        let first = record(&d, ID, 12.0, 1).unwrap().unwrap();
-        assert_eq!(first, ContextInfo { session_id: ID.into(), used_percentage: 12.0, at: 1, since: 1 });
+        let first = record(&d, &reading(ID, 12.0, None), 1).unwrap().unwrap();
+        assert_eq!(first, ContextInfo { session_id: ID.into(), used_percentage: 12.0, context_window_size: None, at: 1, since: 1 });
         // Valeur inchangée : rien n'est réécrit.
-        assert_eq!(record(&d, ID, 12.0, 2).unwrap(), None);
+        assert_eq!(record(&d, &reading(ID, 12.0, None), 2).unwrap(), None);
         assert_eq!(read(&d, ID).unwrap().at, 1);
         // Mise à jour, et une deuxième conversation à part.
-        record(&d, ID, 64.5, 3).unwrap();
-        record(&d, ID2, 30.0, 4).unwrap();
+        record(&d, &reading(ID, 64.5, Some(400_000)), 3).unwrap();
+        record(&d, &reading(ID2, 30.0, None), 4).unwrap();
         let all = read_all(&d);
         assert_eq!(all.len(), 2);
-        assert_eq!(all[ID], ContextInfo { session_id: ID.into(), used_percentage: 64.5, at: 3, since: 1 });
+        assert_eq!(all[ID], ContextInfo { session_id: ID.into(), used_percentage: 64.5, context_window_size: Some(400_000), at: 3, since: 1 });
         assert_eq!(all[ID2].used_percentage, 30.0);
         // Format du fichier, sans fichier temporaire restant.
         let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join(format!("{ID}.json"))).unwrap()).unwrap();
-        assert_eq!(v, json!({"sessionId": ID, "usedPercentage": 64.5, "at": 3, "since": 1}));
+        assert_eq!(v, json!({"sessionId": ID, "usedPercentage": 64.5, "contextWindowSize": 400_000, "at": 3, "since": 1}));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
         // Fichiers étrangers ou illisibles ignorés.
         std::fs::write(d.join("pas-un-id.json"), "{}").unwrap();
         std::fs::write(d.join(format!("{ID2}.json")), "pas du json").unwrap();
         assert_eq!(read_all(&d).len(), 1);
         assert_eq!(read(&d, "../x"), None);
+        // Fenêtre seule changée : réécrit ; ancien fichier sans fenêtre : encore lisible.
+        assert!(record(&d, &reading(ID, 64.5, Some(1_000_000)), 5).unwrap().is_some());
+        std::fs::write(d.join(format!("{ID2}.json")), format!(r#"{{"sessionId":"{ID2}","usedPercentage":30.0,"at":4,"since":4}}"#)).unwrap();
+        assert_eq!(read(&d, ID2).unwrap().context_window_size, None);
     }
 
     #[test]

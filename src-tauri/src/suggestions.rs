@@ -253,7 +253,7 @@ mod tests {
     use crate::config::{ArchiveEntry, Dismissal, HubRole};
 
     fn ctx(id: &str, pct: f64, since: u64) -> ContextInfo {
-        ContextInfo { session_id: id.into(), used_percentage: pct, at: since + 1, since }
+        ContextInfo { session_id: id.into(), used_percentage: pct, context_window_size: None, at: since + 1, since }
     }
 
     fn contexts(list: &[ContextInfo]) -> HashMap<String, ContextInfo> {

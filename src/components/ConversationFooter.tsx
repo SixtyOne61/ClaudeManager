@@ -10,13 +10,15 @@
 //   dans la sortie du terminal (« ⏵⏵ accept edits on (shift+tab to cycle) »). S'il n'y est pas
 //   reconnu, le badge l'indique (« visible au prochain message »).
 // - Contexte : entrée + cache écrit + cache lu de la dernière réponse, rapportés à la fenêtre
-//   de contexte du modèle quand elle est connue.
+//   de contexte que Claude Code applique (relevée par la ligne d'état, voir context.rs) ; à
+//   défaut (pas encore de relevé), à celle que donne `contextWindow` pour le modèle.
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Cpu, NotebookPen, ShieldCheck } from "lucide-react";
 import type { ConversationMeta } from "../conversation";
 import { watchPtyOutput, writeToTerminal } from "../pty";
 import { locale, t } from "../i18n";
+import { useSuggestions } from "../suggestions";
 
 interface Props {
   sessionId: string;
@@ -42,8 +44,8 @@ export function modelLabel(id: string): string {
 }
 
 /**
- * Fenêtre de contexte (en jetons), d'après la documentation de l'API Claude (tableau des
- * modèles, novembre 2026) : 1 M pour Fable / Mythos, Opus et Sonnet à partir de 4.6, Haiku à
+ * Fenêtre de contexte (en jetons) quand la ligne d'état ne l'a pas encore donnée, d'après la
+ * documentation de l'API Claude (tableau des modèles, novembre 2026) : 1 M pour Fable / Mythos, Opus et Sonnet à partir de 4.6, Haiku à
  * partir de 5 ; 200 k pour les modèles plus anciens (Haiku 4.5, Opus / Sonnet 4.5…) ; 1 M pour
  * une variante `[1m]`. Inconnue : null (le pourcentage n'est pas affiché).
  */
@@ -242,7 +244,10 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
   const currentOneM = model ? /\[1m\]$/i.test(model.id) : false;
   const usage = meta.usage;
   const used = usage ? usage.inputTokens + usage.cacheCreationInputTokens + usage.cacheReadInputTokens : null;
-  const ctxWindow = model ? contextWindow(model.id) : null;
+  // La fenêtre relevée par la ligne d'état prime : Claude Code n'applique pas toujours la
+  // fenêtre maximale de l'API (constaté : 400 k et non 1 M pour Opus 5.5).
+  const measuredWindow = useSuggestions().contexts.get(sessionId)?.contextWindowSize ?? null;
+  const ctxWindow = measuredWindow ?? (model ? contextWindow(model.id) : null);
   const ratio = used != null && ctxWindow ? Math.min(1, used / ctxWindow) : null;
 
   const contextTitle = usage

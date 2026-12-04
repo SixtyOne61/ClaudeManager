@@ -512,9 +512,10 @@ function bumpUsage() {
 }
 
 // Contexte de chaque conversation (ligne d'état) : « Refonte de la page d'accueil » est déjà
-// remplie à 72 % (suggestion de hand off) ; chaque message envoyé ajoute 9 points.
+// remplie à 72 % (suggestion de hand off) ; chaque message envoyé ajoute 9 points. Seule la
+// première a une fenêtre relevée (400 k) : l'autre montre la fenêtre devinée par modèle.
 const contexts = new Map<string, ContextInfo>([
-  [site.sessions[0].id, { sessionId: site.sessions[0].id, usedPercentage: 72, at: now, since: now - 3600_000 }],
+  [site.sessions[0].id, { sessionId: site.sessions[0].id, usedPercentage: 72, contextWindowSize: 400_000, at: now, since: now - 3600_000 }],
   [jeu.sessions[1].id, { sessionId: jeu.sessions[1].id, usedPercentage: 35, at: now, since: now - 3600_000 }],
 ]);
 
@@ -570,7 +571,7 @@ const emitSuggestions = () => setTimeout(() => emit("suggestions", fakeSuggestio
 function bumpContext(key: string) {
   const prev = contexts.get(key);
   const pct = Math.min(100, (prev?.usedPercentage ?? 5) + 9);
-  contexts.set(key, { sessionId: key, usedPercentage: pct, at: Date.now(), since: prev?.since ?? Date.now() });
+  contexts.set(key, { sessionId: key, usedPercentage: pct, contextWindowSize: prev?.contextWindowSize, at: Date.now(), since: prev?.since ?? Date.now() });
   emitSuggestions();
 }
 
