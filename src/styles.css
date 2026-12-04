@@ -391,6 +391,16 @@ span.session-check { visibility: hidden !important; }
 .conversation-inner { max-width: 900px; margin: 0 auto; padding: 18px 24px 28px; display: flex; flex-direction: column; gap: 16px; }
 .conv-empty { color: var(--text-muted); text-align: center; padding: 40px 0; }
 .conv-notice { align-self: center; color: var(--text-muted); font-size: 12px; white-space: pre-wrap; text-align: center; max-width: 100%; }
+/* Longues conversations : un bloc hors de l'écran n'est pas dessiné, il garde sa dernière
+   hauteur connue (ou une estimation tant qu'il n'a jamais été dessiné). Le bloc rogne ce qui
+   déborde de lui : la marge intérieure compensée par une marge négative laisse la place au
+   cadre de `search-focused` et au survol des lignes d'actions (`margin-left: -6px`). */
+.conversation-inner > .conv-user, .conversation-inner > .conv-claude,
+.conversation-inner > .conv-notice, .conversation-inner > .conv-message {
+  content-visibility: auto; contain-intrinsic-block-size: auto 80px;
+}
+.conversation-inner > .conv-claude { contain-intrinsic-block-size: auto 220px; padding: 8px; margin: -8px; }
+.conversation-inner > .conv-user { padding: 8px; margin: -8px; }
 /* Message de l'utilisateur : bulle à droite, simple encadré gris (comme Claude Desktop). */
 .conv-user { display: flex; justify-content: flex-end; }
 .conv-bubble {

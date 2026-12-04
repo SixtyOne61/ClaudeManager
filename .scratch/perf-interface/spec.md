@@ -23,7 +23,7 @@ Garder l'interface fluide sur les longues conversations (jusqu'à 4 Mo de `.json
 
 | Ticket | Sujet | Statut |
 | --- | --- | --- |
-| 01 | `content-visibility` et regroupement incrémental | ready-for-agent |
+| 01 | `content-visibility` et regroupement incrémental | resolved |
 | 02 | Résultats d'outils chargés au dépliage | ready-for-agent |
 | 03 | Sortie des terminaux par `ipc::Channel` | ready-for-agent |
 | 04 | Lectures périodiques et cache Markdown | ready-for-agent |

@@ -235,18 +235,95 @@ export type ConversationBlock =
   | { kind: "notice"; key: string; entry: Extract<ConversationEntry, { kind: "notice" }> }
   | { kind: "claude"; key: string; items: ClaudeItem[] };
 
+type ClaudeBlock = Extract<ConversationBlock, { kind: "claude" }>;
+
+/**
+ * Regroupement mémorisé d'une lecture à la suivante (voir `regroup`) : les éléments déjà
+ * regroupés, les blocs obtenus, et de quoi rattacher la suite sans tout refaire.
+ */
+export interface Grouping {
+  /** Éléments regroupés (tableau de `useConversation`, comparé à celui de la lecture suivante). */
+  entries: ConversationEntry[];
+  blocks: ConversationBlock[];
+  /** Résultats lus, par identifiant d'appel (un résultat peut précéder son appel). */
+  results: Map<string, ToolResultEntry>;
+  /** Indice du bloc de chaque appel (action ou message envoyé), par identifiant d'appel. */
+  owners: Map<string, number>;
+  /** Indice du tour de Claude encore ouvert (le dernier bloc), ou null. */
+  turn: number | null;
+}
+
+const EMPTY_GROUPING: Grouping = { entries: [], blocks: [], results: new Map(), owners: new Map(), turn: null };
+
 /**
  * Regroupe les éléments lus : les réponses et actions de Claude qui se suivent forment un
  * tour, et les actions consécutives (entre deux textes) un seul groupe. Les clés ne dépendent
  * que du premier élément de chaque bloc : elles restent stables quand la suite arrive.
  */
 export function groupEntries(entries: ConversationEntry[]): ConversationBlock[] {
-  const results = new Map<string, ToolResultEntry>();
-  for (const e of entries) if (e.kind === "toolResult") results.set(e.toolUseId, e);
+  return regroup(null, entries).blocks;
+}
 
-  const blocks: ConversationBlock[] = [];
-  let turn: Extract<ConversationBlock, { kind: "claude" }> | null = null;
-  entries.forEach((e, i) => {
+/**
+ * Regroupement incrémental : si `entries` prolonge les éléments de `prev` (mêmes objets, suite
+ * ajoutée à la fin, comme le fait `useConversation`), seule la suite est regroupée. Les blocs
+ * qu'elle ne touche pas gardent le même objet, pour que leurs composants `memo` ne soient pas
+ * redessinés : seuls le tour de Claude en cours et le bloc d'une action qui reçoit son
+ * résultat sont recréés. Sinon (relecture complète après un `reset`), tout est recalculé.
+ * Le résultat est le même qu'un regroupement complet ; `prev` n'est jamais modifié.
+ */
+export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Grouping {
+  const old = prev?.entries ?? [];
+  const continues =
+    prev != null &&
+    entries.length >= old.length &&
+    (old.length === 0 || (entries[0] === old[0] && entries[old.length - 1] === old[old.length - 1]));
+  if (prev && continues && entries.length === old.length) return prev.entries === entries ? prev : { ...prev, entries };
+  const base = prev && continues ? prev : EMPTY_GROUPING;
+
+  const blocks = base.blocks.slice();
+  const results = new Map(base.results);
+  const owners = new Map(base.owners);
+  let turn = base.turn;
+  /** Objets créés pendant ce regroupement : modifiés sur place (les autres sont d'abord copiés). */
+  const fresh = new WeakSet<object>();
+
+  /** Tour de Claude ouvert (créé au besoin), copié avant sa première modification. */
+  const openTurn = (key: string): [ClaudeBlock, number] => {
+    if (turn == null) {
+      const t: ClaudeBlock = { kind: "claude", key, items: [] };
+      fresh.add(t);
+      turn = blocks.push(t) - 1;
+      return [t, turn];
+    }
+    let t = blocks[turn] as ClaudeBlock;
+    if (!fresh.has(t)) {
+      t = { ...t, items: t.items.slice() };
+      fresh.add(t);
+      blocks[turn] = t;
+    }
+    return [t, turn];
+  };
+
+  /** Rattache un résultat à son appel déjà regroupé : seul le bloc de l'appel est recréé. */
+  const attach = (r: ToolResultEntry) => {
+    const at = owners.get(r.toolUseId);
+    const b = at == null ? null : blocks[at];
+    if (at == null || b?.kind !== "claude") return;
+    const items = b.items.map((it): ClaudeItem => {
+      if (it.kind === "message") return it.entry.id === r.toolUseId ? { ...it, result: r } : it;
+      if (it.kind !== "actions" || !it.actions.some((a) => a.tool.id === r.toolUseId)) return it;
+      const group = { ...it, actions: it.actions.map((a) => (a.tool.id === r.toolUseId ? { ...a, result: r } : a)) };
+      fresh.add(group);
+      return group;
+    });
+    const copy: ClaudeBlock = { ...b, items };
+    fresh.add(copy);
+    blocks[at] = copy;
+  };
+
+  for (let i = base.entries.length; i < entries.length; i++) {
+    const e = entries[i];
     const key = `${e.line}:${i}`;
     switch (e.kind) {
       case "user":
@@ -254,29 +331,46 @@ export function groupEntries(entries: ConversationEntry[]): ConversationBlock[] 
         turn = null;
         blocks.push(e.kind === "user" ? { kind: "user", key, entry: e } : { kind: "notice", key, entry: e });
         break;
-      case "message":
+      case "message": {
         if (!e.sent) {
           turn = null;
           blocks.push({ kind: "message", key, entry: e });
           break;
         }
-        if (!turn) blocks.push((turn = { kind: "claude", key, items: [] }));
-        turn.items.push({ kind: "message", key, entry: e, result: e.id ? results.get(e.id) : undefined });
-        break;
-      case "assistant":
-      case "tool": {
-        if (!turn) blocks.push((turn = { kind: "claude", key, items: [] }));
-        const last = turn.items[turn.items.length - 1];
-        if (e.kind === "assistant") turn.items.push({ kind: "text", key, entry: e });
-        else if (last?.kind === "actions") last.actions.push({ tool: e, result: results.get(e.id) });
-        else turn.items.push({ kind: "actions", key, actions: [{ tool: e, result: results.get(e.id) }] });
+        const [t, at] = openTurn(key);
+        t.items.push({ kind: "message", key, entry: e, result: e.id ? results.get(e.id) : undefined });
+        if (e.id) owners.set(e.id, at);
         break;
       }
-      default:
-        break; // résultats : rattachés à leur appel
+      case "assistant":
+        openTurn(key)[0].items.push({ kind: "text", key, entry: e });
+        break;
+      case "tool": {
+        const [t, at] = openTurn(key);
+        const action: Action = { tool: e, result: results.get(e.id) };
+        owners.set(e.id, at);
+        const n = t.items.length - 1;
+        const last = t.items[n];
+        if (last?.kind === "actions") {
+          const group = fresh.has(last) ? last : { ...last, actions: last.actions.slice() };
+          fresh.add(group);
+          group.actions.push(action);
+          t.items[n] = group;
+        } else {
+          const group: ClaudeItem = { kind: "actions", key, actions: [action] };
+          fresh.add(group);
+          t.items.push(group);
+        }
+        break;
+      }
+      case "toolResult":
+        // Rattaché à son appel : déjà regroupé, son bloc est recréé ; sinon l'appel le trouvera.
+        results.set(e.toolUseId, e);
+        attach(e);
+        break;
     }
-  });
-  return blocks;
+  }
+  return { entries, blocks, results, owners, turn };
 }
 
 // ---- Modification du dernier message ---------------------------------------------------

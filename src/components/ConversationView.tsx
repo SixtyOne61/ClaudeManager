@@ -6,7 +6,7 @@
 // Les liens `http(s)` des réponses s'ouvrent dans le navigateur ; les blocs de commande
 // (`bash`, `powershell`, `cmd`…) ont un bouton ▶ pour les exécuter (`CodeRunner`).
 
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -14,8 +14,9 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { baseName, composeMessage, isImagePath, splitAttachments } from "../attachments";
 import { ChevronDown, ChevronRight, File as FileIcon, Image as ImageIcon, Inbox, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, TriangleAlert, X } from "lucide-react";
 import {
-  groupEntries,
   messageKey,
+  regroup,
+  type Grouping,
   type ClaudeItem,
   type ConversationData,
   type ConversationEntry,
@@ -63,14 +64,39 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
-  // Tours de Claude et groupes d'actions consécutives.
-  const blocks = useMemo(() => groupEntries(data.entries), [data.entries]);
+  // Tours de Claude et groupes d'actions consécutives, regroupés au fil des lectures : les
+  // blocs déjà affichés gardent le même objet et leurs composants (`memo`) ne sont pas redessinés.
+  const grouping = useRef<Grouping | null>(null);
+  const blocks = useMemo(() => {
+    grouping.current = regroup(grouping.current, data.entries);
+    return grouping.current.blocks;
+  }, [data.entries]);
+
+  // `onEdit` change à chaque rendu du parent : relais stable pour ne pas redessiner les bulles.
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  const editMessage = useCallback((m: EditableMessage) => onEditRef.current?.(m), []);
 
   // Reste collé en bas quand de nouveaux éléments arrivent, si on y était déjà.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [data.entries, hidden]);
+
+  // Les blocs hors de l'écran ne sont pas dessinés (`content-visibility: auto`, hauteur
+  // estimée) : leur vraie hauteur n'est connue qu'en arrivant près d'eux, et celle des derniers
+  // juste après le défilement en bas. Collé en bas, on y reste quand le contenu change de taille.
+  const innerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    const inner = innerRef.current;
+    if (!el || !inner) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
 
   // Résultat de la recherche globale : défile jusqu'au message, dès qu'il est affiché.
   const pendingFocus = useRef<SearchFocus | null>(null);
@@ -87,6 +113,9 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     pendingFocus.current = null;
     atBottom.current = false;
     el.scrollIntoView({ block: "center" });
+    // Les blocs traversés n'avaient qu'une hauteur estimée : une fois dessinés, le message a pu
+    // bouger. On recentre après deux images (blocs maintenant dessinés à leur vraie taille).
+    requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.scrollIntoView({ block: "center" })));
     el.classList.add("search-focused");
     setTimeout(() => el.classList.remove("search-focused"), 2500);
   }, [focus, data.entries, hidden]);
@@ -114,7 +143,7 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     >
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>
-      <div className="conversation-inner">
+      <div className="conversation-inner" ref={innerRef}>
         {data.headSkipped && <div className="conv-notice">{t("conversation.view.headSkipped")}</div>}
         {data.exists === false && <div className="conv-empty">{t("conversation.view.newConversation")}</div>}
         {data.exists && data.entries.length === 0 && <div className="conv-empty">{t("conversation.view.noMessages")}</div>}
@@ -126,19 +155,12 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
                   key={b.key}
                   entry={b.entry}
                   replaced={replaced?.has(messageKey(b.entry)) ?? false}
-                  onEdit={editable && onEdit && editable.line === b.entry.line ? () => onEdit(editable) : undefined}
+                  editable={editable && onEdit && editable.line === b.entry.line ? editable : null}
+                  onEdit={editMessage}
                 />
               );
             case "notice":
-              return (
-                <div key={b.key} className="conv-notice" data-line={b.entry.line} data-uuid={b.entry.uuid ?? undefined}>
-                  {b.entry.code === "compacted"
-                    ? t("conversation.notice.compacted")
-                    : b.entry.code === "interrupted"
-                      ? t("conversation.notice.interrupted")
-                      : b.entry.text}
-                </div>
-              );
+              return <Notice key={b.key} entry={b.entry} />;
             case "message":
               return <CrossMessage key={b.key} entry={b.entry} />;
             case "claude":
@@ -152,19 +174,32 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
   );
 }
 
+// Les blocs de premier niveau (bulle, notice, message reçu, tour de Claude) sont en `memo` :
+// un bloc que le regroupement n'a pas recréé (voir `regroup`) n'est pas redessiné.
+
+/** Notice de la conversation (interruption, compaction…). */
+const Notice = memo(function Notice({ entry }: { entry: Extract<ConversationEntry, { kind: "notice" }> }) {
+  return (
+    <div className="conv-notice" data-line={entry.line} data-uuid={entry.uuid ?? undefined}>
+      {entry.code === "compacted" ? t("conversation.notice.compacted") : entry.code === "interrupted" ? t("conversation.notice.interrupted") : entry.text}
+    </div>
+  );
+});
+
 interface BubbleProps {
   entry: Extract<ConversationEntry, { kind: "user" }>;
   /** Remplacé par une version modifiée (affiché en retrait). */
   replaced: boolean;
-  /** Présent tant que le message peut être modifié. */
-  onEdit?: () => void;
+  /** Ce message, tant qu'il peut être modifié (sinon null). */
+  editable: EditableMessage | null;
+  onEdit: (m: EditableMessage) => void;
 }
 
-function UserBubble({ entry, replaced, onEdit }: BubbleProps) {
+const UserBubble = memo(function UserBubble({ entry, replaced, editable, onEdit }: BubbleProps) {
   return (
     <div className={"conv-user" + (replaced ? " replaced" : "")} data-line={entry.line} data-uuid={entry.uuid ?? undefined}>
-      {onEdit && (
-        <button className="conv-edit-btn" onClick={onEdit} title={t("conversation.bubble.editTitle")}>
+      {editable && (
+        <button className="conv-edit-btn" onClick={() => onEdit(editable)} title={t("conversation.bubble.editTitle")}>
           <Pencil size={13} />
         </button>
       )}
@@ -182,7 +217,7 @@ function UserBubble({ entry, replaced, onEdit }: BubbleProps) {
       </div>
     </div>
   );
-}
+});
 
 /** Texte d'un message, ses pièces jointes (mentions `@"chemin"`) en pastilles au-dessus. */
 function UserText({ text }: { text: string }) {
@@ -255,7 +290,7 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
 });
 
 /** Tour de Claude : étiquette « Claude », puis ses textes et groupes d'actions. */
-function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
+const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
   return (
     <div className="conv-claude">
       <div className="conv-claude-head">
@@ -275,7 +310,7 @@ function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
       )}
     </div>
   );
-}
+});
 
 /** Au-delà, un message qui a un résumé est replié (le résumé reste visible). */
 const MESSAGE_FOLD_CHARS = 400;
@@ -285,7 +320,7 @@ const MESSAGE_FOLD_CHARS = 400;
  * « Message à … » (envoyé par Claude, dans son tour). Le nom de l'autre conversation est
  * cliquable quand elle est connue ; sinon son nom de messagerie brut est affiché.
  */
-function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolResultEntry }) {
+const CrossMessage = memo(function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolResultEntry }) {
   const links = useContext(ConversationLinksContext);
   const self = useContext(SessionContext);
   const names = useMessagingDirectory();
@@ -325,7 +360,7 @@ function CrossMessage({ entry, result }: { entry: MessageEntry; result?: ToolRes
       {open && entry.truncated && <div className="conv-message-more">{t("conversation.message.truncated")}</div>}
     </div>
   );
-}
+});
 
 // ---- Pièces jointes --------------------------------------------------------------------
 
