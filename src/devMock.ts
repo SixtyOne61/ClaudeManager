@@ -52,7 +52,8 @@ let scan: ScanResult = {
     project("SiteVitrine", [["Refonte de la page d'accueil", 1], ["Formulaire de contact", 30], ["Peux-tu corriger le bug du menu mobile qui ne se ferme pas ?", 80]]),
     // « Ouverte dans Desktop » : modifiée il y a 30 s (avertissement à la reprise).
     project("JeuDeCartes", [["Ouverte dans Desktop", 30 / 3600], ["Moteur de règles", 5], ["Deck builder", 50]]),
-    project("Scripts", [["Sauvegarde automatique", 200]]),
+    // « Grosse conversation » : ~3 000 éléments (mesure des performances, voir bigTranscript).
+    project("Scripts", [["Sauvegarde automatique", 200], ["Grosse conversation (3 000 éléments)", 150]]),
     project("AncienProjet", [["Migration", 900]], { exists: false }),
     project("Brouillon", [["Test", 3]], { isTemp: true, path: "C:\\Users\\moi\\AppData\\Local\\Temp\\Brouillon" }),
     project("Nouveau", []),
@@ -329,9 +330,41 @@ function fakeHubMessages(hubId: string): HubMessage[] {
   return list;
 }
 
+/**
+ * Grosse conversation fictive (perf-interface, ticket 01) : ~3 000 éléments, tours de Claude
+ * avec textes Markdown, actions (dont des différences de code et quelques erreurs), résultats
+ * et notices. Pour mesurer : nombre de nœuds (`document.querySelectorAll("*").length`), temps
+ * de rendu (React Profiler) à l'ouverture et quand un message envoyé ajoute une réponse.
+ */
+const BIG_TITLE = "Grosse conversation (3 000 éléments)";
+
+function bigTranscript(): ConversationEntry[] {
+  const t: ConversationEntry[] = [];
+  const tools = ["Read", "Bash", "Grep", "Edit", "Bash", "Read"];
+  let line = 0;
+  for (let turn = 0; t.length < 3000; turn++) {
+    t.push({ kind: "user", line: ++line, uuid: `g${line}`, text: `Étape ${turn + 1} : peux-tu continuer le refactoring du module ${turn % 7} ?`, command: false });
+    t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: `Je regarde **le module ${turn % 7}**.\n\n- point 1 : lecture des fichiers ;\n- point 2 : \`npm test\` ensuite.` });
+    for (let k = 0; k < 6; k++) {
+      const name = tools[(turn + k) % tools.length];
+      const id = `big${line + 1}`;
+      const path = `C:\\Users\\moi\\Projets\\Scripts\\src\\module${turn % 7}\\fichier${k}.ts`;
+      const diff: DiffLine[] | null = name === "Edit" ? [{ op: "-", text: `const a = ${k};` }, { op: "+", text: `const a = ${k + 1};` }] : null;
+      t.push({ kind: "tool", line: ++line, uuid: `g${line}`, id, name, title: name === "Bash" ? "npm test" : name === "Grep" ? `module${k}` : path, detail: null, path: name === "Edit" ? path : null, diff, diffTruncated: false });
+      const failed = name === "Bash" && turn % 5 === 0;
+      t.push({ kind: "toolResult", line: ++line, toolUseId: id, text: failed ? "Exit code 1\n1 test échoué" : `résultat ${k}\n`.repeat(8), isError: failed, truncated: false });
+      if (k === 2) t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: "Les tests passent ; je continue avec la suite.\n\n```bash\nnpm run build\n```" });
+    }
+    t.push({ kind: "assistant", line: ++line, uuid: `g${line}`, text: `Étape ${turn + 1} terminée : **6 actions**, voir le détail ci-dessus.` });
+    if (turn % 25 === 24) t.push({ kind: "notice", line: ++line, uuid: null, text: "Interrompu par l'utilisateur" });
+  }
+  return t;
+}
+
 function fakeTranscript(id: string): ConversationEntry[] | null {
   let t = transcripts.get(id);
-  if (!t && scan.projects.some((p) => p.sessions.some((s) => s.id === id))) transcripts.set(id, (t = [...demoTranscript(), ...demoMessages(id)]));
+  const s = t ? null : scan.projects.flatMap((p) => p.sessions).find((x) => x.id === id);
+  if (s) transcripts.set(id, (t = s.title === BIG_TITLE ? bigTranscript() : [...demoTranscript(), ...demoMessages(id)]));
   return t ?? null;
 }
 
