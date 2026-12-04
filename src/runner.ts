@@ -12,7 +12,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api";
-import { ptyApi, subscribePty, type PtyInfo } from "./pty";
+import { outputChannel, ptyApi, subscribePty, type PtyInfo } from "./pty";
 
 /** Langues de bloc exécutables (même liste que `Shell::from_lang` côté Rust). */
 const RUNNABLE = new Set(["powershell", "pwsh", "ps", "ps1", "cmd", "bat", "batch", "dos", "bash", "sh", "shell", "zsh", "console", "shell-session", "shellsession"]);
@@ -108,7 +108,7 @@ export async function launchRun(blockId: string, cols: number, rows: number) {
       },
       onExit: (code) => setState(blockId, runId, { kind: "exited", code }),
     });
-    await invoke<PtyInfo>("run_integrated", { runId, lang: r.lang, code: r.code, cwd: r.cwd, cols, rows });
+    await invoke<PtyInfo>("run_integrated", { runId, lang: r.lang, code: r.code, cwd: r.cwd, cols, rows, onOutput: outputChannel(key) });
   } catch (e) {
     r.unsubscribe?.();
     setState(blockId, runId, { kind: "error", message: errorMessage(e) });

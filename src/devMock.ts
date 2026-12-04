@@ -7,6 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import type { Config, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
+import type { PtyMessage } from "./pty";
 import type { HubMessage, NameUse } from "./messages";
 import type { ContextInfo, Suggestion } from "./suggestions";
 
@@ -192,7 +193,13 @@ const archived = new Map<string, SessionInfo>();
 // Faux dépôts git : SiteVitrine et JeuDeCartes.
 
 const fakePtys = new Map<string, { cwd: string; line: string; worktree?: string }>();
-const ptyOut = (key: string, data: string) => setTimeout(() => emit("pty-output", { key, data }), 0);
+/** Canal de sortie de chaque faux terminal (comme `LaunchSpec::output` : le dernier donné). */
+const fakeChannels = new Map<string, { onmessage: (m: PtyMessage) => void }>();
+const attachChannel = (key: string, a: Record<string, unknown>) => {
+  if (a.onOutput) fakeChannels.set(key, a.onOutput as { onmessage: (m: PtyMessage) => void });
+};
+const ptySend = (key: string, m: PtyMessage, delay = 0) => setTimeout(() => fakeChannels.get(key)?.onmessage(m), delay);
+const ptyOut = (key: string, data: string) => ptySend(key, { kind: "data", data });
 const fakeGitRepos = () => [site.path, jeu.path];
 
 /** Simule l'écriture du `.jsonl` d'une nouvelle conversation au premier message. */
@@ -916,6 +923,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
         cmd === "pty_new_session" && !exists
           ? `${wt === undefined ? "" : `--worktree ${wt ? wt + " " : ""}`}--session-id ${key}`
           : `--resume ${key}`;
+      attachChannel(key, a);
       if (!fakePtys.has(key)) {
         fakePtys.set(key, { cwd, line: "", worktree: wt });
         ptyOut(key, `\x1b[38;5;173m✻ Faux Claude Code\x1b[0m (npm run dev)\r\n  claude ${args}\r\n  dans ${cwd}\r\n\r\n> `);
@@ -957,7 +965,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
           if (line === "/exit") {
             fakePtys.delete(key);
             ptyOut(key, "\r\nAu revoir.\r\n");
-            setTimeout(() => emit("pty-exit", { key, code: 0 }), 10);
+            ptySend(key, { kind: "exit", code: 0 }, 10);
             setActivity(key, null);
             return null;
           }
@@ -993,9 +1001,10 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
 /** Commande d'un bloc ▶ exécutée « dans le terminal intégré » : fausse sortie, puis fin. */
 function fakeRun(a: Record<string, unknown>) {
   const key = `run-${a.runId}`;
+  attachChannel(key, a);
   const shown = String(a.code).replace(/\n/g, "\r\n$ ");
   ptyOut(key, `\x1b[2m$ ${shown}\x1b[0m\r\n(sortie fictive, dans ${a.cwd})\r\n`);
-  setTimeout(() => emit("pty-exit", { key, code: 0 }), 800);
+  ptySend(key, { kind: "exit", code: 0 }, 800);
   return { key, cwd: a.cwd, running: true };
 }
 

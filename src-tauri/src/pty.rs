@@ -13,9 +13,12 @@
 //! - [`PtyManager::write`] envoie du texte au terminal (frappes, ou texte d'une zone
 //!   de saisie) ; [`PtyManager::is_running`] dit si le terminal d'une conversation
 //!   est ouvert et que `claude` y tourne encore ; [`PtyManager::list`] les énumère.
-//! - Évènements émis vers l'interface : `pty-output` ([`PtyOutput`] : texte UTF-8
-//!   à écrire tel quel dans xterm) et `pty-exit` ([`PtyExit`] : `claude` s'est
-//!   terminé, après la dernière sortie).
+//! - Sortie vers l'interface : un `tauri::ipc::Channel` par terminal ([`PtyMessage`] : texte
+//!   UTF-8 à écrire tel quel dans xterm, puis la fin de `claude` après la dernière sortie),
+//!   donné à chaque lancement ou rattachement ([`LaunchSpec::output`]). Un rattachement
+//!   remplace le canal précédent (un canal Rust numérote ses messages à partir de 0 : l'interface
+//!   en crée un nouveau à chaque fois). Contrairement à un évènement, la sortie ne part que
+//!   vers la fenêtre qui affiche le terminal, sans diffusion JSON à toutes les fenêtres.
 //!
 //! Le dossier est toujours normalisé par [`normalize_dir`] avant le lancement.
 
@@ -28,25 +31,21 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
+use tauri::ipc::Channel;
+use tauri::AppHandle;
 
-/// Évènement : sortie d'un terminal.
-pub const EVT_OUTPUT: &str = "pty-output";
-/// Évènement : `claude` s'est terminé dans un terminal.
-pub const EVT_EXIT: &str = "pty-exit";
-
-#[derive(Clone, Serialize)]
-pub struct PtyOutput {
-    pub key: String,
-    pub data: String,
+/// Message du canal de sortie d'un terminal (voir `src/pty.ts`).
+#[derive(Clone, Serialize, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PtyMessage {
+    /// Sortie du terminal, à écrire telle quelle dans xterm.
+    Data { data: String },
+    /// `claude` s'est terminé (après la dernière sortie) ; code de sortie s'il est connu.
+    Exit { code: Option<u32> },
 }
 
-#[derive(Clone, Serialize)]
-pub struct PtyExit {
-    pub key: String,
-    /// Code de sortie, s'il est connu.
-    pub code: Option<u32>,
-}
+/// Canal de sortie actuel d'un terminal, remplacé à chaque rattachement.
+type OutputSlot = Arc<Mutex<Option<Channel<PtyMessage>>>>;
 
 /// État d'un terminal, renvoyé à l'interface.
 #[derive(Clone, Serialize, Debug, PartialEq)]
@@ -79,6 +78,8 @@ pub struct LaunchSpec {
     /// review) : l'app répond elle-même aux questions que la console pose au terminal, jusqu'à
     /// ce qu'un terminal affiché le reprenne (voir [`read_loop`]).
     pub headless: bool,
+    /// Canal de sortie vers l'interface ; remplace celui d'un terminal déjà lancé (rattachement).
+    pub output: Option<Channel<PtyMessage>>,
 }
 
 /// Arguments pour reprendre une conversation existante.
@@ -318,6 +319,8 @@ struct PtySession {
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// Aucun terminal affiché (xterm) ne lit ce terminal : voir [`LaunchSpec::headless`].
     headless: Arc<AtomicBool>,
+    /// Canal de sortie actuel (voir [`LaunchSpec::output`]).
+    output: OutputSlot,
 }
 
 impl PtySession {
@@ -346,6 +349,11 @@ impl PtyManager {
             // Un terminal affiché reprend un terminal lancé sans affichage : xterm répond désormais.
             if !spec.headless {
                 s.headless.store(false, Ordering::Relaxed);
+            }
+            // Rattachement : la sortie part désormais par le nouveau canal (l'ancien, lâché,
+            // signale sa fin à l'interface).
+            if let Some(ch) = spec.output {
+                *s.output.lock().unwrap() = Some(ch);
             }
             return Ok(PtyInfo { key: spec.key.clone(), cwd: s.cwd.clone(), running: true });
         }
@@ -396,6 +404,7 @@ impl PtyManager {
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
         let exit_code: Arc<Mutex<Option<u32>>> = Arc::default();
         let headless = Arc::new(AtomicBool::new(spec.headless));
+        let output: OutputSlot = Arc::new(Mutex::new(spec.output));
 
         sessions.insert(
             spec.key.clone(),
@@ -406,6 +415,7 @@ impl PtyManager {
                 writer: Some(writer),
                 killer: child.clone_killer(),
                 headless: headless.clone(),
+                output: output.clone(),
             },
         );
         drop(sessions);
@@ -413,11 +423,11 @@ impl PtyManager {
             crate::activity::on_launched(&spec.key);
         }
 
-        // Lecture de la sortie → évènements. À la fin du flux (pseudo-terminal fermé),
-        // annonce la fin de `claude`.
+        // Lecture de la sortie → canal. À la fin du flux (pseudo-terminal fermé), annonce la
+        // fin de `claude`.
         {
             let (app, key, exit_code) = (app.clone(), spec.key.clone(), exit_code.clone());
-            std::thread::spawn(move || read_loop(app, key, reader, exit_code, is_claude, headless));
+            std::thread::spawn(move || read_loop(app, key, reader, exit_code, is_claude, headless, output));
         }
         // Attente de la fin du processus, puis fermeture du pseudo-terminal (ConPTY ne
         // termine le flux de sortie qu'à ce moment-là).
@@ -489,7 +499,21 @@ const CURSOR_QUERY: &str = "\x1b[6n";
 /// Réponse donnée à la place d'un terminal affiché.
 const CURSOR_REPLY: &str = "\x1b[1;1R";
 
-fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit_code: Arc<Mutex<Option<u32>>>, is_claude: bool, headless: Arc<AtomicBool>) {
+#[allow(clippy::too_many_arguments)]
+fn read_loop(
+    app: AppHandle,
+    key: String,
+    mut reader: Box<dyn Read + Send>,
+    exit_code: Arc<Mutex<Option<u32>>>,
+    is_claude: bool,
+    headless: Arc<AtomicBool>,
+    output: OutputSlot,
+) {
+    let send = |m: PtyMessage| {
+        if let Some(ch) = output.lock().unwrap().as_ref() {
+            let _ = ch.send(m);
+        }
+    };
     use tauri::Manager;
     let mut buf = [0u8; 16 * 1024];
     let mut utf8 = Utf8Stream::default();
@@ -505,13 +529,13 @@ fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit
                     }
                 }
                 if !data.is_empty() {
-                    let _ = app.emit(EVT_OUTPUT, PtyOutput { key: key.clone(), data });
+                    send(PtyMessage::Data { data });
                 }
             }
         }
     }
     let code = *exit_code.lock().unwrap();
-    let _ = app.emit(EVT_EXIT, PtyExit { key: key.clone(), code });
+    send(PtyMessage::Exit { code });
     // Conversation terminée (sauf si un nouveau terminal a déjà pris le relais).
     if is_claude {
         if !app.state::<PtyManager>().is_running(&key) {
@@ -523,6 +547,15 @@ fn read_loop(app: AppHandle, key: String, mut reader: Box<dyn Read + Send>, exit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pty_messages_match_the_interface() {
+        // Forme lue par `dispatch` dans src/pty.ts.
+        let data = serde_json::to_value(PtyMessage::Data { data: "a".into() }).unwrap();
+        let exit = serde_json::to_value(PtyMessage::Exit { code: None }).unwrap();
+        assert_eq!(data, serde_json::json!({ "kind": "data", "data": "a" }));
+        assert_eq!(exit, serde_json::json!({ "kind": "exit", "code": null }));
+    }
 
     #[test]
     fn normalizes_windows_dirs() {
@@ -648,7 +681,8 @@ mod tests {
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{new_or_resume_worktree_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager};
+    use super::{new_or_resume_worktree_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
     /// Ouvre (ou retrouve) le terminal d'une conversation et y lance `claude --resume <id>`.
@@ -661,13 +695,15 @@ pub mod commands {
         cols: u16,
         rows: u16,
         headless: Option<bool>,
+        on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let args = resume_args(&session_id)?;
         let headless = headless.unwrap_or(false);
         // Vraie reprise (pas un terminal qui tourne déjà), affichée : suggestion « reprise sans cache ».
         let resumed = !headless && !ptys.is_running(&session_id);
         let (id, dir) = (session_id.clone(), cwd.clone());
-        let info = ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })?;
+        let output = Some(on_output);
+        let info = ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless, output })?;
         if resumed {
             crate::suggestions::note_resume(&app, id, dir);
         }
@@ -691,6 +727,7 @@ pub mod commands {
         rows: u16,
         worktree: Option<String>,
         review_of: Option<String>,
+        on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let exists = session_file_exists(state.scanner.root(), &session_id);
         let mut args = new_or_resume_worktree_args(&session_id, exists, worktree.as_deref())?;
@@ -701,7 +738,8 @@ pub mod commands {
         }
         // Le reviewer tourne sans terminal affiché.
         let headless = review_of_set;
-        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless })
+        let output = Some(on_output);
+        ptys.launch(&app, LaunchSpec { key: session_id, cwd, program: Program::Claude(args), cols, rows, headless, output })
     }
 
     #[tauri::command]
@@ -745,7 +783,7 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.state::<PtyManager>().any_running() {
             api.prevent_close();
-            let _ = window.emit("pty-close-requested", ());
+            let _ = tauri::Emitter::emit(window, "pty-close-requested", ());
         }
     }
 }

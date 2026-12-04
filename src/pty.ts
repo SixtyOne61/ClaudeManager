@@ -1,5 +1,12 @@
-// Terminal intégré : appels au backend (src-tauri/src/pty.rs) et distribution des
-// évènements de sortie à chaque terminal.
+// Terminal intégré : appels au backend (src-tauri/src/pty.rs) et distribution de la sortie
+// à chaque terminal.
+//
+// La sortie d'un terminal arrive par un `Channel` Tauri (pas un évènement diffusé à toutes
+// les fenêtres), donné à chaque lancement ou rattachement (`outputChannel`) : un canal neuf à
+// chaque fois, car le backend numérote les messages de chaque canal à partir de 0. Tous les
+// canaux d'une clé alimentent la même distribution : terminal affiché (`subscribePty`) et
+// observateurs (`watchPtyOutput`). La fin de `claude` arrive par le même canal, après la
+// dernière sortie.
 //
 // Un terminal est repéré par une clé : l'identifiant de la conversation.
 // - ptyApi.resume(...)        lance `claude --resume <id>` (ou retrouve le terminal ouvert)
@@ -10,8 +17,7 @@
 // - subscribePty(key, ...)    reçoit la sortie et la fin de `claude` pour cette clé
 // - watchPtyOutput(key, fn)   observe aussi la sortie (pied de conversation : mode affiché)
 
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { t } from "./i18n";
 
 export interface PtyInfo {
@@ -20,16 +26,27 @@ export interface PtyInfo {
   running: boolean;
 }
 
+/** Message du canal de sortie d'un terminal (`PtyMessage` dans pty.rs). */
+export type PtyMessage = { kind: "data"; data: string } | { kind: "exit"; code: number | null };
+
 export const ptyApi = {
   /** `headless` : lancé sans terminal affiché (l'app répond elle-même à la console). */
   resume: (sessionId: string, cwd: string, cols: number, rows: number, headless = false) =>
-    invoke<PtyInfo>("pty_resume", { sessionId, cwd, cols, rows, headless }),
+    invoke<PtyInfo>("pty_resume", { sessionId, cwd, cols, rows, headless, onOutput: outputChannel(sessionId) }),
   /**
    * `claude --session-id <id>` (ou `--resume` si le fichier existe déjà). `worktree` : nom du
    * nouveau worktree (`claude --worktree [nom] --session-id <id>`, vide = nom choisi par Claude Code).
    */
   newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string, reviewOf?: string) =>
-    invoke<PtyInfo>("pty_new_session", { sessionId, cwd, cols, rows, worktree: worktree ?? null, reviewOf: reviewOf ?? null }),
+    invoke<PtyInfo>("pty_new_session", {
+      sessionId,
+      cwd,
+      cols,
+      rows,
+      worktree: worktree ?? null,
+      reviewOf: reviewOf ?? null,
+      onOutput: outputChannel(sessionId),
+    }),
   write: (key: string, data: string) => invoke<void>("pty_write", { key, data }),
   resize: (key: string, cols: number, rows: number) => invoke<void>("pty_resize", { key, cols, rows }),
   kill: (key: string) => invoke<void>("pty_kill", { key }),
@@ -44,23 +61,23 @@ export interface PtyHandlers {
 }
 
 const handlers = new Map<string, PtyHandlers>();
-/** Clés dont `claude` tourne, d'après les lancements et les évènements reçus. */
+/** Clés dont `claude` tourne, d'après les lancements et les messages reçus. */
 const running = new Set<string>();
-let listening: Promise<void> | null = null;
 
-/** Abonnement unique aux évènements du backend, réparti ensuite par clé. */
-function ensureListening(): Promise<void> {
-  listening ??= Promise.all([
-    listen<{ key: string; data: string }>("pty-output", (e) => {
-      handlers.get(e.payload.key)?.onData(e.payload.data);
-      outputWatchers.get(e.payload.key)?.forEach((w) => w(e.payload.data));
-    }),
-    listen<{ key: string; code: number | null }>("pty-exit", (e) => {
-      running.delete(e.payload.key);
-      handlers.get(e.payload.key)?.onExit(e.payload.code);
-    }),
-  ]).then(() => undefined);
-  return listening;
+/** Répartit un message du terminal `key` : terminal affiché, puis observateurs. */
+function dispatch(key: string, m: PtyMessage) {
+  if (m.kind === "data") {
+    handlers.get(key)?.onData(m.data);
+    outputWatchers.get(key)?.forEach((w) => w(m.data));
+  } else {
+    running.delete(key);
+    handlers.get(key)?.onExit(m.code);
+  }
+}
+
+/** Canal neuf pour la sortie du terminal `key`, à donner au backend (lancement, rattachement). */
+export function outputChannel(key: string): Channel<PtyMessage> {
+  return new Channel<PtyMessage>((m) => dispatch(key, m));
 }
 
 /** Observateurs supplémentaires de la sortie (lecture seule, en plus du terminal affiché). */
@@ -71,7 +88,6 @@ export function watchPtyOutput(key: string, fn: (data: string) => void): () => v
   let set = outputWatchers.get(key);
   if (!set) outputWatchers.set(key, (set = new Set()));
   set.add(fn);
-  ensureListening();
   return () => {
     set.delete(fn);
     if (set.size === 0 && outputWatchers.get(key) === set) outputWatchers.delete(key);
@@ -81,7 +97,6 @@ export function watchPtyOutput(key: string, fn: (data: string) => void): () => v
 /** Reçoit la sortie d'un terminal. Renvoie la fonction de désabonnement. */
 export async function subscribePty(key: string, h: PtyHandlers): Promise<() => void> {
   handlers.set(key, h);
-  await ensureListening();
   return () => {
     if (handlers.get(key) === h) handlers.delete(key);
   };
@@ -89,7 +104,6 @@ export async function subscribePty(key: string, h: PtyHandlers): Promise<() => v
 
 /** Lance (ou retrouve) le terminal d'une conversation à reprendre. */
 export async function resumeInTerminal(sessionId: string, cwd: string, cols: number, rows: number, headless = false): Promise<PtyInfo> {
-  await ensureListening();
   const info = await ptyApi.resume(sessionId, cwd, cols, rows, headless);
   running.add(info.key);
   return info;
@@ -119,7 +133,6 @@ export function worktreeNameError(name: string): string | null {
 
 /** Lance une nouvelle conversation dont l'app a choisi l'identifiant (ou la reprend si elle a déjà un fichier). */
 export async function newSessionInTerminal(sessionId: string, cwd: string, cols: number, rows: number): Promise<PtyInfo> {
-  await ensureListening();
   const info = await ptyApi.newSession(sessionId, cwd, cols, rows, newWorktrees.get(sessionId));
   running.add(info.key);
   return info;
@@ -131,7 +144,6 @@ export async function newSessionInTerminal(sessionId: string, cwd: string, cols:
  * L'ouvrir ensuite dans un onglet retrouve ce terminal.
  */
 export async function startReviewerTerminal(sessionId: string, cwd: string, authorId: string): Promise<PtyInfo> {
-  await ensureListening();
   const info = await ptyApi.newSession(sessionId, cwd, 120, 40, undefined, authorId);
   running.add(info.key);
   return info;
