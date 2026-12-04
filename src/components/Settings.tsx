@@ -34,6 +34,7 @@ import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
 import { t } from "../i18n";
 import { SLEEP_MINUTES_DEFAULT, SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
+import { notificationSettings } from "../notifications";
 
 /** Onglets des réglages, dans l'ordre de la liste latérale. */
 const SETTINGS_TABS = [
@@ -136,6 +137,7 @@ export function SettingsDialog(props: {
     }
   };
 
+  const notify = notificationSettings(config);
   const tabs = visibleTabs(config);
   const shown: SettingsTab = tabs.some((tb) => tb.id === tab) ? tab : "modules";
 
@@ -206,6 +208,35 @@ export function SettingsDialog(props: {
               onBlur={commitSleep}
             />
             {t("settings.display.sleepMinutesAfter")}
+          </label>
+        </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={notify.enabled}
+              onChange={(e) => onChange((c) => ({ ...c, notificationsEnabled: e.target.checked }))}
+            />
+            {t("settings.display.notifications")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.notificationsHelp")}</small>
+          <label className="checkbox settings-sub-check">
+            <input
+              type="checkbox"
+              checked={notify.turnEnd}
+              disabled={!notify.enabled}
+              onChange={(e) => onChange((c) => ({ ...c, notifyTurnEnd: e.target.checked }))}
+            />
+            {t("settings.display.notifyTurnEnd")}
+          </label>
+          <label className="checkbox settings-sub-check">
+            <input
+              type="checkbox"
+              checked={notify.actionRequired}
+              disabled={!notify.enabled}
+              onChange={(e) => onChange((c) => ({ ...c, notifyActionRequired: e.target.checked }))}
+            />
+            {t("settings.display.notifyActionRequired")}
           </label>
         </div>
       </>

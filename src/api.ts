@@ -326,6 +326,12 @@ export interface Config {
   sleepIdleTabs?: boolean;
   /** Minutes d'inactivité avant la mise en veille (absent : 30). */
   sleepIdleMinutes?: number;
+  /** Notifications système (voir src/notifications.ts) ; absent : oui. */
+  notificationsEnabled?: boolean;
+  /** Notification à la fin d'un tour ; absent : oui. */
+  notifyTurnEnd?: boolean;
+  /** Notification quand une action est requise ; absent : oui. */
+  notifyActionRequired?: boolean;
   /** Réglages des suggestions (absent dans un vieux fichier). */
   suggestions?: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */

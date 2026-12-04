@@ -981,6 +981,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Mises à jour : uniquement quand l'utilisateur clique sur « Vérifier les mises à jour ».
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // Notifications système : fin de tour, action requise (réglage « Affichage »).
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
         // Terminaux intégrés (voir pty.rs).
         .manage(pty::PtyManager::default())
