@@ -1314,6 +1314,7 @@ export default function App() {
         sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
         cacheAlertTokens={(id) => cacheAlertThreshold(config, id)}
         onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
+        permissionCards={config?.permissionCards !== false}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
         onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}

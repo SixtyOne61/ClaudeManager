@@ -417,6 +417,9 @@ pub struct Config {
     pub notify_turn_end: bool,
     /// Notification quand une permission, une question ou une erreur attend (*action requise*).
     pub notify_action_required: bool,
+    /// Demandes de permission affichées en carte dans la conversation (activé par défaut,
+    /// ADR 0008) ; coupé : le terminal intégré remonte, comme avant.
+    pub permission_cards: bool,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -454,6 +457,7 @@ impl Default for Config {
             notifications_enabled: true,
             notify_turn_end: true,
             notify_action_required: true,
+            permission_cards: true,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -736,6 +740,16 @@ mod tests {
         let back = serde_json::to_value(&cfg).unwrap();
         assert_eq!(back["notificationsEnabled"], false);
         assert_eq!(back["notifyActionRequired"], true);
+    }
+
+    #[test]
+    fn permission_cards_default_when_missing() {
+        // Fichier d'avant les cartes de permission : activées.
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert!(cfg.permission_cards);
+        let cfg: Config = serde_json::from_str(r#"{"permissionCards":false}"#).unwrap();
+        assert!(!cfg.permission_cards);
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["permissionCards"], false);
     }
 
     #[test]

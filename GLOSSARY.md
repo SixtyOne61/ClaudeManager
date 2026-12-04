@@ -48,6 +48,10 @@ _Éviter_ : alerte, avertissement, notification, conseil
 Une notification Windows / macOS envoyée quand une conversation dont le terminal intégré tourne passe à l'état *à toi* (fin de tour) ou *action requise* alors que l'utilisateur ne la regarde pas (autre onglet affiché, ou app sans le focus). Une seule par conversation et par changement d'état, aucune pour les tours tapés par l'app elle-même (sauf *action requise*). Désactivable dans les réglages (onglet *Affichage*). Elle ne fait que prévenir : contrairement à une *Suggestion*, elle ne propose aucune action.
 _Éviter_ : alerte, toast, suggestion, notification (seul, ambigu avec les notifications des hooks de Claude Code)
 
+**Carte de permission** :
+Une demande de permission de Claude Code affichée dans la conversation, à la place de la zone de saisie : ce qui est demandé (commande, fichier et différence de code, URL, outil MCP…) et les options telles que Claude Code les affiche dans le terminal intégré. Seul un clic de l'utilisateur répond (l'app envoie au terminal les mêmes touches qu'au clavier) ; « Ouvrir le terminal » reste toujours possible, et si la boîte n'est pas reconnue le terminal remonte. Désactivable dans les réglages (onglet *Affichage*). Voir ADR 0008.
+_Éviter_ : popup, dialogue, bouton de permission, autorisation
+
 **Hand off** :
 Passer le relais d'une conversation dont le contexte est trop rempli à une nouvelle conversation du même projet, qui démarre avec un résumé de passation écrit par l'ancienne. L'ancienne devient la **parente** (archivée), la nouvelle sa **suite**, à la même place dans la barre latérale.
 _Éviter_ : compactage, `/compact`, passation (pour le nom de l'action), relais

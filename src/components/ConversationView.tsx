@@ -415,6 +415,9 @@ interface InputProps {
   appCommands?: SlashEntry[];
   /** Alerte avant envoi quand le cache a probablement expiré (voir src/cacheWarning.ts). */
   cacheGuard?: CacheGuard;
+  /** Chaque changement de valeur met la zone au point (refus d'une permission : la consigne
+   *  s'écrit ici, voir PermissionCard). */
+  focusSignal?: number;
 }
 
 /** Alerte « cache expiré » de la zone de saisie : la décision vient de `cacheWarningTokens`. */
@@ -429,7 +432,7 @@ export interface CacheGuard {
   onMute: () => void;
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard }: InputProps) {
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard, focusSignal }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -443,6 +446,10 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
   }, [autoFocus]);
+  useEffect(() => {
+    // La zone vient d'être réaffichée : le focus attend qu'elle soit visible.
+    if (focusSignal) requestAnimationFrame(() => ref.current?.focus());
+  }, [focusSignal]);
 
   // Début de modification : le texte et les pièces jointes du message remplacent le brouillon
   // (gardé de côté), curseur à la fin. Fin sans envoi : le brouillon revient.
