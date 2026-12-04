@@ -8,7 +8,8 @@
 // - Mode : clic → Maj+Tab (ESC [ Z) envoyé au terminal, qui passe au mode suivant. Claude Code
 //   n'écrit le mode dans le `.jsonl` qu'avec le message suivant : le nouveau mode est donc lu
 //   dans la sortie du terminal (« ⏵⏵ accept edits on (shift+tab to cycle) »). S'il n'y est pas
-//   reconnu, le badge l'indique (« visible au prochain message »).
+//   reconnu, le badge l'indique (« visible au prochain message ») et `onReadMiss` signale le
+//   repli (bandeau « Ouvrir le terminal », voir TerminalView).
 // - Contexte : entrée + cache écrit + cache lu de la dernière réponse, rapportés à la fenêtre
 //   de contexte que Claude Code applique (relevée par la ligne d'état, voir context.rs) ; à
 //   défaut (pas encore de relevé), à celle que donne `contextWindow` pour le modèle.
@@ -36,6 +37,8 @@ interface Props {
   onCommand: (text: string, opts?: { quiet?: boolean }) => Promise<void>;
   /** Bouton « Mettre un prompt en attente » (liste « À lancer » du projet). */
   onAddPrompt?: () => void;
+  /** Nouveau mode non reconnu dans le terminal après un Maj+Tab (bandeau de repli). */
+  onReadMiss?: () => void;
 }
 
 // ---- Modèle ----------------------------------------------------------------------------
@@ -133,7 +136,9 @@ function CachePill({ meta }: { meta: ConversationMeta }) {
 
 // ---- Composant -------------------------------------------------------------------------
 
-export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCommand, onAddPrompt }: Props) {
+export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCommand, onAddPrompt, onReadMiss }: Props) {
+  const onReadMissRef = useRef(onReadMiss);
+  onReadMissRef.current = onReadMiss;
   // Mode lu dans le terminal, avec la ligne du dernier mode enregistré à ce moment-là : il
   // vaut jusqu'à ce que le `.jsonl` enregistre un mode plus récent.
   const [fromTerminal, setFromTerminal] = useState<{ mode: string; line: number | null } | null>(null);
@@ -179,7 +184,10 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
     buffer.current = "";
     clearTimeout(pendingTimer.current);
     // Pas reconnu dans le terminal à temps : on le dit plutôt que d'afficher l'ancien mode.
-    pendingTimer.current = setTimeout(() => setPending(true), CYCLE_WINDOW_MS);
+    pendingTimer.current = setTimeout(() => {
+      setPending(true);
+      onReadMissRef.current?.();
+    }, CYCLE_WINDOW_MS);
     writeToTerminal(sessionId, "\x1b[Z").catch(() => clearTimeout(pendingTimer.current));
   };
 

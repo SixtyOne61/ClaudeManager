@@ -74,3 +74,14 @@ export function answerKeys(p: ConfirmPrompt, index: number): string {
 
 /** Échap : ferme la boîte sans rien choisir. */
 export const CANCEL_KEYS = "\x1b";
+
+/**
+ * Réponse de Claude Code à `/model` lue à l'écran quand aucune boîte de confirmation ne s'ouvre
+ * (début de conversation) : « ⎿ Set model to Opus 5.5 », ou « Kept model as … » si rien ne change.
+ */
+const MODEL_REPLY = /set model to|kept model as/i;
+
+/** L'écran montre la réponse de Claude Code à `/model`. */
+export function modelReplyShown(lines: string[]): boolean {
+  return lines.some((l) => MODEL_REPLY.test(l));
+}

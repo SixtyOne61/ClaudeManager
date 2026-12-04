@@ -20,6 +20,11 @@
 // Tant qu'une boîte de permission est à l'écran, la zone de saisie n'envoie rien (Entrée la
 // validerait).
 //
+// Repli des lectures de l'écran : quand l'app attend une réaction de Claude Code à l'écran
+// (nouveau mode après Maj+Tab, réponse ou confirmation après `/model`, question de confiance
+// ou démarrage) et ne la reconnaît pas à temps, un bandeau le dit avec « Ouvrir le terminal » ;
+// l'écran lu est journalisé dans la console de développement (motifs à mettre à jour).
+//
 // La barre d'outils porte aussi le bouton Hand off (voir src/handoff.ts) et, après un hand
 // off, les liens « ← Suite de … » (vers la parente) et « Suite : … → » (vers la suite).
 //
@@ -52,7 +57,7 @@ import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, dismissStale, forgetStale, type Suggestion } from "../suggestions";
 import { cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
-import { answerKeys, CANCEL_KEYS, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
+import { answerKeys, CANCEL_KEYS, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
 import { PermissionCard } from "./PermissionCard";
 import {
@@ -153,6 +158,8 @@ const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
 const TRUST_POLL_MS = 400;
 /** …pendant au plus ce délai (sans hooks, `SessionStart` n'arrive jamais). */
 const TRUST_WATCH_MS = 60_000;
+/** Ni question de confiance reconnue ni `SessionStart` après ce délai : bandeau de repli. */
+const TRUST_FALLBACK_MS = 30_000;
 /** Après l'envoi d'une commande `/…`, l'évènement « message envoyé » qui suit est le sien. */
 const COMMAND_GRACE_MS = 2000;
 /** Après une commande « silencieuse », l'écran est relu à cet intervalle… */
@@ -161,6 +168,21 @@ const CONFIRM_POLL_MS = 150;
 const CONFIRM_APPEAR_MS = 3000;
 /** Pendant une demande de permission, l'écran est relu à cet intervalle (carte de permission). */
 const PERMISSION_POLL_MS = 150;
+
+/** Réaction de Claude Code attendue à l'écran et non reconnue à temps (bandeau de repli). */
+type ReadMiss = "mode" | "model" | "trust";
+
+/** Ce qui était attendu, en infobulle du bandeau de repli. */
+function readMissDetail(kind: ReadMiss): string {
+  switch (kind) {
+    case "mode":
+      return t("conversation.readMiss.mode");
+    case "model":
+      return t("conversation.readMiss.model");
+    case "trust":
+      return t("conversation.readMiss.trust");
+  }
+}
 
 /** Explication affichée au-dessus du terminal remonté tout seul. */
 function upReason(up: TerminalUp): string | null {
@@ -291,6 +313,21 @@ export function TerminalView({
   /** L'écran du terminal affiche la question de confiance du dossier. */
   const trustPromptShown = useCallback(() => TRUST_PROMPT.test(screenLines().join(" ").replace(/\s+/g, " ")), [screenLines]);
 
+  /** Réaction attendue non reconnue à l'écran : bandeau « Ouvrir le terminal » (voir en-tête). */
+  const [readMiss, setReadMiss] = useState<ReadMiss | null>(null);
+  const reportReadMiss = useCallback(
+    (kind: ReadMiss) => {
+      console.warn(`[ClaudeManager] Réaction de Claude Code non reconnue (${kind}). Écran lu :\n${screenLines().join("\n")}`);
+      setReadMiss(kind);
+    },
+    [screenLines],
+  );
+  /** Ouvre le terminal (bouton du bandeau) : le bandeau a fait son office. */
+  const openTerminalFromMiss = () => {
+    setReadMiss(null);
+    setUp("manual");
+  };
+
   /**
    * Boîte de confirmation ouverte par une commande « silencieuse » (« Switch model? » après
    * `/model` en cours de conversation). Cachée sous la conversation, elle avalerait le message
@@ -300,21 +337,38 @@ export function TerminalView({
   const [confirm, setConfirm] = useState<ConfirmPrompt | null>(null);
   const confirmWatch = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => () => clearInterval(confirmWatch.current), []);
-  const watchConfirm = useCallback(() => {
-    clearInterval(confirmWatch.current);
-    const until = Date.now() + CONFIRM_APPEAR_MS;
-    let shown = false;
-    confirmWatch.current = setInterval(() => {
-      const prompt = parseConfirmPrompt(screenLines());
-      if (prompt) {
-        shown = true;
-        setConfirm((c) => (samePrompt(c, prompt) ? c : prompt));
-      } else if (shown || Date.now() > until) {
-        clearInterval(confirmWatch.current);
-        setConfirm(null);
-      }
-    }, CONFIRM_POLL_MS);
-  }, [screenLines]);
+  /** Ligne du dernier changement de modèle enregistré (`.jsonl`), lue par `watchConfirm`. */
+  const modelSwitchLine = useRef<number | null>(null);
+  modelSwitchLine.current = conversation.meta.modelSwitch?.line ?? null;
+  /**
+   * `model` : la commande est `/model …` ; sans boîte de confirmation, sa réponse (« Set model
+   * to … », à l'écran ou dans le `.jsonl`) doit apparaître à temps, sinon bandeau de repli.
+   */
+  const watchConfirm = useCallback(
+    (model: boolean) => {
+      clearInterval(confirmWatch.current);
+      const until = Date.now() + CONFIRM_APPEAR_MS;
+      const switchLine = modelSwitchLine.current;
+      let shown = false;
+      let replied = false;
+      confirmWatch.current = setInterval(() => {
+        const lines = screenLines();
+        const prompt = parseConfirmPrompt(lines);
+        if (prompt) {
+          shown = true;
+          setConfirm((c) => (samePrompt(c, prompt) ? c : prompt));
+          return;
+        }
+        if (model && !replied) replied = modelReplyShown(lines) || modelSwitchLine.current !== switchLine;
+        if (shown || replied || Date.now() > until) {
+          clearInterval(confirmWatch.current);
+          setConfirm(null);
+          if (model && !shown && !replied) reportReadMiss("model");
+        }
+      }, CONFIRM_POLL_MS);
+    },
+    [screenLines, reportReadMiss],
+  );
   /** Réponse à la boîte depuis la carte : touches envoyées au terminal, comme au clavier. */
   const answerConfirm = (keys: string) => {
     ptyApi.write(sessionId, keys).catch(() => {});
@@ -351,16 +405,24 @@ export function TerminalView({
       } else if (a?.kind === "start" && a.event === "Launch") {
         // `claude` lancé, aucun hook encore : on guette la question de confiance du dossier à
         // l'écran (le terminal ne remonte que si elle s'affiche vraiment).
-        const until = Date.now() + TRUST_WATCH_MS;
+        const launchedAt = Date.now();
+        let missed = false;
         trustWatch = setInterval(() => {
           if (trustPromptShown()) {
             clearInterval(trustWatch);
+            setReadMiss((m) => (m === "trust" ? null : m));
             setUp((u) => (u === null ? "launch" : u));
-          } else if (Date.now() > until) clearInterval(trustWatch);
+          } else if (Date.now() > launchedAt + TRUST_WATCH_MS) clearInterval(trustWatch);
+          else if (!missed && Date.now() > launchedAt + TRUST_FALLBACK_MS) {
+            // Ni question reconnue ni démarrage : la question a peut-être changé de libellé.
+            missed = true;
+            reportReadMiss("trust");
+          }
         }, TRUST_POLL_MS);
       } else if (a?.kind === "start") {
         // `SessionStart` reçu : la question de confiance est passée.
         setUp((u) => (u === "launch" ? null : u));
+        setReadMiss((m) => (m === "trust" ? null : m));
       }
     };
     onActivity(getActivity(sessionId));
@@ -369,7 +431,7 @@ export function TerminalView({
       clearInterval(trustWatch);
       unsubscribe();
     };
-  }, [sessionId, lowerAuto, trustPromptShown]);
+  }, [sessionId, lowerAuto, trustPromptShown, reportReadMiss]);
 
   /**
    * « Arrêter » : interrompt l'agent. Pendant la rédaction d'un résumé de hand off, c'est aussi
@@ -464,7 +526,7 @@ export function TerminalView({
     await sendMessage(sessionId, text);
     // Une commande `/…` peut ouvrir un menu interactif : le terminal remonte.
     if (isCommand && !opts?.quiet) setUp((u) => (u === "manual" ? u : "command"));
-    else if (isCommand) watchConfirm();
+    else if (isCommand) watchConfirm(/^\/model\b/.test(text));
   };
   const terminalShown = up !== null;
   /** Carte de permission à la place de la zone de saisie (le terminal remonté montre déjà la boîte). */
@@ -713,6 +775,20 @@ export function TerminalView({
           )}
         </div>
       )}
+      {readMiss && !terminalShown && (
+        <div className="banner warn read-miss-banner" role="status">
+          <TriangleAlert size={14} />
+          <span className="read-miss-text">
+            <strong>{t("conversation.readMiss.label")}</strong> {readMissDetail(readMiss)}
+          </span>
+          <button className="btn small" onClick={openTerminalFromMiss} title={t("conversation.readMiss.openTerminalTitle")}>
+            <SquareTerminal size={13} /> {t("conversation.permission.openTerminal")}
+          </button>
+          <button className="btn small ghost" onClick={() => setReadMiss(null)} title={t("conversation.readMiss.dismiss")}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
       <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} onOpenReviewer={onOpenReviewer} />
       {onDismissSuggestion && <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />}
       <div className={"conv-stage" + (formVisible ? " collapsed" : "")}>
@@ -789,6 +865,7 @@ export function TerminalView({
         enabled={state.kind === "running"}
         onCommand={send}
         onAddPrompt={onAddPrompt}
+        onReadMiss={() => reportReadMiss("mode")}
       />
     </div>
   );
