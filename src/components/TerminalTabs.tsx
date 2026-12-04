@@ -161,6 +161,10 @@ interface StackProps {
   onTyping?: (sessionId: string) => void;
   /** Délai avant la mise en veille d'un onglet inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: (sessionId: string) => number | null;
+  /** Seuil (jetons) de l'alerte « cache expiré » avant envoi (null : coupée), voir src/cacheWarning.ts. */
+  cacheAlertTokens?: (sessionId: string) => number | null;
+  /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
+  onMuteCacheAlert?: (sessionId: string) => void;
 }
 
 export function TerminalStack({
@@ -181,6 +185,8 @@ export function TerminalStack({
   onOpenReviewer,
   onAddPrompt,
   sleepAfterMs,
+  cacheAlertTokens,
+  onMuteCacheAlert,
 }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
@@ -206,6 +212,8 @@ export function TerminalStack({
           onOpenReviewer={onOpenReviewer}
           onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}
           sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
+          cacheAlertTokens={cacheAlertTokens?.(t.sessionId) ?? null}
+          onMuteCacheAlert={onMuteCacheAlert && (() => onMuteCacheAlert(t.sessionId))}
         />
       ))}
     </div>

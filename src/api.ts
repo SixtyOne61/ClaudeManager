@@ -242,6 +242,8 @@ export interface SuggestionSettings {
   staleMinutes?: number;
   /** Règle « Conversation ancienne » : contexte minimal, en pourcentage (absent : 30). */
   stalePercent?: number;
+  /** Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une alerte (absent : 60 000). */
+  cacheAlertTokens?: number;
 }
 
 /** Lien d'un hand off, rangé sous l'identifiant de la parente (voir src/handoff.ts). */

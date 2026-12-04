@@ -33,10 +33,9 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MIN_NEW_CONFIDENCE: u8 = 4;
 /// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
 const DEFAULT_CONFIDENCE: u8 = 3;
-/// Durées de vie du cache de prompt : au-delà, la conversation est relue sans cache. Claude
-/// Code écrit selon les cas un cache de 5 minutes ou d'une heure (lu dans le `.jsonl`).
-pub const CACHE_TTL_5M_MS: u64 = 5 * 60 * 1000;
-pub const CACHE_TTL_1H_MS: u64 = 60 * 60 * 1000;
+/// Durée de vie du cache de prompt : définie avec la lecture du `.jsonl` (conversation.rs),
+/// partagée avec le pied de conversation.
+pub use crate::conversation::cache_ttl_ms;
 /// Taille de contexte (jetons) au-delà de laquelle une relecture sans cache coûte cher.
 pub const LARGE_CONTEXT_TOKENS: u64 = 60_000;
 
@@ -401,16 +400,6 @@ pub fn skills_used_by_agent(entries: &[Entry]) -> Vec<String> {
     out
 }
 
-/// Durée de vie du cache de prompt de la conversation : une heure si Claude Code l'écrit
-/// ainsi (`ephemeral_1h_input_tokens`), sinon 5 minutes (aussi quand on ne sait pas).
-pub fn cache_ttl_ms(meta: &Meta) -> u64 {
-    if meta.cache_1h == Some(true) {
-        CACHE_TTL_1H_MS
-    } else {
-        CACHE_TTL_5M_MS
-    }
-}
-
 /// Le cache de prompt a probablement expiré sur une grosse conversation : la dernière
 /// réponse date de plus que la durée de vie du cache ([`cache_ttl_ms`]) et son contexte
 /// dépasse [`LARGE_CONTEXT_TOKENS`]. Sans horodatage ou sans consommation lisible : `false`
@@ -494,6 +483,7 @@ pub fn listing(store: &Store, now: u64, settings: &SkillSettings) -> Listing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::{CACHE_TTL_1H_MS, CACHE_TTL_5M_MS};
 
     fn settings() -> SkillSettings {
         SkillSettings { enabled: true, window_days: 7, threshold: 3 }

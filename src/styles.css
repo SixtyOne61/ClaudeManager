@@ -644,6 +644,19 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .conv-context-bar { width: 70px; height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; flex: none; }
 .conv-context-bar > span { display: block; height: 100%; background: var(--text-muted); }
 .conv-context-bar.high > span { background: var(--warn); }
+/* Pastille du cache de prompt : verte tant qu'il est chaud, grise une fois expiré. */
+.conv-cache { cursor: default; }
+.conv-cache.warm { color: var(--activity-running); background: rgba(34,197,94,.12); border-color: rgba(34,197,94,.45); }
+.conv-cache.expired { color: var(--text-muted); background: var(--bg-elev-2); border-color: var(--border); }
+/* Alerte avant envoi (cache expiré sur un gros contexte), au-dessus de la zone de saisie. */
+.conv-cache-card {
+  display: flex; flex-direction: column; gap: 6px; flex: none; padding: 8px 12px;
+  border-top: 1px solid var(--border); background: var(--bg-elev-2); font-size: 12.5px;
+}
+.conv-cache-card-title { display: flex; align-items: center; gap: 6px; color: var(--warn); font-weight: 600; }
+.conv-cache-card-help { color: var(--text-muted); }
+.conv-cache-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.conv-cache-card-actions .checkbox { margin-right: auto; color: var(--text-muted); }
 
 /* ---------- Limites d'utilisation (bas de la barre latérale) ---------- */
 .usage-limits { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 2px; font-size: 11.5px; color: var(--text-muted); cursor: default; }

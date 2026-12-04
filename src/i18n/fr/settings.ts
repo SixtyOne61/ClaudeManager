@@ -25,6 +25,8 @@ export default {
   "settings.suggestions.staleMinutesAfter": "minutes",
   "settings.suggestions.stalePercentBefore": "Contexte rempli à",
   "settings.suggestions.stalePercentAfter": "% ou plus",
+  "settings.suggestions.cacheTokensBefore": "Contexte de plus de",
+  "settings.suggestions.cacheTokensAfter": "jetons",
   "settings.handoff.help": "Consigne tapée dans la conversation pour lui faire rédiger son résumé de passation. La réponse devient le premier message de la nouvelle conversation.",
   "settings.handoff.promptLabel": "Consigne du résumé de passation",
   "settings.handoff.resetDefault": "Rétablir le texte par défaut",

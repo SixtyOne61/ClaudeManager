@@ -1,7 +1,8 @@
 // Réglages de l'app (menu « … » de la barre latérale), en onglets latéraux comme les
 // réglages de Rider : affichage, les suggestions (voir
 // src/suggestions.ts) — une case par règle pour la couper, le seuil de la règle
-// « Contexte rempli », l'inactivité et le contexte de la règle « Conversation ancienne » — et
+// « Contexte rempli », l'inactivité et le contexte de la règle « Conversation ancienne », le
+// contexte minimal de l'alerte « Cache expiré » — et
 // la consigne du résumé de passation du hand off (voir
 // src/handoff.ts) — les modules (voir src/modules/index.ts) et l'onglet de chaque module
 // activé. Chaque changement est enregistré tout de suite dans config.json.
@@ -16,6 +17,7 @@ import { skillsEnabled } from "../modules/skills/settings";
 import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
+  RULE_CACHE,
   RULE_STALE,
   STALE_MINUTES_MAX,
   STALE_MINUTES_MIN,
@@ -23,12 +25,14 @@ import {
   STALE_PERCENT_MIN,
   SUGGESTION_RULES,
   isRuleEnabled,
+  setCacheAlertTokens,
   setContextThreshold,
   setRuleEnabled,
   setStaleMinutes,
   setStalePercent,
   suggestionSettings,
 } from "../suggestions";
+import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN } from "../cacheWarning";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
@@ -293,6 +297,18 @@ export function SettingsDialog(props: {
                     onCommit={(n) => onChange((c) => setStalePercent(c, n))}
                   />
                 </>
+              )}
+              {id === RULE_CACHE && (
+                <NumberSetting
+                  before={t("settings.suggestions.cacheTokensBefore")}
+                  after={t("settings.suggestions.cacheTokensAfter")}
+                  min={CACHE_ALERT_TOKENS_MIN}
+                  max={CACHE_ALERT_TOKENS_MAX}
+                  step={10_000}
+                  value={suggestionSettings(config).cacheAlertTokens}
+                  disabled={!enabled}
+                  onCommit={(n) => onChange((c) => setCacheAlertTokens(c, n))}
+                />
               )}
             </div>
           );

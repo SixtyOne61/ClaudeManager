@@ -33,6 +33,8 @@ export default {
   "suggestions.hub.joinHub": "Rejoindre le hub",
   "suggestions.hub.addToHub": "Ajouter au hub",
   "suggestions.hub.dismissHint": "Ne plus proposer de regrouper ces deux conversations",
+  "suggestions.cache.label": "Cache expiré sur une grosse conversation",
+  "suggestions.cache.description": "Avant d'envoyer un message dans une conversation dont le cache a probablement expiré et dont le contexte dépasse le seuil, prévenir qu'il relira tout le contexte au plein tarif, et proposer un hand off.",
   "suggestions.worktree.label": "Troisième conversation dans le même dossier",
   "suggestions.worktree.description": "Proposer de démarrer une nouvelle conversation dans un worktree quand deux conversations ou plus tournent déjà dans le dossier du projet (dépôt git).",
   "suggestions.banner.unavailable": "Pas encore disponible dans cette version",

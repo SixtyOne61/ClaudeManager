@@ -42,11 +42,13 @@ import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
   RULE_WORKTREE,
+  cacheAlertThreshold,
   dismissStale,
   dismissSuggestion,
   hubSuggestionData,
   isLocalSuggestion,
   isRuleEnabled,
+  muteCacheAlert,
   noteTyping,
   type Suggestion,
 } from "./suggestions";
@@ -1310,6 +1312,8 @@ export default function App() {
         onDismissSuggestion={(s) => (isLocalSuggestion(s) ? dismissStale(s.sessionId) : updateConfig((c) => dismissSuggestion(c, s)))}
         onTyping={(id) => noteTyping(id, config)}
         sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
+        cacheAlertTokens={(id) => cacheAlertThreshold(config, id)}
+        onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
         onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}
