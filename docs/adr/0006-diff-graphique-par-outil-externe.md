@@ -12,5 +12,5 @@ L'app ne dessine donc rien : un réglage du projet associe un motif de fichier �
 
 ## Conséquences
 
-- Ouvrir un diff Unreal démarre un éditeur complet (environ une minute). Réutiliser un éditeur déjà ouvert reste possible côté projet, par un script qui remplace la commande.
+- Ouvrir un diff Unreal démarre un éditeur complet (environ une minute). Réutiliser un éditeur déjà ouvert : voir l'ADR 0007, qui ajoute une méthode explicite gérée par l'app.
 - Le reviewer IA ne voit toujours pas le contenu des binaires ; le lui donner en texte est une étape séparée.

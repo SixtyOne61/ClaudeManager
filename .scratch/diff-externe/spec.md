@@ -1,6 +1,6 @@
 # Diff graphique par outil externe (Blueprints Unreal…)
 
-Vocabulaire : voir [GLOSSARY.md](../../GLOSSARY.md) (*Review*, *Reviewer*, *Changelist de conversation*). Décisions : [ADR 0005](../../docs/adr/0005-gestion-de-versions-dans-le-coeur.md), [ADR 0006](../../docs/adr/0006-diff-graphique-par-outil-externe.md). Spec liée : [review](../review/spec.md).
+Vocabulaire : voir [GLOSSARY.md](../../GLOSSARY.md) (*Review*, *Reviewer*, *Changelist de conversation*). Décisions : [ADR 0005](../../docs/adr/0005-gestion-de-versions-dans-le-coeur.md), [ADR 0006](../../docs/adr/0006-diff-graphique-par-outil-externe.md), [ADR 0007](../../docs/adr/0007-diff-unreal-dans-l-editeur-ouvert.md). Spec liée : [review](../review/spec.md).
 
 ## Objectif
 
@@ -42,7 +42,16 @@ L'app reste **générique** : elle ne connaît pas Unreal. Un réglage de projet
   - processus **détaché**, sortie ignorée ; l'app n'attend pas sa fin ;
   - pendant ~5 s, le bouton affiche « Ouverture… » ; si le processus se termine en erreur dans ce délai (exécutable introuvable, code non nul), on affiche le code et la sortie brute ;
   - au-delà, on considère que l'outil a démarré (UnrealEditor met environ une minute à afficher le diff).
-- `-diff` lance une **nouvelle instance** de l'éditeur, qui se ferme avec la fenêtre de diff. Passer par un éditeur déjà ouvert (`unreal.AssetToolsHelpers.get_asset_tools().diff_assets(...)`) est une optimisation possible plus tard, **côté projet** (un script qui remplace la commande), sans rien changer à l'app.
+- `-diff` lance une **nouvelle instance** de l'éditeur, qui se ferme avec la fenêtre de diff. Pour réutiliser l'éditeur déjà ouvert, voir la méthode « Éditeur Unreal ouvert » ci-dessous.
+
+## Méthode « Éditeur Unreal ouvert » (ADR 0007)
+
+- Chaque outil a une `method` : `command` (par défaut, omise dans la config) ou `unrealEditor`, choisie dans une liste à côté du motif.
+- `unrealEditor` : l'app cherche (au plus 2 s) un éditeur Unreal dont le dossier de projet contient le fichier, par le Python Remote Execution (`vcs/unreal.rs`), et y exécute `vcs/unreal_diff.py` : copie de la version de base sous `Saved/Diff/`, chargement, `AssetTools.diff_assets`. Environ une seconde.
+- Aucun éditeur ne répond : la commande de l'outil sert de repli (typiquement `UnrealEditor.exe … -diff {old} {new}`). Commande vide : erreur qui explique comment activer Remote Execution.
+- L'éditeur répond mais le script échoue : erreur avec la sortie de l'éditeur, sans repli.
+- Prérequis : Remote Execution activé (Project Settings > Plugins > Python > Enable Remote Execution, ou `bRemoteExecution=True` dans `Config/UserEngine.ini`).
+- La version « après » est celle de l'éditeur, modifications non sauvegardées comprises.
 
 ## Fichiers temporaires
 

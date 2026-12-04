@@ -77,14 +77,36 @@ pub struct ProjectPrefs {
 }
 
 /// Un outil de diff externe : motif glob sur le chemin relatif → ligne de commande avec
-/// `{old}` et `{new}` (voir [`expand`]).
+/// `{old}` et `{new}` (voir [`expand`]), et la façon d'ouvrir le diff ([`DiffMethod`]).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalDiffTool {
     /// Glob sur le chemin relatif à la racine, séparateurs `/` : `*` (hors `/`), `?`, `**`
     /// (n'importe quelle profondeur). Un motif sans `/` porte sur le nom du fichier seul.
     pub pattern: String,
+    /// Commande lancée (méthode [`DiffMethod::Command`]), ou de repli quand aucun éditeur
+    /// Unreal ne répond ([`DiffMethod::UnrealEditor`], peut alors être vide).
     pub command: String,
+    #[serde(skip_serializing_if = "DiffMethod::is_command")]
+    pub method: DiffMethod,
+}
+
+/// Façon d'ouvrir le diff d'un outil externe (ADR 0007).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffMethod {
+    /// La commande de l'outil, seule (générique).
+    #[default]
+    Command,
+    /// L'éditeur Unreal déjà ouvert sur le projet du fichier, par le Python Remote Execution
+    /// (voir vcs/unreal.rs) ; s'il n'y en a pas, la commande de l'outil.
+    UnrealEditor,
+}
+
+impl DiffMethod {
+    fn is_command(&self) -> bool {
+        *self == DiffMethod::Command
+    }
 }
 
 /// Premier outil dont le motif correspond à `rel_path` (séparateurs `\` ou `/`), sans
@@ -832,7 +854,7 @@ mod tests {
     }
 
     fn tool(pattern: &str, command: &str) -> ExternalDiffTool {
-        ExternalDiffTool { pattern: pattern.into(), command: command.into() }
+        ExternalDiffTool { pattern: pattern.into(), command: command.into(), ..Default::default() }
     }
 
     #[test]
@@ -894,5 +916,10 @@ mod tests {
             serde_json::from_str(r#"{"externalDiffTools":[{"pattern":"*.uasset","command":"ue {old} {new}"}]}"#).unwrap();
         assert_eq!(prefs.external_diff_tools, vec![tool("*.uasset", "ue {old} {new}")]);
         assert!(serde_json::to_string(&prefs).unwrap().contains(r#""externalDiffTools":[{"pattern":"*.uasset""#));
+        // Méthode par défaut (commande) omise ; « éditeur Unreal » écrite et relue.
+        assert!(!serde_json::to_string(&prefs).unwrap().contains("method"));
+        let unreal: ExternalDiffTool = serde_json::from_str(r#"{"pattern":"*.uasset","command":"","method":"unrealEditor"}"#).unwrap();
+        assert_eq!(unreal.method, DiffMethod::UnrealEditor);
+        assert!(serde_json::to_string(&unreal).unwrap().contains(r#""method":"unrealEditor""#));
     }
 }

@@ -5,7 +5,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
+import { api, type Config, type DiffMethod, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/Settings";
 import { t } from "../../i18n";
 import { projectName } from "../../util";
@@ -319,7 +319,13 @@ function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (t
   const [rows, setRows] = useState<ExternalDiffTool[]>(props.saved);
   useEffect(() => setRows(props.saved), [savedJson]); // eslint-disable-line react-hooks/exhaustive-deps
   const commit = (list: ExternalDiffTool[]) => {
-    const clean = list.map((r) => ({ pattern: r.pattern.trim(), command: r.command.trim() })).filter((r) => r.pattern || r.command);
+    const clean = list
+      .map((r): ExternalDiffTool => ({
+        pattern: r.pattern.trim(),
+        command: r.command.trim(),
+        ...(r.method === "unrealEditor" ? { method: r.method } : {}),
+      }))
+      .filter((r) => r.pattern || r.command);
     if (JSON.stringify(clean) !== savedJson) props.onCommit(clean);
   };
   const edit = (i: number, patch: Partial<ExternalDiffTool>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -337,11 +343,29 @@ function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (t
             onChange={(e) => edit(i, { pattern: e.target.value })}
             onBlur={() => commit(rows)}
           />
+          <select
+            className="review-settings-difftool-method"
+            value={r.method ?? "command"}
+            aria-label={t("review.settings.diffToolMethod")}
+            onChange={(e) => {
+              const method = e.target.value as DiffMethod;
+              const next = rows.map((row, j) => (j === i ? { ...row, method } : row));
+              setRows(next);
+              commit(next);
+            }}
+          >
+            <option value="command">{t("review.settings.diffToolMethodCommand")}</option>
+            <option value="unrealEditor">{t("review.settings.diffToolMethodUnreal")}</option>
+          </select>
           <input
             type="text"
             className="review-settings-difftool-command"
             value={r.command}
-            placeholder={t("review.settings.diffToolCommandPlaceholder", { old: "{old}", new: "{new}" })}
+            placeholder={
+              r.method === "unrealEditor"
+                ? t("review.settings.diffToolFallbackPlaceholder", { old: "{old}", new: "{new}" })
+                : t("review.settings.diffToolCommandPlaceholder", { old: "{old}", new: "{new}" })
+            }
             aria-label={t("review.settings.diffToolCommand")}
             onChange={(e) => edit(i, { command: e.target.value })}
             onBlur={() => commit(rows)}
@@ -365,6 +389,7 @@ function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (t
         </button>
       </div>
       <small className="settings-rule-help">{t("review.settings.diffToolsHelp", { old: "{old}", new: "{new}" })}</small>
+      <small className="settings-rule-help">{t("review.settings.diffToolsUnrealHelp")}</small>
       <small className="settings-rule-help review-settings-difftool-example">{t("review.settings.diffToolsExample", { old: "{old}", new: "{new}" })}</small>
     </div>
   );

@@ -71,4 +71,6 @@ export default {
   "error.vcs.writeFailed": "Impossible d'écrire le fichier de base : {detail}",
   "error.vcs.noDiffTool": "Aucun outil de diff externe ne correspond à {path} (réglages du projet).",
   "error.vcs.diffToolFailed": "L'outil de diff s'est arrêté en erreur (code {code}) :\n{detail}",
+  "error.vcs.noUnrealEditor": "Aucun éditeur Unreal ouvert sur le projet de {path} n'a répondu. Vérifiez que l'éditeur est lancé avec Remote Execution activé (Project Settings > Plugins > Python), ou ajoutez une commande de repli dans les réglages du projet.",
+  "error.vcs.unrealDiffFailed": "L'éditeur Unreal n'a pas pu ouvrir le diff :\n{detail}",
 } as const satisfies Record<string, string>;

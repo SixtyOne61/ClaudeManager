@@ -819,6 +819,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-settings-difftool { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
 .review-settings-difftool input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); outline: none; font-size: 12.5px; }
 .review-settings-difftool input:focus { border-color: var(--accent); }
+.review-settings-difftool-method { flex: none; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); font-size: 12.5px; }
 .review-settings-difftool-pattern { width: 140px; flex: none; }
 .review-settings-difftool-command { flex: 1; min-width: 0; font-family: "Cascadia Code", Consolas, monospace; }
 .review-settings-difftool-example { display: block; margin-top: 4px; user-select: text; font-family: "Cascadia Code", Consolas, monospace; word-break: break-all; }

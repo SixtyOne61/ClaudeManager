@@ -14,6 +14,7 @@ pub mod diff;
 pub mod external;
 pub mod git;
 pub mod p4;
+pub mod unreal;
 
 use crate::ui_error::ui_err;
 use serde::{Deserialize, Serialize};
