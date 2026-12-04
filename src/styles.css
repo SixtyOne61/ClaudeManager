@@ -156,6 +156,8 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .project-subline { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
 .project-category { display: inline-flex; align-items: center; height: 18px; font-size: 11.5px; line-height: 1; color: var(--text-muted); }
 .project-header[style] .project-category { background: rgba(0,0,0,.18); border-color: rgba(0,0,0,.2); color: inherit; }
+.project-start-weight { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); cursor: help; }
+.project-header[style] .project-start-weight { color: inherit; opacity: .8; }
 .project-path {
   display: inline-flex; align-items: center; gap: 6px; padding: 0;
   border: none; background: none; color: var(--fg-muted); font-size: 12.5px; cursor: pointer; user-select: text;

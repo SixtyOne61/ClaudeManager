@@ -616,6 +616,7 @@ mod tests {
             modified_ms: 0,
             skipped_lines: 0,
             worktree: None,
+            start_tokens: None,
         };
         let projects = vec![crate::scanner::Scanner::make_project(
             "P1".into(),

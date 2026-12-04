@@ -28,6 +28,7 @@ import {
   FileSearch,
   FolderInput,
   FolderOpen,
+  Gauge,
   GripVertical,
   ListChecks,
   NotebookPen,
@@ -45,7 +46,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { api, errorMessage, type Config, type PendingPrompt, type ProjectInfo, type Section, type SessionInfo } from "../api";
+import { api, errorMessage, type Config, type McpServer, type PendingPrompt, type ProjectInfo, type Section, type SessionInfo } from "../api";
 import type { PromptRun } from "../pendingPrompts";
 import { colorStyle, formatDate, isMac, modKey, projectName, relativeDate } from "../util";
 import {
@@ -84,6 +85,7 @@ import { hubHint, hubOf } from "../hubs";
 import { HubLinkIcon } from "./Hubs";
 import { ConversationSuggestionIcon } from "./Suggestions";
 import { PendingPrompts } from "./PendingPrompts";
+import { startWeight } from "../startWeight";
 
 interface Props {
   project: ProjectInfo;
@@ -551,6 +553,7 @@ function ProjectViewImpl(props: Props) {
               {categoryName}
             </span>
           )}
+          <StartWeight sessions={p.sessions} path={canLaunch ? p.path : null} />
         </div>
         <div className="project-actions">
           <button
@@ -826,6 +829,41 @@ function SectionBlock(props: {
     </section>
   );
 }
+
+/**
+ * « Départ : ~38 k jetons » : médiane des poids de départ des dernières conversations, avec en
+ * infobulle ce qui le compose, comment l'alléger et les serveurs MCP déclarés pour le projet.
+ */
+const StartWeight = memo(function StartWeight(props: { sessions: SessionInfo[]; path: string | null }) {
+  const weight = useMemo(() => startWeight(props.sessions), [props.sessions]);
+  const [servers, setServers] = useState<McpServer[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    setServers([]);
+    if (props.path) api.mcpServers(props.path).then((list) => !cancelled && setServers(list)).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [props.path]);
+  if (!weight) return null;
+  const source: Record<McpServer["source"], (name: string) => string> = {
+    user: (name) => t("project.header.mcpSource.user", { name }),
+    local: (name) => t("project.header.mcpSource.local", { name }),
+    project: (name) => t("project.header.mcpSource.project", { name }),
+  };
+  const hint = [
+    t("project.header.startWeightHint", { count: weight.count }),
+    servers.length > 0 && t("project.header.startWeightMcp", { servers: servers.map((s) => source[s.source](s.name)).join(", ") }),
+    t("project.header.startWeightAdvice"),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return (
+    <span className="project-start-weight" title={hint}>
+      <Gauge size={12} /> {t("project.header.startWeight", { tokens: Math.max(1, Math.round(weight.tokens / 1000)) })}
+    </span>
+  );
+});
 
 /** Case à trois états de l'en-tête d'une section : sélectionne toutes ses conversations. */
 function SectionCheck(props: { state: "none" | "some" | "all"; onToggle: () => void; onPointerDown: (e: React.PointerEvent) => void }) {

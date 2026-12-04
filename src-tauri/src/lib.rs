@@ -17,6 +17,7 @@ mod handoff;
 mod hubs;
 mod languages;
 mod limits;
+mod mcp;
 mod messages;
 mod project_settings;
 mod pty;
@@ -1154,6 +1155,7 @@ pub fn run() {
             limits::usage_limits,
             suggestions_list,
             worktrees::commands::is_git_repo,
+            mcp::commands::mcp_servers,
             worktrees::commands::worktree_offer,
             vcs::commands::vcs_detect,
             vcs::commands::vcs_files,

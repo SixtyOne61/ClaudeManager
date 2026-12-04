@@ -71,6 +71,10 @@ pub struct SessionInfo {
     /// (renseigné au regroupement, jamais lu depuis le fichier).
     #[serde(default)]
     pub worktree: Option<crate::worktrees::WorktreeInfo>,
+    /// Poids du contexte de départ : entrée + cache écrit + cache lu de la première réponse
+    /// principale (prompt système, CLAUDE.md, outils MCP, skills, premier message).
+    #[serde(default)]
+    pub start_tokens: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -110,12 +114,43 @@ struct RawLine {
     message: Option<Box<RawValue>>,
 }
 
-/// Message de l'assistant : seul l'id nous intéresse (le contenu reste ignoré).
+/// Message de l'assistant : l'id, le modèle et la consommation (le contenu reste ignoré).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct AssistantMessage {
     #[serde(deserialize_with = "lenient")]
     id: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    model: Option<String>,
+    #[serde(deserialize_with = "lenient")]
+    usage: Option<RawUsage>,
+}
+
+/// `message.usage` d'une réponse : les jetons lus en entrée.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RawUsage {
+    #[serde(deserialize_with = "lenient")]
+    input_tokens: Option<u64>,
+    #[serde(deserialize_with = "lenient")]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(deserialize_with = "lenient")]
+    cache_read_input_tokens: Option<u64>,
+}
+
+impl AssistantMessage {
+    /// Jetons lus en entrée par cette réponse (entrée + cache écrit + cache lu), si c'est une
+    /// vraie réponse du modèle (`<synthetic>` : message d'erreur fabriqué par Claude Code).
+    fn input_total(&self) -> Option<u64> {
+        if self.model.as_deref().is_none_or(|m| m.is_empty() || m.starts_with('<')) {
+            return None;
+        }
+        let u = self.usage.as_ref()?;
+        let total = u.input_tokens.unwrap_or(0)
+            + u.cache_creation_input_tokens.unwrap_or(0)
+            + u.cache_read_input_tokens.unwrap_or(0);
+        Some(total).filter(|&t| t > 0)
+    }
 }
 
 /// Message utilisateur : le contenu est soit une chaîne, soit une liste de blocs.
@@ -311,6 +346,7 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
     let mut assistant_ids: HashSet<String> = HashSet::new();
     let mut assistant_without_id: u32 = 0;
     let mut skipped_lines: u32 = 0;
+    let mut start_tokens: Option<u64> = None;
 
     // Lecture en octets : une ligne en UTF-8 invalide ne doit pas arrêter la lecture.
     let mut buf: Vec<u8> = Vec::new();
@@ -375,12 +411,14 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
         }
 
         if raw.kind.as_deref() == Some("assistant") {
-            let msg_id = raw
+            let msg = raw
                 .message
                 .as_deref()
-                .and_then(|m| serde_json::from_str::<AssistantMessage>(m.get()).ok())
-                .and_then(|m| m.id);
-            match msg_id {
+                .and_then(|m| serde_json::from_str::<AssistantMessage>(m.get()).ok());
+            if start_tokens.is_none() {
+                start_tokens = msg.as_ref().and_then(AssistantMessage::input_total);
+            }
+            match msg.and_then(|m| m.id) {
                 // Une réponse est découpée en plusieurs lignes partageant le même id.
                 Some(mid) => {
                     assistant_ids.insert(mid);
@@ -444,6 +482,7 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
         modified_ms,
         skipped_lines,
         worktree: None,
+        start_tokens,
     })
 }
 
@@ -540,6 +579,28 @@ mod tests {
         fs::create_dir(dir.path().join("sid")).unwrap();
         fs::write(dir.path().join("sid").join("custom-title.json"), r#"{"customTitle":"Depuis le fichier"}"#).unwrap();
         assert_eq!(read_session(&p, "k").unwrap().title, "Depuis le fichier");
+    }
+
+    #[test]
+    fn reads_start_weight_from_first_main_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = write_jsonl(
+            dir.path(),
+            "w.jsonl",
+            &[
+                r#"{"type":"user","message":{"content":"Bonjour"}}"#,
+                // Sous-agent et message fabriqué : ignorés.
+                r#"{"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-5-5","id":"s","usage":{"input_tokens":9,"cache_creation_input_tokens":9}}}"#,
+                r#"{"type":"assistant","message":{"model":"<synthetic>","id":"x","usage":{"input_tokens":0,"output_tokens":0}}}"#,
+                r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m1","usage":{"input_tokens":3,"cache_creation_input_tokens":30000,"cache_read_input_tokens":8000,"output_tokens":40}}}"#,
+                r#"{"type":"assistant","message":{"model":"claude-opus-5-5","id":"m2","usage":{"input_tokens":1,"cache_creation_input_tokens":500,"cache_read_input_tokens":38003,"output_tokens":5}}}"#,
+            ],
+        );
+        assert_eq!(read_session(&p, "k").unwrap().start_tokens, Some(38003));
+
+        // Sans réponse (ou sans usage) : inconnu.
+        let p = write_jsonl(dir.path(), "v.jsonl", &[r#"{"type":"user","message":{"content":"x"}}"#]);
+        assert_eq!(read_session(&p, "k").unwrap().start_tokens, None);
     }
 
     #[test]

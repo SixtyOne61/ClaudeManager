@@ -31,10 +31,21 @@ export interface SessionInfo {
   /** Conversation d'un worktree, rangée sous son projet parent. */
   worktree?: WorktreeInfo | null;
   /**
+   * Poids du contexte de départ : entrée + cache écrit + cache lu de la première réponse
+   * (prompt système, CLAUDE.md, outils MCP, skills, premier message). Absent si inconnu.
+   */
+  startTokens?: number | null;
+  /**
    * Interface uniquement : nouvelle conversation lancée dans le terminal intégré dont le
    * fichier n'existe pas encore (titre provisoire « Nouvelle conversation »).
    */
   provisional?: boolean;
+}
+
+/** Serveur MCP déclaré pour un projet : `~/.claude.json` (tous les projets ou ce projet) ou `.mcp.json`. */
+export interface McpServer {
+  name: string;
+  source: "user" | "local" | "project";
 }
 
 export interface ProjectInfo {
@@ -530,6 +541,8 @@ export const api = {
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   /** Le dossier est-il la racine d'un dépôt git (option « Dans un nouveau worktree ») ? */
   isGitRepo: (path: string) => invoke<boolean>("is_git_repo", { path }),
+  /** Serveurs MCP déclarés pour le projet `path` (lecture seule, infobulle du poids de départ). */
+  mcpServers: (path: string) => invoke<McpServer[]>("mcp_servers", { path }),
   /**
    * Création d'une conversation dans `path` : nombre de conversations qui y tournent déjà si
    * l'app doit proposer un worktree (dépôt git, au moins deux hors worktree), sinon null.

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Version du format du cache : l'incrémenter invalide les anciens caches.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 
 /// Un projet tel que vu par l'interface.
 #[derive(Debug, Clone, Serialize)]
@@ -336,6 +336,7 @@ mod tests {
             modified_ms: 0,
             skipped_lines: 0,
             worktree: None,
+            start_tokens: None,
         }
     }
 

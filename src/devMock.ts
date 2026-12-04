@@ -28,6 +28,8 @@ function session(key: string, n: number, title: string, hoursAgo: number, source
     fileSize: 1000,
     modifiedMs: now - hoursAgo * 3600_000,
     skippedLines: n === 3 ? 1 : 0,
+    // Poids de départ entre ~26 k et ~50 k jetons (médiane affichée dans l'en-tête du projet).
+    startTokens: 26_000 + ((n * 7_919) % 24_000),
   };
 }
 
@@ -1060,6 +1062,14 @@ export function installDevMock() {
         return config;
       case "is_git_repo":
         return fakeGitRepos().includes(String(a.path));
+      case "mcp_servers":
+        // Serveurs MCP de l'infobulle du poids de départ : seulement pour SiteVitrine.
+        return String(a.path) === site.path
+          ? [
+              { name: "playwright", source: "project" },
+              { name: "github", source: "user" },
+            ]
+          : [];
       case "worktree_offer": {
         // Même règle que worktrees::worktree_offer (≥ 2 conversations hors worktree, dépôt git).
         const norm = (d: string) => d.replace(/[\\/]+/g, "\\").replace(/\\$/, "").toLowerCase();
