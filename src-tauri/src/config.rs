@@ -403,6 +403,13 @@ pub struct Config {
     pub sleep_idle_tabs: bool,
     /// Minutes d'inactivité avant la mise en veille d'un onglet.
     pub sleep_idle_minutes: u32,
+    /// Notifications système (activées par défaut, voir `src/notifications.ts`) : une
+    /// conversation qu'on ne regarde pas passe à l'état *à toi* ou *action requise*.
+    pub notifications_enabled: bool,
+    /// Notification à la fin d'un tour (état *à toi*).
+    pub notify_turn_end: bool,
+    /// Notification quand une permission, une question ou une erreur attend (*action requise*).
+    pub notify_action_required: bool,
     /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
@@ -437,6 +444,9 @@ impl Default for Config {
             group_tabs: true,
             sleep_idle_tabs: true,
             sleep_idle_minutes: 30,
+            notifications_enabled: true,
+            notify_turn_end: true,
+            notify_action_required: true,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -707,6 +717,18 @@ mod tests {
         // Version 7 : un `skills` à la racine est ignoré.
         fs::write(&p, r#"{"version":7,"skills":{"enabled":false}}"#).unwrap();
         assert!(load(&p).modules.skills.enabled);
+    }
+
+    #[test]
+    fn notifications_default_when_missing() {
+        // Fichier d'avant les notifications système : tout activé.
+        let cfg: Config = serde_json::from_str(r#"{"version":7,"sleepIdleTabs":false}"#).unwrap();
+        assert!(cfg.notifications_enabled && cfg.notify_turn_end && cfg.notify_action_required);
+        let cfg: Config = serde_json::from_str(r#"{"notificationsEnabled":false,"notifyTurnEnd":false}"#).unwrap();
+        assert!(!cfg.notifications_enabled && !cfg.notify_turn_end && cfg.notify_action_required);
+        let back = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(back["notificationsEnabled"], false);
+        assert_eq!(back["notifyActionRequired"], true);
     }
 
     #[test]

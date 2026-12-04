@@ -29,6 +29,8 @@ dirs = "7.0.0"
 tauri-plugin-updater = "2"
 portable-pty = "0.9.0"
 tauri-plugin-opener = "2"
+# Notifications système (src/notify.ts), désactivables dans les réglages.
+tauri-plugin-notification = "2"
 # Diff dans l'éditeur Unreal ouvert (vcs/unreal.rs) : socket multicast partagée (SO_REUSEADDR).
 socket2 = "0.6"
 

@@ -100,6 +100,9 @@ let config: Config = {
   groupTabs: true,
   sleepIdleTabs: true,
   sleepIdleMinutes: 30,
+  notificationsEnabled: true,
+  notifyTurnEnd: true,
+  notifyActionRequired: true,
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
     {
@@ -1012,5 +1015,21 @@ export function installDevMock() {
         return null;
     }
   }, { shouldMockEvents: true }); // `listen`/`emit` simulés : le faux terminal émet ses évènements.
+  mockNotifications();
   startDemoActivity();
+}
+
+/**
+ * Notifications système simulées : `@tauri-apps/plugin-notification` passe par
+ * `window.Notification`, que Tauri remplace ; dans le navigateur, on l'écrit dans la console.
+ */
+function mockNotifications() {
+  class FakeNotification {
+    static permission: NotificationPermission = "granted";
+    static requestPermission = async (): Promise<NotificationPermission> => "granted";
+    constructor(title: string, options?: NotificationOptions) {
+      console.info("[mock] notification système :", title, "—", options?.body ?? "");
+    }
+  }
+  Object.defineProperty(window, "Notification", { value: FakeNotification, configurable: true, writable: true });
 }

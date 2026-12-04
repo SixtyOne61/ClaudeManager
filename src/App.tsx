@@ -38,6 +38,7 @@ import { inActiveHub, sleepDelayMs } from "./sleep";
 import { putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
+import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
   RULE_WORKTREE,
@@ -344,6 +345,10 @@ export default function App() {
     return () => void off.then((f) => f());
   }, [showError]);
 
+  // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
+  const notifyTarget = useRef<NotifyTarget | null>(null);
+  useEffect(() => startNotifications(() => notifyTarget.current), []);
+
   if (!config || !scan) {
     return <div className="loading-screen">{t("app.loading")}</div>;
   }
@@ -640,6 +645,16 @@ export default function App() {
     const folder = t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
     return { ...tab, group: { key: `cwd:${t.cwd}`, kind: "project", name: folder, color: null } };
   });
+  notifyTarget.current = {
+    config,
+    activeTab: searchOpen ? null : activeTerminal,
+    titleOf: (id) => tabs.find((tb) => tb.sessionId === id)?.title ?? findSession(id)?.s.title ?? null,
+    openTab: (id) => {
+      if (!terminals.some((tb) => tb.sessionId === id)) return;
+      setSearchOpen(false);
+      setActiveTerminal(id);
+    },
+  };
 
   // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
 

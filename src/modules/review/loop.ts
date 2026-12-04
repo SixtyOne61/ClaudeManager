@@ -8,6 +8,7 @@
 // - startReview(...)          `/pair-review` dans une conversation (l'auteur)
 // - interruptReview(id)       « Interrompre » : arrêt après le tour en cours (ou de la vérification)
 // - useReviewRun(id)          boucle en cours pour cet auteur (verrou de la saisie, bandeau)
+// - isInReviewLoop(id)        auteur ou reviewer d'une boucle en cours (notifications système)
 // - useReviews()              toutes les reviews, tenues à jour (évènement `review-changed`)
 // - reviewOfAuthor / reviewOfReviewer   review d'une conversation, dans un sens ou l'autre
 // - onLoopFinished(f)         appelé à la fin de chaque boucle (ouverture de la fenêtre de diff)
@@ -122,6 +123,14 @@ export function useReviewRun(authorId: string): LoopRun | null {
 
 export function isReviewRunning(authorId: string): boolean {
   return runs.has(authorId);
+}
+
+/** Conversation (auteur ou reviewer) dont la boucle automatique est en cours. */
+export function isInReviewLoop(sessionId: string): boolean {
+  if (runs.has(sessionId)) return true;
+  ensureReviews();
+  const r = reviewOfReviewer(reviews, sessionId);
+  return r !== null && runs.has(r.authorId);
 }
 
 /** Appelé à la fin de chaque boucle. Renvoie le désabonnement. */

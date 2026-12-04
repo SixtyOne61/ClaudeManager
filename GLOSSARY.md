@@ -44,6 +44,10 @@ Une copie de travail séparée d'un projet, dans laquelle une conversation peut 
 Une bonne pratique que l'app propose quand elle repère une situation (contexte trop rempli, troisième conversation dans le même dossier…). Affichée par une icône 💡 et un bandeau avec un bouton d'action et un bouton « Ignorer ». L'app n'agit jamais d'elle-même : c'est l'utilisateur qui clique.
 _Éviter_ : alerte, avertissement, notification, conseil
 
+**Notification système** :
+Une notification Windows / macOS envoyée quand une conversation dont le terminal intégré tourne passe à l'état *à toi* (fin de tour) ou *action requise* alors que l'utilisateur ne la regarde pas (autre onglet affiché, ou app sans le focus). Une seule par conversation et par changement d'état, aucune pour les tours tapés par l'app elle-même (sauf *action requise*). Désactivable dans les réglages (onglet *Affichage*). Elle ne fait que prévenir : contrairement à une *Suggestion*, elle ne propose aucune action.
+_Éviter_ : alerte, toast, suggestion, notification (seul, ambigu avec les notifications des hooks de Claude Code)
+
 **Hand off** :
 Passer le relais d'une conversation dont le contexte est trop rempli à une nouvelle conversation du même projet, qui démarre avec un résumé de passation écrit par l'ancienne. L'ancienne devient la **parente** (archivée), la nouvelle sa **suite**, à la même place dans la barre latérale.
 _Éviter_ : compactage, `/compact`, passation (pour le nom de l'action), relais
