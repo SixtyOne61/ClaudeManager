@@ -21,6 +21,15 @@
   --activity-waiting: var(--activity-action);
   --radius: 8px;
   --fg-muted: var(--text-muted);
+  /* Coloration syntaxique des blocs de code (highlight.js, voir src/highlight.ts). */
+  --code-keyword: #e58a6b;
+  --code-string: #a5d6a7;
+  --code-number: #f2c27b;
+  --code-comment: #6b7385;
+  --code-function: #82b4ff;
+  --code-type: #c8a2f0;
+  --code-attr: #7fd1d6;
+  --code-meta: #9aa1b1;
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
@@ -461,7 +470,8 @@ span.session-check { visibility: hidden !important; }
 /* Blocs de commande d'une réponse : boutons (copier, terminal externe, ▶) en haut à droite,
    terminal intégré déplié dessous (CodeRunner). */
 .markdown .code-block { position: relative; margin: 0 0 8px; }
-.markdown .code-block > pre { margin: 0; padding-right: 150px; }
+.markdown .code-block > pre { margin: 0; padding-right: 36px; }
+.markdown .code-block.runnable > pre { padding-right: 150px; }
 .code-tools {
   position: absolute; top: 5px; right: 6px; display: flex; align-items: center; gap: 2px;
   opacity: 0.55; transition: opacity 0.12s;
@@ -514,6 +524,19 @@ span.session-check { visibility: hidden !important; }
 .diff-line.del { background: rgba(239,68,68,.14); }
 .diff-op { display: inline-block; width: 14px; color: var(--text-muted); user-select: none; }
 .diff-sep { border-top: 1px dashed var(--border); margin: 4px 0; }
+
+/* Coloration syntaxique (classes produites par highlight.js), aux couleurs de l'app. */
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in.language_, .hljs-doctag, .hljs-meta .hljs-keyword { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol, .hljs-template-tag, .hljs-meta .hljs-string { color: var(--code-string); }
+.hljs-number, .hljs-variable.constant_ { color: var(--code-number); }
+.hljs-comment, .hljs-quote, .hljs-deletion { color: var(--code-comment); font-style: italic; }
+.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--code-function); }
+.hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-class .hljs-title { color: var(--code-type); }
+.hljs-attr, .hljs-attribute, .hljs-property,.hljs-variable, .hljs-template-variable, .hljs-selector-attr, .hljs-selector-pseudo { color: var(--code-attr); }
+.hljs-meta, .hljs-subst, .hljs-punctuation, .hljs-operator { color: var(--code-meta); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+.hljs-link { text-decoration: underline; }
 .fold-btn {
   display: inline-flex; align-items: center; gap: 4px; margin: 2px 6px 6px; padding: 2px 6px;
   border: none; background: transparent; color: var(--accent); cursor: pointer; font-size: 12px;

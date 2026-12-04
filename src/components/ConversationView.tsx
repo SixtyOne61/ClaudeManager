@@ -26,6 +26,7 @@ import {
 } from "../conversation";
 import { ConversationLinksContext, resolvePeer, useMessagingDirectory } from "../messages";
 import { renderMarkdown } from "../markdown";
+import { useHighlighter } from "../highlight";
 import { GrillAnswers, grillHtml, isGrillAnswer } from "./Grill";
 import { ActionGroup } from "./ConversationActions";
 import type { SearchFocus } from "./GlobalSearch";
@@ -246,21 +247,23 @@ function UserText({ text }: { text: string }) {
 
 const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: number; uuid: string | null; text: string }) {
   // Série de questions (skill « grilling ») : une carte par question.
-  const html = useMemo(() => grillHtml(text) ?? renderMarkdown(text), [text]);
+  // `hl` : rendu refait en couleur quand le moteur de coloration est chargé.
+  const hl = useHighlighter();
+  const html = useMemo(() => grillHtml(text) ?? renderMarkdown(text), [text, hl]);
   const ref = useRef<HTMLDivElement>(null);
   const cwd = useContext(CwdContext);
   const [blocks, setBlocks] = useState<RunnableBlock[]>([]);
 
-  // Blocs de commande : chacun est enveloppé (`.code-block`) et reçoit, sous son `<pre>`, un
-  // emplacement où `CodeRunner` dessine son bouton ▶ et son terminal. Refait quand le HTML
-  // change (React le remplace alors en entier).
+  // Blocs de code : chacun est enveloppé (`.code-block`) et reçoit, sous son `<pre>`, un
+  // emplacement où `CodeRunner` dessine son bouton « Copier » et, pour un bloc de commande
+  // (`.runnable`), son bouton ▶ et son terminal. Refait quand le HTML change (React le
+  // remplace alors en entier).
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
     const found: RunnableBlock[] = [];
     root.querySelectorAll<HTMLElement>("pre > code").forEach((code, i) => {
       const lang = /(?:^|\s)language-([\w+-]+)/.exec(code.className)?.[1] ?? "";
-      if (!isRunnableLang(lang)) return;
       const pre = code.parentElement!;
       let wrap = pre.parentElement!;
       if (!wrap.classList.contains("code-block")) {
@@ -269,6 +272,7 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
         pre.replaceWith(wrap);
         wrap.appendChild(pre);
       }
+      wrap.classList.toggle("runnable", isRunnableLang(lang));
       let host = wrap.querySelector<HTMLElement>(":scope > .code-runner");
       if (!host) {
         host = document.createElement("div");
@@ -325,7 +329,8 @@ const CrossMessage = memo(function CrossMessage({ entry, result }: { entry: Mess
   const links = useContext(ConversationLinksContext);
   const self = useContext(SessionContext);
   const names = useMessagingDirectory();
-  const html = useMemo(() => renderMarkdown(entry.text), [entry.text]);
+  const hl = useHighlighter();
+  const html = useMemo(() => renderMarkdown(entry.text), [entry.text, hl]);
   const [open, setOpen] = useState(!entry.summary || entry.text.length <= MESSAGE_FOLD_CHARS);
   const peerId = resolvePeer(names, entry.peer, entry.timestamp);
   const id = peerId && peerId !== self ? peerId : null;
