@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { answerKeys, parseConfirmPrompt } from "../terminalPrompt";
+import { SWITCH_MODEL_SCREEN } from "../__fixtures__/terminalScreens";
 
-const SCREEN = [
-  "────────────────────────────────────────",
-  "  Switch model?",
-  "  Your next response will be slower and use more tokens",
-  "  ❯ 1. Yes, switch to Opus 5.5",
-  "    2. No, go back",
-  "  Enter to confirm · Esc to cancel",
-];
+const SCREEN = SWITCH_MODEL_SCREEN;
 
 describe("parseConfirmPrompt", () => {
   it("lit la boîte de confirmation de /model", () => {
