@@ -960,6 +960,47 @@ mod tests {
     }
 }
 
+/// Évènement `second-instance` : arguments d'une seconde ouverture de l'app (sans le chemin
+/// de l'exécutable), émis vers la fenêtre principale seulement s'il y en a. Sans usage côté
+/// interface pour l'instant (prévu : ouvrir une conversation depuis la ligne de commande).
+const SECOND_INSTANCE_EVENT: &str = "second-instance";
+
+/// Arguments utiles d'une seconde ouverture : `argv` sans l'exécutable (premier élément).
+fn second_instance_args(argv: Vec<String>) -> Vec<String> {
+    argv.into_iter().skip(1).collect()
+}
+
+/// Seconde ouverture de l'app (clic sur une notification qui relance l'exécutable, raccourci,
+/// menu Démarrer) : elle se termine (plugin `single-instance`) et la fenêtre déjà ouverte
+/// revient au premier plan, restaurée si elle était réduite. Ce retour du focus est aussi ce
+/// qui fait afficher l'onglet signalé par une notification (src/notify.ts).
+fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let _ = win.unminimize();
+    let _ = win.show();
+    let _ = win.set_focus();
+    let args = second_instance_args(argv);
+    if !args.is_empty() {
+        let _ = win.emit(SECOND_INSTANCE_EVENT, args);
+    }
+}
+
+#[cfg(test)]
+mod second_instance_tests {
+    use super::second_instance_args;
+
+    #[test]
+    fn retire_l_executable_des_arguments() {
+        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(second_instance_args(argv(&["claude-manager.exe"])).is_empty());
+        assert!(second_instance_args(Vec::new()).is_empty());
+        assert_eq!(
+            second_instance_args(argv(&["claude-manager.exe", "--session", "abc"])),
+            argv(&["--session", "abc"])
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant tout autre thread : `PATH` du shell de l'utilisateur (voir shell_env.rs).
@@ -976,6 +1017,11 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        // En premier (recommandation du plugin) : une seconde instance se termine avant
+        // d'initialiser quoi que ce soit d'autre. Les sous-commandes `hook` / `statusline`
+        // ne passent jamais ici (traitées dans main.rs avant `run`) : elles tournent toujours
+        // en parallèle de l'app.
+        .plugin(tauri_plugin_single_instance::init(on_second_instance))
         .plugin(tauri_plugin_dialog::init())
         // Liens des réponses de l'agent ouverts dans le navigateur (http/https uniquement).
         .plugin(tauri_plugin_opener::init())
