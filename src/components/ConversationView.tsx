@@ -35,6 +35,7 @@ import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
 import { isRunnableLang } from "../runner";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
+import { tokens as formatTokens } from "./ConversationFooter";
 
 
 /** Dossier de la conversation : les commandes des blocs ▶ s'y exécutent. */
@@ -377,9 +378,23 @@ interface InputProps {
   onTyping?: () => void;
   /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
   appCommands?: SlashEntry[];
+  /** Alerte avant envoi quand le cache a probablement expiré (voir src/cacheWarning.ts). */
+  cacheGuard?: CacheGuard;
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands }: InputProps) {
+/** Alerte « cache expiré » de la zone de saisie : la décision vient de `cacheWarningTokens`. */
+export interface CacheGuard {
+  /** Jetons qui seraient relus sans cache si on envoyait maintenant, ou null (pas d'alerte). */
+  tokens: () => number | null;
+  /** Hand off de la conversation (action existante), absent s'il n'est pas proposé. */
+  onHandoff?: () => void;
+  /** Raison pour laquelle le hand off est indisponible (null : disponible). */
+  handoffDisabled?: string | null;
+  /** « Ne plus prévenir pour cette conversation ». */
+  onMute: () => void;
+}
+
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -484,10 +499,27 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   };
 
   const canSend = !!(text.trim() || attachments.length);
+  /** Carte « cache expiré » affichée : jetons à relire, et la case « Ne plus prévenir ». */
+  const [cacheCard, setCacheCard] = useState<number | null>(null);
+  const [cacheMute, setCacheMute] = useState(false);
+  const closeCacheCard = () => {
+    if (cacheMute) cacheGuard?.onMute();
+    setCacheCard(null);
+    setCacheMute(false);
+  };
 
-  const send = async () => {
+  /** `force` : « Envoyer quand même » (pas de nouvelle alerte). Les commandes `/…` ne sont pas
+   *  arrêtées : la plupart ne passent pas par le modèle. */
+  const send = async (force = false) => {
     const trimmed = text.trim();
     if (!canSend || !enabled || sending) return;
+    if (!force && cacheGuard && !trimmed.startsWith("/")) {
+      const tokens = cacheGuard.tokens();
+      if (tokens != null) {
+        setCacheCard(tokens);
+        return;
+      }
+    }
     setSending(true);
     try {
       await onSend(composeMessage(trimmed, attachments.map((a) => a.path)));
@@ -505,6 +537,11 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Menu des commandes `/…` ouvert : il prend ↑ ↓ Tab Entrée Échap.
     if (slash.onKeyDown(e)) return;
+    if (e.key === "Escape" && cacheCard != null) {
+      e.preventDefault();
+      closeCacheCard();
+      return;
+    }
     if (e.key === "Escape" && editing) {
       e.preventDefault();
       onCancelEdit?.();
@@ -532,6 +569,37 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
         <button className="btn small ghost" onClick={onCancelEdit} title={t("conversation.input.cancelEditTitle")}>
           <X size={12} />
         </button>
+      </div>
+    )}
+    {cacheCard != null && cacheGuard && enabled && (
+      <div className="conv-cache-card" role="alert">
+        <span className="conv-cache-card-title">
+          <TriangleAlert size={13} />
+          {t("conversation.input.cacheWarning", { tokens: formatTokens(cacheCard) })}
+        </span>
+        <span className="conv-cache-card-help">{t("conversation.input.cacheWarningHelp")}</span>
+        <div className="conv-cache-card-actions">
+          <label className="checkbox">
+            <input type="checkbox" checked={cacheMute} onChange={(e) => setCacheMute(e.target.checked)} />
+            {t("conversation.input.cacheMute")}
+          </label>
+          <button className="btn small ghost" onClick={() => { closeCacheCard(); ref.current?.focus(); }}>
+            {t("common.cancel")}
+          </button>
+          {cacheGuard?.onHandoff && (
+            <button
+              className="btn small"
+              disabled={!!cacheGuard.handoffDisabled}
+              title={cacheGuard.handoffDisabled ?? undefined}
+              onClick={() => { closeCacheCard(); cacheGuard.onHandoff?.(); }}
+            >
+              {t("suggestions.action.handOff")}
+            </button>
+          )}
+          <button className="btn small primary" onClick={() => { closeCacheCard(); send(true); }}>
+            {t("conversation.input.cacheSendAnyway")}
+          </button>
+        </div>
       </div>
     )}
     <div className="conv-input" ref={wrapRef}>
@@ -573,7 +641,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
       <button className="btn small" onClick={onStop} disabled={!enabled} title={t("conversation.input.stopTitle")}>
         <Square size={12} /> {t("conversation.input.stop")}
       </button>
-      <button className="btn small primary" onClick={send} disabled={!enabled || !canSend || sending} title={t("conversation.input.sendTitle")}>
+      <button className="btn small primary" onClick={() => send()} disabled={!enabled || !canSend || sending} title={t("conversation.input.sendTitle")}>
         <SendHorizontal size={13} /> {editing ? t("conversation.input.resend") : t("conversation.input.send")}
       </button>
     </div>

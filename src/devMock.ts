@@ -406,6 +406,7 @@ function fakeReply(id: string, text: string) {
   const steps: (() => void)[] = [
     () => {
       fakeTurns.set(id, (fakeTurns.get(id) ?? 0) + 1);
+      fakeReplyAt.set(id, Date.now());
       t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: `Je m'occupe de « ${text.split("\n")[0]} ».` });
     },
     () => t.push({ kind: "tool", line: next(), uuid: `m${next()}`, id: `x${next()}`, name: "Bash", title: "ls src", detail: null, path: null, diff: null, diffTruncated: false }),
@@ -438,6 +439,21 @@ const FAKE_INDICATORS: Record<string, string> = { acceptEdits: "⏵⏵ accept ed
 const fakeModes = new Map<string, { current: string; recorded: string; line: number; index: number }>();
 /** Nombre de réponses fictives (la consommation grandit à chacune). */
 const fakeTurns = new Map<string, number>();
+/** Heure de la dernière réponse fictive (cache de prompt « chaud » pendant 5 minutes). */
+const fakeReplyAt = new Map<string, number>();
+
+/**
+ * Heure de la dernière réponse principale d'une conversation fictive : celle de la dernière
+ * réponse fictive, sinon sa date de modification. Le contexte fictif dépasse 140 k jetons :
+ * « Refonte de la page d'accueil » (il y a 1 h) a un cache expiré, la pastille est grise et
+ * le premier envoi affiche l'alerte ; « Ouverte dans Desktop » (il y a 30 s) décompte encore.
+ */
+function fakeUsageAt(id: string): number | null {
+  const replied = fakeReplyAt.get(id);
+  if (replied) return replied;
+  const s = scan.projects.flatMap((p) => p.sessions).find((x) => x.id === id);
+  return s?.modifiedMs ?? null;
+}
 
 function fakeModeState(id: string) {
   let m = fakeModes.get(id);
@@ -467,6 +483,8 @@ function fakeMeta(id: string, from: number, t: ConversationEntry[]): ChunkMeta {
     permissionMode: recordedNow ? m.recorded : null,
     permissionModeLine: recordedNow ? m.line : null,
     usage: fresh || from < t.length ? { inputTokens: 6, cacheCreationInputTokens: 1_850, cacheReadInputTokens: cacheRead, outputTokens: 420 } : null,
+    usageAt: fresh || from < t.length ? fakeUsageAt(id) : null,
+    cacheTtlMs: fresh ? 5 * 60 * 1000 : null,
     outputs: fresh ? [{ id: "msg_d1", tokens: 1_210 }, { id: "msg_d2", tokens: 3_400 }, ...Array.from({ length: turns }, (_, i) => ({ id: `msg_r${i}`, tokens: 420 }))] : from < t.length && turns ? [{ id: `msg_r${turns - 1}`, tokens: 420 }] : [],
   };
 }

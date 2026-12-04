@@ -12,10 +12,13 @@
 // - Contexte : entrée + cache écrit + cache lu de la dernière réponse, rapportés à la fenêtre
 //   de contexte que Claude Code applique (relevée par la ligne d'état, voir context.rs) ; à
 //   défaut (pas encore de relevé), à celle que donne `contextWindow` pour le modèle.
+// - Cache : pastille « Cache : 3 min » qui décompte la durée de vie du cache de prompt depuis
+//   la dernière réponse, puis « Cache expiré » (voir src/cacheWarning.ts).
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Cpu, NotebookPen, ShieldCheck } from "lucide-react";
+import { Check, Cpu, NotebookPen, ShieldCheck, Timer } from "lucide-react";
 import type { ConversationMeta } from "../conversation";
+import { DEFAULT_CACHE_TTL_MS, cacheState, formatRemaining } from "../cacheWarning";
 import { watchPtyOutput, writeToTerminal } from "../pty";
 import { locale, t } from "../i18n";
 import { useSuggestions } from "../suggestions";
@@ -158,12 +161,43 @@ export function modeFromTerminal(text: string): string | null {
 // ---- Contexte --------------------------------------------------------------------------
 
 const nbsp = " ";
-function tokens(n: number): string {
+/** « 180 k », « 1,2 M » : nombre de jetons abrégé (aussi pour l'alerte avant envoi). */
+export function tokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(locale(), { maximumFractionDigits: 1 })}${nbsp}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}${nbsp}k`;
   return String(n);
 }
 const exact = (n: number) => n.toLocaleString(locale());
+
+// ---- Cache de prompt -------------------------------------------------------------------
+
+/** Pastille du cache : redessinée chaque seconde tant qu'il est chaud ; rien sans réponse. */
+function CachePill({ meta }: { meta: ConversationMeta }) {
+  const [now, setNow] = useState(() => Date.now());
+  const state = cacheState(meta, now);
+  const warm = state?.warm ?? false;
+  useEffect(() => {
+    setNow(Date.now());
+    if (!warm) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [warm, meta.usageAt, meta.cacheTtlMs]);
+  if (!state) return null;
+  const ttl = Math.round((meta.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS) / 60_000);
+  if (!state.warm) {
+    return (
+      <span className="conv-footer-item conv-cache expired" title={t("conversation.footer.cacheExpiredTitle", { ttl })}>
+        <Timer size={12} /> {t("conversation.footer.cacheExpired")}
+      </span>
+    );
+  }
+  const left = formatRemaining(state.remainingMs);
+  return (
+    <span className="conv-footer-item conv-cache warm" title={t("conversation.footer.cacheWarmTitle", { ttl })}>
+      <Timer size={12} /> {t(left.unit === "min" ? "conversation.footer.cacheWarmMinutes" : "conversation.footer.cacheWarmSeconds", { n: left.n })}
+    </span>
+  );
+}
 
 // ---- Composant -------------------------------------------------------------------------
 
@@ -311,6 +345,7 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
           <NotebookPen size={12} /> {t("pendingPrompts.footer")}
         </button>
       )}
+      <CachePill meta={meta} />
       {used != null && (
         <span className="conv-footer-item conv-context" title={contextTitle}>
           {ratio != null && (

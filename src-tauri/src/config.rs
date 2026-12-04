@@ -246,6 +246,9 @@ pub const DEFAULT_CONTEXT_THRESHOLD: u32 = 60;
 /// inactivité minimale en minutes et contexte minimal en pourcentage, par défaut.
 pub const DEFAULT_STALE_MINUTES: u32 = 60;
 pub const DEFAULT_STALE_PERCENT: u32 = 30;
+/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts) : contexte minimal
+/// en jetons, par défaut (même valeur que `skills::LARGE_CONTEXT_TOKENS`).
+pub const DEFAULT_CACHE_ALERT_TOKENS: u32 = 60_000;
 
 /// Réglages des suggestions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -259,6 +262,9 @@ pub struct SuggestionSettings {
     pub stale_minutes: u32,
     /// Règle « Conversation ancienne » : contexte minimal, en pourcentage.
     pub stale_percent: u32,
+    /// Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une
+    /// alerte. Absent d'un fichier plus ancien : valeur par défaut (`serde(default)` du struct).
+    pub cache_alert_tokens: u32,
 }
 
 impl Default for SuggestionSettings {
@@ -268,6 +274,7 @@ impl Default for SuggestionSettings {
             context_threshold: DEFAULT_CONTEXT_THRESHOLD,
             stale_minutes: DEFAULT_STALE_MINUTES,
             stale_percent: DEFAULT_STALE_PERCENT,
+            cache_alert_tokens: DEFAULT_CACHE_ALERT_TOKENS,
         }
     }
 }
@@ -717,6 +724,10 @@ mod tests {
         let back = serde_json::to_value(&s).unwrap();
         assert_eq!(back["staleMinutes"], 60);
         assert_eq!(back["stalePercent"], 30);
+        assert_eq!(s.cache_alert_tokens, DEFAULT_CACHE_ALERT_TOKENS);
+        assert_eq!(back["cacheAlertTokens"], 60_000);
+        let s: SuggestionSettings = serde_json::from_str(r#"{"cacheAlertTokens":120000}"#).unwrap();
+        assert_eq!((s.cache_alert_tokens, s.context_threshold), (120_000, DEFAULT_CONTEXT_THRESHOLD));
     }
 
     #[test]

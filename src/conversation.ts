@@ -70,6 +70,10 @@ export interface ChunkMeta {
   permissionMode: string | null;
   permissionModeLine: number | null;
   usage: Usage | null;
+  /** Horodatage de la dernière réponse (ms), hors sous-agent. */
+  usageAt: number | null;
+  /** Durée de vie du cache (ms), si la partie lue a écrit en cache. */
+  cacheTtlMs: number | null;
   outputs: { id: string; tokens: number }[];
 }
 
@@ -98,11 +102,16 @@ export interface ConversationMeta {
   permissionModeLine: number | null;
   /** Consommation de la dernière réponse (contexte utilisé). */
   usage: Usage | null;
+  /** Heure de la dernière réponse principale, hors sous-agent (ms depuis 1970), si lisible. */
+  usageAt: number | null;
+  /** Durée de vie du cache de prompt (ms) relevée dans `usage.cache_creation` ; null tant
+   *  qu'aucune écriture n'a été lue (5 minutes supposées, voir src/cacheWarning.ts). */
+  cacheTtlMs: number | null;
   /** Somme des jetons produits par les réponses lues. */
   outputTotal: number;
 }
 
-const EMPTY_META: ConversationMeta = { model: null, modelIdentity: null, modelLine: null, modelSwitch: null, permissionMode: null, permissionModeLine: null, usage: null, outputTotal: 0 };
+const EMPTY_META: ConversationMeta = { model: null, modelIdentity: null, modelLine: null, modelSwitch: null, permissionMode: null, permissionModeLine: null, usage: null, usageAt: null, cacheTtlMs: null, outputTotal: 0 };
 
 /** Ajoute à `prev` les valeurs d'une partie lue (`outputs` : jetons produits par message). */
 function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Map<string, number>): ConversationMeta {
@@ -118,6 +127,9 @@ function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Ma
     permissionMode: m.permissionMode ?? prev.permissionMode,
     permissionModeLine: m.permissionMode ? m.permissionModeLine : prev.permissionModeLine,
     usage: m.usage ?? prev.usage,
+    // L'heure va avec la consommation : même réponse.
+    usageAt: m.usage ? (m.usageAt ?? null) : prev.usageAt,
+    cacheTtlMs: m.cacheTtlMs ?? prev.cacheTtlMs,
     outputTotal,
   };
   const same = (Object.keys(next) as (keyof ConversationMeta)[]).every((k) => next[k] === prev[k]);

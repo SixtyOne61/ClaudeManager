@@ -15,6 +15,8 @@
 // - dismissStale / forgetStale        « Ignorer » et fermeture pour cette règle (en mémoire)
 // - suggestionSettings(cfg)           réglages, avec leurs valeurs par défaut
 // - setRuleEnabled / setContextThreshold   modification des réglages
+// - cacheAlertThreshold(cfg, id)      règle « cache expiré » : seuil de l'alerte avant envoi, ou null
+// - muteCacheAlert(cfg, id)           « Ne plus prévenir pour cette conversation »
 //
 // Ajouter une règle : la détection dans suggestions.rs (`RULES`), puis sa présentation ici
 // dans SUGGESTION_RULES. Exception : la règle « conversation ancienne » se déclenche à la
@@ -26,6 +28,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Config, SuggestionSettings } from "./api";
+import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN, DEFAULT_CACHE_ALERT_TOKENS } from "./cacheWarning";
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
@@ -109,6 +112,10 @@ export const RULE_STALE = "stale";
 /** Règle « Perforce » : la changelist de conversation n'a pas pu ouvrir un fichier (voir
  *  src-tauri/src/vcs/changelist.rs). Donnée `message` : texte brut de p4. */
 export const RULE_P4 = "p4";
+
+/** Règle « Cache expiré » : alerte avant envoi quand le cache a probablement expiré sur un
+ *  gros contexte (carte au-dessus de la zone de saisie, voir src/cacheWarning.ts ; sans bandeau). */
+export const RULE_CACHE = "cache";
 
 /** Règle « Conversations qui ont échangé » : les regrouper dans un hub. */
 export const RULE_HUB = "hub";
@@ -225,6 +232,15 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
       return t("suggestions.p4.dismissHint");
     },
   },
+  // Sans bandeau : carte avant l'envoi (ConversationInput).
+  [RULE_CACHE]: {
+    get label() {
+      return t("suggestions.cache.label");
+    },
+    get description() {
+      return t("suggestions.cache.description");
+    },
+  },
   // Sans bandeau : fenêtre à la création d'une conversation (App.tsx, `newConversation`).
   [RULE_WORKTREE]: {
     get label() {
@@ -259,6 +275,7 @@ export function suggestionSettings(cfg: Config): Required<SuggestionSettings> {
     contextThreshold: cfg.suggestions?.contextThreshold ?? DEFAULT_CONTEXT_THRESHOLD,
     staleMinutes: cfg.suggestions?.staleMinutes ?? DEFAULT_STALE_MINUTES,
     stalePercent: cfg.suggestions?.stalePercent ?? DEFAULT_STALE_PERCENT,
+    cacheAlertTokens: cfg.suggestions?.cacheAlertTokens ?? DEFAULT_CACHE_ALERT_TOKENS,
   };
 }
 
@@ -270,6 +287,24 @@ export function setStaleMinutes(cfg: Config, minutes: number): Config {
 
 export function setStalePercent(cfg: Config, pct: number): Config {
   return { ...cfg, suggestions: { ...suggestionSettings(cfg), stalePercent: clamp(pct, STALE_PERCENT_MIN, STALE_PERCENT_MAX) } };
+}
+
+export function setCacheAlertTokens(cfg: Config, tokens: number): Config {
+  return { ...cfg, suggestions: { ...suggestionSettings(cfg), cacheAlertTokens: clamp(tokens, CACHE_ALERT_TOKENS_MIN, CACHE_ALERT_TOKENS_MAX) } };
+}
+
+/** Seuil (jetons) de l'alerte « cache expiré » pour une conversation ; null si la règle est
+ *  coupée ou si l'utilisateur a demandé de ne plus prévenir pour cette conversation. */
+export function cacheAlertThreshold(cfg: Config, sessionId: string): number | null {
+  if (!isRuleEnabled(cfg, RULE_CACHE)) return null;
+  if (cfg.conversations[sessionId]?.dismissedSuggestions?.[RULE_CACHE]) return null;
+  return suggestionSettings(cfg).cacheAlertTokens;
+}
+
+/** « Ne plus prévenir pour cette conversation » : enregistré comme une suggestion ignorée
+ *  (conservé à l'archivage, comme les autres préférences de la conversation). */
+export function muteCacheAlert(cfg: Config, sessionId: string, at = Date.now()): Config {
+  return dismissSuggestion(cfg, { rule: RULE_CACHE, sessionId, key: RULE_CACHE, level: 0, since: null, data: {} }, at);
 }
 
 export function isRuleEnabled(cfg: Config, rule: string): boolean {

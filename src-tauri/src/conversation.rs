@@ -203,16 +203,34 @@ pub struct Meta {
     /// Consommation de la dernière réponse.
     pub usage: Option<Usage>,
     /// Horodatage de cette dernière réponse (ms depuis l'époque Unix), s'il est lisible.
-    /// Sert à l'analyse de fin de conversation (cache de prompt expiré, voir skills.rs).
-    #[serde(skip)]
+    /// Sert à l'analyse de fin de conversation (cache de prompt expiré, voir skills.rs) et au
+    /// compte à rebours du cache dans le pied de conversation.
     pub usage_at: Option<u64>,
     /// Durée de vie du cache de prompt, d'après la dernière écriture en cache lue
     /// (`usage.cache_creation`) : `Some(true)` une heure, `Some(false)` 5 minutes, `None` si
     /// aucune réponse lue n'en a écrit. Sert à l'analyse de fin de conversation (skills.rs).
     #[serde(skip)]
     pub cache_1h: Option<bool>,
+    /// Même information pour l'interface, en millisecondes ([`cache_ttl_ms`]) : absente si la
+    /// partie lue n'a rien écrit en cache (l'interface garde alors la valeur précédente).
+    pub cache_ttl_ms: Option<u64>,
     /// Jetons produits par chaque réponse lue (une entrée par message).
     pub outputs: Vec<OutputTokens>,
+}
+
+/// Durées de vie du cache de prompt : au-delà, la conversation est relue sans cache. Claude
+/// Code écrit selon les cas un cache de 5 minutes ou d'une heure (lu dans le `.jsonl`).
+pub const CACHE_TTL_5M_MS: u64 = 5 * 60 * 1000;
+pub const CACHE_TTL_1H_MS: u64 = 60 * 60 * 1000;
+
+/// Durée de vie du cache de prompt de la conversation : une heure si Claude Code l'écrit
+/// ainsi (`ephemeral_1h_input_tokens`), sinon 5 minutes (aussi quand on ne sait pas).
+pub fn cache_ttl_ms(meta: &Meta) -> u64 {
+    if meta.cache_1h == Some(true) {
+        CACHE_TTL_1H_MS
+    } else {
+        CACHE_TTL_5M_MS
+    }
 }
 
 /// Trouve le fichier d'une conversation : d'abord dans le dossier du répertoire de travail
@@ -452,6 +470,9 @@ fn read_meta(v: &Value, line: u32, meta: &mut Meta) {
                 meta.cache_1h = Some(true);
             } else if written("ephemeral_5m_input_tokens") > 0 {
                 meta.cache_1h = Some(false);
+            }
+            if meta.cache_1h.is_some() {
+                meta.cache_ttl_ms = Some(cache_ttl_ms(meta));
             }
         }
         Some("attachment") => {
@@ -888,6 +909,39 @@ Bonjour
         assert_eq!(meta.model_switch, Some(ModelSwitch { name: "Sonnet 5.5".into(), line: 7 }));
         assert_eq!(model_switch_name("Set model to Opus 5.5 (1M context)").as_deref(), Some("Opus 5.5 (1M context)"));
         assert_eq!(model_switch_name("Modèle : opus"), None);
+    }
+
+    #[test]
+    fn exposes_last_reply_time_and_cache_ttl() {
+        let main = |ts: &str, cache: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"{ts}","message":{{"model":"claude-opus-5-5","id":"m{ts}","content":[],"usage":{{"input_tokens":1,"cache_creation_input_tokens":10,"cache_read_input_tokens":90000,"output_tokens":5{cache}}}}}}}"#
+            )
+        };
+        let (mut out, mut meta) = (Vec::new(), Meta::default());
+        // Réponse servie par le cache, sans écriture : durée de vie inconnue (rien d'exposé).
+        parse_line_meta(&main("2026-12-01T10:00:00.000Z", ""), 0, &mut out, &mut meta);
+        assert_eq!(meta.usage_at, crate::messages::iso_ms("2026-12-01T10:00:00.000Z"));
+        assert!(meta.usage_at.is_some());
+        assert_eq!(meta.cache_ttl_ms, None);
+        // Écriture d'une heure : exposée.
+        let one_hour = r#","cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":10}"#;
+        parse_line_meta(&main("2026-12-01T10:01:00.000Z", one_hour), 1, &mut out, &mut meta);
+        assert_eq!(meta.cache_ttl_ms, Some(CACHE_TTL_1H_MS));
+        // Un sous-agent plus récent ne compte pas comme dernière réponse.
+        let side = r#"{"type":"assistant","isSidechain":true,"timestamp":"2026-12-01T10:30:00.000Z","message":{"model":"claude-haiku-5-5","id":"s","content":[],"usage":{"input_tokens":9,"output_tokens":9,"cache_creation":{"ephemeral_5m_input_tokens":9}}}}"#;
+        parse_line_meta(side, 2, &mut out, &mut meta);
+        assert_eq!(meta.usage_at, crate::messages::iso_ms("2026-12-01T10:01:00.000Z"));
+        assert_eq!(meta.cache_ttl_ms, Some(CACHE_TTL_1H_MS));
+        // Écriture de 5 minutes ensuite.
+        let five = r#","cache_creation":{"ephemeral_5m_input_tokens":10,"ephemeral_1h_input_tokens":0}"#;
+        parse_line_meta(&main("2026-12-01T10:40:00.000Z", five), 3, &mut out, &mut meta);
+        assert_eq!(meta.cache_ttl_ms, Some(CACHE_TTL_5M_MS));
+        // Champs envoyés à l'interface (`cache_1h` reste interne).
+        let json = serde_json::to_value(&meta).unwrap();
+        assert_eq!(json["usageAt"], serde_json::json!(meta.usage_at.unwrap()));
+        assert_eq!(json["cacheTtlMs"], serde_json::json!(CACHE_TTL_5M_MS));
+        assert!(json.get("cache1h").is_none());
     }
 
     #[test]

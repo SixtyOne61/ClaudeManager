@@ -16,7 +16,7 @@ L'app ne dépense presque rien elle-même ; le levier est d'aider l'utilisateur 
 
 | Ticket | Sujet | Statut |
 | --- | --- | --- |
-| 01 | Cache encore chaud : compte à rebours et alerte avant envoi | ready-for-agent |
+| 01 | Cache encore chaud : compte à rebours et alerte avant envoi | resolved |
 | 02 | Tableau de bord d'usage | ready-for-agent |
 | 03 | Poids du contexte de départ par projet | ready-for-agent |
 | 04 | Suggestion « reprise sans cache » | ready-for-agent |

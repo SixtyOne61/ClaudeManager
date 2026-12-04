@@ -42,6 +42,7 @@ import { pendingRound } from "../grill";
 import type { SearchFocus } from "./GlobalSearch";
 import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, dismissStale, forgetStale, type Suggestion } from "../suggestions";
+import { cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
 import { parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
@@ -90,6 +91,10 @@ interface Props {
   onAddPrompt?: () => void;
   /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: number | null;
+  /** Alerte « cache expiré » avant envoi : seuil en jetons (null : coupée), voir src/cacheWarning.ts. */
+  cacheAlertTokens?: number | null;
+  /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
+  onMuteCacheAlert?: () => void;
 }
 
 type RunState =
@@ -169,6 +174,8 @@ export function TerminalView({
   onOpenReviewer,
   onAddPrompt,
   sleepAfterMs = null,
+  cacheAlertTokens = null,
+  onMuteCacheAlert,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
@@ -658,6 +665,17 @@ export function TerminalView({
         onCancelEdit={() => setEditing(null)}
         onTyping={onTyping}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
+        cacheGuard={
+          // Jamais pendant un hand off ou une boucle de review (auteur ou reviewer).
+          cacheAlertTokens != null && onMuteCacheAlert && !handoffPhase && !reviewRun && !reviewerRun
+            ? {
+                tokens: () => cacheWarningTokens({ meta: conversation.meta, now: Date.now(), threshold: cacheAlertTokens, busy: false }),
+                onHandoff,
+                handoffDisabled: handoffReason,
+                onMute: onMuteCacheAlert,
+              }
+            : undefined
+        }
       />
       </div>
       <ConversationFooter

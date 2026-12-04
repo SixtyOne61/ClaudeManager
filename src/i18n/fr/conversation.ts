@@ -36,6 +36,10 @@ export default {
   "conversation.input.sendTitle": "Envoyer (Entrée)",
   "conversation.input.send": "Envoyer",
   "conversation.input.resend": "Relancer",
+  "conversation.input.cacheWarning": "Ce message relira ~{tokens} jetons sans cache.",
+  "conversation.input.cacheWarningHelp": "Le cache de la conversation a probablement expiré : tout son contexte sera relu au plein tarif. Un hand off le résume une seule fois et repart léger.",
+  "conversation.input.cacheSendAnyway": "Envoyer quand même",
+  "conversation.input.cacheMute": "Ne plus prévenir pour cette conversation",
 
   // Actions de l'agent (src/components/ConversationActions.tsx)
   "conversation.actions.command": "Commande",
@@ -97,6 +101,13 @@ export default {
   "conversation.footer.noReply": "Pas encore de réponse de l'agent.",
   "conversation.footer.tokens": "{used} jetons",
   "conversation.footer.tokensOfWindow": "{used} / {window} ({percent} %)",
+  "conversation.footer.cacheWarmMinutes": "Cache : {n} min",
+  "conversation.footer.cacheWarmSeconds": "Cache : {n} s",
+  "conversation.footer.cacheExpired": "Cache expiré",
+  "conversation.footer.cacheWarmTitle":
+    "Le contexte est encore dans le cache de prompt (durée de vie : {ttl} min après la dernière réponse). Passé ce délai, la prochaine question relira tout le contexte au plein tarif.",
+  "conversation.footer.cacheExpiredTitle":
+    "Le cache de prompt a probablement expiré (dernière réponse il y a plus de {ttl} min) : la prochaine question relira tout le contexte au plein tarif.",
 
   // Terminal et barre d'outils (src/components/TerminalView.tsx)
   "conversation.terminal.upPermission": "Claude Code demande une permission : réponds dans le terminal.",
