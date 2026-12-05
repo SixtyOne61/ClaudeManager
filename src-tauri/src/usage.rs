@@ -123,7 +123,7 @@ struct UsageFile {
 }
 
 /// Sous-agents d'une conversation : `<dossier de la conversation>/subagents/*.jsonl`.
-fn subagent_files(dir: &Path) -> Vec<PathBuf> {
+pub fn subagent_files(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir.join("subagents")) else { return Vec::new() };
     entries
         .flatten()

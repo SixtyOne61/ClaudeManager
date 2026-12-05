@@ -86,6 +86,14 @@ export default {
   "conversation.actions.resultUnavailable": "Résultat complet introuvable : seul son début est affiché (le terminal le montre en entier).",
   "conversation.actions.resultTruncated": "Résultat tronqué : la suite est visible dans le terminal.",
 
+  // Fil d'un sous-agent, déplié sous son action (src/components/ConversationActions.tsx)
+  "conversation.subagent.loading": "Lecture du fil du sous-agent…",
+  "conversation.subagent.unavailable": "Fil du sous-agent indisponible",
+  "conversation.subagent.running": "En cours…",
+  "conversation.subagent.prompt": "Consigne",
+  "conversation.subagent.result": "Résultat",
+  "conversation.subagent.headSkipped": "Fil très long : seule la fin est affichée.",
+
   // Pied de la conversation (src/components/ConversationFooter.tsx)
   "conversation.footer.modelDefault": "Par défaut",
   "conversation.footer.modelOpus1m": "Opus (1M de contexte)",

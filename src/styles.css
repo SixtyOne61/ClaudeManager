@@ -490,6 +490,20 @@ span.session-check { visibility: hidden !important; }
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;
 }
 .action-detail + .action-input { padding-top: 0; }
+/* Fil d'un sous-agent, déplié sous son action : en retrait, textes et actions compactes. */
+.subagent-thread {
+  margin: 4px 10px 8px; padding-left: 10px; border-left: 2px solid var(--border);
+  display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; max-height: 60vh; overflow-y: auto;
+}
+.subagent-head { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-muted); }
+.subagent-running { display: inline-flex; align-items: center; gap: 4px; font-weight: 400; }
+.subagent-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); margin-bottom: 2px; }
+.subagent-prompt .tool-output, .subagent-prompt pre { margin: 0; }
+.subagent-text { color: var(--text); }
+.subagent-action { cursor: default; color: var(--text-muted); }
+.subagent-action.error { color: var(--danger); }
+.subagent-notice { color: var(--text-muted); font-style: italic; }
+.subagent-result { border-top: 1px solid var(--border); padding-top: 6px; }
 .conversation .search-focused { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 
 .markdown > :first-child { margin-top: 0; }

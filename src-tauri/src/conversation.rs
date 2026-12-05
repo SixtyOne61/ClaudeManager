@@ -474,6 +474,16 @@ pub fn parse_line(text: &str, line: u32, out: &mut Vec<Entry>) {
 /// Comme [`parse_line`], et relève en plus dans `meta` le modèle, le mode de permission et
 /// la consommation de jetons.
 pub fn parse_line_meta(text: &str, line: u32, out: &mut Vec<Entry>, meta: &mut Meta) {
+    parse_line_with(text, line, out, meta, false);
+}
+
+/// Ligne du fil d'un sous-agent (voir subagents.rs) : comme [`parse_line_meta`], mais les
+/// lignes `isSidechain` sont lues au lieu d'être ignorées.
+pub fn parse_sidechain_line(text: &str, line: u32, out: &mut Vec<Entry>) {
+    parse_line_with(text, line, out, &mut Meta::default(), true);
+}
+
+fn parse_line_with(text: &str, line: u32, out: &mut Vec<Entry>, meta: &mut Meta, sidechain: bool) {
     let text = text.trim();
     if text.is_empty() {
         return;
@@ -486,7 +496,7 @@ pub fn parse_line_meta(text: &str, line: u32, out: &mut Vec<Entry>, meta: &mut M
     }
     let Ok(v) = serde_json::from_str::<Value>(text) else { return };
     let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
-    if flag("isSidechain") {
+    if flag("isSidechain") && !sidechain {
         return;
     }
     read_meta(&v, line, meta);
@@ -781,6 +791,8 @@ fn tool_entry(line: u32, uuid: Option<String>, id: &str, name: String, input: &V
         "WebSearch" => s("query").unwrap_or_default(),
         "Task" | "Agent" => s("description").unwrap_or_default(),
         "Skill" => s("skill").unwrap_or_default(),
+        // Rapport final d'un sous-agent (fil d'un sous-agent, voir subagents.rs).
+        "SubagentHandback" => truncate(&s("message").unwrap_or_default()).0,
         "TodoWrite" => {
             let list = todo_list(input);
             let title = format!("{} tâche(s)", list.len());

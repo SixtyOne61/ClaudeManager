@@ -7,6 +7,8 @@
 // - sendInterrupt(key)         Échap : interrompt l'agent, comme dans Claude Code
 // - useToolResultText(result)  texte complet d'un résultat d'outil, demandé au dépliage
 //                              (la lecture n'en envoie que l'aperçu, voir conversation.rs)
+// - useSubagent(toolUseId)     fil d'un sous-agent, lu au dépliage de son action et relu
+//                              tant qu'il tourne (voir subagents.rs)
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -172,7 +174,72 @@ export const conversationApi = {
     invoke<Chunk>("conversation_read", { sessionId, cwd, offset, line }),
   toolResult: (sessionId: string, cwd: string | null, r: ToolResultEntry) =>
     invoke<string>("tool_result_read", { sessionId, cwd, offset: r.offset, line: r.line, toolUseId: r.toolUseId }),
+  subagent: (sessionId: string, cwd: string | null, toolUseId: string) => invoke<SubagentThread>("subagent_read", { sessionId, cwd, toolUseId }),
 };
+
+// ---- Fil d'un sous-agent, lu au dépliage -------------------------------------------------
+
+/** Fil du sous-agent lancé par un appel `Task` / `Agent` (voir `subagents::Subagent`). */
+export interface SubagentThread {
+  /** Le fil a été retrouvé (sinon « Fil du sous-agent indisponible »). */
+  found: boolean;
+  /** Type d'agent (`general-purpose`, `Explore`…), s'il est connu. */
+  agentType: string | null;
+  /** Textes et actions du sous-agent (résultats d'outils en aperçu). */
+  entries: ConversationEntry[];
+  /** Seule la fin du fil est envoyée. */
+  headSkipped: boolean;
+  /** Le sous-agent a fini : le fil n'est plus relu. */
+  finished: boolean;
+  /** Résultat final (rapport du sous-agent, ou son dernier texte une fois fini). */
+  result: string | null;
+}
+
+/** Fil d'un sous-agent, demandé au montage (dépliage de l'action), puis relu à chaque
+ *  `conversation-changed` de la conversation tant que le sous-agent tourne.
+ *  `thread` : null pendant la première lecture ; `failed` : lecture impossible. */
+export function useSubagent(toolUseId: string): { thread: SubagentThread | null; failed: boolean } {
+  const source = useContext(ToolResultSource);
+  const [state, setState] = useState<{ thread: SubagentThread | null; failed: boolean }>({ thread: null, failed: false });
+  useEffect(() => {
+    if (!source) return;
+    let alive = true;
+    let busy = false;
+    let again = false;
+    let finished = false;
+    const pull = async () => {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        do {
+          again = false;
+          try {
+            const thread = await conversationApi.subagent(source.sessionId, source.cwd, toolUseId);
+            if (!alive) return;
+            finished = thread.finished;
+            setState({ thread, failed: false });
+          } catch {
+            if (alive) setState((s) => (s.thread ? s : { thread: null, failed: true }));
+          }
+        } while (again && alive);
+      } finally {
+        busy = false;
+      }
+    };
+    pull();
+    const unlisten = listen<string>("conversation-changed", (e) => {
+      if (e.payload === source.sessionId && !finished) pull();
+    });
+    return () => {
+      alive = false;
+      unlisten.then((f) => f());
+    };
+  }, [source, toolUseId]);
+  return source ? state : { thread: null, failed: true };
+}
 
 // ---- Résultats d'outils chargés au dépliage ----------------------------------------------
 

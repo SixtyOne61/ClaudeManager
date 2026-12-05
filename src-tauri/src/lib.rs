@@ -30,6 +30,7 @@ mod search;
 mod sessions;
 mod shell_env;
 mod skills;
+mod subagents;
 mod suggestions;
 mod ui_error;
 mod usage;
@@ -225,6 +226,17 @@ fn tool_result_read(state: State<AppState>, session_id: String, cwd: Option<Stri
     conversation::locate(state.scanner.root(), &session_id, cwd.as_deref())
         .and_then(|path| conversation::read_tool_result(&path, offset, line, &tool_use_id))
         .ok_or_else(|| "tool result not found".to_string())
+}
+
+/// Fil du sous-agent lancé par l'appel `tool_use_id` (conversation-vivante 06), demandé au
+/// dépliage de l'action `Task` / `Agent`, puis relu à chaque `conversation-changed` tant qu'il
+/// tourne. Conversation ou fil introuvable : `found: false`.
+#[tauri::command(async)]
+fn subagent_read(state: State<AppState>, session_id: String, cwd: Option<String>, tool_use_id: String) -> Result<subagents::Subagent, String> {
+    actions::validate_session_id(&session_id)?;
+    Ok(conversation::locate(state.scanner.root(), &session_id, cwd.as_deref())
+        .map(|path| subagents::read(&path, &tool_use_id))
+        .unwrap_or_default())
 }
 
 /// Export Markdown d'une conversation (conversation-vivante 08) : le `.jsonl` complet est
@@ -946,6 +958,14 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
                     let _ = tx_exch.send((stem.to_string_lossy().to_string(), p.clone()));
                 }
             }
+            // projet/session/subagents/agent-….jsonl (4) : fil d'un sous-agent, relu par
+            // l'interface s'il est déplié (conversation-vivante 06).
+            if is_jsonl && depth == 4 {
+                let session = p.parent().filter(|d| d.file_name().is_some_and(|n| n == "subagents")).and_then(Path::parent);
+                if let Some(name) = session.and_then(Path::file_name) {
+                    let _ = tx_conv.send(name.to_string_lossy().to_string());
+                }
+            }
         }
         if relevant {
             let _ = tx.send(());
@@ -1155,6 +1175,7 @@ pub fn run() {
             search_all,
             conversation_read,
             tool_result_read,
+            subagent_read,
             conversation_export,
             conversation_tool_preview,
             list_slash_commands,

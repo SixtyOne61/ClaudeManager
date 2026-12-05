@@ -299,6 +299,11 @@ function demoTranscript(): ConversationEntry[] {
     { kind: "toolResult", line: 12, toolUseId: "t6", text: "Capture d'écran prise.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 12, uuid: "d12c", id: "t7", name: "Read", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.test.js", detail: null, path: null, diff: null, diffTruncated: false },
     { kind: "toolResult", line: 12, toolUseId: "t7", text: "1\timport { toggleMenu } from './menu.js';", isError: false, truncated: false, size: 0, offset: 0, partial: false },
+    // Sous-agents (fil lu au dépliage, voir fakeSubagentRead) : l'un se déroule, l'autre est introuvable.
+    { kind: "tool", line: 12, uuid: "d12e", id: "ag1", name: "Agent", title: "Chercher les autres menus", detail: null, path: null, diff: null, diffTruncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "ag1", text: "Async agent launched successfully.\nagentId: a1b2c3", isError: false, truncated: false, size: 0, offset: 0, partial: false },
+    { kind: "tool", line: 12, uuid: "d12f", id: "ag2", name: "Task", title: "Relire l'accessibilité", detail: null, path: null, diff: null, diffTruncated: false },
+    { kind: "toolResult", line: 12, toolUseId: "ag2", text: "Deux boutons sans libellé dans l'en-tête.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "assistant", line: 12, uuid: "d12d", text: "Le test attendait l'ancien comportement : je le mets à jour." },
     { kind: "user", line: 13, uuid: "d13", text: "/model opus", command: true },
     { kind: "notice", line: 14, uuid: "d14", text: "Modèle : opus" },
@@ -579,6 +584,52 @@ async function fakeToolResultRead(a: Record<string, unknown>): Promise<string> {
   if (!r || r.kind !== "toolResult") throw new Error("tool result not found");
   await new Promise((done) => setTimeout(done, 600));
   return r.text;
+}
+
+// ---- Fil d'un sous-agent (comme subagent_read) -------------------------------------------
+// Le sous-agent « ag1 » de la transcription de démonstration avance à chaque lecture (deux
+// entrées de plus, `conversation-changed` 1,5 s après) jusqu'à son rapport final ; les autres
+// sont introuvables (« Fil du sous-agent indisponible »).
+
+const subagentSteps = new Map<string, number>();
+
+function demoSubagent(): ConversationEntry[] {
+  const tool = (id: string, name: string, title: string): ConversationEntry => ({ kind: "tool", line: 0, uuid: null, id, name, title, detail: null, path: null, diff: null, diffTruncated: false });
+  const result = (id: string, text: string, isError = false): ConversationEntry => ({ kind: "toolResult", line: 0, toolUseId: id, text, isError, truncated: false, size: text.length, offset: 0, partial: false });
+  return [
+    { kind: "user", line: 0, uuid: null, text: "Cherche les autres menus du site qui utilisent `classList.add('open')` et liste-les.", command: false },
+    { kind: "assistant", line: 1, uuid: null, text: "Je cherche les menus dans `src/`." },
+    tool("s1", "Grep", "classList.add('open')"),
+    result("s1", "src/menu.js:3\nsrc/footer.js:12"),
+    tool("s2", "Read", "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\footer.js"),
+    result("s2", "12\tfooter.classList.add('open');"),
+    tool("s3", "Bash", "npm test -- footer"),
+    result("s3", "Exit code 1", true),
+    { kind: "assistant", line: 5, uuid: null, text: "Le pied de page a **le même défaut** que le menu." },
+  ];
+}
+
+async function fakeSubagentRead(a: Record<string, unknown>) {
+  const sessionId = String(a.sessionId);
+  await new Promise((done) => setTimeout(done, 300));
+  if (a.toolUseId !== "ag1") return { found: false, agentType: null, entries: [], headSkipped: false, finished: false, result: null };
+  const key = `${sessionId}:ag1`;
+  const step = subagentSteps.get(key) ?? 0;
+  const all = demoSubagent();
+  const shown = Math.min(all.length, 2 + step * 2);
+  const finished = shown >= all.length;
+  if (!finished) {
+    subagentSteps.set(key, step + 1);
+    setTimeout(() => changed(sessionId), 1500);
+  }
+  return {
+    found: true,
+    agentType: "Explore",
+    entries: all.slice(0, shown),
+    headSkipped: false,
+    finished,
+    result: finished ? "Deux menus concernés :\n\n- `src/menu.js` (corrigé)\n- `src/footer.js` : même `classList.add('open')`, test en échec." : null,
+  };
 }
 
 // ---- Faux états des conversations (hooks) ---------------------------------------------
@@ -1139,6 +1190,7 @@ export function installDevMock() {
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);
     if (cmd === "tool_result_read") return fakeToolResultRead(a);
+    if (cmd === "subagent_read") return fakeSubagentRead(a);
     if (cmd === "conversation_tool_preview") return fakeToolPreview(a);
     if (cmd === "hub_messages") return fakeHubMessages(String(a.hubId));
     if (cmd === "messaging_directory") return fakeNames;

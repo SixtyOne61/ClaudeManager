@@ -86,6 +86,14 @@ export default {
   "conversation.actions.resultUnavailable": "Full result not found: only its beginning is shown (the terminal shows all of it).",
   "conversation.actions.resultTruncated": "Result truncated: the rest is visible in the terminal.",
 
+  // Subagent thread, expanded under its action (src/components/ConversationActions.tsx)
+  "conversation.subagent.loading": "Loading the subagent's thread…",
+  "conversation.subagent.unavailable": "Subagent thread unavailable",
+  "conversation.subagent.running": "Running…",
+  "conversation.subagent.prompt": "Prompt",
+  "conversation.subagent.result": "Result",
+  "conversation.subagent.headSkipped": "Very long thread: only the end is shown.",
+
   // Conversation footer (src/components/ConversationFooter.tsx)
   "conversation.footer.modelDefault": "Default",
   "conversation.footer.modelOpus1m": "Opus (1M context)",

@@ -2,7 +2,8 @@
 // consécutives entre deux textes forment une seule ligne compacte (dernière action, ou
 // « N actions · dernière : … »), qui se déplie en une liste d'actions d'une ligne chacune ;
 // une action dépliée montre ses détails (paramètres, sortie, différence de code).
-// Les erreurs restent visibles sur la ligne repliée.
+// Les erreurs restent visibles sur la ligne repliée. Une action `Task` / `Agent` dépliée
+// montre le fil de son sous-agent (lu à ce moment-là, relu tant qu'il tourne).
 
 import { memo, useEffect, useMemo, useState } from "react";
 import {
@@ -23,7 +24,8 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { useToolResultText, type Action, type DiffLine, type Todo } from "../conversation";
+import { useSubagent, useToolResultText, type Action, type ConversationEntry, type DiffLine, type SubagentThread, type Todo, type ToolResultEntry } from "../conversation";
+import { renderMarkdown } from "../markdown";
 import { t } from "../i18n";
 import { highlightDiff, langFromPath, loadHighlighter, useHighlighter } from "../highlight";
 
@@ -181,6 +183,11 @@ const ActionItem = memo(function ActionItem({ action, display }: { action: Actio
 });
 
 function ActionDetails({ action, display }: { action: Action; display: ToolDisplay }) {
+  const name = action.tool.name;
+  return name === "Task" || name === "Agent" ? <SubagentDetails action={action} display={display} /> : <ToolDetails action={action} display={display} />;
+}
+
+function ToolDetails({ action, display }: { action: Action; display: ToolDisplay }) {
   const { tool, result } = action;
   // Lecture de fichier : contenu replié entièrement ; modification réussie : message de l'outil masqué.
   const isRead = tool.name === "Read";
@@ -203,6 +210,100 @@ function ActionDetails({ action, display }: { action: Action; display: ToolDispl
     </div>
   );
 }
+
+/**
+ * Détails d'une action `Task` / `Agent` : le fil du sous-agent, demandé au dépliage (pas
+ * avant), avec son type et son résultat final. Fil introuvable : message, et le résultat de
+ * l'appel tel que Claude Code l'a écrit.
+ */
+function SubagentDetails({ action, display }: { action: Action; display: ToolDisplay }) {
+  const { thread, failed } = useSubagent(action.tool.id);
+  const unavailable = failed || (thread != null && !thread.found);
+  return (
+    <div className="action-details">
+      {display.input && <pre className="action-input">{display.input}</pre>}
+      {!thread && !failed && (
+        <div className="action-detail">
+          <Loader2 size={12} className="spin" /> {t("conversation.subagent.loading")}
+        </div>
+      )}
+      {thread?.found && <SubagentThreadView thread={thread} />}
+      {unavailable && <div className="tool-truncated">{t("conversation.subagent.unavailable")}</div>}
+      {unavailable && action.result && <CallResult result={action.result} />}
+    </div>
+  );
+}
+
+/** Résultat de l'appel lui-même (texte complet demandé comme pour les autres actions). */
+function CallResult({ result }: { result: ToolResultEntry }) {
+  const full = useToolResultText(result);
+  return <FoldedText text={full.text} truncated={result.truncated} startFolded={false} error={result.isError} />;
+}
+
+/** Texte Markdown du sous-agent (rendu en mémoire, comme les réponses de Claude). */
+function SubagentText({ text, className }: { text: string; className: string }) {
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  return <div className={className + " markdown"} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/** Fil d'un sous-agent, en retrait : consigne, textes, actions compactes, résultat final. */
+const SubagentThreadView = memo(function SubagentThreadView({ thread }: { thread: SubagentThread }) {
+  const results = useMemo(() => {
+    const byId = new Map<string, ToolResultEntry>();
+    for (const e of thread.entries) if (e.kind === "toolResult") byId.set(e.toolUseId, e);
+    return byId;
+  }, [thread.entries]);
+  const item = (e: ConversationEntry, i: number) => {
+    switch (e.kind) {
+      case "user":
+        return (
+          <div key={i} className="subagent-prompt">
+            <div className="subagent-label">{t("conversation.subagent.prompt")}</div>
+            <FoldedText text={e.text} truncated={false} startFolded={false} error={false} />
+          </div>
+        );
+      case "assistant":
+        return <SubagentText key={i} text={e.text} className="subagent-text" />;
+      case "tool": {
+        const action = { tool: e, result: results.get(e.id) };
+        return (
+          <div key={i} className={"action-row subagent-action" + (action.result?.isError ? " error" : "")}>
+            <ActionLine action={action} display={toolDisplay(e.name, e.title, e.todos)} />
+          </div>
+        );
+      }
+      case "notice":
+        return (
+          <div key={i} className="subagent-notice">
+            {e.text}
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
+  return (
+    <div className="subagent-thread">
+      <div className="subagent-head">
+        <Bot size={12} />
+        <span>{thread.agentType ?? t("conversation.actions.subagent")}</span>
+        {!thread.finished && (
+          <span className="subagent-running">
+            <Loader2 size={12} className="spin" /> {t("conversation.subagent.running")}
+          </span>
+        )}
+      </div>
+      {thread.headSkipped && <div className="subagent-notice">{t("conversation.subagent.headSkipped")}</div>}
+      {thread.entries.map(item)}
+      {thread.result && (
+        <div className="subagent-result">
+          <div className="subagent-label">{t("conversation.subagent.result")}</div>
+          <SubagentText text={thread.result} className="subagent-text" />
+        </div>
+      )}
+    </div>
+  );
+});
 
 export function DiffView({ lines, truncated, path }: { lines: DiffLine[]; truncated: boolean; path: string | null }) {
   const [open, setOpen] = useState(false);
