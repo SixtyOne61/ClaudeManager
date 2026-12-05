@@ -11,24 +11,25 @@
 // - SUGGESTION_RULES                  présentation de chaque règle : texte, action, réglage
 // - dismissSuggestion(cfg, s)         « Ignorer » (jusqu'au palier suivant), à enregistrer
 // - hubSuggestionData(s)              données de la règle « hub » (deux conversations qui ont échangé)
-// - noteTyping(id, cfg)               frappe dans une conversation : règle « conversation ancienne »
-// - dismissStale / forgetStale        « Ignorer » et fermeture pour cette règle (en mémoire)
+// - noteTyping(id, cfg, cold)         frappe : bandeau « cache expiré » s'il n'est pas déjà venu
+// - dismissLocal / forgetLocal        bandeau de frappe retiré (hand off, Ignorer, fermeture)
+// - noteReply(id, at)                 nouvelle réponse : le bandeau de frappe n'a plus lieu d'être
+// - cacheBannerSeen(id, replyAt)      bandeau « cache expiré » déjà vu pour cette pause
 // - suggestionSettings(cfg)           réglages, avec leurs valeurs par défaut
 // - setRuleEnabled / setContextThreshold   modification des réglages
-// - cacheAlertThreshold(cfg, id)      règle « cache expiré » : seuil de l'alerte avant envoi, ou null
+// - cacheAlertThreshold(cfg, id)      règle « cache expiré » : seuil (%) de l'alerte avant envoi, ou null
 // - muteCacheAlert(cfg, id)           « Ne plus prévenir pour cette conversation »
 //
 // Ajouter une règle : la détection dans suggestions.rs (`RULES`), puis sa présentation ici
-// dans SUGGESTION_RULES. Exception : la règle « conversation ancienne » se déclenche à la
-// frappe, donc côté interface (voir plus bas), et ses suggestions sont ajoutées à celles du
-// backend. Une règle sans bandeau (fenêtre au moment d'une action, comme le
+// dans SUGGESTION_RULES. Exception : le bandeau « cache expiré » vient aussi à la première
+// frappe, côté interface (voir plus bas), et s'ajoute alors aux suggestions du backend. Une règle sans bandeau (fenêtre au moment d'une action, comme le
 // worktree à la troisième conversation) peut n'y déclarer que son libellé de réglage.
 
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Config, SuggestionSettings } from "./api";
-import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN, DEFAULT_CACHE_ALERT_TOKENS, coldResumeCovers } from "./cacheWarning";
+import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN, DEFAULT_CACHE_ALERT_PERCENT } from "./cacheWarning";
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
@@ -98,6 +99,8 @@ export interface SuggestionRuleUi {
   action?: { id: string; label: (s: Suggestion) => string };
   /** Explication de « Ignorer » (info-bulle, lue dans la langue courante). */
   readonly dismissHint?: string;
+  /** Absente des réglages : commandée par le réglage d'une autre règle. */
+  readonly inSettings?: false;
 }
 
 /** Règle « Troisième conversation dans le même dossier » (fenêtre à la création, sans bandeau). */
@@ -106,20 +109,18 @@ export const RULE_WORKTREE = "worktree";
 /** Identifiant de l'action « Hand off » (règle « Contexte rempli »). */
 export const ACTION_HAND_OFF = "handoff";
 
-/** Règle « Conversation ancienne » : détectée ici, à la première frappe (voir noteTyping). */
-export const RULE_STALE = "stale";
-
 /** Règle « Perforce » : la changelist de conversation n'a pas pu ouvrir un fichier (voir
  *  src-tauri/src/vcs/changelist.rs). Donnée `message` : texte brut de p4. */
 export const RULE_P4 = "p4";
 
-/** Règle « Cache expiré » : alerte avant envoi quand le cache a probablement expiré sur un
- *  gros contexte (carte au-dessus de la zone de saisie, voir src/cacheWarning.ts ; sans bandeau). */
+/** Règle « Cache expiré sur une grosse conversation » : le cache a probablement expiré et le
+ *  contexte dépasse `cacheAlertPercent` %. Son seul réglage commande le bandeau RULE_COLD_RESUME
+ *  (à la reprise, ou à la première frappe) et, s'il n'a pas été vu, la carte avant l'envoi. */
 export const RULE_CACHE = "cache";
 
-/** Règle « Reprise sans cache » : conversation reprise (`claude --resume`) alors que son cache
- *  avait expiré, sur un contexte de plus de `cacheAlertTokens` (seuil partagé avec RULE_CACHE) ;
- *  détectée par suggestions.rs. Données : `tokens` (contexte), `idleMs` (pause avant la reprise). */
+/** Bandeau de la règle « cache expiré » : à la reprise (`claude --resume`, détecté par
+ *  suggestions.rs) ou à la première frappe (ici, noteTyping). Données : `tokens` (contexte),
+ *  `idleMs` (pause depuis la dernière réponse). « Ignorer » vaut jusqu'à la réponse suivante. */
 export const RULE_COLD_RESUME = "cold_resume";
 
 /** Règle « Conversations qui ont échangé » : les regrouper dans un hub. */
@@ -168,12 +169,6 @@ export function formatAge(ms: number): string {
   return t("suggestions.age.days", { n: Math.round(h / 24) });
 }
 
-/** Texte du bandeau de la règle « conversation ancienne ». */
-function staleText(s: Suggestion): string {
-  const age = formatAge(Number(s.data.ageMs ?? 0));
-  return t("suggestions.stale.text", { age, percent: percentOf(s) });
-}
-
 /** Contexte en milliers de jetons (donnée `tokens` de la règle « reprise sans cache »). */
 const kTokens = (s: Suggestion) => Math.round(Number(s.data.tokens ?? 0) / 1000);
 
@@ -190,20 +185,6 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
     text: (s) => t("suggestions.context.text", { percent: percentOf(s) }),
     hint: (s) => t("suggestions.context.hint", { percent: percentOf(s) }),
     action: { id: ACTION_HAND_OFF, label: () => t("suggestions.action.handOff") },
-  },
-  [RULE_STALE]: {
-    get label() {
-      return t("suggestions.stale.label");
-    },
-    get description() {
-      return t("suggestions.stale.description");
-    },
-    text: staleText,
-    hint: (s) => t("suggestions.stale.hint", { age: formatAge(Number(s.data.ageMs ?? 0)) }),
-    action: { id: ACTION_HAND_OFF, label: () => t("suggestions.action.handOff") },
-    get dismissHint() {
-      return t("suggestions.stale.dismissHint");
-    },
   },
   [RULE_HUB]: {
     get label() {
@@ -240,7 +221,7 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
       return t("suggestions.p4.dismissHint");
     },
   },
-  // Sans bandeau : carte avant l'envoi (ConversationInput).
+  // Réglage du bandeau RULE_COLD_RESUME et de la carte avant l'envoi (ConversationInput).
   [RULE_CACHE]: {
     get label() {
       return t("suggestions.cache.label");
@@ -249,8 +230,9 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
       return t("suggestions.cache.description");
     },
   },
-  // Dès la reprise ; la carte avant l'envoi (RULE_CACHE) reste le dernier garde-fou.
+  // Bandeau de RULE_CACHE (réglage commun) : à la reprise ou à la première frappe.
   [RULE_COLD_RESUME]: {
+    inSettings: false,
     get label() {
       return t("suggestions.coldResume.label");
     },
@@ -283,45 +265,26 @@ export const DEFAULT_CONTEXT_THRESHOLD = 60;
 export const CONTEXT_THRESHOLD_MIN = 10;
 export const CONTEXT_THRESHOLD_MAX = 95;
 
-/** Règle « conversation ancienne » : inactivité (minutes) et contexte (%) par défaut, et bornes
- *  (mêmes valeurs que config.rs). */
-export const DEFAULT_STALE_MINUTES = 60;
-export const STALE_MINUTES_MIN = 5;
-export const STALE_MINUTES_MAX = 7 * 24 * 60;
-export const DEFAULT_STALE_PERCENT = 30;
-export const STALE_PERCENT_MIN = 5;
-export const STALE_PERCENT_MAX = 95;
-
 export function suggestionSettings(cfg: Config): Required<SuggestionSettings> {
   return {
     disabled: cfg.suggestions?.disabled ?? [],
     contextThreshold: cfg.suggestions?.contextThreshold ?? DEFAULT_CONTEXT_THRESHOLD,
-    staleMinutes: cfg.suggestions?.staleMinutes ?? DEFAULT_STALE_MINUTES,
-    stalePercent: cfg.suggestions?.stalePercent ?? DEFAULT_STALE_PERCENT,
-    cacheAlertTokens: cfg.suggestions?.cacheAlertTokens ?? DEFAULT_CACHE_ALERT_TOKENS,
+    cacheAlertPercent: cfg.suggestions?.cacheAlertPercent ?? DEFAULT_CACHE_ALERT_PERCENT,
   };
 }
 
 const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));
 
-export function setStaleMinutes(cfg: Config, minutes: number): Config {
-  return { ...cfg, suggestions: { ...suggestionSettings(cfg), staleMinutes: clamp(minutes, STALE_MINUTES_MIN, STALE_MINUTES_MAX) } };
+export function setCacheAlertPercent(cfg: Config, pct: number): Config {
+  return { ...cfg, suggestions: { ...suggestionSettings(cfg), cacheAlertPercent: clamp(pct, CACHE_ALERT_PERCENT_MIN, CACHE_ALERT_PERCENT_MAX) } };
 }
 
-export function setStalePercent(cfg: Config, pct: number): Config {
-  return { ...cfg, suggestions: { ...suggestionSettings(cfg), stalePercent: clamp(pct, STALE_PERCENT_MIN, STALE_PERCENT_MAX) } };
-}
-
-export function setCacheAlertTokens(cfg: Config, tokens: number): Config {
-  return { ...cfg, suggestions: { ...suggestionSettings(cfg), cacheAlertTokens: clamp(tokens, CACHE_ALERT_TOKENS_MIN, CACHE_ALERT_TOKENS_MAX) } };
-}
-
-/** Seuil (jetons) de l'alerte « cache expiré » pour une conversation ; null si la règle est
+/** Seuil (% du contexte) de l'alerte « cache expiré » pour une conversation ; null si la règle est
  *  coupée ou si l'utilisateur a demandé de ne plus prévenir pour cette conversation. */
 export function cacheAlertThreshold(cfg: Config, sessionId: string): number | null {
   if (!isRuleEnabled(cfg, RULE_CACHE)) return null;
   if (cfg.conversations[sessionId]?.dismissedSuggestions?.[RULE_CACHE]) return null;
-  return suggestionSettings(cfg).cacheAlertTokens;
+  return suggestionSettings(cfg).cacheAlertPercent;
 }
 
 /** « Ne plus prévenir pour cette conversation » : enregistré comme une suggestion ignorée
@@ -381,11 +344,12 @@ function set(p: Payload) {
   rebuild();
 }
 
-/** Reconstruit l'instantané : suggestions du backend, plus celles de la règle « conversation ancienne ». */
+/** Reconstruit l'instantané : suggestions du backend, plus les bandeaux de frappe. */
 function rebuild() {
   const p = backend;
   const bySession = new Map<string, Suggestion[]>();
-  for (const s of [...p.suggestions, ...stale.values()]) {
+  for (const s of p.suggestions) if (s.rule === RULE_COLD_RESUME) markSeen(s.sessionId, s.since ?? 0);
+  for (const s of [...p.suggestions, ...typed.values()]) {
     const list = bySession.get(s.sessionId);
     if (list) list.push(s);
     else bySession.set(s.sessionId, [s]);
@@ -438,48 +402,70 @@ export function hasSuggestion(snap: SuggestionsSnapshot, ids: Iterable<string>):
   return false;
 }
 
-// ---- Règle « conversation ancienne » (côté interface) ---------------------------------------
-// Le cache de contexte de Claude expire : le premier message après une longue pause fait relire
-// tout le contexte au prix fort. À la première frappe dans une conversation inactive depuis plus
-// de `staleMinutes` et dont le contexte dépasse `stalePercent`, un bandeau propose un hand off.
-// Rien à la simple ouverture (on peut vouloir juste relire). « Ignorer » vaut tant que la
-// conversation reste ouverte : rien n'est enregistré.
+// ---- Bandeau « cache expiré » à la première frappe (côté interface) -------------------------
+// Le backend le montre à la reprise d'une conversation (`claude --resume`). Une conversation
+// restée ouverte n'est pas reprise : à la première frappe après l'expiration du cache, le même
+// bandeau (règle RULE_COLD_RESUME) est ajouté ici, s'il n'est pas déjà venu pour cette pause.
+// « Ignorer » est enregistré comme pour celui du backend (jusqu'à la réponse suivante). La carte
+// avant l'envoi ne vient que si aucun bandeau n'a été vu pour cette pause (cacheBannerSeen).
 
-const stale = new Map<string, Suggestion>();
-/** Conversations où le bandeau a déjà été montré depuis leur ouverture. */
-const staleSeen = new Set<string>();
+/** Bandeau ajouté à la frappe, par conversation. */
+const typed = new Map<string, Suggestion>();
+/** Dernière réponse (ms) pour laquelle le bandeau a été montré ou ignoré, par conversation. */
+const seen = new Map<string, number>();
 
-/** Frappe de l'utilisateur dans une conversation (terminal intégré ou zone de saisie). */
-export function noteTyping(sessionId: string, cfg: Config, now = Date.now()) {
-  if (staleSeen.has(sessionId) || !isRuleEnabled(cfg, RULE_STALE)) return;
-  const ctx = getSuggestions().contexts.get(sessionId);
-  if (!ctx) return;
-  const settings = suggestionSettings(cfg);
-  const ageMs = now - ctx.at;
-  // Vérifié à chaque frappe (simples lectures en mémoire) : un onglet resté ouvert sans
-  // activité peut devenir ancien. Le bandeau n'est montré qu'une fois par ouverture.
-  if (ageMs < settings.staleMinutes * 60_000 || ctx.usedPercentage < settings.stalePercent) return;
-  // Hand off déjà proposé à la reprise (règle « reprise sans cache ») : pas de second bandeau.
-  const shown = suggestionsOf(getSuggestions(), sessionId).some((s) => s.rule === RULE_COLD_RESUME);
-  if (coldResumeCovers(shown, cfg.conversations[sessionId]?.dismissedSuggestions?.[RULE_COLD_RESUME]?.at, ctx.at)) return;
-  staleSeen.add(sessionId);
-  stale.set(sessionId, { rule: RULE_STALE, sessionId, key: RULE_STALE, level: 0, since: ctx.at, data: { percent: ctx.usedPercentage, ageMs } });
+function markSeen(sessionId: string, replyAt: number) {
+  if ((seen.get(sessionId) ?? -1) < replyAt) seen.set(sessionId, replyAt);
+}
+
+/** Cache expiré sur un gros contexte, vu à la frappe (voir cacheWarningTokens). */
+export interface ColdInfo {
+  /** Contexte qui sera relu sans cache, en jetons. */
+  tokens: number;
+  /** Dernière réponse (ms). */
+  replyAt: number;
+}
+
+/** Frappe de l'utilisateur dans une conversation (terminal intégré ou zone de saisie) ; `cold` :
+ *  cache expiré sur un contexte au-dessus du seuil (null sinon, ou règle coupée / muette). */
+export function noteTyping(sessionId: string, cfg: Config, cold: ColdInfo | null, now = Date.now()) {
+  if (!cold || !isRuleEnabled(cfg, RULE_CACHE)) return;
+  // Déjà ignoré depuis la dernière réponse (ici ou à la reprise) : vu, rien de plus.
+  const d = cfg.conversations[sessionId]?.dismissedSuggestions?.[RULE_COLD_RESUME];
+  if (d && d.at >= cold.replyAt) markSeen(sessionId, cold.replyAt);
+  if (cacheBannerSeen(sessionId, cold.replyAt)) return;
+  markSeen(sessionId, cold.replyAt);
+  typed.set(sessionId, {
+    rule: RULE_COLD_RESUME,
+    sessionId,
+    key: RULE_COLD_RESUME,
+    level: 1,
+    since: cold.replyAt,
+    data: { tokens: cold.tokens, idleMs: now - cold.replyAt },
+  });
   rebuild();
 }
 
-/** « Ignorer » ou hand off lancé : le bandeau disparaît jusqu'à la fermeture de la conversation. */
-export function dismissStale(sessionId: string) {
-  if (stale.delete(sessionId)) rebuild();
+/** Le bandeau « cache expiré » a déjà été montré (ou ignoré) depuis la réponse `replyAt`. */
+export function cacheBannerSeen(sessionId: string, replyAt: number): boolean {
+  return (seen.get(sessionId) ?? -1) >= replyAt;
 }
 
-/** Conversation fermée : sa prochaine ouverture repart de zéro. */
-export function forgetStale(sessionId: string) {
-  staleSeen.delete(sessionId);
-  dismissStale(sessionId);
+/** Hand off lancé ou « Ignorer » : le bandeau de frappe disparaît. */
+export function dismissLocal(sessionId: string) {
+  if (typed.delete(sessionId)) rebuild();
 }
 
-/** Suggestion propre à l'interface, dont « Ignorer » n'est pas enregistré dans la configuration. */
-export const isLocalSuggestion = (s: Suggestion) => s.rule === RULE_STALE;
+/** Conversation fermée. */
+export function forgetLocal(sessionId: string) {
+  dismissLocal(sessionId);
+}
+
+/** Nouvelle réponse : le prix est payé, le cache est chaud ; le bandeau de frappe disparaît. */
+export function noteReply(sessionId: string, replyAt: number | null) {
+  const s = typed.get(sessionId);
+  if (s && replyAt != null && replyAt > (s.since ?? 0)) dismissLocal(sessionId);
+}
 
 /** Info-bulle de l'icône 💡 d'une conversation. */
 export function suggestionHint(list: readonly Suggestion[]): string {

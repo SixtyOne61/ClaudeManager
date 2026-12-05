@@ -267,6 +267,41 @@ pub fn cache_ttl_ms(meta: &Meta) -> u64 {
     }
 }
 
+/// Fenêtre de contexte (jetons) d'un modèle quand la ligne d'état ne l'a pas encore donnée :
+/// mêmes règles que `contextWindow` dans src/models.ts (1 M pour `[1m]`, Fable / Mythos, Opus
+/// et Sonnet à partir de 4.6, Haiku à partir de 5 ; 200 k pour les plus anciens ; inconnue sinon).
+pub fn context_window(id: &str) -> Option<u64> {
+    if id.to_ascii_lowercase().ends_with("[1m]") {
+        return Some(1_000_000);
+    }
+    let rest = id.strip_prefix("claude-")?;
+    let mut parts = rest.split('-');
+    let family = parts.next()?.to_ascii_lowercase();
+    let major: u32 = parts.next()?.parse().ok()?;
+    // Mineure sur 1 ou 2 chiffres ; une date (8 chiffres) n'en est pas une.
+    let minor = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let version = major * 10 + minor;
+    let (one_m_from, two_hundred_k_from) = match family.as_str() {
+        "fable" | "mythos" => return Some(1_000_000),
+        "opus" | "sonnet" => (46, 40),
+        "haiku" => (50, 40),
+        _ => return None,
+    };
+    if version >= one_m_from {
+        Some(1_000_000)
+    } else {
+        (version >= two_hundred_k_from).then_some(200_000)
+    }
+}
+
+/// Fenêtre de contexte du modèle de la dernière réponse (l'annonce `[1m]` prime si elle
+/// porte sur ce modèle), voir [`context_window`].
+pub fn meta_context_window(meta: &Meta) -> Option<u64> {
+    let ident = meta.model_identity.as_ref().map(|i| i.id.as_str());
+    let same = ident.is_some_and(|i| meta.model.as_deref().is_none_or(|m| i.trim_end_matches("[1m]") == m));
+    if same { ident.and_then(context_window) } else { meta.model.as_deref().and_then(context_window) }
+}
+
 /// Trouve le fichier d'une conversation : d'abord dans le dossier du répertoire de travail
 /// (`cwd` encodé comme le fait Claude Code), sinon dans n'importe quel dossier projet.
 pub fn locate(root: &Path, session_id: &str, cwd: Option<&str>) -> Option<PathBuf> {
@@ -1325,5 +1360,26 @@ Bonjour
             });
             println!("{} octets, {:?}, tête sautée {}, {:?}", std::fs::metadata(p).unwrap().len(), t.elapsed(), c.head_skipped, kinds);
         }
+    }
+
+    #[test]
+    fn context_window_follows_models_ts() {
+        assert_eq!(context_window("claude-opus-5-5"), Some(1_000_000));
+        assert_eq!(context_window("claude-opus-5[1m]"), Some(1_000_000));
+        assert_eq!(context_window("claude-sonnet-4-5-20250929"), Some(200_000));
+        assert_eq!(context_window("claude-sonnet-4-6"), Some(1_000_000));
+        assert_eq!(context_window("claude-haiku-4-5"), Some(200_000));
+        assert_eq!(context_window("claude-haiku-5"), Some(1_000_000));
+        assert_eq!(context_window("claude-fable-5-2"), Some(1_000_000));
+        assert_eq!(context_window("claude-3-opus"), None);
+        assert_eq!(context_window("<synthetic>"), None);
+        let meta = Meta {
+            model: Some("claude-sonnet-4-5".into()),
+            model_identity: Some(ModelIdentity { id: "claude-sonnet-4-5[1m]".into(), name: None }),
+            ..Default::default()
+        };
+        assert_eq!(meta_context_window(&meta), Some(1_000_000));
+        let other = Meta { model_identity: Some(ModelIdentity { id: "claude-opus-5[1m]".into(), name: None }), ..meta.clone() };
+        assert_eq!(meta_context_window(&other), Some(200_000));
     }
 }

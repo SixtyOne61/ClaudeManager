@@ -56,7 +56,7 @@ const MODEL_CHOICES: { arg: string; label: () => string; family: string | null; 
 /** Modèle affiché : le dernier changement par `/model` s'il est plus récent que la dernière
  *  réponse ou annonce ; sinon l'annonce de Claude Code (nom lisible, `[1m]`) si elle porte sur
  *  le même modèle que la dernière réponse, sinon le modèle de la dernière réponse. */
-function currentModel(meta: ConversationMeta): { id: string; name: string } | null {
+export function currentModel(meta: ConversationMeta): { id: string; name: string } | null {
   const sw = meta.modelSwitch;
   if (sw && (meta.modelLine == null || sw.line > meta.modelLine)) {
     return { id: modelIdFromName(sw.name) ?? sw.name, name: sw.name };

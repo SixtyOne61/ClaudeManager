@@ -7,8 +7,8 @@
 // - cacheState(meta, now)        cache chaud (temps restant) ou expiré, null sans réponse
 // - contextTokens(meta)          contexte de la dernière réponse (entrée + cache écrit + lu)
 // - cacheWarningTokens(input)    alerte avant envoi : jetons qui seront relus sans cache, ou null
+// - cacheAlertTokens(pct, window) seuil de l'alerte en jetons (pourcentage de la fenêtre)
 // - formatRemaining(ms)          « 3 min », « 45 s » : compte à rebours de la pastille
-// - coldResumeCovers(…)          la règle « reprise sans cache » a déjà proposé le hand off
 
 import type { ConversationMeta } from "./conversation";
 
@@ -16,11 +16,20 @@ import type { ConversationMeta } from "./conversation";
  *  `cache_ttl_ms` côté Rust, qui fournit sinon la valeur). */
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
 
-/** Seuil par défaut de l'alerte, en jetons (même valeur que `DEFAULT_CACHE_ALERT_TOKENS`
- *  dans config.rs et `LARGE_CONTEXT_TOKENS` dans skills.rs), et bornes du réglage. */
-export const DEFAULT_CACHE_ALERT_TOKENS = 60_000;
-export const CACHE_ALERT_TOKENS_MIN = 10_000;
-export const CACHE_ALERT_TOKENS_MAX = 1_000_000;
+/** Seuil par défaut de l'alerte, en pourcentage du contexte (même valeur que
+ *  `DEFAULT_CACHE_ALERT_PERCENT` dans config.rs), et bornes du réglage. */
+export const DEFAULT_CACHE_ALERT_PERCENT = 30;
+export const CACHE_ALERT_PERCENT_MIN = 5;
+export const CACHE_ALERT_PERCENT_MAX = 95;
+/** Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que
+ *  `FALLBACK_CONTEXT_WINDOW` dans suggestions.rs). */
+export const FALLBACK_CONTEXT_WINDOW = 200_000;
+
+/** Seuil de l'alerte en jetons : `percent` % de la fenêtre de contexte (200 k si inconnue),
+ *  comme `cache_alert_tokens` dans suggestions.rs. */
+export function cacheAlertTokens(percent: number, window: number | null | undefined): number {
+  return Math.floor(((window ?? FALLBACK_CONTEXT_WINDOW) * percent) / 100);
+}
 
 type CacheMeta = Pick<ConversationMeta, "usage" | "usageAt" | "cacheTtlMs">;
 
@@ -65,14 +74,4 @@ export function cacheWarningTokens({ meta, now, threshold, busy }: CacheWarningI
 export function formatRemaining(ms: number): { n: number; unit: "min" | "s" } {
   if (ms >= 60_000) return { n: Math.ceil(ms / 60_000), unit: "min" };
   return { n: Math.max(0, Math.ceil(ms / 1000)), unit: "s" };
-}
-
-/**
- * Règle « conversation ancienne » (à la première frappe) : se tait si la règle « reprise sans
- * cache » a déjà proposé le hand off pour la même pause, son bandeau étant affiché (`shown`) ou
- * ignoré depuis la dernière réponse (`dismissedAt` ≥ `lastReplyAt`). Une seule proposition par
- * reprise ; la carte avant envoi reste le dernier garde-fou.
- */
-export function coldResumeCovers(shown: boolean, dismissedAt: number | null | undefined, lastReplyAt: number): boolean {
-  return shown || (dismissedAt != null && dismissedAt >= lastReplyAt);
 }

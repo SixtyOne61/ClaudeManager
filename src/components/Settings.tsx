@@ -18,22 +18,14 @@ import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
   RULE_CACHE,
-  RULE_COLD_RESUME,
-  RULE_STALE,
-  STALE_MINUTES_MAX,
-  STALE_MINUTES_MIN,
-  STALE_PERCENT_MAX,
-  STALE_PERCENT_MIN,
   SUGGESTION_RULES,
   isRuleEnabled,
-  setCacheAlertTokens,
+  setCacheAlertPercent,
   setContextThreshold,
   setRuleEnabled,
-  setStaleMinutes,
-  setStalePercent,
   suggestionSettings,
 } from "../suggestions";
-import { CACHE_ALERT_TOKENS_MAX, CACHE_ALERT_TOKENS_MIN } from "../cacheWarning";
+import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "../cacheWarning";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
@@ -272,7 +264,7 @@ export function SettingsDialog(props: {
       <>
         <h3 className="settings-heading">{t("settings.tab.suggestions")}</h3>
         <p className="settings-help">{t("settings.suggestions.help")}</p>
-        {Object.entries(SUGGESTION_RULES).map(([id, rule]) => {
+        {Object.entries(SUGGESTION_RULES).filter(([, rule]) => rule.inSettings !== false).map(([id, rule]) => {
           const enabled = isRuleEnabled(config, id);
           return (
             <div key={id} className="settings-rule">
@@ -297,41 +289,16 @@ export function SettingsDialog(props: {
                   {t("settings.suggestions.thresholdAfter")}
                 </label>
               )}
-              {id === RULE_STALE && (
-                <>
-                  <NumberSetting
-                    before={t("settings.suggestions.staleMinutesBefore")}
-                    after={t("settings.suggestions.staleMinutesAfter")}
-                    min={STALE_MINUTES_MIN}
-                    max={STALE_MINUTES_MAX}
-                    step={5}
-                    value={suggestionSettings(config).staleMinutes}
-                    disabled={!enabled}
-                    onCommit={(n) => onChange((c) => setStaleMinutes(c, n))}
-                  />
-                  <NumberSetting
-                    before={t("settings.suggestions.stalePercentBefore")}
-                    after={t("settings.suggestions.stalePercentAfter")}
-                    min={STALE_PERCENT_MIN}
-                    max={STALE_PERCENT_MAX}
-                    step={5}
-                    value={suggestionSettings(config).stalePercent}
-                    disabled={!enabled}
-                    onCommit={(n) => onChange((c) => setStalePercent(c, n))}
-                  />
-                </>
-              )}
               {id === RULE_CACHE && (
                 <NumberSetting
-                  before={t("settings.suggestions.cacheTokensBefore")}
-                  after={t("settings.suggestions.cacheTokensAfter")}
-                  min={CACHE_ALERT_TOKENS_MIN}
-                  max={CACHE_ALERT_TOKENS_MAX}
-                  step={10_000}
-                  value={suggestionSettings(config).cacheAlertTokens}
-                  // Seuil partagé avec la règle « reprise sans cache » (juste en dessous).
-                  disabled={!enabled && !isRuleEnabled(config, RULE_COLD_RESUME)}
-                  onCommit={(n) => onChange((c) => setCacheAlertTokens(c, n))}
+                  before={t("settings.suggestions.cachePercentBefore")}
+                  after={t("settings.suggestions.cachePercentAfter")}
+                  min={CACHE_ALERT_PERCENT_MIN}
+                  max={CACHE_ALERT_PERCENT_MAX}
+                  step={5}
+                  value={suggestionSettings(config).cacheAlertPercent}
+                  disabled={!enabled}
+                  onCommit={(n) => onChange((c) => setCacheAlertPercent(c, n))}
                 />
               )}
             </div>

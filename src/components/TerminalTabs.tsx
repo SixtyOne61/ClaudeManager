@@ -14,7 +14,7 @@ import { useActivities } from "../activity";
 import { useAsleep } from "../sleep";
 import type { SearchFocus } from "./GlobalSearch";
 import type { SuggestionActionHandler } from "./Suggestions";
-import type { Suggestion } from "../suggestions";
+import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
 import { t as tr } from "../i18n";
 
@@ -190,11 +190,11 @@ interface StackProps {
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
   onOpenConversation?: (sessionId: string) => void;
   /** Frappe dans une conversation (règle « conversation ancienne »). */
-  onTyping?: (sessionId: string) => void;
+  onTyping?: (sessionId: string, cold: ColdInfo | null) => void;
   /** Délai avant la mise en veille d'un onglet inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: (sessionId: string) => number | null;
   /** Seuil (jetons) de l'alerte « cache expiré » avant envoi (null : coupée), voir src/cacheWarning.ts. */
-  cacheAlertTokens?: (sessionId: string) => number | null;
+  cacheAlertPercent?: (sessionId: string) => number | null;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: (sessionId: string) => void;
   /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
@@ -219,7 +219,7 @@ export function TerminalStack({
   onOpenReviewer,
   onAddPrompt,
   sleepAfterMs,
-  cacheAlertTokens,
+  cacheAlertPercent,
   onMuteCacheAlert,
   permissionCards = true,
 }: StackProps) {
@@ -241,13 +241,13 @@ export function TerminalStack({
           onCheckSkill={onCheckSkill && (() => onCheckSkill(t))}
           lineage={lineageOf?.(t.sessionId)}
           onOpenConversation={onOpenConversation}
-          onTyping={onTyping && (() => onTyping(t.sessionId))}
+          onTyping={onTyping && ((cold) => onTyping(t.sessionId, cold))}
           onReview={onReview && (() => onReview(t))}
           onOpenReview={onOpenReview}
           onOpenReviewer={onOpenReviewer}
           onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}
           sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
-          cacheAlertTokens={cacheAlertTokens?.(t.sessionId) ?? null}
+          cacheAlertPercent={cacheAlertPercent?.(t.sessionId) ?? null}
           onMuteCacheAlert={onMuteCacheAlert && (() => onMuteCacheAlert(t.sessionId))}
           permissionCards={permissionCards}
         />

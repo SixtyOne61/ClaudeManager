@@ -43,10 +43,9 @@ import {
   ACTION_HUB,
   RULE_WORKTREE,
   cacheAlertThreshold,
-  dismissStale,
+  dismissLocal,
   dismissSuggestion,
   hubSuggestionData,
-  isLocalSuggestion,
   isRuleEnabled,
   muteCacheAlert,
   noteTyping,
@@ -1464,10 +1463,13 @@ export default function App() {
         onClose={closeTerminal}
         onStarted={terminalStarted}
         focus={searchFocus}
-        onDismissSuggestion={(s) => (isLocalSuggestion(s) ? dismissStale(s.sessionId) : updateConfig((c) => dismissSuggestion(c, s)))}
-        onTyping={(id) => noteTyping(id, config)}
+        onDismissSuggestion={(s) => {
+          dismissLocal(s.sessionId);
+          updateConfig((c) => dismissSuggestion(c, s));
+        }}
+        onTyping={(id, cold) => noteTyping(id, config, cold)}
         sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
-        cacheAlertTokens={(id) => cacheAlertThreshold(config, id)}
+        cacheAlertPercent={(id) => cacheAlertThreshold(config, id)}
         onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
         permissionCards={config?.permissionCards !== false}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheState, cacheWarningTokens, coldResumeCovers, contextTokens, formatRemaining, DEFAULT_CACHE_TTL_MS } from "../cacheWarning";
+import { cacheAlertTokens, cacheState, cacheWarningTokens, contextTokens, formatRemaining, DEFAULT_CACHE_TTL_MS } from "../cacheWarning";
 
 const MIN = 60_000;
 const T0 = 1_700_000_000_000;
@@ -68,13 +68,10 @@ describe("formatRemaining", () => {
   });
 });
 
-describe("coldResumeCovers", () => {
-  it("bandeau « reprise sans cache » affiché, ou ignoré depuis la dernière réponse", () => {
-    expect(coldResumeCovers(true, null, T0)).toBe(true);
-    expect(coldResumeCovers(false, T0 + MIN, T0)).toBe(true);
-    expect(coldResumeCovers(false, T0, T0)).toBe(true);
-    // Ignoré avant une réponse plus récente, ou jamais : la règle « conversation ancienne » parle.
-    expect(coldResumeCovers(false, T0 - 1, T0)).toBe(false);
-    expect(coldResumeCovers(false, undefined, T0)).toBe(false);
+describe("cacheAlertTokens", () => {
+  it("prend le pourcentage de la fenêtre, 200 k si elle est inconnue", () => {
+    expect(cacheAlertTokens(30, null)).toBe(60_000);
+    expect(cacheAlertTokens(30, 1_000_000)).toBe(300_000);
+    expect(cacheAlertTokens(25, 400_000)).toBe(100_000);
   });
 });

@@ -249,12 +249,8 @@ export interface SuggestionSettings {
   disabled: string[];
   /** Seuil de la règle « Contexte rempli », en pourcentage. */
   contextThreshold: number;
-  /** Règle « Conversation ancienne » : inactivité minimale, en minutes (absente : 60). */
-  staleMinutes?: number;
-  /** Règle « Conversation ancienne » : contexte minimal, en pourcentage (absent : 30). */
-  stalePercent?: number;
-  /** Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une alerte (absent : 60 000). */
-  cacheAlertTokens?: number;
+  /** Règle « Cache expiré » : remplissage du contexte (%) au-delà duquel une conversation au cache expiré propose un hand off (absent : 30). */
+  cacheAlertPercent?: number;
 }
 
 /** Lien d'un hand off, rangé sous l'identifiant de la parente (voir src/handoff.ts). */

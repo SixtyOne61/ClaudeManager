@@ -51,14 +51,15 @@ import { activityDisplay, getActivity, isAwaitingPermission, subscribeActivity, 
 import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
-import { ConversationFooter } from "./ConversationFooter";
+import { ConversationFooter, currentModel } from "./ConversationFooter";
+import { contextWindow } from "../models";
 import { ActivityBanner } from "./ActivityBanner";
 import { GrillBackBar, GrillForm, useGrillMode } from "./Grill";
 import { pendingRound } from "../grill";
 import type { SearchFocus } from "./GlobalSearch";
 import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
-import { ACTION_HAND_OFF, dismissStale, forgetStale, type Suggestion } from "../suggestions";
-import { cacheWarningTokens } from "../cacheWarning";
+import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, forgetLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
+import { cacheAlertTokens, cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
 import { answerKeys, CANCEL_KEYS, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
@@ -113,8 +114,9 @@ interface Props {
   lineage?: HandoffLineage;
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
   onOpenConversation?: (sessionId: string) => void;
-  /** L'utilisateur tape dans le terminal ou la zone de saisie (règle « conversation ancienne »). */
-  onTyping?: () => void;
+  /** L'utilisateur tape dans le terminal ou la zone de saisie ; `cold` : cache expiré sur un
+   *  contexte au-dessus du seuil (bandeau « cache expiré », voir noteTyping). */
+  onTyping?: (cold: ColdInfo | null) => void;
   /** Module Review activé : `/pair-review` tapé dans la zone de saisie lance une review au lieu
    *  d'être envoyé à Claude Code. */
   onReview?: () => void;
@@ -126,8 +128,8 @@ interface Props {
   onAddPrompt?: () => void;
   /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: number | null;
-  /** Alerte « cache expiré » avant envoi : seuil en jetons (null : coupée), voir src/cacheWarning.ts. */
-  cacheAlertTokens?: number | null;
+  /** Alerte « cache expiré » avant envoi : seuil en % du contexte (null : coupée), voir src/cacheWarning.ts. */
+  cacheAlertPercent?: number | null;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: () => void;
   /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
@@ -238,7 +240,7 @@ export function TerminalView({
   onOpenReviewer,
   onAddPrompt,
   sleepAfterMs = null,
-  cacheAlertTokens = null,
+  cacheAlertPercent = null,
   onMuteCacheAlert,
   permissionCards = true,
 }: Props) {
@@ -249,10 +251,9 @@ export function TerminalView({
   const reviewerOf = reviewOfReviewer(useReviews(), sessionId);
   const reviewerRun = useReviewRun(reviewerOf?.authorId ?? "");
   // Lu par le terminal (abonnement créé une fois) : toujours la version à jour.
-  const onTypingRef = useRef(onTyping);
-  onTypingRef.current = onTyping;
-  // Conversation fermée : la règle « conversation ancienne » repartira de zéro à la réouverture.
-  useEffect(() => () => forgetStale(sessionId), [sessionId]);
+  const onTypingRef = useRef<(() => void) | undefined>(undefined);
+  // Conversation fermée : le bandeau ajouté à la frappe disparaît.
+  useEffect(() => () => forgetLocal(sessionId), [sessionId]);
 
   // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
   /** Raison pour laquelle Hand off est grisé (null : disponible). */
@@ -266,7 +267,7 @@ export function TerminalView({
             ...suggestionActions,
             [ACTION_HAND_OFF]: {
               run: () => {
-                dismissStale(sessionId);
+                dismissLocal(sessionId);
                 onHandoff();
               },
               disabledReason: handoffReason,
@@ -285,6 +286,21 @@ export function TerminalView({
 
   // ---- Interface de conversation et terminal qui remonte --------------------------------
   const conversation = useConversation(sessionId, cwd);
+  // ---- Cache expiré (règle « cache », src/cacheWarning.ts) ---------------------------------
+  /** Cache expiré sur un contexte au-dessus du seuil : jetons à relire et dernière réponse ;
+   *  null sinon, règle coupée ou muette, et jamais pendant un hand off ou une boucle de review. */
+  const coldInfo = (): ColdInfo | null => {
+    if (cacheAlertPercent == null || handoffPhase || reviewRun || reviewerRun) return null;
+    const meta = conversation.meta;
+    // Fenêtre relevée par la ligne d'état, sinon celle du modèle (comme le pied).
+    const model = currentModel(meta);
+    const window = getSuggestions().contexts.get(sessionId)?.contextWindowSize ?? (model ? contextWindow(model.id) : null);
+    const tokens = cacheWarningTokens({ meta, now: Date.now(), threshold: cacheAlertTokens(cacheAlertPercent, window), busy: false });
+    return tokens != null && meta.usageAt != null ? { tokens, replyAt: meta.usageAt } : null;
+  };
+  onTypingRef.current = onTyping && (() => onTyping(coldInfo()));
+  // Nouvelle réponse : le bandeau de frappe n'a plus lieu d'être.
+  useEffect(() => noteReply(sessionId, conversation.meta.usageAt), [sessionId, conversation.meta.usageAt]);
   /** Série de questions de Claude encore sans réponse : formulaire à la place de la zone de saisie. */
   const grill = useMemo(() => pendingRound(conversation.entries), [conversation.entries]);
   const grillMode = useGrillMode(sessionId, grill);
@@ -962,14 +978,18 @@ export function TerminalView({
         sessionId={sessionId}
         editing={editing}
         onCancelEdit={() => setEditing(null)}
-        onTyping={onTyping}
+        onTyping={() => onTypingRef.current?.()}
         focusSignal={inputFocus}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
         cacheGuard={
           // Jamais pendant un hand off ou une boucle de review (auteur ou reviewer).
-          cacheAlertTokens != null && onMuteCacheAlert && !handoffPhase && !reviewRun && !reviewerRun
+          cacheAlertPercent != null && onMuteCacheAlert && !handoffPhase && !reviewRun && !reviewerRun
             ? {
-                tokens: () => cacheWarningTokens({ meta: conversation.meta, now: Date.now(), threshold: cacheAlertTokens, busy: false }),
+                // Dernier garde-fou : seulement si le bandeau n'a pas été vu pour cette pause.
+                tokens: () => {
+                  const cold = coldInfo();
+                  return cold && !cacheBannerSeen(sessionId, cold.replyAt) ? cold.tokens : null;
+                },
                 onHandoff,
                 handoffDisabled: handoffReason,
                 onMute: onMuteCacheAlert,

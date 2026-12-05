@@ -51,9 +51,16 @@ pub const RULE_HUB: &str = "hub";
 /// p4 expirée, serveur injoignable…), voir vcs/changelist.rs.
 pub const RULE_P4: &str = "p4";
 
-/// Règle « Reprise sans cache » : une conversation reprise (`claude --resume`) dont le cache a
-/// probablement expiré et dont le contexte est gros ; proposer un hand off avant de tout relire
-/// au plein tarif (voir `.scratch/couts-tokens`, ticket 04).
+/// Règle « Cache expiré sur une grosse conversation » : son seul réglage (case, seuil en %).
+/// Elle commande le bandeau de reprise ci-dessous, le même bandeau à la première frappe et la
+/// carte avant l'envoi (côté interface, src/suggestions.ts et src/cacheWarning.ts).
+pub const RULE_CACHE: &str = "cache";
+
+/// Bandeau de la règle « cache expiré » à la reprise : une conversation reprise
+/// (`claude --resume`) dont le cache a probablement expiré et dont le contexte est gros ;
+/// proposer un hand off avant de tout relire au plein tarif (voir `.scratch/couts-tokens`).
+/// Coupé avec la règle [`RULE_CACHE`] ; « Ne plus prévenir pour cette conversation » (clé
+/// `cache` ignorée) le fait taire aussi.
 pub const RULE_COLD_RESUME: &str = "cold_resume";
 
 /// Données disponibles pour la détection.
@@ -101,7 +108,8 @@ pub const RULES: &[Rule] = &[
     Rule { id: RULE_CONTEXT, detect: detect_context },
     Rule { id: RULE_HUB, detect: detect_hub },
     Rule { id: RULE_P4, detect: detect_p4 },
-    Rule { id: RULE_COLD_RESUME, detect: detect_cold_resume },
+    // Réglage commun à la règle « cache expiré » : coupée par son identifiant.
+    Rule { id: RULE_CACHE, detect: detect_cold_resume },
 ];
 
 /// Ce que l'interface reçoit : le contexte de chaque conversation et les suggestions à afficher.
@@ -237,6 +245,18 @@ pub struct Resume {
     pub ttl_ms: u64,
     /// Contexte de cette réponse, en jetons (entrée + cache écrit + cache lu).
     pub tokens: u64,
+    /// Fenêtre de contexte du modèle de cette réponse, si connue
+    /// (`conversation::meta_context_window`).
+    pub window: Option<u64>,
+}
+
+/// Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que
+/// `FALLBACK_CONTEXT_WINDOW` dans src/cacheWarning.ts).
+pub const FALLBACK_CONTEXT_WINDOW: u64 = 200_000;
+
+/// Seuil de l'alerte « cache expiré » en jetons : `percent` % de la fenêtre de contexte.
+pub fn cache_alert_tokens(percent: u32, window: Option<u64>) -> u64 {
+    window.unwrap_or(FALLBACK_CONTEXT_WINDOW) * u64::from(percent) / 100
 }
 
 impl Resume {
@@ -245,7 +265,8 @@ impl Resume {
     pub fn from_meta(meta: &crate::conversation::Meta, at: u64) -> Option<Self> {
         let (reply_at, u) = (meta.usage_at?, meta.usage.as_ref()?);
         let tokens = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
-        Some(Self { at, reply_at, ttl_ms: crate::conversation::cache_ttl_ms(meta), tokens })
+        let window = crate::conversation::meta_context_window(meta);
+        Some(Self { at, reply_at, ttl_ms: crate::conversation::cache_ttl_ms(meta), tokens, window })
     }
 
     /// Le cache avait expiré à la reprise et le contexte dépasse `threshold` jetons : même
@@ -290,16 +311,25 @@ pub fn note_resume(app: &tauri::AppHandle, session_id: String, cwd: String) {
 }
 
 /// Une conversation reprise alors que son cache avait expiré, sur un contexte de plus de
-/// `cache_alert_tokens` jetons (seuil partagé avec l'alerte avant envoi) : proposer un hand
+/// `cache_alert_percent` % de sa fenêtre (seuil partagé avec l'alerte avant envoi ; fenêtre
+/// relevée par la ligne d'état, sinon celle du modèle) : proposer un hand
 /// off. La suggestion disparaît dès la réponse suivante (le contexte relevé par la ligne
 /// d'état est plus récent que la reprise : le prix est payé, le cache est de nouveau chaud).
 /// « Ignorer » vaut jusqu'à une nouvelle réponse (`since` : la dernière réponse), même si la
 /// conversation est reprise de nouveau (sortie de veille…).
 fn detect_cold_resume(i: &Inputs) -> Vec<Suggestion> {
-    let threshold = u64::from(i.config.suggestions.cache_alert_tokens);
+    let percent = i.config.suggestions.cache_alert_percent;
+    let muted = |id: &str| i.config.conversations.get(id).is_some_and(|p| p.dismissed_suggestions.contains_key(RULE_CACHE));
     i.resumes
         .iter()
-        .filter(|(id, r)| r.is_cold(threshold) && i.contexts.get(*id).is_none_or(|c| c.at <= r.at))
+        .filter(|(id, r)| {
+            if muted(id) {
+                return false;
+            }
+            let ctx = i.contexts.get(*id);
+            let window = ctx.and_then(|c| c.context_window_size).or(r.window);
+            r.is_cold(cache_alert_tokens(percent, window)) && ctx.is_none_or(|c| c.at <= r.at)
+        })
         .map(|(id, r)| Suggestion {
             rule: RULE_COLD_RESUME,
             session_id: id.clone(),
@@ -600,7 +630,7 @@ mod tests {
     #[test]
     fn cold_resume_decision() {
         const MIN: u64 = 60_000;
-        let r = |idle: u64, ttl: u64, tokens: u64| Resume { at: 1_000 * MIN + idle, reply_at: 1_000 * MIN, ttl_ms: ttl, tokens };
+        let r = |idle: u64, ttl: u64, tokens: u64| Resume { at: 1_000 * MIN + idle, reply_at: 1_000 * MIN, ttl_ms: ttl, tokens, window: None };
         let five = crate::conversation::CACHE_TTL_5M_MS;
         let hour = crate::conversation::CACHE_TTL_1H_MS;
         // Cache de 5 minutes : expiré au-delà (strictement), contexte au-dessus du seuil (strictement).
@@ -621,7 +651,7 @@ mod tests {
             usage_at: Some(3),
             ..Default::default()
         };
-        assert_eq!(Resume::from_meta(&meta, 10), Some(Resume { at: 10, reply_at: 3, ttl_ms: CACHE_TTL_5M_MS, tokens: 91_005 }));
+        assert_eq!(Resume::from_meta(&meta, 10), Some(Resume { at: 10, reply_at: 3, ttl_ms: CACHE_TTL_5M_MS, tokens: 91_005, window: None }));
     }
 
     #[test]
@@ -629,9 +659,9 @@ mod tests {
         let hour = 60 * 60_000;
         let mut cfg = Config::default();
         let resumes: HashMap<String, Resume> = [
-            ("cold".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 144_000 }),
-            ("small".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 20_000 }),
-            ("warm".to_string(), Resume { at: 2 * hour, reply_at: 2 * hour - 60_000, ttl_ms: 5 * 60_000, tokens: 144_000 }),
+            ("cold".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 144_000, window: None }),
+            ("small".to_string(), Resume { at: 2 * hour, reply_at: hour - 1, ttl_ms: 5 * 60_000, tokens: 20_000, window: None }),
+            ("warm".to_string(), Resume { at: 2 * hour, reply_at: 2 * hour - 60_000, ttl_ms: 5 * 60_000, tokens: 144_000, window: None }),
         ]
         .into();
         let none = HashMap::new();
@@ -646,12 +676,20 @@ mod tests {
                 data: json!({"tokens": 144_000, "idleMs": hour + 1}),
             }]
         );
-        // Seuil partagé avec l'alerte avant envoi.
-        cfg.suggestions.cache_alert_tokens = 10_000;
+        // Seuil partagé avec l'alerte avant envoi, en % de la fenêtre (200 k faute de mieux).
+        cfg.suggestions.cache_alert_percent = 5;
         assert_eq!(cold_suggestions(&cfg, &none, &resumes).len(), 2);
-        cfg.suggestions.cache_alert_tokens = 200_000;
+        cfg.suggestions.cache_alert_percent = 95;
         assert!(cold_suggestions(&cfg, &none, &resumes).is_empty());
-        cfg.suggestions.cache_alert_tokens = crate::config::DEFAULT_CACHE_ALERT_TOKENS;
+        cfg.suggestions.cache_alert_percent = crate::config::DEFAULT_CACHE_ALERT_PERCENT;
+        // Fenêtre du modèle (1 M) : 144 k ne fait que 14 %.
+        let mut big = resumes.clone();
+        big.get_mut("cold").unwrap().window = Some(1_000_000);
+        assert!(cold_suggestions(&cfg, &none, &big).is_empty());
+        // La fenêtre relevée par la ligne d'état prime (400 k : 36 %).
+        let mut measured = ctx("cold", 70.0, hour - 10);
+        measured.context_window_size = Some(400_000);
+        assert_eq!(cold_suggestions(&cfg, &contexts(&[measured]), &big).len(), 1);
         // Contexte relevé avant la reprise : la suggestion reste ; après (nouvelle réponse) : elle disparaît.
         assert_eq!(cold_suggestions(&cfg, &contexts(&[ctx("cold", 70.0, hour - 10)]), &resumes).len(), 1);
         assert!(cold_suggestions(&cfg, &contexts(&[ctx("cold", 71.0, 2 * hour)]), &resumes).is_empty());
@@ -663,10 +701,15 @@ mod tests {
         assert!(cold_suggestions(&cfg, &none, &later).is_empty());
         later.get_mut("cold").unwrap().reply_at = 2 * hour + 10;
         assert_eq!(cold_suggestions(&cfg, &none, &later).len(), 1);
-        // Règle coupée, conversation archivée.
-        cfg.suggestions.disabled.push(RULE_COLD_RESUME.into());
+        // Règle « cache expiré » coupée, ou « Ne plus prévenir » pour la conversation.
+        cfg.suggestions.disabled.push(RULE_CACHE.into());
         assert!(cold_suggestions(&cfg, &none, &later).is_empty());
         cfg.suggestions.disabled.clear();
+        dismiss(&mut cfg, "cold", RULE_CACHE, 0, 1);
+        assert!(cold_suggestions(&cfg, &none, &later).is_empty());
+        cfg.conversations.get_mut("cold").unwrap().dismissed_suggestions.remove(RULE_CACHE);
+        assert_eq!(cold_suggestions(&cfg, &none, &later).len(), 1);
+        // Conversation archivée.
         cfg.archives.push(ArchiveEntry { session_id: "cold".into(), ..Default::default() });
         assert!(cold_suggestions(&cfg, &none, &later).is_empty());
     }

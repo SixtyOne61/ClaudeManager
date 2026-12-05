@@ -798,12 +798,14 @@ function noteFakeResume(id: string) {
 /** Même règle que `detect_cold_resume` (suggestions.rs) : cache de 5 minutes expiré à la reprise,
  *  contexte au-dessus du seuil, aucune réponse depuis, « Ignorer » jusqu'à une nouvelle réponse. */
 function fakeColdResumeSuggestions(archivedIds: Set<string>): Suggestion[] {
-  if ((config.suggestions?.disabled ?? []).includes("cold_resume")) return [];
-  const threshold = config.suggestions?.cacheAlertTokens ?? 60_000;
+  if ((config.suggestions?.disabled ?? []).includes("cache")) return [];
+  const percent = config.suggestions?.cacheAlertPercent ?? 30;
   const out: Suggestion[] = [];
   for (const [id, r] of fakeResumes) {
+    const threshold = ((contexts.get(id)?.contextWindowSize ?? 200_000) * percent) / 100;
     if (r.at - r.replyAt <= 5 * 60_000 || r.tokens <= threshold || archivedIds.has(id)) continue;
     if ((contexts.get(id)?.at ?? 0) > r.at) continue;
+    if (config.conversations[id]?.dismissedSuggestions?.cache) continue;
     const d = config.conversations[id]?.dismissedSuggestions?.cold_resume;
     if (d && d.at >= r.replyAt) continue;
     out.push({ rule: "cold_resume", sessionId: id, key: "cold_resume", level: 1, since: r.replyAt, data: { tokens: r.tokens, idleMs: r.at - r.replyAt } });

@@ -242,13 +242,9 @@ pub struct Dismissal {
 
 /// Seuil par défaut de la règle « Contexte rempli », en pourcentage.
 pub const DEFAULT_CONTEXT_THRESHOLD: u32 = 60;
-/// Règle « Conversation ancienne » (détectée par l'interface, voir src/suggestions.ts) :
-/// inactivité minimale en minutes et contexte minimal en pourcentage, par défaut.
-pub const DEFAULT_STALE_MINUTES: u32 = 60;
-pub const DEFAULT_STALE_PERCENT: u32 = 30;
-/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts) : contexte minimal
-/// en jetons, par défaut (même valeur que `skills::LARGE_CONTEXT_TOKENS`).
-pub const DEFAULT_CACHE_ALERT_TOKENS: u32 = 60_000;
+/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts) : remplissage minimal
+/// du contexte, en pourcentage, par défaut (30 % de 200 k = 60 k, `skills::LARGE_CONTEXT_TOKENS`).
+pub const DEFAULT_CACHE_ALERT_PERCENT: u32 = 30;
 
 /// Réglages des suggestions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -258,13 +254,12 @@ pub struct SuggestionSettings {
     pub disabled: Vec<String>,
     /// Seuil de la règle « Contexte rempli », en pourcentage.
     pub context_threshold: u32,
-    /// Règle « Conversation ancienne » : inactivité minimale, en minutes.
-    pub stale_minutes: u32,
-    /// Règle « Conversation ancienne » : contexte minimal, en pourcentage.
-    pub stale_percent: u32,
-    /// Règle « Cache expiré » : contexte (jetons) au-delà duquel l'envoi est précédé d'une
-    /// alerte. Absent d'un fichier plus ancien : valeur par défaut (`serde(default)` du struct).
-    pub cache_alert_tokens: u32,
+    /// Règle « Cache expiré » : remplissage du contexte (%) au-delà duquel une conversation au
+    /// cache expiré propose un hand off (bandeau à la reprise ou à la frappe, carte avant
+    /// l'envoi). Absent d'un fichier plus ancien : valeur par défaut (`serde(default)` du
+    /// struct ; l'ancien seuil en jetons, `cacheAlertTokens`, et les réglages de l'ancienne
+    /// règle « conversation ancienne », `staleMinutes` / `stalePercent`, sont ignorés).
+    pub cache_alert_percent: u32,
 }
 
 impl Default for SuggestionSettings {
@@ -272,9 +267,7 @@ impl Default for SuggestionSettings {
         Self {
             disabled: Vec::new(),
             context_threshold: DEFAULT_CONTEXT_THRESHOLD,
-            stale_minutes: DEFAULT_STALE_MINUTES,
-            stale_percent: DEFAULT_STALE_PERCENT,
-            cache_alert_tokens: DEFAULT_CACHE_ALERT_TOKENS,
+            cache_alert_percent: DEFAULT_CACHE_ALERT_PERCENT,
         }
     }
 }
@@ -769,17 +762,18 @@ mod tests {
     }
 
     #[test]
-    fn stale_settings_default_when_missing() {
-        let s: SuggestionSettings = serde_json::from_str(r#"{"disabled":["hub"],"contextThreshold":70}"#).unwrap();
+    fn suggestion_settings_default_when_missing() {
+        let s: SuggestionSettings = serde_json::from_str(r#"{"disabled":["hub"],"contextThreshold":70,"staleMinutes":90}"#).unwrap();
         assert_eq!(s.context_threshold, 70);
-        assert_eq!((s.stale_minutes, s.stale_percent), (DEFAULT_STALE_MINUTES, DEFAULT_STALE_PERCENT));
         let back = serde_json::to_value(&s).unwrap();
-        assert_eq!(back["staleMinutes"], 60);
-        assert_eq!(back["stalePercent"], 30);
-        assert_eq!(s.cache_alert_tokens, DEFAULT_CACHE_ALERT_TOKENS);
-        assert_eq!(back["cacheAlertTokens"], 60_000);
+        assert!(back.get("staleMinutes").is_none());
+        assert_eq!(s.cache_alert_percent, DEFAULT_CACHE_ALERT_PERCENT);
+        assert_eq!(back["cacheAlertPercent"], 30);
+        let s: SuggestionSettings = serde_json::from_str(r#"{"cacheAlertPercent":50}"#).unwrap();
+        assert_eq!((s.cache_alert_percent, s.context_threshold), (50, DEFAULT_CONTEXT_THRESHOLD));
+        // Ancien seuil en jetons : ignoré, valeur par défaut en pourcentage.
         let s: SuggestionSettings = serde_json::from_str(r#"{"cacheAlertTokens":120000}"#).unwrap();
-        assert_eq!((s.cache_alert_tokens, s.context_threshold), (120_000, DEFAULT_CONTEXT_THRESHOLD));
+        assert_eq!(s.cache_alert_percent, DEFAULT_CACHE_ALERT_PERCENT);
     }
 
     #[test]
