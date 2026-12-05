@@ -922,6 +922,7 @@ export function TerminalView({
           data={conversation}
           focus={focus}
           hidden={terminalShown}
+          active={active}
           cwd={cwd}
           sessionId={sessionId}
           editable={state.kind === "running" ? editable : null}

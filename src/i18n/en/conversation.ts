@@ -8,6 +8,7 @@ export default {
   "conversation.view.headSkipped": "Start of the conversation not shown (large file): it remains visible in the terminal.",
   "conversation.view.newConversation": "New conversation: write your first message below.",
   "conversation.view.noMessages": "No messages yet.",
+  "conversation.view.newMarker": "New",
   "conversation.bubble.editTitle": "Edit this message: the agent is interrupted and will restart from the new version",
   "conversation.bubble.replaced": "Replaced by the edited version",
   "conversation.attachment.title": "{path}\nClick to view",

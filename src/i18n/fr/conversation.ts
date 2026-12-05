@@ -8,6 +8,7 @@ export default {
   "conversation.view.headSkipped": "Début de la conversation non affiché (fichier volumineux) : il reste visible dans le terminal.",
   "conversation.view.newConversation": "Nouvelle conversation : écris ton premier message ci-dessous.",
   "conversation.view.noMessages": "Aucun message pour l'instant.",
+  "conversation.view.newMarker": "Nouveau",
   "conversation.bubble.editTitle": "Modifier ce message : l'agent est interrompu et repartira sur la nouvelle version",
   "conversation.bubble.replaced": "Remplacé par la version modifiée",
   "conversation.attachment.title": "{path}\nCliquer pour afficher",

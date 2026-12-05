@@ -43,6 +43,7 @@ import { isRunnableLang } from "../runner";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
 import { tokens as formatTokens } from "./ConversationFooter";
+import { markerPosition, useNewMarker, useWindowFocused } from "../newMarker";
 
 
 /** Dossier de la conversation : les commandes des blocs ▶ s'y exécutent. */
@@ -58,6 +59,8 @@ interface Props {
   focus?: SearchFocus | null;
   /** Masquée (terminal affiché) : gardée montée pour conserver sa position de défilement. */
   hidden: boolean;
+  /** Onglet affiché (ligne « Nouveau », voir src/newMarker.ts). */
+  active?: boolean;
   /** Dossier de la conversation (commandes exécutées depuis les blocs de code). */
   cwd?: string | null;
   /** Identifiant de la conversation (visionneuse des pièces jointes). */
@@ -69,7 +72,7 @@ interface Props {
   replaced?: ReadonlySet<string>;
 }
 
-export function ConversationView({ data, focus, hidden, cwd = null, sessionId = null, editable = null, onEdit, replaced }: Props) {
+export function ConversationView({ data, focus, hidden, active = true, cwd = null, sessionId = null, editable = null, onEdit, replaced }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   /** Texte complet des résultats d'outils, demandé au dépliage (voir useToolResultText). */
@@ -91,6 +94,30 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
     grouping.current = regroup(grouping.current, entries);
     return grouping.current.blocks;
   }, [entries]);
+
+  // Ligne « Nouveau » : ce qui est arrivé depuis la dernière visite.
+  const focused = useWindowFocused();
+  const newLine = useNewMarker(sessionId, data.entries, data.exists !== null, active && !hidden, focused);
+  const marker = useMemo(() => (newLine == null ? null : markerPosition(blocks, newLine)), [blocks, newLine]);
+
+  // Ligne posée en revenant : si elle est au-dessus de l'écran, on défile jusqu'à elle (lecture
+  // reprise là où on l'avait laissée). Pas pendant qu'un résultat de recherche est attendu.
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    if (newLine == null || !root || hidden || pendingFocus.current) return;
+    const show = () => {
+      const el = root.querySelector<HTMLElement>(".conv-new-marker");
+      if (!el) return;
+      const top = el.getBoundingClientRect().top - root.getBoundingClientRect().top;
+      if (top >= 0) return;
+      atBottom.current = false;
+      root.scrollTop += top - 8;
+    };
+    show();
+    // Les blocs traversés n'avaient qu'une hauteur estimée : on recale une fois dessinés.
+    requestAnimationFrame(() => requestAnimationFrame(show));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newLine]);
 
   // Liste de tâches épinglée : dernier `TodoWrite`, cherché à part dans les éléments lus.
   const pinned = useMemo(() => latestTodos(data.entries), [data.entries]);
@@ -172,7 +199,19 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
         {data.headSkipped && <div className="conv-notice">{t("conversation.view.headSkipped")}</div>}
         {data.exists === false && <div className="conv-empty">{t("conversation.view.newConversation")}</div>}
         {data.exists && data.entries.length === 0 && <div className="conv-empty">{t("conversation.view.noMessages")}</div>}
-        {blocks.map((b) => {
+        {blocks.map((b, i) => {
+          const divider = marker && marker.block === i && marker.item == null ? <NewMarker key={`new-${b.key}`} /> : null;
+          const block = renderBlock(b, marker && marker.block === i ? marker.item : null);
+          return divider ? [divider, block] : block;
+        })}
+      </div>
+      </ToolResultSource.Provider>
+      </SessionContext.Provider>
+      </CwdContext.Provider>
+    </div>
+  );
+
+  function renderBlock(b: (typeof blocks)[number], newAt: number | null) {
           switch (b.kind) {
             case "user":
               return (
@@ -189,13 +228,16 @@ export function ConversationView({ data, focus, hidden, cwd = null, sessionId = 
             case "message":
               return <CrossMessage key={b.key} entry={b.entry} />;
             case "claude":
-              return <ClaudeTurn key={b.key} items={b.items} />;
+              return <ClaudeTurn key={b.key} items={b.items} newAt={newAt} />;
           }
-        })}
-      </div>
-      </ToolResultSource.Provider>
-      </SessionContext.Provider>
-      </CwdContext.Provider>
+  }
+}
+
+/** Ligne « Nouveau » : sépare ce qu'on avait vu de ce qui est arrivé depuis. */
+function NewMarker() {
+  return (
+    <div className="conv-new-marker" role="separator">
+      <span>{t("conversation.view.newMarker")}</span>
     </div>
   );
 }
@@ -319,7 +361,7 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
 });
 
 /** Tour de Claude : étiquette « Claude », puis ses textes et groupes d'actions. */
-const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) {
+const ClaudeTurn = memo(function ClaudeTurn({ items, newAt = null }: { items: ClaudeItem[]; /** Ligne « Nouveau » avant cet élément. */ newAt?: number | null }) {
   return (
     <div className="conv-claude">
       <div className="conv-claude-head">
@@ -328,7 +370,8 @@ const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) 
         </span>
         Claude
       </div>
-      {items.map((it) =>
+      {items.map((it, i) => [
+        i === newAt ? <NewMarker key={`new-${it.key}`} /> : null,
         it.kind === "text" ? (
           <AssistantText key={it.key} line={it.entry.line} uuid={it.entry.uuid} text={it.entry.text} />
         ) : it.kind === "message" ? (
@@ -338,7 +381,7 @@ const ClaudeTurn = memo(function ClaudeTurn({ items }: { items: ClaudeItem[] }) 
         ) : (
           <ActionGroup key={it.key} actions={it.actions} />
         ),
-      )}
+      ])}
     </div>
   );
 });
