@@ -165,11 +165,17 @@ impl PermissionRequest {
 }
 
 /// La `Notification` permission_prompt ne porte pas la demande : elle garde celle du
-/// `PermissionRequest` qui l'a précédée (même conversation, toujours en attente).
+/// `PermissionRequest` qui l'a précédée (même conversation, toujours en attente). Si c'était
+/// une question `AskUserQuestion`, la notification reste une question (carte de questions,
+/// ticket 13).
 pub fn carry_request(prev: Option<&Activity>, mut next: Activity) -> Activity {
     if next.kind == Kind::Permission && next.request.is_none() {
-        if let Some(p) = prev.filter(|p| p.session_id == next.session_id && p.state == State::Waiting && p.kind == Kind::Permission) {
+        let waiting = |k: Kind| prev.filter(|p| p.session_id == next.session_id && p.state == State::Waiting && p.kind == k);
+        if let Some(p) = waiting(Kind::Permission) {
             next.request = p.request.clone();
+        } else if let Some(p) = waiting(Kind::Question).filter(|p| p.request.as_ref().is_some_and(|r| r.tool_name == "AskUserQuestion")) {
+            next.request = p.request.clone();
+            next.kind = Kind::Question;
         }
     }
     next
@@ -522,7 +528,17 @@ mod tests {
         // Autre conversation : rien n'est repris.
         let mut other = a.clone();
         other.session_id = "0e1f2a3b-0000-4000-8000-000000000000".into();
-        assert_eq!(carry_request(Some(&other), notif).request, None);
+        assert_eq!(carry_request(Some(&other), notif.clone()).request, None);
+
+        // Question AskUserQuestion : la notification qui suit reste une question, avec ses questions.
+        let ask = hook("PermissionRequest", r#","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Quel cadre ?","header":"Cadre","options":[{"label":"React","description":""}],"multiSelect":false}]}"#).unwrap();
+        assert_eq!(ask.kind, Kind::Question);
+        let kept = carry_request(Some(&ask), notif.clone());
+        assert_eq!((kept.kind, kept.request.clone()), (Kind::Question, ask.request.clone()));
+        // Autre question (formulaire MCP) : la notification reste une permission, sans demande.
+        let elicit = hook("Notification", r#","notification_type":"elicitation_dialog""#).unwrap();
+        let kept = carry_request(Some(&elicit), notif);
+        assert_eq!((kept.kind, kept.request), (Kind::Permission, None));
     }
 
     #[test]

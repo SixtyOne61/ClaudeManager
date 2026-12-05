@@ -654,7 +654,8 @@ async function fakeSubagentRead(a: Record<string, unknown>) {
 // ---- Faux états des conversations (hooks) ---------------------------------------------
 // Une conversation reprise attend un message ; un message la passe « en cours », puis
 // elle est « à toi » (ou « action requise » si le message contient « permission » : une
-// fausse boîte de permission s'affiche dans le terminal, voir fakePermission).
+// fausse boîte de permission s'affiche dans le terminal, voir fakePermission ; « question » :
+// fausses questions AskUserQuestion, voir fakeQuestion).
 // Deux conversations parcourent les quatre états (demoCycle) toutes les 3 s.
 
 type FakeActivity = { state: "running" | "waiting"; kind: string; detail?: string; event?: string; request?: unknown };
@@ -870,6 +871,7 @@ function fakeTurn(key: string, line: string) {
     clearInterval(spinner);
     if (!fakePtys.has(key)) return;
     if (line.includes("permission")) return fakePermission(key, line);
+    if (line.includes("question")) return fakeQuestion(key, line);
     ptyOut(key, "\r\x1b[2K> ");
     setActivity(key, { state: "waiting", kind: "turn" });
   }, 5000);
@@ -986,6 +988,195 @@ function fakePermissionKeys(key: string, data: string): void {
     setActivity(key, { state: "waiting", kind: "turn" });
   }, 1500);
   activityTimers.set(key, timer);
+}
+
+// ---- Fausse question AskUserQuestion (carte de questions, ticket 13) -------------------
+// Un message contenant « question » finit sur deux questions (choix unique, puis choix
+// multiple) et l'écran de validation ; « question simple » : une seule question, sans écran de
+// validation ; « question inconnue » : écran que l'app ne sait pas lire (repli sur le terminal).
+// Le faux terminal réagit aux touches comme Claude Code (reconstitué) : flèches, Tab, Entrée
+// (choisit ; coche en choix multiple, « Next » valide), Espace (coche), texte tapé sur la ligne
+// « Type something. », Échap (refus : retour à la saisie, sans hook).
+
+interface FakeAsk {
+  questions: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }[];
+  tab: number;
+  cursor: number;
+  checked: Set<number>[];
+  other: string[];
+  answered: (string | null)[];
+  unknown: boolean;
+}
+const fakeAsks = new Map<string, FakeAsk>();
+
+function fakeAskRows(a: FakeAsk, qi: number): string[] {
+  const q = a.questions[qi];
+  return [...q.options.map((o) => o.label), a.other[qi] || "Type something.", ...(q.multiSelect ? ["Next"] : [])];
+}
+
+function drawFakeQuestion(key: string) {
+  const a = fakeAsks.get(key);
+  if (!a) return;
+  const review = a.questions.length > 1;
+  const tabs = " ←  " + a.questions.map((q, i) => `${a.answered[i] != null ? "☒" : "☐"} ${q.header}`).join("  ") + "  ✔ Submit  →";
+  const cur = (i: number) => (i === a.cursor ? " ❯ " : "   ");
+  let body: string[];
+  if (a.unknown) body = [" Quel cadre utiliser ?", "", "  [r] React   [v] Vue   (format inconnu : l'app remonte le terminal)"];
+  else if (a.tab === a.questions.length)
+    body = [
+      " Review your answers",
+      "",
+      ...a.questions.flatMap((q, i) => [`  ● ${q.question}`, `    → ${a.answered[i] ?? "(sans réponse)"}`]),
+      "",
+      " Ready to submit your answers?",
+      "",
+      `${cur(0)}1. Submit answers`,
+      `${cur(1)}2. Cancel`,
+    ];
+  else {
+    const q = a.questions[a.tab];
+    body = [` ${q.question}`, ""];
+    fakeAskRows(a, a.tab).forEach((l, i) => {
+      const box = q.multiSelect && i <= q.options.length ? `[${a.checked[a.tab].has(i) ? "✔" : " "}] ` : "";
+      body.push(`${cur(i)}${i + 1}. ${box}${l}`);
+      const d = q.options[i]?.description;
+      if (d) body.push(`      ${d}`);
+    });
+    body.push("", " Enter to select · Tab/Arrow keys to navigate · Esc to cancel");
+  }
+  ptyOut(key, "\x1b[2J\x1b[H" + [FAKE_RULE, ...(review ? [tabs, ""] : []), ...body, ""].join("\r\n"));
+}
+
+function fakeQuestion(key: string, line: string) {
+  const questions: FakeAsk["questions"] = [
+    {
+      question: "Quel cadre utiliser pour le menu mobile ?",
+      header: "Cadre",
+      multiSelect: false,
+      options: [
+        { label: "Vanilla JS", description: "Aucune dépendance, comme le reste du site" },
+        { label: "Alpine.js", description: "Quelques attributs dans le HTML" },
+        { label: "React", description: "Plus lourd, utile si le site grossit" },
+      ],
+    },
+  ];
+  if (!/simple/i.test(line))
+    questions.push({
+      question: "Quels tests ajouter ?",
+      header: "Tests",
+      multiSelect: true,
+      options: [
+        { label: "Unitaires (Vitest)", description: "" },
+        { label: "Bout en bout (Playwright)", description: "Plus lent, mais teste le vrai navigateur" },
+        { label: "Accessibilité (axe)", description: "" },
+      ],
+    });
+  const a: FakeAsk = {
+    questions,
+    tab: 0,
+    cursor: 0,
+    checked: questions.map(() => new Set()),
+    other: questions.map(() => ""),
+    answered: questions.map(() => null),
+    unknown: /inconnue/i.test(line),
+  };
+  fakeAsks.set(key, a);
+  drawFakeQuestion(key);
+  setActivity(key, {
+    state: "waiting",
+    kind: "question",
+    event: "PermissionRequest",
+    detail: "AskUserQuestion",
+    request: { toolName: "AskUserQuestion", toolInput: { questions }, toolUseId: `toolu_${Date.now()}` },
+  });
+}
+
+/** Questions fermées : refus (Échap) ou réponses envoyées. */
+function endFakeQuestion(key: string, submitted: boolean) {
+  const a = fakeAsks.get(key)!;
+  fakeAsks.delete(key);
+  if (!submitted) {
+    ptyOut(key, "\x1b[2J\x1b[H  ⎿  User declined to answer questions\r\n\r\n> ");
+    return;
+  }
+  const summary = a.questions.map((q, i) => `· ${q.header} → ${a.answered[i]}`).join("\r\n");
+  ptyOut(key, `\x1b[2J\x1b[H\x1b[2m(réponses reçues)\x1b[0m\r\n${summary}\r\n`);
+  setActivity(key, { state: "running", kind: "tool", event: "PostToolUse", detail: "AskUserQuestion" });
+  const timer = setTimeout(() => {
+    if (!fakePtys.has(key)) return;
+    ptyOut(key, "\r\x1b[2K> ");
+    setActivity(key, { state: "waiting", kind: "turn" });
+  }, 1500);
+  activityTimers.set(key, timer);
+}
+
+/** Une touche pendant une fausse question. */
+function fakeQuestionKey(key: string, k: string): void {
+  const a = fakeAsks.get(key);
+  if (!a) return;
+  if (k === "\x1b") return endFakeQuestion(key, false);
+  if (a.unknown) {
+    if (/^[rv]$/i.test(k)) {
+      a.answered[0] = /r/i.test(k) ? "React" : "Vue";
+      return endFakeQuestion(key, true);
+    }
+    return;
+  }
+  const review = a.questions.length > 1;
+  const onReview = a.tab === a.questions.length;
+  const q = a.questions[a.tab];
+  const n = onReview ? 2 : fakeAskRows(a, a.tab).length;
+  const otherRow = q ? q.options.length : -1;
+  const advance = () => {
+    a.tab++;
+    a.cursor = 0;
+    if (!review && a.tab >= a.questions.length) return endFakeQuestion(key, true);
+    drawFakeQuestion(key);
+  };
+  const toggle = (i: number) => {
+    const set = a.checked[a.tab];
+    if (set.has(i)) set.delete(i);
+    else set.add(i);
+  };
+  if (k === "\x1b[A" || k === "\x1b[B") a.cursor = Math.max(0, Math.min(n - 1, a.cursor + (k === "\x1b[A" ? -1 : 1)));
+  else if (k === "\t" || k === "\x1b[C") {
+    a.tab = Math.min(a.questions.length - (review ? 0 : 1), a.tab + 1);
+    a.cursor = 0;
+  } else if (k === "\x1b[D") {
+    a.tab = Math.max(0, a.tab - 1);
+    a.cursor = 0;
+  } else if (k === "\r") {
+    if (onReview) {
+      if (a.cursor === 0) return endFakeQuestion(key, true);
+      return endFakeQuestion(key, false);
+    }
+    if (!q.multiSelect) {
+      if (a.cursor === otherRow && !a.other[a.tab]) return;
+      a.answered[a.tab] = a.cursor === otherRow ? a.other[a.tab] : q.options[a.cursor].label;
+      return advance();
+    }
+    if (a.cursor === otherRow + 1) {
+      const labels = [...a.checked[a.tab]].sort().map((i) => q.options[i]?.label ?? a.other[a.tab]);
+      if (!labels.length) return;
+      a.answered[a.tab] = labels.join(", ");
+      return advance();
+    }
+    toggle(a.cursor);
+  } else if (k === " " && q?.multiSelect && a.cursor !== otherRow) toggle(a.cursor);
+  else if (q && a.cursor === otherRow) {
+    if (k === "\x7f") a.other[a.tab] = a.other[a.tab].slice(0, -1);
+    else if (k >= " ") a.other[a.tab] += k;
+    if (q.multiSelect) {
+      if (a.other[a.tab]) a.checked[a.tab].add(otherRow);
+      else a.checked[a.tab].delete(otherRow);
+    }
+  } else return;
+  drawFakeQuestion(key);
+}
+
+/** Touches envoyées pendant une fausse question, une à une (flèches, texte tapé…). */
+function fakeQuestionKeys(key: string, data: string): void {
+  for (const k of data.match(/\x1b\[[A-D]|[\s\S]/g) ?? []) fakeQuestionKey(key, k);
 }
 
 /** Aperçu d'un appel d'outil (différence de code simplifiée : lignes retirées puis ajoutées). */
@@ -1116,6 +1307,10 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
         fakePermissionKeys(key, data);
         return null;
       }
+      if (fakeAsks.has(key)) {
+        fakeQuestionKeys(key, data);
+        return null;
+      }
       if (data === "\x1b[Z") {
         fakeCycleMode(key);
         return null;
@@ -1161,6 +1356,7 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
     case "pty_kill":
       fakePtys.delete(key);
       fakePermissions.delete(key);
+      fakeAsks.delete(key);
       setActivity(key, null);
       return null;
     case "pty_list":

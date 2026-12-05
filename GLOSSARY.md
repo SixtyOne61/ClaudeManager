@@ -52,6 +52,10 @@ _Éviter_ : alerte, toast, suggestion, notification (seul, ambigu avec les notif
 Une demande de permission de Claude Code affichée dans la conversation, à la place de la zone de saisie : ce qui est demandé (commande, fichier et différence de code, URL, outil MCP…) et les options telles que Claude Code les affiche dans le terminal intégré. Seul un clic de l'utilisateur répond (l'app envoie au terminal les mêmes touches qu'au clavier) ; « Ouvrir le terminal » reste toujours possible, et si la boîte n'est pas reconnue le terminal remonte. Désactivable dans les réglages (onglet *Affichage*). Voir ADR 0008.
 _Éviter_ : popup, dialogue, bouton de permission, autorisation
 
+**Carte de questions** :
+Les questions `AskUserQuestion` de Claude Code affichées dans la conversation, à la place de la zone de saisie, en formulaire : une question par bloc, options à choix unique ou multiple, « Autre réponse » quand Claude Code la propose. « Envoyer les réponses » les saisit dans le terminal intégré comme au clavier, en relisant l'écran à chaque étape ; au moindre écart, le terminal remonte. Même réglage que la carte de permission. Voir ADR 0008.
+_Éviter_ : sondage, questionnaire, formulaire MCP
+
 **Hand off** :
 Passer le relais d'une conversation dont le contexte est trop rempli à une nouvelle conversation du même projet, qui démarre avec un résumé de passation écrit par l'ancienne. L'ancienne devient la **parente** (archivée), la nouvelle sa **suite**, à la même place dans la barre latérale.
 _Éviter_ : compactage, `/compact`, passation (pour le nom de l'action), relais

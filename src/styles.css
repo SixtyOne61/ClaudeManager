@@ -397,7 +397,7 @@ span.session-check { visibility: hidden !important; }
 }
 .conv-toolbar-reason { color: var(--activity-waiting); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-stage { flex: 1; min-height: 0; position: relative; }
-.conv-stage > .terminal-host { position: absolute; inset: 0; }
+.conv-stage > .terminal-host { position: absolute; inset: 0; overflow: hidden; }
 .conversation { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); user-select: text; }
 .conversation-inner { max-width: 900px; margin: 0 auto; padding: 18px 24px 28px; display: flex; flex-direction: column; gap: 16px; }
 .conv-empty { color: var(--text-muted); text-align: center; padding: 40px 0; }
@@ -904,6 +904,17 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .permission-option-label { overflow-wrap: anywhere; }
 .permission-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .permission-status { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12.5px; margin-right: auto; }
+
+/* ---------- Carte de questions AskUserQuestion (voir QuestionCard, ticket 13) ---------- */
+.question-card { max-height: 70vh; }
+.question-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
+.question-options { display: flex; flex-direction: column; gap: 4px; }
+.question-option { align-items: flex-start; }
+.question-option.selected { border-color: var(--accent); background: rgba(217,119,87,.12); }
+.question-mark { flex: none; margin-top: 2px; color: var(--text-muted); }
+.question-option.selected .question-mark { color: var(--accent-hover); }
+.question-option-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.question-option-desc { color: var(--text-muted); font-size: 12px; }
 
 /* ---------- Suggestions (voir src/suggestions.ts) ---------- */
 .suggestion-icon { flex: none; font-size: 12px; line-height: 1; cursor: default; }

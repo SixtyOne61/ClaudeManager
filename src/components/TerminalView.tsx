@@ -19,6 +19,9 @@
 // boîte n'est pas reconnue à l'écran (PERMISSION_APPEAR_MS), le terminal remonte comme avant.
 // Tant qu'une boîte de permission est à l'écran, la zone de saisie n'envoie rien (Entrée la
 // validerait).
+// Même voie pour les questions AskUserQuestion (ticket 13, QuestionCard) : formulaire à la
+// place de la zone de saisie ; « Envoyer » saisit les réponses dans le terminal étape par étape
+// en relisant l'écran (driveQuestionAnswers), repli sur le terminal au moindre écart.
 //
 // Repli des lectures de l'écran : quand l'app attend une réaction de Claude Code à l'écran
 // (nouveau mode après Maj+Tab, réponse ou confirmation après `/model`, question de confiance
@@ -60,6 +63,16 @@ import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage 
 import { answerKeys, CANCEL_KEYS, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ConfirmCard } from "./ConfirmCard";
 import { PermissionCard } from "./PermissionCard";
+import { QuestionCard } from "./QuestionCard";
+import {
+  askQuestions,
+  driveQuestionAnswers,
+  parseQuestionScreen,
+  questionCardVisible,
+  stepQuestionWatch,
+  type QuestionAnswer,
+  type QuestionWatch,
+} from "../questionPrompt";
 import {
   asConfirm,
   isNegativeOption,
@@ -388,8 +401,10 @@ export function TerminalView({
         setState({ kind: "running" });
       }
       if (a && isAwaitingPermission(a)) {
-        // Permission en carte : le terminal ne remonte qu'en repli (boîte non reconnue).
-        if (a.kind !== "permission" || !permissionCardsRef.current) {
+        // Permission ou question AskUserQuestion en carte : le terminal ne remonte qu'en repli
+        // (boîte non reconnue).
+        const asCard = permissionCardsRef.current && (a.kind === "permission" || askQuestions(a.request) !== null);
+        if (!asCard) {
           const reason = a.kind === "question" ? "question" : "permission";
           setUp((u) => (u === "manual" ? u : reason));
         }
@@ -487,12 +502,98 @@ export function TerminalView({
     // Refus : Claude Code attend la consigne, écrite dans la zone de saisie.
     if (negative) setInputFocus((n) => n + 1);
   };
+  // ---- Carte de questions AskUserQuestion (ticket 13, voir src/questionPrompt.ts) ---------
+  /** Questions de la demande en attente (null : pas une question AskUserQuestion lisible). */
+  const askList = useMemo(() => (activity?.state === "waiting" && activity.kind === "question" ? askQuestions(activity.request) : null), [activity]);
+  /** Identifie la demande : la notification qui suit le hook ne relance pas la carte. */
+  const questionKey =
+    permissionCards && state.kind === "running" && askList ? (activity?.request?.toolUseId ?? "") + JSON.stringify(askList) : null;
+  const [ask, setAsk] = useState<QuestionWatch | null>(null);
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const askListRef = useRef(askList);
+  askListRef.current = askList;
+  /** Change à chaque nouvelle demande : un envoi en cours pour l'ancienne s'arrête. */
+  const askRun = useRef(0);
+  /** Le terminal garde sa taille (voir l'ajustement au conteneur). */
+  const freezeFitRef = useRef(false);
+  useEffect(() => {
+    if (!questionKey) {
+      setAsk(null);
+      return;
+    }
+    const run = ++askRun.current;
+    setAsk({ phase: "reading", since: Date.now() });
+    const timer = setInterval(() => {
+      const qs = askListRef.current;
+      const w = askRef.current;
+      // Relue seulement en attendant l'écran, ou après l'envoi (réactivation).
+      if (!qs || (w?.phase !== "reading" && w?.phase !== "sent")) return;
+      const screen = parseQuestionScreen(screenLines(), qs);
+      setAsk((x) => (x ? stepQuestionWatch(x, screen, Date.now()) : x));
+    }, PERMISSION_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      if (askRun.current === run) askRun.current++;
+    };
+  }, [questionKey, screenLines]);
+  // Écran non reconnu, ou écart pendant l'envoi : repli sur le terminal.
+  const askFallback = ask?.phase === "fallback";
+  useEffect(() => {
+    if (askFallback) setUp((u) => u ?? "question");
+  }, [askFallback]);
+  /** « Envoyer les réponses » : touches envoyées une à une, l'écran relu après chacune. */
+  const sendQuestionAnswers = async (answers: QuestionAnswer[]) => {
+    const qs = askListRef.current;
+    const w = askRef.current;
+    if (!qs || w?.phase !== "shown") return;
+    const run = askRun.current;
+    const sending: QuestionWatch = { phase: "sending", other: w.other };
+    askRef.current = sending; // un double clic n'envoie pas deux fois
+    setAsk(sending);
+    const r = await driveQuestionAnswers(
+      {
+        read: () => parseQuestionScreen(screenLines(), qs),
+        write: (keys) => ptyApi.write(sessionId, keys),
+        sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+        cancelled: () => askRun.current !== run,
+      },
+      qs,
+      answers,
+    );
+    if (askRun.current !== run) return;
+    if (r.ok) setAsk({ phase: "sent", other: w.other, at: Date.now() });
+    else {
+      console.warn(`[ClaudeManager] Questions AskUserQuestion : ${r.reason}. Écran lu :\n${screenLines().join("\n")}`);
+      setAsk({ phase: "fallback" });
+    }
+  };
+  /** Échap dans la carte : refus, comme au clavier ; la zone de saisie revient avec le focus. */
+  const declineQuestions = () => {
+    const w = askRef.current;
+    if (w?.phase !== "shown") return;
+    const next: QuestionWatch = { phase: "sent", other: w.other, at: Date.now(), declined: true };
+    askRef.current = next;
+    setAsk(next);
+    ptyApi.write(sessionId, CANCEL_KEYS).catch(() => {});
+    setInputFocus((n) => n + 1);
+  };
+
   /**
-   * Boîte de permission encore à l'écran : un message envoyé maintenant la validerait (Entrée).
-   * Rien n'est envoyé, la carte (ou le terminal) revient ; le texte reste dans la zone de saisie.
+   * Boîte de permission (ou questions AskUserQuestion) encore à l'écran : un message envoyé
+   * maintenant la validerait (Entrée). Rien n'est envoyé, la carte (ou le terminal) revient ;
+   * le texte reste dans la zone de saisie.
    */
   const guardPermission = () => {
     const a = getActivity(sessionId);
+    const qs = a?.state === "waiting" && a.kind === "question" ? askQuestions(a.request) : null;
+    if (qs) {
+      const screen = parseQuestionScreen(screenLines(), qs);
+      if (!screen) return;
+      if (permissionCards) setAsk({ phase: "shown", other: screen.kind === "question" && screen.otherRow !== null });
+      else setUp((u) => u ?? "question");
+      throw new Error("question pending");
+    }
     if (a?.state !== "waiting" || a.kind !== "permission") return;
     const prompt = parsePermissionPrompt(screenLines());
     if (!prompt) return;
@@ -531,10 +632,13 @@ export function TerminalView({
   const terminalShown = up !== null;
   /** Carte de permission à la place de la zone de saisie (le terminal remonté montre déjà la boîte). */
   const permissionVisible = permissionCardVisible(perm) && !terminalShown;
+  /** Carte de questions AskUserQuestion à la place de la zone de saisie. */
+  const questionVisible = !!askList && questionCardVisible(ask) && !terminalShown;
+  freezeFitRef.current = questionVisible;
   /** Série de questions affichée en formulaire plein espace (la conversation et le terminal sont repliés). */
-  const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible;
+  const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible && !questionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
-  const confirmVisible = !!confirm && !terminalShown && !permissionVisible;
+  const confirmVisible = !!confirm && !terminalShown && !permissionVisible && !questionVisible;
   const onStartedRef = useRef(onStarted);
   onStartedRef.current = onStarted;
 
@@ -633,6 +737,9 @@ export function TerminalView({
     if (!host) return;
     const refit = () => {
       if (!host.offsetParent) return; // masqué
+      // Carte de questions affichée : elle réduit la place sous la conversation ; le terminal
+      // garde sa taille, sinon Claude Code redessinerait ses questions sur quelques lignes.
+      if (freezeFitRef.current) return;
       try {
         fitRef.current?.fit();
       } catch {
@@ -829,10 +936,21 @@ export function TerminalView({
           onOpenTerminal={() => setUp("permission")}
         />
       )}
+      {ask && askList && questionVisible && ask.phase !== "fallback" && (
+        <QuestionCard
+          key={questionKey ?? ""}
+          questions={askList}
+          other={ask.phase !== "reading" && ask.other}
+          phase={ask.phase}
+          onSend={sendQuestionAnswers}
+          onCancel={declineQuestions}
+          onOpenTerminal={() => setUp("question")}
+        />
+      )}
       {/* Bandeau d'activité : seulement pendant l'état « en cours » (voir ActivityBanner). */}
       {state.kind === "running" && activityDisplay(activity) === "running" && <ActivityBanner key={sessionId} sessionId={sessionId} />}
       {/* Gardée montée sous le formulaire : son brouillon reste. */}
-      <div className="conv-input-slot" hidden={formVisible || confirmVisible || permissionVisible}>
+      <div className="conv-input-slot" hidden={formVisible || confirmVisible || permissionVisible || questionVisible}>
       <ConversationInput
         enabled={state.kind === "running" && !reviewRun}
         onSend={send}
