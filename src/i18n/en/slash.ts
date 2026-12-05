@@ -7,6 +7,13 @@ export default {
   "slash.menu.noMatch": "No matching command.",
   "slash.menu.help": "↑ ↓ navigate · Tab or Enter complete · Esc close",
 
+  // File menu `@…` (src/components/FileMenu.tsx)
+  "slash.files.ariaLabel": "Files in the folder",
+  "slash.files.loading": "Reading files…",
+  "slash.files.noMatch": "No matching file.",
+  "slash.files.help": "↑ ↓ navigate · Tab or Enter insert · Esc close",
+  "slash.files.truncated": "list limited to the first 20,000 files",
+
   // Source badge (src/slashCommands.ts)
   "slash.source.builtin": "built-in",
   "slash.source.user": "user",

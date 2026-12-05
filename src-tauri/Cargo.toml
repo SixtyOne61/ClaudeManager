@@ -36,6 +36,8 @@ socket2 = "0.6"
 # Instance unique : une seconde ouverture (clic sur une notification, raccourci) ramène la
 # fenêtre ouverte au lieu d'en lancer une autre (lib.rs, `on_second_instance`).
 tauri-plugin-single-instance = "2"
+# Menu `@…` de la zone de saisie : parcours du dossier qui respecte .gitignore (files_list.rs).
+ignore = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # Sous-commande `statusline` : sortie standard non héritée par la ligne d'état de l'utilisateur.

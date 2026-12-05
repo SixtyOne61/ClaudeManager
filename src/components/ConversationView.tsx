@@ -35,6 +35,7 @@ import { GrillAnswers, grillHtml, isGrillAnswer } from "./Grill";
 import { ActionGroup } from "./ConversationActions";
 import type { SearchFocus } from "./GlobalSearch";
 import { useSlashMenu } from "./SlashMenu";
+import { useFileMenu } from "./FileMenu";
 import type { SlashEntry } from "../slashCommands";
 import { AttachmentViewer } from "./AttachmentViewer";
 import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
@@ -534,6 +535,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const slash = useSlashMenu({ text, setText, cwd, sessionId, inputRef: ref, appCommands });
+  const files = useFileMenu({ text, setText, cwd, inputRef: ref });
   /** Brouillon en cours quand la modification a commencé. */
   const draft = useRef<{ text: string; attachments: Attachment[] } | null>(null);
 
@@ -671,8 +673,8 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Menu des commandes `/…` ouvert : il prend ↑ ↓ Tab Entrée Échap.
-    if (slash.onKeyDown(e)) return;
+    // Menu des commandes `/…` ou des fichiers `@…` ouvert : il prend ↑ ↓ Tab Entrée Échap.
+    if (slash.onKeyDown(e) || files.onKeyDown(e)) return;
     if (e.key === "Escape" && cacheCard != null) {
       e.preventDefault();
       closeCacheCard();
@@ -740,6 +742,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
     )}
     <div className="conv-input" ref={wrapRef}>
       {enabled && slash.menu}
+      {enabled && files.menu}
       {attachments.length > 0 && (
         <div className="conv-attachments">
           {attachments.map((a) => (
@@ -768,10 +771,14 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
         onChange={(e) => {
           setText(e.target.value);
           slash.onSelect(e);
+          files.onSelect(e);
           onTyping?.();
         }}
         onKeyDown={onKeyDown}
-        onSelect={slash.onSelect}
+        onSelect={(e) => {
+          slash.onSelect(e);
+          files.onSelect(e);
+        }}
         onPaste={onPaste}
       />
       <button className="btn small" onClick={onStop} disabled={!enabled} title={t("conversation.input.stopTitle")}>

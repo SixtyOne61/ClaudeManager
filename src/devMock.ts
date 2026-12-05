@@ -7,6 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import type { Config, ConversationUsage, DayUsage, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo, Tokens, UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
+import type { FileList } from "./fileMentions";
 import type { PtyMessage } from "./pty";
 import type { HubMessage, NameUse } from "./messages";
 import type { ContextInfo, Suggestion } from "./suggestions";
@@ -955,6 +956,29 @@ function startDemoActivity() {
   setInterval(tick, 3000);
 }
 
+/** Fichiers fictifs du dossier d'une conversation (menu `@…` de la zone de saisie). */
+function fakeFiles(): FileList {
+  const files = [
+    ".gitignore",
+    "README.md",
+    "package.json",
+    "src/App.tsx",
+    "src/main.tsx",
+    "src/styles.css",
+    "src/api.ts",
+    "src/components/Header.tsx",
+    "src/components/Footer.tsx",
+    "src/components/ContactForm.tsx",
+    "src/pages/Accueil.tsx",
+    "src/pages/Mentions légales.tsx",
+    "public/logo.png",
+    "docs/adr/0001-choix-du-framework.md",
+    "src-tauri/src/lib.rs",
+    "src-tauri/Cargo.toml",
+  ];
+  return { files: files.sort(), truncated: false };
+}
+
 /** Commandes `/…` fictives (menu de la zone de saisie), une de chaque provenance au moins. */
 function fakeSlashCommands(): SlashEntry[] {
   const e = (name: string, description: string, source: SlashEntry["source"], argumentHint: string | null = null): SlashEntry => ({
@@ -1124,6 +1148,7 @@ export function installDevMock() {
       return fakePtys.has(id) ? (fakeNames.find((n) => n.sessionId === id)?.name ?? `fictif-${id.slice(0, 4)}`) : null;
     }
     if (cmd === "list_slash_commands") return fakeSlashCommands();
+    if (cmd === "list_files") return fakeFiles();
     if (cmd === "run_integrated") return fakeRun(a);
     if (cmd === "plugin:opener|open_url") return void window.open(String(a.url), "_blank");
     console.info("[mock]", cmd, a);

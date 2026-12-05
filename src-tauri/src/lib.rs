@@ -14,6 +14,7 @@ mod config;
 mod context;
 mod conversation;
 mod export;
+mod files_list;
 mod handoff;
 mod hubs;
 mod languages;
@@ -301,6 +302,17 @@ fn list_slash_commands(
         .map(|path| listings.read(&path))
         .filter(|l| l.found);
     commands_list::merge(disk, listing.as_ref())
+}
+
+/// Fichiers du dossier d'une conversation pour le menu `@…` de la zone de saisie : parcours
+/// qui respecte `.gitignore`, limité, gardé quelques secondes (voir files_list.rs).
+#[tauri::command(async)]
+fn list_files(cache: State<files_list::FileListCache>, cwd: String) -> Result<files_list::FileList, String> {
+    let dir = Path::new(&cwd);
+    if cwd.is_empty() || !dir.is_dir() {
+        return Err(ui_err("actions.folderNotFound", json!({ "path": cwd })));
+    }
+    Ok((*cache.get(dir)).clone())
 }
 
 /// Recherche dans le contenu de toutes les conversations, archives comprises.
@@ -1097,6 +1109,7 @@ pub fn run() {
         // Terminaux intégrés (voir pty.rs).
         .manage(pty::PtyManager::default())
         .manage(commands_list::ListingCache::default())
+        .manage(files_list::FileListCache::default())
         // Messages entre conversations déjà lus, par fichier (voir messages.rs).
         .manage(messages::MessageStore::default())
         // Échanges entre conversations, pour la suggestion de hub (voir messages.rs).
@@ -1145,6 +1158,7 @@ pub fn run() {
             conversation_export,
             conversation_tool_preview,
             list_slash_commands,
+            list_files,
             get_config,
             save_config,
             add_project,

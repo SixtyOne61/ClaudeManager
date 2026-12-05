@@ -27,7 +27,7 @@ L'interface de conversation est lue dans le `.jsonl`, qui n'est écrit qu'à la 
 | 07 | Palette de commandes (Ctrl+K) | resolved |
 | 08 | Export Markdown d'une conversation | resolved |
 | 09 | Dupliquer une conversation (fork) | ready-for-agent |
-| 10 | Autocomplétion `@fichier` dans la zone de saisie | ready-for-agent |
+| 10 | Autocomplétion `@fichier` dans la zone de saisie | resolved |
 | 11 | Demandes de permission en cartes dans la conversation (ADR 0008) | resolved |
 | 12 | Instance unique de l'app (clic sur une notification) | resolved |
 | 13 | Questions `AskUserQuestion` en carte | ready-for-agent |
