@@ -64,3 +64,5 @@ Reste à vérifier avec un vrai `claude` (`npm run tauri dev`), non fait ici :
 - Que les flèches envoyées d'un bloc (`\x1b[B\x1b[B\r`) sont bien comprises par Claude Code (déjà le cas pour `ConfirmCard`).
 - Plan mode (`ExitPlanMode`) : boîte à options différentes, lue si elle a le même format, sinon repli.
 - Plusieurs permissions de suite (outils en parallèle) : la carte passe d'une boîte à l'autre.
+
+- 2026-12-05 : la carte de permission, quand elle est haute (différence de code), réduisait le terminal caché et la boîte devenait illisible. Le terminal garde désormais sa taille tant que la carte est affichée (même correctif que la carte de questions du ticket 13). Vérifié dans `npm run dev` (« permission edit », fenêtre 800×600) : 35 lignes gardées pendant la carte, réajustement après la réponse.

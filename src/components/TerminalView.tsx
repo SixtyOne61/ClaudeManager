@@ -634,7 +634,8 @@ export function TerminalView({
   const permissionVisible = permissionCardVisible(perm) && !terminalShown;
   /** Carte de questions AskUserQuestion à la place de la zone de saisie. */
   const questionVisible = !!askList && questionCardVisible(ask) && !terminalShown;
-  freezeFitRef.current = questionVisible;
+  // Carte de permission ou de questions affichée : le terminal caché garde sa taille.
+  freezeFitRef.current = permissionVisible || questionVisible;
   /** Série de questions affichée en formulaire plein espace (la conversation et le terminal sont repliés). */
   const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible && !questionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
@@ -737,8 +738,9 @@ export function TerminalView({
     if (!host) return;
     const refit = () => {
       if (!host.offsetParent) return; // masqué
-      // Carte de questions affichée : elle réduit la place sous la conversation ; le terminal
-      // garde sa taille, sinon Claude Code redessinerait ses questions sur quelques lignes.
+      // Carte de permission ou de questions affichée : elle réduit la place sous la conversation ;
+      // le terminal garde sa taille, sinon Claude Code redessinerait sa boîte sur quelques lignes
+      // et l'écran ne serait plus lisible.
       if (freezeFitRef.current) return;
       try {
         fitRef.current?.fit();
