@@ -206,4 +206,7 @@ export default {
   "conversation.export.assistant": "Claude",
   "conversation.export.sentTo": "Message envoyé à",
   "conversation.export.receivedFrom": "Message reçu de",
+  // Dupliquer une conversation (src/duplicate.ts) : menu, titre de la copie
+  "conversation.duplicate.menu": "Dupliquer",
+  "conversation.duplicate.title": "{title} (copie)",
 } as const satisfies Record<string, string>;

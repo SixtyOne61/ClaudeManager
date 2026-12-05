@@ -33,9 +33,9 @@ import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { isTerminalRunning, killTerminal, ptyApi, startInNewWorktree, worktreeNameError } from "./pty";
+import { isTerminalRunning, killTerminal, ptyApi, startAsFork, startInNewWorktree, worktreeNameError } from "./pty";
 import { inActiveHub, sleepDelayMs } from "./sleep";
-import { putConversationInSection } from "./sections";
+import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
 import { startNotifications, type NotifyTarget } from "./notify";
@@ -78,6 +78,7 @@ import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
 import { useStable } from "./useStable";
 import { exportConversation } from "./conversationExport";
+import { arrangeCopies, type CopyInfo, type CopyTitleCache } from "./duplicate";
 import { CommandPalette } from "./components/CommandPalette";
 import { checkForUpdates } from "./components/UpdateButton";
 import type { Command } from "./palette";
@@ -180,8 +181,11 @@ export default function App() {
   // Nouvelles conversations lancées dans le terminal intégré dont le fichier n'existe pas
   // encore : affichées tout de suite dans leur projet, avec un titre provisoire.
   const [pending, setPending] = useState<SessionInfo[]>([]);
-  /** Section où ranger une nouvelle conversation, une fois `claude` démarré. */
-  const placeIn = useRef(new Map<string, { projectKey: string; sectionId: string | null }>());
+  /** Section où ranger une nouvelle conversation, une fois `claude` démarré (`after` : copie, juste après l'originale). */
+  const placeIn = useRef(new Map<string, { projectKey: string; sectionId: string | null; after?: string }>());
+  /** Copies faites par « Dupliquer » dans cette session de l'app (voir src/duplicate.ts). */
+  const [copies, setCopies] = useState<ReadonlyMap<string, CopyInfo>>(() => new Map());
+  const copyTitles = useRef<CopyTitleCache>(new Map());
   /** Hub où ranger un nouvel exécutant (« + Exécutant »), une fois `claude` démarré. */
   const joinHub = useRef(new Map<string, string>());
   /** Moment où l'app a fermé son propre terminal pour une conversation (voir ticket 09). */
@@ -302,21 +306,28 @@ export default function App() {
   // projets qu'avant (le scan garde les objets inchangés) : la même Map, pour les composants
   // mémorisés.
   const projectsRef = useRef(new Map<string, ProjectInfo>());
+  // Les copies (« Dupliquer ») sont placées juste sous leur originale et titrées « (copie) »
+  // (voir src/duplicate.ts).
   const projects = useMemo(() => {
     const map = new Map((scan?.projects ?? []).map((p) => [p.key, p]));
     const prev = projectsRef.current;
+    const added = new Map<string, SessionInfo[]>();
     for (const s of pending) {
-      const p = map.get(s.projectKey);
-      if (!p || knownIds.has(s.id)) continue;
-      // Projet avec une nouvelle conversation : l'objet construit au rendu précédent s'il est équivalent.
+      if (!map.has(s.projectKey) || knownIds.has(s.id)) continue;
+      added.set(s.projectKey, [...(added.get(s.projectKey) ?? []), s]);
+    }
+    for (const p of map.values()) {
+      const extra = added.get(p.key);
+      const sessions = arrangeCopies(extra ? [...extra.reverse(), ...p.sessions] : p.sessions, copies, copyTitles.current);
+      if (sessions === p.sessions) continue;
+      // Projet avec une nouvelle conversation ou une copie : l'objet construit au rendu précédent s'il est équivalent.
       const old = prev.get(p.key);
-      const sessions = [s, ...p.sessions];
       const same = old && old.sessions.length === sessions.length && old.sessions.every((x, i) => x === sessions[i]) && old.key === p.key && old.path === p.path && old.exists === p.exists && old.isTemp === p.isTemp && old.lastActivity === p.lastActivity;
       map.set(p.key, same ? old : { ...p, sessions });
     }
     const unchanged = map.size === prev.size && [...map].every(([k, v]) => prev.get(k) === v);
     return unchanged ? prev : map;
-  }, [scan, pending, knownIds]);
+  }, [scan, pending, knownIds, copies]);
   projectsRef.current = projects;
 
   // Le fichier d'une nouvelle conversation est apparu : son vrai titre prend le relais.
@@ -497,19 +508,25 @@ export default function App() {
    * dossier du projet, avec un identifiant choisi ici. Elle apparaît tout de suite dans la
    * liste (titre provisoire) et sera rangée dans `sectionId` (null = « Sans section »).
    * `opts.title` : titre provisoire ; `opts.inWorktree` : worktree existant dans lequel elle
-   * tourne (`path` est alors son dossier). Renvoie son identifiant.
+   * tourne (`path` est alors son dossier) ; `opts.copyOf` : conversation dupliquée (copie
+   * lancée avec `--fork-session`, rangée juste après elle). Renvoie son identifiant.
    */
   const startNewConversation = (
     projectKey: string,
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo },
   ): string | null => {
     if (!path) return null;
     const id = newId();
     const title = opts?.title ?? newConversationTitle();
     const now = new Date();
+    const source = opts?.copyOf;
+    if (source) {
+      startAsFork(id, source.id);
+      setCopies((m) => new Map(m).set(id, { sourceId: source.id, sourceTitle: source.title, title }));
+    }
     // Dans un nouveau worktree (`worktree` défini, vide = nom choisi par Claude Code) :
     // badge « worktree » tout de suite ; le vrai chemin arrive avec le fichier (ticket 08).
     if (worktree !== undefined) startInNewWorktree(id, worktree);
@@ -520,9 +537,10 @@ export default function App() {
       cwd: path,
       title,
       titleSource: "none",
-      firstPrompt: null,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
+      firstPrompt: source?.firstPrompt ?? null,
+      // Une copie reprend les dates de l'originale : la liste (triée par date) la garde juste dessous.
+      createdAt: source?.createdAt ?? now.toISOString(),
+      updatedAt: source?.updatedAt ?? now.toISOString(),
       messageCount: 0,
       fileSize: 0,
       modifiedMs: now.getTime(),
@@ -537,7 +555,7 @@ export default function App() {
               exists: true,
             },
     };
-    placeIn.current.set(id, { projectKey, sectionId });
+    placeIn.current.set(id, { projectKey, sectionId, after: source?.id });
     setPending((ps) => [...ps, session]);
     setTerminals((ts) => [...ts, { sessionId: id, cwd: path, title, isNew: true }]);
     setActiveTerminal(id);
@@ -570,6 +588,25 @@ export default function App() {
       }
     }
     startAndSend(projectKey, path, sectionId, worktree, prompt);
+  };
+
+  /**
+   * « Dupliquer » (menu d'une conversation, d'un onglet, palette) : nouvel onglet avec
+   * `claude --resume <id> --fork-session --session-id <copie>` en mode interactif (ADR 0001),
+   * dans le dossier de l'originale (son worktree le cas échéant). La copie est rangée dans la
+   * section de l'originale, juste sous elle, titrée « <titre> (copie) » (voir src/duplicate.ts).
+   */
+  /** Seule une conversation qui a un fichier peut être dupliquée. */
+  const canDuplicate = (sessionId: string) => {
+    const found = findSession(sessionId);
+    return !!found && !found.s.provisional;
+  };
+  const duplicateConversation = (sessionId: string) => {
+    const found = findSession(sessionId);
+    if (!found || found.s.provisional) return; // pas encore de fichier : rien à copier
+    const { s, p } = found;
+    const cwd = terminals.find((x) => x.sessionId === sessionId)?.cwd ?? s.cwd ?? p.path;
+    startNewConversation(p.key, cwd, null, undefined, { title: t("conversation.duplicate.title", { title: s.title }), inWorktree: s.worktree, copyOf: s });
   };
 
   /** Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas). */
@@ -615,7 +652,8 @@ export default function App() {
     const place = placeIn.current.get(t.sessionId);
     if (!place) return;
     placeIn.current.delete(t.sessionId);
-    if (place.sectionId) updateConfigRef.current((c) => putConversationInSection(c, place.projectKey, place.sectionId, t.sessionId));
+    if (place.after) updateConfigRef.current((c) => putConversationAfter(c, place.projectKey, place.after!, t.sessionId));
+    else if (place.sectionId) updateConfigRef.current((c) => putConversationInSection(c, place.projectKey, place.sectionId, t.sessionId));
   };
 
   /** Nouvelle conversation fermée sans message (aucun fichier) : elle disparaît, de sa section aussi. */
@@ -1351,6 +1389,7 @@ export default function App() {
         ? [
             action("close", t("app.palette.closeTab", { title: tab.title }), () => void closeTerminal(tab)),
             action("export", t("app.palette.exportTab", { title: tab.title }), () => void exportMarkdown(tab.sessionId, tab.cwd, tab.title)),
+            ...(canDuplicate(tab.sessionId) ? [action("duplicate", t("app.palette.duplicateTab", { title: tab.title }), () => duplicateConversation(tab.sessionId))] : []),
           ]
         : []),
       action("settings", t("sidebar.header.settings"), openSettings),
@@ -1407,6 +1446,7 @@ export default function App() {
         hubActions={hubActions}
         onDropOnHub={stable.fn("sidebar.dropOnHub", dropOnHub)}
         onExportConversation={stable.fn("sidebar.export", (s: SessionInfo, p: ProjectInfo) => exportMarkdown(s.id, s.cwd ?? p.path, s.title))}
+        onDuplicateConversation={stable.fn("sidebar.duplicate", (s: SessionInfo) => duplicateConversation(s.id))}
       />
 
       <div className="main-column">
@@ -1417,7 +1457,7 @@ export default function App() {
           setSelection({ kind: "project", key: activeProject.key });
         }
         setActiveTerminal(id);
-      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}

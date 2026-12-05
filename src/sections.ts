@@ -243,6 +243,26 @@ export function putConversationInSection(cfg: Config, projectKey: string, sectio
   return next;
 }
 
+/**
+ * Range une conversation dans la même section qu'une autre, juste après elle (copie d'une
+ * conversation, « Dupliquer »). Section par défaut : rien à ranger, elle y reste.
+ */
+export function putConversationAfter(cfg: Config, projectKey: string, afterId: string, conversationId: string): Config {
+  const section = sectionOf(cfg, projectKey, afterId);
+  const next = putConversationInSection(cfg, projectKey, section?.id ?? null, conversationId);
+  if (!section) return next;
+  return withSections(
+    next,
+    projectKey,
+    projectSections(next, projectKey).map((s) => {
+      if (s.id !== section.id) return s;
+      const rest = s.conversationIds.filter((id) => id !== conversationId);
+      const at = rest.indexOf(afterId) + 1;
+      return { ...s, conversationIds: [...rest.slice(0, at), conversationId, ...rest.slice(at)] };
+    }),
+  );
+}
+
 /** Section d'une conversation dans un projet, ou `null` (section par défaut). */
 export function sectionOf(cfg: Config, projectKey: string, conversationId: string): Section | null {
   return projectSections(cfg, projectKey).find((s) => s.conversationIds.includes(conversationId)) ?? null;

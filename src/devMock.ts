@@ -221,6 +221,25 @@ function fakeFirstMessage(id: string, cwd: string, text: string, worktree?: stri
   setTimeout(() => emit("sessions-changed", null), 300);
 }
 
+/**
+ * « Dupliquer » (`--fork-session`) : la copie a vite son fichier, avec l'historique, le titre
+ * et les dates de l'originale (comme le fichier copié par Claude Code) ; l'interface l'affiche
+ * « <titre> (copie) » juste sous l'originale.
+ */
+function fakeFork(sourceId: string, id: string) {
+  const p = scan.projects.find((x) => x.sessions.some((s) => s.id === sourceId));
+  const source = p?.sessions.find((s) => s.id === sourceId);
+  if (!p || !source || p.sessions.some((s) => s.id === id)) return;
+  const history = fakeTranscript(sourceId);
+  if (history) transcripts.set(id, history.map((e) => ({ ...e })));
+  setTimeout(() => {
+    p.sessions = [...p.sessions, { ...source, id }];
+    scan = { ...scan };
+    emit("sessions-changed", null);
+    changed(id); // le watcher signale le nouveau .jsonl
+  }, 600);
+}
+
 // ---- Faux fichiers de conversation (interface de conversation, ticket 05) ---------------
 // Une conversation existante a une transcription de démonstration (messages, commande,
 // lecture, modification avec différence) ; chaque message envoyé y ajoute une réponse
@@ -1068,19 +1087,23 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
       const cwd = String(a.cwd);
       const exists = scan.projects.some((p) => p.sessions.some((s) => s.id === key));
       const wt = cmd === "pty_new_session" && !exists && typeof a.worktree === "string" ? a.worktree : undefined;
-      const args =
-        cmd === "pty_new_session" && !exists
+      // Dupliquer : copie de `forkOf` (voir fakeFork).
+      const forkOf = cmd === "pty_new_session" && !exists && typeof a.forkOf === "string" ? a.forkOf : undefined;
+      const args = forkOf
+        ? `--resume ${forkOf} --fork-session --session-id ${key}`
+        : cmd === "pty_new_session" && !exists
           ? `${wt === undefined ? "" : `--worktree ${wt ? wt + " " : ""}`}--session-id ${key}`
           : `--resume ${key}`;
       attachChannel(key, a);
+      if (forkOf && !fakePtys.has(key)) fakeFork(forkOf, key);
       if (!fakePtys.has(key)) {
         fakePtys.set(key, { cwd, line: "", worktree: wt });
         ptyOut(key, `\x1b[38;5;173m✻ Faux Claude Code\x1b[0m (npm run dev)\r\n  claude ${args}\r\n  dans ${cwd}\r\n\r\n> `);
         // Lancement (« Launch »), puis le hook SessionStart : tout de suite pour une reprise,
         // après une fausse question de confiance (2,5 s) pour une nouvelle conversation.
         setActivity(key, { state: "waiting", kind: "start", event: "Launch" });
-        if (!exists) ptyOut(key, "Faire confiance à ce dossier ? (fictif)\r\n> ");
-        setTimeout(() => fakePtys.has(key) && setActivity(key, { state: "waiting", kind: "start", event: "SessionStart" }), exists ? 300 : 2500);
+        if (!exists && !forkOf) ptyOut(key, "Faire confiance à ce dossier ? (fictif)\r\n> ");
+        setTimeout(() => fakePtys.has(key) && setActivity(key, { state: "waiting", kind: "start", event: "SessionStart" }), exists || forkOf ? 300 : 2500);
         if (cmd === "pty_resume" && !a.headless) noteFakeResume(key);
       }
       return { key, cwd, running: true };

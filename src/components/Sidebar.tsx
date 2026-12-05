@@ -26,6 +26,7 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
+  Copy,
   FileDown,
   FolderPlus,
   FolderTree,
@@ -143,6 +144,8 @@ interface Props {
   onDropOnHub: (hubId: string, sessionId: string) => void;
   /** « Exporter en Markdown… » (menu contextuel d'une conversation). */
   onExportConversation?: (s: SessionInfo, project: ProjectInfo) => void;
+  /** « Dupliquer » (menu contextuel d'une conversation). */
+  onDuplicateConversation?: (s: SessionInfo) => void;
 }
 
 /** Vue de la barre latérale : projets, conversations du projet courant, ou hubs. */
@@ -435,6 +438,7 @@ function SidebarImpl(props: Props) {
           onConfigChange={props.onConfigChange}
           onNew={props.onNewConversation}
           onExport={props.onExportConversation}
+          onDuplicate={props.onDuplicateConversation}
         />
       )}
       {!reduced && view === "hubs" && (
@@ -586,6 +590,7 @@ function ConversationsPanel(props: {
   onNew: (project: ProjectInfo, sectionId: string | null) => void;
   onConfigChange: (change: (c: Config) => Config) => void;
   onExport?: (s: SessionInfo, project: ProjectInfo) => void;
+  onDuplicate?: (s: SessionInfo) => void;
 }) {
   const { project, config } = props;
   /** `parentId` : section qui reçoit la nouvelle section (null = premier niveau). */
@@ -695,6 +700,7 @@ function ConversationsPanel(props: {
       activity={props.activities.get(s.id)}
       onOpen={openRow}
       onExport={props.onExport ? exportRow : undefined}
+      onDuplicate={props.onDuplicate}
     />
   );
 
@@ -805,15 +811,16 @@ const ConversationRow = memo(function ConversationRow(props: {
   selected: boolean;
   activity?: import("../activity").Activity;
   onOpen: (s: SessionInfo) => void;
-  /** Menu contextuel « Exporter en Markdown… » (absent : pas de menu). */
+  /** Menu contextuel « Exporter en Markdown… » et « Dupliquer » (aucun des deux : pas de menu). */
   onExport?: (s: SessionInfo) => void;
+  onDuplicate?: (s: SessionInfo) => void;
 }) {
-  const { session: s, onExport } = props;
+  const { session: s, onExport, onDuplicate } = props;
   const drag = useDraggable({ id: "v:" + s.id });
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
-  // Une conversation provisoire n'a pas encore de fichier : rien à exporter.
-  const onContextMenu = onExport && !s.provisional
+  // Une conversation provisoire n'a pas encore de fichier : rien à exporter ni à dupliquer.
+  const onContextMenu = (onExport || onDuplicate) && !s.provisional
     ? (e: React.MouseEvent) => {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY });
@@ -832,11 +839,18 @@ const ConversationRow = memo(function ConversationRow(props: {
     >
       <ActivityDot activity={props.activity} />
       <span className="project-name">{s.title}</span>
-      {menu && onExport && (
+      {menu && (
         <ContextMenu at={menu} onClose={closeMenu}>
-          <button className="menu-item" role="menuitem" onClick={() => onExport(s)}>
-            <FileDown size={13} /> {t("conversation.export.menu")}
-          </button>
+          {onDuplicate && (
+            <button className="menu-item" role="menuitem" onClick={() => onDuplicate(s)}>
+              <Copy size={13} /> {t("conversation.duplicate.menu")}
+            </button>
+          )}
+          {onExport && (
+            <button className="menu-item" role="menuitem" onClick={() => onExport(s)}>
+              <FileDown size={13} /> {t("conversation.export.menu")}
+            </button>
+          )}
         </ContextMenu>
       )}
       <AnalysingBadge sessionId={s.id} />

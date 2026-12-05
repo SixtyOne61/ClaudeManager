@@ -6,7 +6,7 @@
 // les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut.
 
 import { useCallback, useState } from "react";
-import { FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { Copy, FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView } from "./TerminalView";
 import { ActivityDot } from "./Activity";
@@ -61,11 +61,14 @@ interface BarProps {
   onClose: (t: OpenTerminal) => void;
   /** « Exporter en Markdown… » (menu contextuel d'un onglet). */
   onExport?: (t: OpenTerminal) => void;
+  /** « Dupliquer » (menu contextuel d'un onglet), proposé si `canDuplicate` l'accepte (conversation qui a un fichier). */
+  onDuplicate?: (t: OpenTerminal) => void;
+  canDuplicate?: (t: OpenTerminal) => boolean;
   /** Placé à droite des onglets (rappel « Skills proposés ») ; affiche la barre même sans onglet. */
   extra?: React.ReactNode;
 }
 
-export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, extra }: BarProps) {
+export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, onDuplicate, canDuplicate, extra }: BarProps) {
   // État de chaque conversation ouverte : pastille dans son onglet.
   const activities = useActivities();
   const asleep = useAsleep();
@@ -82,7 +85,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       onClick={() => onSelect(t.sessionId)}
       onAuxClick={(e) => e.button === 1 && onClose(t)}
       onContextMenu={
-        onExport
+        onExport || onDuplicate
           ? (e) => {
               e.preventDefault();
               setMenu({ at: { x: e.clientX, y: e.clientY }, tab: t });
@@ -140,11 +143,18 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
           ))
         : terminals.map(renderTab)}
       {extra && <span className="terminal-tabs-extra">{extra}</span>}
-      {menu && onExport && (
+      {menu && (
         <ContextMenu at={menu.at} onClose={closeMenu}>
-          <button className="menu-item" role="menuitem" onClick={() => onExport(menu.tab)}>
-            <FileDown size={13} /> {tr("conversation.export.menu")}
-          </button>
+          {onDuplicate && (canDuplicate?.(menu.tab) ?? true) && (
+            <button className="menu-item" role="menuitem" onClick={() => onDuplicate(menu.tab)}>
+              <Copy size={13} /> {tr("conversation.duplicate.menu")}
+            </button>
+          )}
+          {onExport && (
+            <button className="menu-item" role="menuitem" onClick={() => onExport(menu.tab)}>
+              <FileDown size={13} /> {tr("conversation.export.menu")}
+            </button>
+          )}
         </ContextMenu>
       )}
     </div>

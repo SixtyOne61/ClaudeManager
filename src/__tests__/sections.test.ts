@@ -10,6 +10,7 @@ import {
   moveSection,
   nestSection,
   projectSections,
+  putConversationAfter,
   putConversationInSection,
   sectionOf,
   sectionParents,
@@ -119,6 +120,17 @@ describe("putConversationInSection", () => {
     const cfg = cfgWith([sec("a", { conversationIds: ["c1"] })]);
     expect(sectionOf(putConversationInSection(cfg, P, null, "c1"), P, "c1")).toBeNull();
     expect(sectionOf(putConversationInSection(cfg, P, "zzz", "c1"), P, "c1")).toBeNull();
+  });
+});
+
+describe("putConversationAfter", () => {
+  it("range la copie dans la section de l'originale, juste après elle", () => {
+    const cfg = cfgWith([sec("a", { conversationIds: ["c1", "orig", "c2"] })]);
+    expect(find(putConversationAfter(cfg, P, "orig", "copy"), "a").conversationIds).toEqual(["c1", "orig", "copy", "c2"]);
+  });
+  it("originale dans la section par défaut : la copie n'est rangée nulle part", () => {
+    const cfg = cfgWith([sec("a", { conversationIds: ["copy"] })]);
+    expect(sectionOf(putConversationAfter(cfg, P, "orig", "copy"), P, "copy")).toBeNull();
   });
 });
 

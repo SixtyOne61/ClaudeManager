@@ -6,7 +6,8 @@
 //! - [`PtyManager::launch`] démarre `claude <args…>` dans un dossier, sous une **clé**
 //!   (l'identifiant de la conversation). Les arguments sont libres :
 //!   [`resume_args`] (`--resume <id>`) pour reprendre, [`new_session_args`]
-//!   (`--session-id <uuid>`) pour une nouvelle conversation. `launch` y ajoute toujours
+//!   (`--session-id <uuid>`) pour une nouvelle conversation, [`fork_session_args`]
+//!   (`--resume <source> --fork-session --session-id <uuid>`) pour une copie. `launch` y ajoute toujours
 //!   `--settings <fichier>` : les hooks de suivi d'état (voir `activity.rs`).
 //!   Avec [`Program::Raw`], il lance une ligne de commande quelconque (commande proposée
 //!   par l'agent, clé `run-<id>`, voir `run.rs`), sans suivi d'état.
@@ -101,6 +102,17 @@ pub fn new_or_resume_args(session_id: &str, file_exists: bool) -> Result<Vec<Str
     if file_exists { resume_args(session_id) } else { new_session_args(session_id) }
 }
 
+/// Arguments pour dupliquer une conversation (ticket conversation-vivante 09) : Claude Code
+/// reprend `source` dans une nouvelle conversation (`--fork-session`, mode interactif comme
+/// toute conversation, voir ADR 0001) dont l'app choisit l'identifiant (`--session-id`), pour
+/// la connaître dès le lancement comme une nouvelle conversation.
+pub fn fork_session_args(source: &str, session_id: &str) -> Result<Vec<String>, String> {
+    let mut args = resume_args(source)?;
+    args.push("--fork-session".into());
+    args.extend(new_session_args(session_id)?);
+    Ok(args)
+}
+
 /// Vérifie un nom de worktree choisi par l'utilisateur. Claude Code en fait un dossier
 /// (`.claude\worktrees\<nom>`) et une branche (`worktree-<nom>`) : on n'accepte que des
 /// caractères sûrs pour les deux (lettres, chiffres, `-`, `_`, `.`), commençant par une
@@ -141,6 +153,16 @@ pub fn new_or_resume_worktree_args(session_id: &str, file_exists: bool, worktree
     match worktree {
         Some(name) if !file_exists => new_worktree_session_args(session_id, Some(name)),
         _ => new_or_resume_args(session_id, file_exists),
+    }
+}
+
+/// Arguments d'une conversation créée par l'app, copie comprise : `fork_of` (conversation
+/// dupliquée) donne [`fork_session_args`] tant que le fichier de la copie n'existe pas ; une
+/// fois créé, `--resume` suffit (relancer ne doit pas refaire une copie).
+pub fn new_session_launch_args(session_id: &str, file_exists: bool, worktree: Option<&str>, fork_of: Option<&str>) -> Result<Vec<String>, String> {
+    match fork_of {
+        Some(source) if !file_exists => fork_session_args(source, session_id),
+        _ => new_or_resume_worktree_args(session_id, file_exists, worktree),
     }
 }
 
@@ -619,6 +641,20 @@ mod tests {
     }
 
     #[test]
+    fn builds_fork_args() {
+        let src = "28cde7fb-e61a-4bd9-a66f-10ba27d395a5";
+        let id = "9a1b2c3d-0000-4000-8000-000000000001";
+        assert_eq!(fork_session_args(src, id).unwrap(), ["--resume", src, "--fork-session", "--session-id", id]);
+        assert!(fork_session_args("x;y", id).is_err());
+        assert!(fork_session_args(src, "x y").is_err());
+        // Copie sans fichier : fork ; avec fichier : simple reprise de la copie ; sans copie : comme avant.
+        assert_eq!(new_session_launch_args(id, false, None, Some(src)).unwrap(), ["--resume", src, "--fork-session", "--session-id", id]);
+        assert_eq!(new_session_launch_args(id, true, None, Some(src)).unwrap(), ["--resume", id]);
+        assert_eq!(new_session_launch_args(id, false, Some("w1"), None).unwrap(), ["--worktree", "w1", "--session-id", id]);
+        assert_eq!(new_session_launch_args(id, false, None, None).unwrap(), ["--session-id", id]);
+    }
+
+    #[test]
     fn validates_worktree_names() {
         for ok in ["feature-auth", "fix_42", "v1.2", "A", "abc.def-ghi_jkl"] {
             assert!(validate_worktree_name(ok).is_ok(), "{ok}");
@@ -681,7 +717,7 @@ mod tests {
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{new_or_resume_worktree_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use super::{new_session_launch_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
     use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
@@ -715,7 +751,9 @@ pub mod commands {
     /// déjà (relance après un premier message). `worktree` : absent pour une conversation
     /// normale, sinon nom du nouveau worktree (vide : nom choisi par Claude Code), lancé avec
     /// `claude --worktree [nom] --session-id <id>` (ticket 11). `review_of` : conversation
-    /// reviewer de la review de cet auteur (voir review/mod.rs, `reviewer_args`).
+    /// reviewer de la review de cet auteur (voir review/mod.rs, `reviewer_args`). `fork_of` :
+    /// conversation dupliquée, lancée avec `claude --resume <fork_of> --fork-session
+    /// --session-id <id>` tant que la copie n'a pas de fichier.
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -727,10 +765,11 @@ pub mod commands {
         rows: u16,
         worktree: Option<String>,
         review_of: Option<String>,
+        fork_of: Option<String>,
         on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let exists = session_file_exists(state.scanner.root(), &session_id);
-        let mut args = new_or_resume_worktree_args(&session_id, exists, worktree.as_deref())?;
+        let mut args = new_session_launch_args(&session_id, exists, worktree.as_deref(), fork_of.as_deref())?;
         // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
         let review_of_set = review_of.is_some();
         if let Some(author) = review_of {

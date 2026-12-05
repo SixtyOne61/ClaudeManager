@@ -186,6 +186,7 @@ export default {
   "app.palette.newConversation": "Nouvelle conversation dans {project}",
   "app.palette.closeTab": "Fermer l'onglet « {title} »",
   "app.palette.exportTab": "Exporter « {title} » en Markdown…",
+  "app.palette.duplicateTab": "Dupliquer « {title} »",
   "app.palette.searchShortcut": "{mod}+Maj+F",
 
   // Limites d'utilisation
