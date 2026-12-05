@@ -94,14 +94,9 @@ export interface ProjectPrefs {
 /** Outil de diff externe : glob sur le chemin relatif → commande avec `{old}` et `{new}`. */
 export interface ExternalDiffTool {
   pattern: string;
-  /** Commande lancée ; avec la méthode `unrealEditor`, repli quand aucun éditeur ne répond (peut être vide). */
+  /** Commande lancée. Si elle lance UnrealEditor, l'éditeur ouvert est essayé d'abord (ADR 0007). */
   command: string;
-  /** Absent : `command`. `unrealEditor` : d'abord l'éditeur Unreal ouvert (voir vcs/unreal.rs). */
-  method?: DiffMethod;
 }
-
-/** Façon d'ouvrir le diff d'un outil externe (voir config.rs, ADR 0007). */
-export type DiffMethod = "command" | "unrealEditor";
 
 /** Un prompt préparé à l'avance dans un projet, lancé à la main dans une nouvelle conversation. */
 export interface PendingPrompt {

@@ -42,13 +42,13 @@ L'app reste **générique** : elle ne connaît pas Unreal. Un réglage de projet
   - processus **détaché**, sortie ignorée ; l'app n'attend pas sa fin ;
   - pendant ~5 s, le bouton affiche « Ouverture… » ; si le processus se termine en erreur dans ce délai (exécutable introuvable, code non nul), on affiche le code et la sortie brute ;
   - au-delà, on considère que l'outil a démarré (UnrealEditor met environ une minute à afficher le diff).
-- `-diff` lance une **nouvelle instance** de l'éditeur, qui se ferme avec la fenêtre de diff. Pour réutiliser l'éditeur déjà ouvert, voir la méthode « Éditeur Unreal ouvert » ci-dessous.
+- `-diff` lance une **nouvelle instance** de l'éditeur, qui se ferme avec la fenêtre de diff. Pour réutiliser l'éditeur déjà ouvert, voir « Éditeur Unreal ouvert » ci-dessous.
 
-## Méthode « Éditeur Unreal ouvert » (ADR 0007)
+## Éditeur Unreal ouvert (ADR 0007)
 
-- Chaque outil a une `method` : `command` (par défaut, omise dans la config) ou `unrealEditor`, choisie dans une liste à côté du motif.
-- `unrealEditor` : l'app cherche (au plus 2 s) un éditeur Unreal dont le dossier de projet contient le fichier, par le Python Remote Execution (`vcs/unreal.rs`), et y exécute `vcs/unreal_diff.py` : copie de la version de base sous `Saved/Diff/`, chargement, `AssetTools.diff_assets`. Environ une seconde.
-- Aucun éditeur ne répond : la commande de l'outil sert de repli (typiquement `UnrealEditor.exe … -diff {old} {new}`). Commande vide : erreur qui explique comment activer Remote Execution.
+- Déclenché quand la commande de l'outil lance UnrealEditor (programme `UnrealEditor…`, `config::opens_unreal_editor`) ; pas de réglage. Jusqu'à v0.15.2, c'était une `method` choisie par outil ; ce champ est désormais ignoré.
+- L'app cherche (au plus 2 s) un éditeur Unreal dont le dossier de projet contient le fichier, par le Python Remote Execution (`vcs/unreal.rs`), et y exécute `vcs/unreal_diff.py` : copie de la version de base sous `Saved/Diff/`, chargement, `AssetTools.diff_assets`. Environ une seconde.
+- Aucun éditeur ne répond : la commande de l'outil est lancée (`UnrealEditor.exe … -diff {old} {new}`).
 - L'éditeur répond mais le script échoue : erreur avec la sortie de l'éditeur, sans repli.
 - Prérequis : Remote Execution activé (Project Settings > Plugins > Python > Enable Remote Execution, ou `bRemoteExecution=True` dans `Config/UserEngine.ini`).
 - La version « après » est celle de l'éditeur, modifications non sauvegardées comprises.

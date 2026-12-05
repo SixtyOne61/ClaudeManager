@@ -71,7 +71,6 @@ export default {
   "error.vcs.writeFailed": "Couldn't write the base file: {detail}",
   "error.vcs.noDiffTool": "No external diff tool matches {path} (project settings).",
   "error.vcs.diffToolFailed": "The diff tool exited with an error (code {code}):\n{detail}",
-  "error.vcs.noUnrealEditor": "No Unreal editor open on the project of {path} responded. Check that the editor is running with Remote Execution enabled (Project Settings > Plugins > Python), or add a fallback command in the project settings.",
   "error.vcs.unrealDiffFailed": "The Unreal editor couldn't open the diff:\n{detail}",
   "error.export.notFound": "Conversation file not found.",
   "error.export.writeFailed": "Could not write {path}: {detail}",

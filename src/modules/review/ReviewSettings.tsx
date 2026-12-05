@@ -5,7 +5,7 @@
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Config, type DiffMethod, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
+import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/Settings";
 import { t } from "../../i18n";
 import { projectName } from "../../util";
@@ -324,7 +324,6 @@ function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (t
       .map((r): ExternalDiffTool => ({
         pattern: r.pattern.trim(),
         command: r.command.trim(),
-        ...(r.method === "unrealEditor" ? { method: r.method } : {}),
       }))
       .filter((r) => r.pattern || r.command);
     if (JSON.stringify(clean) !== savedJson) props.onCommit(clean);
@@ -344,29 +343,11 @@ function ExternalDiffToolsField(props: { saved: ExternalDiffTool[]; onCommit: (t
             onChange={(e) => edit(i, { pattern: e.target.value })}
             onBlur={() => commit(rows)}
           />
-          <select
-            className="review-settings-difftool-method"
-            value={r.method ?? "command"}
-            aria-label={t("review.settings.diffToolMethod")}
-            onChange={(e) => {
-              const method = e.target.value as DiffMethod;
-              const next = rows.map((row, j) => (j === i ? { ...row, method } : row));
-              setRows(next);
-              commit(next);
-            }}
-          >
-            <option value="command">{t("review.settings.diffToolMethodCommand")}</option>
-            <option value="unrealEditor">{t("review.settings.diffToolMethodUnreal")}</option>
-          </select>
           <input
             type="text"
             className="review-settings-difftool-command"
             value={r.command}
-            placeholder={
-              r.method === "unrealEditor"
-                ? t("review.settings.diffToolFallbackPlaceholder", { old: "{old}", new: "{new}" })
-                : t("review.settings.diffToolCommandPlaceholder", { old: "{old}", new: "{new}" })
-            }
+            placeholder={t("review.settings.diffToolCommandPlaceholder", { old: "{old}", new: "{new}" })}
             aria-label={t("review.settings.diffToolCommand")}
             onChange={(e) => edit(i, { command: e.target.value })}
             onBlur={() => commit(rows)}

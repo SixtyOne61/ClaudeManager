@@ -1,10 +1,12 @@
-# Le diff d'un asset Unreal s'ouvre dans l'éditeur déjà lancé, quand l'outil le demande explicitement
+# Le diff d'un asset Unreal s'ouvre dans l'éditeur déjà lancé, quand la commande de l'outil lance UnrealEditor
 
 Avec l'ADR 0006, ouvrir le diff d'un `.uasset` lance `UnrealEditor.exe -diff` : un éditeur complet, environ une minute, même quand l'éditeur du projet est déjà ouvert. L'ADR renvoyait la réutilisation de cet éditeur à un script côté projet.
 
-Claude Manager s'en charge lui-même, mais seulement sur demande : un outil de diff externe a une **méthode**. `command` (par défaut) reste la commande générique. `unrealEditor` passe d'abord par l'éditeur Unreal ouvert sur le projet du fichier, par le Python Remote Execution du plugin PythonScriptPlugin. Le diff s'ouvre alors en une seconde environ. Si aucun éditeur ne répond, la commande de l'outil sert de repli (`-diff`) ; sans commande, l'app le dit.
+Claude Manager s'en charge lui-même, quand la commande de l'outil lance l'éditeur Unreal (programme `UnrealEditor…`, voir `config::opens_unreal_editor`). Il passe alors d'abord par l'éditeur Unreal ouvert sur le projet du fichier, par le Python Remote Execution du plugin PythonScriptPlugin. Le diff s'ouvre en une seconde environ. Si aucun éditeur ne répond, la commande de l'outil est lancée (`-diff`). Les autres commandes sont lancées directement.
 
-L'app reste générique pour tout le reste : la seule chose qu'elle sait d'Unreal est cette méthode, choisie explicitement pour un motif.
+L'app reste générique pour tout le reste : la seule chose qu'elle sait d'Unreal est ce raccourci, déclenché par une commande qui nomme déjà l'éditeur.
+
+**Révision (v0.15.3).** La première version demandait de choisir une **méthode** par outil (`command` ou `unrealEditor`, avec une commande de repli facultative). Ce choix n'apportait rien : avec une commande UnrealEditor, on veut toujours l'éditeur ouvert d'abord, et avec une autre commande, l'essai ne fait que retarder l'ouverture de 2 s. Le menu prêtait aussi à confusion (« Éditeur Unreal ouvert » se lisait comme une condition). L'ancien champ `method` est ignoré à la lecture de la config.
 
 ## Fonctionnement vérifié (UE 5.7 de Powerz)
 
@@ -15,7 +17,8 @@ L'app reste générique pour tout le reste : la seule chose qu'elle sait d'Unrea
 ## Options écartées
 
 - **Un script côté projet** (piste de l'ADR 0006) : il faudrait le distribuer et l'installer sur chaque poste, avec un Python, pour une seule commande. Et l'app ne pourrait pas expliquer pourquoi l'éditeur n'a pas répondu.
-- **Détecter Unreal tout seul** (un `.uproject` dans le projet) : l'app deviendrait liée à un moteur sans qu'on l'ait demandé. La méthode doit être choisie.
+- **Détecter Unreal tout seul** (un `.uproject` dans le projet) : l'app deviendrait liée à un moteur sans qu'on l'ait demandé. C'est la commande de l'outil, écrite par l'utilisateur, qui le demande.
+- **Une méthode choisie par outil** (première version) : voir la révision ci-dessus.
 - **`AssetTools.diff_against_depot`** : il compare à la révision de tête du dépôt, pas à `#have` ni à la base git de la review.
 
 ## Conséquences

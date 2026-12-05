@@ -5,7 +5,7 @@
 //! [`super::base_file`] ; il est vidé à la clôture de la review et au démarrage de l'app.
 
 use super::Repo;
-use crate::config::{expand, tool_for, DiffMethod, ExternalDiffTool};
+use crate::config::{expand, opens_unreal_editor, tool_for, ExternalDiffTool};
 use crate::ui_error::ui_err;
 use serde_json::json;
 use std::io::Read;
@@ -25,8 +25,8 @@ const READER_GRACE: Duration = Duration::from_millis(500);
 /// Ouvre le diff de `file` (relatif à `repo.root`, séparateurs `/`) avec le premier outil de
 /// `tools` qui lui correspond : version de base écrite dans le dossier de la conversation
 /// `session_id` (celle de l'auteur, vidée à la clôture de la review), fichier « après » tel
-/// qu'il est sur le disque, commande lancée dans `project_dir` (voir [`launch`]). Méthode
-/// « éditeur Unreal » : d'abord l'éditeur ouvert sur le projet du fichier (voir
+/// qu'il est sur le disque, commande lancée dans `project_dir` (voir [`launch`]). Commande
+/// qui lance UnrealEditor : d'abord l'éditeur ouvert sur le projet du fichier (voir
 /// [`super::unreal::open`]), la commande seulement si aucun ne répond.
 pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session_id: &str, file: &str) -> Result<(), String> {
     let tool = tool_for(tools, file).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
@@ -35,12 +35,9 @@ pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session
     }
     let old = super::base_file(repo, file, &conversation_dir(session_id))?;
     let new = file.split('/').filter(|s| !s.is_empty()).fold(repo.root.clone(), |p, s| p.join(s));
-    if tool.method == DiffMethod::UnrealEditor {
+    if opens_unreal_editor(&tool.command) {
         if let super::unreal::Outcome::Opened = super::unreal::open(&old, &new)? {
             return Ok(());
-        }
-        if tool.command.trim().is_empty() {
-            return Err(ui_err("vcs.noUnrealEditor", json!({ "path": file })));
         }
     }
     let command = expand(&tool.command, &old.to_string_lossy(), &new.to_string_lossy());
@@ -217,7 +214,7 @@ mod tests {
     fn open_needs_a_matching_tool() {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repo::none(dir.path());
-        let tools = vec![ExternalDiffTool { pattern: "*.uasset".into(), command: "x {old} {new}".into(), ..Default::default() }];
+        let tools = vec![ExternalDiffTool { pattern: "*.uasset".into(), command: "x {old} {new}".into() }];
         let err = open(&tools, &repo, dir.path(), "c1", "src/a.rs").unwrap_err();
         assert!(err.contains("vcs.noDiffTool"), "{err}");
         let err = open(&tools, &repo, dir.path(), "..", "a.uasset").unwrap_err();
