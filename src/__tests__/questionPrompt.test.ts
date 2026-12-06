@@ -241,6 +241,8 @@ interface FakeOpts {
   nextRow?: boolean;
   /** L'écran ne réagit plus aux touches. */
   frozen?: boolean;
+  /** Lectures d'écran vide avant que l'écran de validation s'affiche (redessin lent). */
+  slowReview?: number;
 }
 
 function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
@@ -260,8 +262,13 @@ function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
     if (q.multiSelect && opts.nextRow !== false) rows.push("Next");
     return rows;
   };
+  let blank = opts.slowReview ?? 0;
   const render = (): string[] => {
     if (st.closed) return ["● Merci, je continue.", "", "> "];
+    if (st.tab === questions.length && blank > 0) {
+      blank--;
+      return [""];
+    }
     const tabs = " ←  " + questions.map((q, i) => `${st.answers[i] ? "☒" : "☐"} ${q.header}`).join("  ") + "  ✔ Submit  →";
     if (st.tab === questions.length)
       return [RULE, tabs, "", " Review your answers", "", " Ready to submit your answers?", "", ...["Submit answers", "Cancel"].map((l, i) => `${i === st.cursor ? " ❯ " : "   "}${i + 1}. ${l}`), ""];
@@ -363,6 +370,13 @@ describe("driveQuestionAnswers", () => {
     expect(fake.st.answers[1]).toEqual(["React"]);
   });
 
+  it("valide même si l'écran de validation met du temps à s'afficher", async () => {
+    const fake = fakeClaude(QUESTIONS, { slowReview: 6 });
+    const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
+    expect(await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast)).toEqual({ ok: true });
+    expect(fake.st.closed).toBe(true);
+  });
+
   it("échoue si l'écran ne réagit pas", async () => {
     const fake = fakeClaude(QUESTIONS, { frozen: true });
     const r = await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, [{ choices: [1], other: "" }, { choices: [0], other: "" }], fast);
@@ -402,5 +416,12 @@ describe("stepQuestionWatch", () => {
     expect(stepQuestionWatch(w, shown, QUESTION_RETRY_MS + 1)).toEqual({ phase: "shown", other: true });
     expect(questionCardVisible(w)).toBe(true);
     expect(questionCardVisible({ ...w, declined: true })).toBe(false);
+  });
+  it("repli sur le terminal si l'écran de validation reste après l'envoi", () => {
+    const w = { phase: "sent" as const, other: true, at: 0 };
+    const review = parseQuestionScreen(REVIEW_SCREEN, QUESTIONS);
+    expect(stepQuestionWatch(w, review, 100)).toBe(w);
+    expect(stepQuestionWatch(w, review, QUESTION_RETRY_MS + 1)).toEqual({ phase: "fallback" });
+    expect(stepQuestionWatch({ ...w, declined: true }, review, QUESTION_RETRY_MS + 1)).toEqual({ ...w, declined: true });
   });
 });

@@ -455,7 +455,10 @@ export async function driveQuestionAnswers(
       return { ok: false, reason: `étape non vérifiée (${step.expect.type})` };
     }
     if (step.commit !== undefined) committed[step.commit] = true;
-    if (step.final || (r === "closed" && committed.every(Boolean))) return { ok: true };
+    // Plusieurs questions : l'écran de validation suit toujours la dernière. Un écran vide
+    // juste après n'est qu'un redessin (Claude Code peut mettre plus de quelques lectures à
+    // l'afficher) : on continue pour valider, sinon « Submit answers » reste en attente.
+    if (step.final || (r === "closed" && committed.every(Boolean) && questions.length === 1)) return { ok: true };
   }
   return { ok: false, reason: "trop d'étapes" };
 }
@@ -492,6 +495,8 @@ export function stepQuestionWatch(w: QuestionWatch, screen: QuestionScreen | nul
     case "sent":
       // Toujours une question à l'écran après le délai : la carte se réactive.
       if (screen?.kind === "question" && now - w.at > QUESTION_RETRY_MS) return { phase: "shown", other: w.other };
+      // Écran de validation toujours là : « Submit answers » n'est pas parti, le terminal remonte.
+      if (screen?.kind === "review" && !w.declined && now - w.at > QUESTION_RETRY_MS) return { phase: "fallback" };
       return w;
     default:
       return w;
