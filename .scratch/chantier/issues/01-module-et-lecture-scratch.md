@@ -1,6 +1,6 @@
 # Module Chantier et lecture de `.scratch`
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)
@@ -20,3 +20,5 @@ Spec : [../spec.md](../spec.md)
 - `npm run build`, `npm run i18n:check`, `cargo test`.
 
 ## Comments
+
+- Fait. Backend dans `src-tauri/src/chantier.rs` (lecture, statuts, `Blocked by`, tests), commande `chantier_read(project)` qui renvoie une liste vide si le module est désactivé ou si le projet n'a pas de chantier (pas de `.scratch/` ou aucun sous-dossier : « liste vide » = « pas de chantier »). Côté interface : types `Lot` / `Ticket` et `api.chantierRead` dans `src/api.ts`, `src/modules/chantier/settings.ts`, entrée dans `src/modules/index.ts`, textes `src/i18n/{fr,en}/chantier.ts`. Un statut inconnu est signalé par `unknownStatus` ; `blockedBy` ne garde que les numéros qui existent dans le lot (`all` déjà développé).

@@ -9,6 +9,7 @@
 mod activity;
 mod actions;
 mod attachments;
+mod chantier;
 mod commands_list;
 mod config;
 mod context;
@@ -715,6 +716,16 @@ fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillSto
     Ok(skills::analysis_prompt(&available_skills(&state, &cwd), &used, &skills.get()))
 }
 
+/// Lots et tickets du `.scratch/` du projet `project` (voir chantier.rs). Liste vide : module
+/// Chantier désactivé, ou pas de chantier.
+#[tauri::command(async)]
+fn chantier_read(state: State<AppState>, project: String) -> Vec<chantier::Lot> {
+    if !state.config.lock().unwrap().modules.chantier.enabled {
+        return Vec::new();
+    }
+    chantier::read(Path::new(&project))
+}
+
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
 fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
     let cwd_path = Some(Path::new(cwd)).filter(|p| p.is_dir());
@@ -1201,6 +1212,7 @@ pub fn run() {
             skills_mark_reviewed,
             skills_set_status,
             skills_creation_message,
+            chantier_read,
             hub_create,
             hub_update,
             hub_delete,

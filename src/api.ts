@@ -376,6 +376,44 @@ export interface ReviewSettings {
 export interface Modules {
   review?: ReviewSettings;
   skills?: SkillSettings;
+  chantier?: ChantierSettings;
+}
+
+/** Réglages du module Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/). */
+export interface ChantierSettings {
+  /** Module activé (désactivé par défaut) : vue Chantier et ses points d'entrée. */
+  enabled: boolean;
+}
+
+/** Groupe d'un ticket du Chantier, tiré de sa ligne `Status:`. */
+export type TicketGroup = "todo" | "inProgress" | "done" | "wontfix";
+
+/** Ticket du Chantier : `.scratch/<lot>/issues/NN-<slug>.md` (voir src-tauri/src/chantier.rs). */
+export interface Ticket {
+  number: number;
+  title: string;
+  /** Chemin relatif au projet, avec des `/`. */
+  path: string;
+  /** Valeur brute de la ligne `Status:` (null : pas de ligne). */
+  status: string | null;
+  /** Statut hors de la liste connue (à afficher brut, en petit). */
+  unknownStatus: boolean;
+  group: TicketGroup;
+  /** Numéros cités par `Blocked by:` qui existent dans le lot, triés. */
+  blockedBy: number[];
+  /** Un ticket cité n'est ni fait ni `wontfix`. */
+  blocked: boolean;
+}
+
+/** Lot du Chantier : un dossier `.scratch/<dir>/`. */
+export interface Lot {
+  dir: string;
+  kind: "phase" | "feature";
+  title: string;
+  /** Chemin relatif au projet de `spec.md` (null : pas de spec). */
+  spec: string | null;
+  /** Tickets triés par numéro. */
+  tickets: Ticket[];
 }
 
 /** Où en est une review (voir src-tauri/src/review/state.rs). */
@@ -687,6 +725,9 @@ export const api = {
   skillsSetStatus: (id: string, status: "refused" | "created") => invoke<void>("skills_set_status", { id, status }),
   /** Premier message de la conversation qui crée le skill (null : proposition disparue). */
   skillsCreationMessage: (id: string, projectScope: boolean) => invoke<string | null>("skills_creation_message", { id, projectScope }),
+  // Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/).
+  /** Lots du `.scratch/` d'un projet ; liste vide : module désactivé ou pas de chantier. */
+  chantierRead: (project: string) => invoke<Lot[]>("chantier_read", { project }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),

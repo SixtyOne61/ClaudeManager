@@ -16,6 +16,7 @@ import tools from "./en/tools";
 import handoff from "./en/handoff";
 import skills from "./en/skills";
 import review from "./en/review";
+import chantier from "./en/chantier";
 import pendingPrompts from "./en/pendingPrompts";
 import errors from "./en/errors";
 
@@ -33,6 +34,7 @@ export const EN: Record<MessageKey, string> = {
   ...handoff,
   ...skills,
   ...review,
+  ...chantier,
   ...pendingPrompts,
   ...errors,
 };

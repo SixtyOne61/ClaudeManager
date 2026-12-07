@@ -15,6 +15,7 @@ import tools from "./fr/tools";
 import handoff from "./fr/handoff";
 import skills from "./fr/skills";
 import review from "./fr/review";
+import chantier from "./fr/chantier";
 import pendingPrompts from "./fr/pendingPrompts";
 import errors from "./fr/errors";
 
@@ -32,6 +33,7 @@ export const FR = {
   ...handoff,
   ...skills,
   ...review,
+  ...chantier,
   ...pendingPrompts,
   ...errors,
 } as const;

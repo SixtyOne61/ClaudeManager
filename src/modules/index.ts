@@ -7,9 +7,10 @@ import type { Config } from "../api";
 import type { MessageKey } from "../i18n";
 import { reviewEnabled, setReviewEnabled } from "./review/settings";
 import { setSkillsEnabled, skillsEnabled } from "./skills/settings";
+import { chantierEnabled, setChantierEnabled } from "./chantier/settings";
 
 export interface ModuleInfo {
-  id: "review" | "skills";
+  id: "review" | "skills" | "chantier";
   labelKey: MessageKey;
   descriptionKey: MessageKey;
   enabled: (cfg: Config | null) => boolean;
@@ -30,5 +31,12 @@ export const MODULES: ModuleInfo[] = [
     descriptionKey: "skills.module.description",
     enabled: skillsEnabled,
     setEnabled: setSkillsEnabled,
+  },
+  {
+    id: "chantier",
+    labelKey: "chantier.module.label",
+    descriptionKey: "chantier.module.description",
+    enabled: chantierEnabled,
+    setEnabled: setChantierEnabled,
   },
 ];

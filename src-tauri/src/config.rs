@@ -297,6 +297,8 @@ pub struct Modules {
     pub review: crate::review::ReviewSettings,
     /// Module Skills : propositions de skills (voir skills.rs).
     pub skills: SkillSettings,
+    /// Module Chantier : avancement des tickets de `.scratch` (voir chantier.rs).
+    pub chantier: crate::chantier::ChantierSettings,
 }
 
 /// Lien d'un hand off, rangé sous l'identifiant de la parente (voir handoff.rs).
