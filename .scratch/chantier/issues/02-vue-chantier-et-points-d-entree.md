@@ -1,6 +1,6 @@
 # Vue Chantier et points d'entrée
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Spec : [../spec.md](../spec.md)
@@ -22,3 +22,5 @@ Spec : [../spec.md](../spec.md)
 - À la main : ouvrir la vue sur ClaudeManager et sur Omninode ; module désactivé → plus d'icône ni d'entrée.
 
 ## Comments
+
+- Fait. Vue `src/modules/chantier/ChantierView.tsx` affichée dans la zone principale comme la vue Hub (sélection `{ kind: "chantier", key }`, l'onglet d'accueil devient « Chantier » et y ramène). Calculs purs dans `src/modules/chantier/board.ts` (progression, état et ordre des lots, groupes), testés dans `src/__tests__/chantier.test.ts`. Lots non terminés dépliés, terminés repliés ; badge « Bloqué par » masqué sur les tickets faits. Backend : `chantier_projects(projects)` (projets qui ont un chantier, sans lire les tickets ; vide si module désactivé), relu à chaque scan, et `chantier_open(project, path)` qui n'ouvre qu'un fichier sous `.scratch/` (tests Rust). Points d'entrée : icône sur la ligne du projet, entrée « Chantier » du menu ⋯ du projet, commande de palette « Chantier : <projet> ». Bouton « Lancer » absent (ticket 04). Pas de rafraîchissement automatique (ticket 03).

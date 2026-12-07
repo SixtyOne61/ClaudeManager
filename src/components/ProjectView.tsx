@@ -123,6 +123,8 @@ interface Props {
   onForget: () => void;
   /** Archive le projet et toutes ses conversations (il disparaît de la barre latérale). */
   onArchiveProject: () => void;
+  /** Ouvre la vue Chantier du projet (absent : module inactif ou pas de chantier). */
+  onBoard?: () => void;
   onError: (msg: string) => void;
   /** Conversation ouverte depuis la recherche globale : affichée et mise en évidence. */
   focus?: SearchFocus | null;
@@ -586,6 +588,7 @@ function ProjectViewImpl(props: Props) {
             onMove={props.onMove}
             onArchive={props.onArchiveProject}
             onForget={props.onForget}
+            onBoard={props.onBoard}
           />
         </div>
       </header>

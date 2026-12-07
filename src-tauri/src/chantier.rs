@@ -78,15 +78,37 @@ pub struct Lot {
 /// Lots du `.scratch/` de `project`, triés par dossier. Liste vide : pas de chantier (pas de
 /// `.scratch/`, ou aucun sous-dossier).
 pub fn read(project: &Path) -> Vec<Lot> {
+    let mut dirs = lot_dirs(project);
+    dirs.sort_by_key(|d| d.to_lowercase());
+    dirs.into_iter().map(|dir| read_lot(project, dir)).collect()
+}
+
+/// Sous-dossiers de lots de `.scratch/` (les dossiers cachés sont ignorés).
+fn lot_dirs(project: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(project.join(SCRATCH)) else { return Vec::new() };
-    let mut dirs: Vec<String> = entries
+    entries
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|name| !name.starts_with('.'))
-        .collect();
-    dirs.sort_by_key(|d| d.to_lowercase());
-    dirs.into_iter().map(|dir| read_lot(project, dir)).collect()
+        .collect()
+}
+
+/// Le projet a-t-il un chantier (un `.scratch/` avec au moins un lot) ? Sans lire les tickets.
+pub fn has_board(project: &Path) -> bool {
+    !lot_dirs(project).is_empty()
+}
+
+/// Chemin absolu d'un fichier du chantier, à partir de son chemin relatif au projet (tel que
+/// `Lot::spec` ou `Ticket::path`). None : chemin hors de `.scratch/`, avec `..`, ou absent.
+pub fn file_path(project: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let ok = parts.len() >= 2 && parts[0] == SCRATCH && parts.iter().all(|s| !s.is_empty() && *s != "." && *s != ".." && !s.contains(['\\', ':']));
+    if !ok {
+        return None;
+    }
+    let path = parts.iter().fold(project.to_path_buf(), |p, s| p.join(s));
+    path.is_file().then_some(path)
 }
 
 fn read_lot(project: &Path, dir: String) -> Lot {
@@ -290,6 +312,23 @@ mod tests {
         fs::create_dir_all(p.join(".scratch")).unwrap();
         fs::write(p.join(".scratch/notes.md"), "x").unwrap();
         assert!(read(&p).is_empty());
+        assert!(!has_board(&p));
+        fs::create_dir_all(p.join(".scratch/lot")).unwrap();
+        assert!(has_board(&p));
+    }
+
+    #[test]
+    fn file_path_stays_in_scratch() {
+        let (_t, p) = project();
+        write(&p, ".scratch/lot/issues/01-a.md", "# A
+");
+        write(&p, "secret.md", "x");
+        assert_eq!(file_path(&p, ".scratch/lot/issues/01-a.md"), Some(p.join(".scratch").join("lot").join("issues").join("01-a.md")));
+        assert_eq!(file_path(&p, ".scratch/lot/issues/02-b.md"), None);
+        assert_eq!(file_path(&p, ".scratch/../secret.md"), None);
+        assert_eq!(file_path(&p, "secret.md"), None);
+        assert_eq!(file_path(&p, r".scratch/lot\..\..\secret.md"), None);
+        assert_eq!(file_path(&p, ".scratch/lot"), None);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // ou destructives (retirer, archiver), pour garder la ligne d'actions aux seules actions courantes.
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, Check, Ellipsis, X } from "lucide-react";
+import { Archive, Check, ClipboardList, Ellipsis, X } from "lucide-react";
 import type { Config } from "../api";
 import { t } from "../i18n";
 import { ColorChoices } from "./ColorPicker";
@@ -17,6 +17,8 @@ interface Props {
   onMove: (categoryId: string | null) => void;
   onArchive: () => void;
   onForget: () => void;
+  /** Ouvre la vue Chantier (module actif et projet avec un chantier). */
+  onBoard?: () => void;
 }
 
 export function ProjectMenu(props: Props) {
@@ -69,6 +71,14 @@ export function ProjectMenu(props: Props) {
             ))}
           </div>
           <div className="menu-separator" />
+          {props.onBoard && (
+            <>
+              <button className="menu-item" title={t("chantier.entry.openHint")} onClick={() => pick(props.onBoard!)}>
+                <ClipboardList size={13} /> {t("chantier.entry.open")}
+              </button>
+              <div className="menu-separator" />
+            </>
+          )}
           {props.canForget && (
             <button className="menu-item" title={t("project.header.forgetHint")} onClick={() => pick(props.onForget)}>
               <X size={13} /> {t("project.header.forget")}

@@ -728,6 +728,10 @@ export const api = {
   // Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/).
   /** Lots du `.scratch/` d'un projet ; liste vide : module désactivé ou pas de chantier. */
   chantierRead: (project: string) => invoke<Lot[]>("chantier_read", { project }),
+  /** Parmi ces dossiers de projet, ceux qui ont un chantier ; liste vide : module désactivé. */
+  chantierProjects: (projects: string[]) => invoke<string[]>("chantier_projects", { projects }),
+  /** Ouvre un fichier du chantier (spec ou ticket, chemin relatif au projet) avec l'application par défaut. */
+  chantierOpen: (project: string, path: string) => invoke<void>("chantier_open", { project, path }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),

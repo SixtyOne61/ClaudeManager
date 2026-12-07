@@ -726,6 +726,27 @@ fn chantier_read(state: State<AppState>, project: String) -> Vec<chantier::Lot> 
     chantier::read(Path::new(&project))
 }
 
+/// Parmi les dossiers de projet `projects`, ceux qui ont un chantier (voir chantier.rs). Liste
+/// vide si le module Chantier est désactivé.
+#[tauri::command(async)]
+fn chantier_projects(state: State<AppState>, projects: Vec<String>) -> Vec<String> {
+    if !state.config.lock().unwrap().modules.chantier.enabled {
+        return Vec::new();
+    }
+    projects.into_iter().filter(|p| chantier::has_board(Path::new(p))).collect()
+}
+
+/// Ouvre un fichier du chantier (spec ou ticket, chemin relatif au projet) avec l'application
+/// par défaut.
+#[tauri::command]
+fn chantier_open(app: tauri::AppHandle, project: String, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let Some(file) = chantier::file_path(Path::new(&project), &path) else {
+        return Err(ui_err("attachments.fileNotFound", json!({})));
+    };
+    app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
 fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
     let cwd_path = Some(Path::new(cwd)).filter(|p| p.is_dir());
@@ -1213,6 +1234,8 @@ pub fn run() {
             skills_set_status,
             skills_creation_message,
             chantier_read,
+            chantier_projects,
+            chantier_open,
             hub_create,
             hub_update,
             hub_delete,

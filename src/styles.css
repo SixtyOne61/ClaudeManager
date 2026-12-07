@@ -1277,3 +1277,30 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 
 /* ---------- Menu contextuel (clic droit sur une conversation ou un onglet) ---------- */
 .popover.context-menu { position: fixed; top: 0; left: 0; z-index: 1000; width: auto; min-width: 200px; }
+
+/* ---- Vue Chantier (voir src/modules/chantier/ChantierView.tsx) ---- */
+.chantier-view-icon { vertical-align: -3px; }
+.chantier-lot { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px; background: var(--bg-elev); }
+.chantier-lot.finished { opacity: .75; }
+.chantier-lot-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; cursor: pointer; min-width: 0; }
+.chantier-lot-head:hover { background: var(--bg-hover); border-radius: var(--radius); }
+.chantier-lot-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chantier-kind { flex: none; font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--text-muted); }
+.chantier-progress { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.chantier-bar { width: 120px; height: 6px; border-radius: 3px; background: var(--bg-hover); overflow: hidden; }
+.chantier-bar-fill { display: block; height: 100%; background: var(--accent); }
+.chantier-progress-text { min-width: 64px; text-align: right; }
+.chantier-lot-body { padding: 2px 12px 10px 34px; }
+.chantier-spec { display: inline-flex; align-items: center; gap: 4px; margin: 2px 0 6px; }
+.chantier-group { margin-top: 6px; }
+.chantier-group-title { margin: 6px 0 3px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); }
+.chantier-ticket { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; min-width: 0; font-size: 13px; }
+.chantier-ticket-number { flex: none; font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; color: var(--text-muted); }
+.chantier-ticket-title { font-size: 13px; color: var(--text); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chantier-ticket-title:hover { color: var(--accent); text-decoration: underline; }
+.chantier-ticket.wontfix .chantier-ticket-title { text-decoration: line-through; color: var(--text-muted); }
+.chantier-status { flex: none; font-size: 11px; color: var(--text-muted); }
+.chantier-blocked { flex: none; font-size: 11px; padding: 0 6px; border-radius: 8px; background: rgba(217,119,87,.2); color: var(--accent); }
+/* Icône vers la vue Chantier sur une ligne de projet (barre latérale). */
+.project-row .chantier-entry { flex: none; opacity: .6; }
+.project-row .chantier-entry:hover { opacity: 1; }

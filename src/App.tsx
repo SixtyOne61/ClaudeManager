@@ -72,6 +72,8 @@ import {
 } from "./handoff";
 import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modules/skills/analysis";
 import { skillSettings, skillsEnabled } from "./modules/skills/settings";
+import { chantierEnabled } from "./modules/chantier/settings";
+import { ChantierView } from "./modules/chantier/ChantierView";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
@@ -329,6 +331,36 @@ export default function App() {
   }, [scan, pending, knownIds, copies]);
   projectsRef.current = projects;
 
+  // ---- Module Chantier ----------------------------------------------------------------------
+  // Projets qui ont un chantier (`.scratch/` avec un lot) : icône dans la barre latérale, entrée
+  // du menu du projet et de la palette. Relu à chaque scan ; rien quand le module est désactivé.
+  const boardEnabled = chantierEnabled(config);
+  const [boardProjects, setBoardProjects] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const withPath = (scan?.projects ?? []).filter((p) => p.path && p.exists);
+    if (!boardEnabled || withPath.length === 0) {
+      setBoardProjects((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
+    let alive = true;
+    api
+      .chantierProjects(withPath.map((p) => p.path!))
+      .then((paths) => {
+        if (!alive) return;
+        const found = new Set(paths);
+        const keys = new Set(withPath.filter((p) => found.has(p.path!)).map((p) => p.key));
+        setBoardProjects((prev) => (prev.size === keys.size && [...keys].every((k) => prev.has(k)) ? prev : keys));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [scan, boardEnabled]);
+  // Module désactivé : la vue Chantier affichée laisse place au projet.
+  useEffect(() => {
+    if (!boardEnabled) setSelection((sel) => (sel?.kind === "chantier" ? { kind: "project", key: sel.key } : sel));
+  }, [boardEnabled]);
+
   // Le fichier d'une nouvelle conversation est apparu : son vrai titre prend le relais.
   useEffect(() => {
     setPending((ps) => (ps.some((s) => knownIds.has(s.id)) ? ps.filter((s) => !knownIds.has(s.id)) : ps));
@@ -364,7 +396,7 @@ export default function App() {
     const key = [...projects.values()].find((p) => p.sessions.some((s) => s.id === activeTerminal))?.key;
     if (!key) return;
     setSelection((sel) => {
-      if (sel?.kind === "project" && sel.key === key) return sel;
+      if ((sel?.kind === "project" || sel?.kind === "chantier") && sel.key === key) return sel;
       if (sel?.kind === "hub" && config?.hubs?.some((h) => h.id === sel.id && h.members.some((m) => m.conversationId === activeTerminal))) return sel;
       return { kind: "project", key };
     });
@@ -408,6 +440,7 @@ export default function App() {
   }
 
   const selectedProject = selection?.kind === "project" ? projects.get(selection.key) : undefined;
+  const boardProject = selection?.kind === "chantier" && boardEnabled ? projects.get(selection.key) : undefined;
   dialogOpen.current = dialog !== null;
 
   // ---- Actions sur les projets / catégories -------------------------------------------
@@ -1395,6 +1428,9 @@ export default function App() {
       action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
       action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
       ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
+      ...visible
+        .filter((p) => boardProjects.has(p.key))
+        .map((p) => action(`chantier:${p.key}`, t("chantier.entry.palette", { project: nameOf.get(p.key)! }), () => selectView({ kind: "chantier", key: p.key }))),
       action("addProject", t("sidebar.header.addProject"), () => setDialog({ kind: "newProject" })),
       action("update", t("app.update.check"), () => void checkForUpdates()),
     ];
@@ -1409,7 +1445,7 @@ export default function App() {
   // Projet courant de la barre latérale : celui de la conversation affichée, sinon le projet sélectionné.
   const activeProject =
     activeTerminal !== null ? [...projects.values()].find((p) => p.sessions.some((s) => s.id === activeTerminal)) : undefined;
-  const currentProject = activeProject ?? selectedProject;
+  const currentProject = activeProject ?? selectedProject ?? boardProject;
 
   const shownHub = selection?.kind === "hub" ? (activeHubs(config).find((h) => h.id === selection.id) ?? null) : null;
   const conversationLinks = { titleOf: conversationTitle, open: openConversationById };
@@ -1441,6 +1477,7 @@ export default function App() {
         onAddProject={stable.fn("sidebar.addProject", () => setDialog({ kind: "newProject" }))}
         onSettings={stable.fn("sidebar.settings", openSettings)}
         onSkills={skillsEnabled(config) ? stable.fn("openSkills", openSkills) : undefined}
+        boardProjects={boardProjects}
         onAddHub={stable.fn("sidebar.addHub", () => setDialog({ kind: "newHub" }))}
         hubActions={hubActions}
         onDropOnHub={stable.fn("sidebar.dropOnHub", dropOnHub)}
@@ -1449,9 +1486,10 @@ export default function App() {
       />
 
       <div className="main-column">
-      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : "project"} active={activeTerminal} onSelect={(id) => {
-        // « Projets » : retour au projet de la conversation qu'on quitte (ou au hub affiché).
-        if (id === null && activeProject && !shownHub) {
+      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : "project"} active={activeTerminal} onSelect={(id) => {
+        // « Projets » : retour au projet de la conversation qu'on quitte (ou au hub, ou au
+        // chantier de ce projet, affiché).
+        if (id === null && activeProject && !shownHub && boardProject?.key !== activeProject.key) {
           setSearchOpen(false);
           setSelection({ kind: "project", key: activeProject.key });
         }
@@ -1509,6 +1547,13 @@ export default function App() {
           lineageOf={lineageOf}
           onOpenConversation={openConversationById}
         />
+      ) : boardProject ? (
+        <ChantierView
+          project={boardProject}
+          name={projectName(boardProject, config)}
+          color={config.projects[boardProject.key]?.color}
+          onError={showError}
+        />
       ) : selection?.kind === "usage" ? (
         <UsageView config={config} projects={projects} onOpenConversation={openConversationById} onError={showError} />
       ) : selectedProject ? (
@@ -1532,6 +1577,7 @@ export default function App() {
           onColor={stable.fn("pv.color", (color: string | null) => setProjectPref(selectedProject.key, { color }))}
           onMove={stable.fn("pv.move", (cat: string | null) => moveProject(selectedProject.key, cat))}
           onForget={stable.fn("pv.forget", () => forgetProject(selectedProject))}
+          onBoard={boardProjects.has(selectedProject.key) ? stable.fn("pv.board", () => selectView({ kind: "chantier", key: selectedProject.key })) : undefined}
           onError={showError}
           focus={searchFocus && !searchFocus.archived && searchFocus.projectKey === selectedProject.key ? searchFocus : null}
           onConfigChange={updateConfig}

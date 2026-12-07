@@ -6,7 +6,7 @@
 // les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut.
 
 import { useCallback, useState } from "react";
-import { Copy, FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { ClipboardList, Copy, FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView } from "./TerminalView";
 import { ActivityDot } from "./Activity";
@@ -54,7 +54,7 @@ function groupTabs(tabs: TabInfo[]): { group: TabGroup; tabs: TabInfo[] }[] {
 interface BarProps {
   terminals: TabInfo[];
   /** Vue principale vers laquelle ramène le premier onglet. */
-  home?: "project" | "hub";
+  home?: "project" | "hub" | "chantier";
   /** Conversation affichée, ou null quand c'est la vue principale (projet, hub…) qui est affichée. */
   active: string | null;
   onSelect: (tab: string | null) => void;
@@ -125,9 +125,10 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       <button
         className={"terminal-tab home" + (active === null ? " active" : "")}
         onClick={() => onSelect(null)}
-        title={home === "hub" ? tr("conversation.tabs.backToHub") : tr("conversation.tabs.backToProject")}
+        title={home === "hub" ? tr("conversation.tabs.backToHub") : home === "chantier" ? tr("chantier.view.backTo") : tr("conversation.tabs.backToProject")}
       >
-        {home === "hub" ? <Network size={14} /> : <FolderKanban size={14} />} {home === "hub" ? tr("conversation.tabs.hub") : tr("conversation.tabs.projects")}
+        {home === "hub" ? <Network size={14} /> : home === "chantier" ? <ClipboardList size={14} /> : <FolderKanban size={14} />}{" "}
+        {home === "hub" ? tr("conversation.tabs.hub") : home === "chantier" ? tr("chantier.entry.open") : tr("conversation.tabs.projects")}
       </button>
       {grouped
         ? grouped.map(({ group, tabs }) => (

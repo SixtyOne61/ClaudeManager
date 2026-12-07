@@ -26,6 +26,7 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Copy,
   FileDown,
   FolderPlus,
@@ -105,7 +106,14 @@ function useSameIds() {
   };
 }
 
-export type Selection = { kind: "project"; key: string } | { kind: "hub"; id: string } | { kind: "archives" } | { kind: "usage" } | null;
+export type Selection =
+  | { kind: "project"; key: string }
+  /** Vue Chantier d'un projet (module Chantier). */
+  | { kind: "chantier"; key: string }
+  | { kind: "hub"; id: string }
+  | { kind: "archives" }
+  | { kind: "usage" }
+  | null;
 
 interface Props {
   config: Config;
@@ -136,6 +144,8 @@ interface Props {
   onSettings?: () => void;
   /** Ouvre la fenêtre « Skills proposés ». */
   onSkills?: () => void;
+  /** Projets (clés) qui ont un chantier, module Chantier actif : icône vers la vue Chantier. */
+  boardProjects?: ReadonlySet<string>;
   /** « + Hub » : crée un hub. */
   onAddHub: () => void;
   /** Actions sur les hubs (onglet Hubs). */
@@ -313,7 +323,7 @@ function SidebarImpl(props: Props) {
 
   const draggedProject = dragId?.startsWith("p:") ? projects.get(dragId.slice(2)) : undefined;
   const draggedCategory = dragId?.startsWith("c:") ? config.categories.find((c) => "c:" + c.id === dragId) : undefined;
-  const selectedKey = props.selection?.kind === "project" && !props.searchActive ? props.selection.key : null;
+  const selectedKey = (props.selection?.kind === "project" || props.selection?.kind === "chantier") && !props.searchActive ? props.selection.key : null;
 
 
   const row = (p: ProjectInfo, container: string) => (
@@ -327,6 +337,7 @@ function SidebarImpl(props: Props) {
       activity={countActivities(activities, sessionIds([p]))}
       suggested={hasSuggestion(suggestions, sessionIds([p]))}
       pending={pendingPromptsOf(config, p.key).length}
+      board={props.boardProjects?.has(p.key) ?? false}
       onSelect={props.onSelect}
     />
   );
@@ -1012,6 +1023,8 @@ const ProjectRow = memo(function ProjectRow(props: {
   suggested: boolean;
   /** Nombre de prompts en attente (liste « À lancer »). */
   pending: number;
+  /** Le projet a un chantier (module actif) : icône qui ouvre la vue Chantier. */
+  board: boolean;
   onSelect: (s: Selection) => void;
 }) {
   const { project: p } = props;
@@ -1037,6 +1050,19 @@ const ProjectRow = memo(function ProjectRow(props: {
       {props.suggested && <SuggestionIcon title={t("sidebar.groupSuggestionHint")} />}
       <ActivityCounts {...props.activity} />
       <PendingCount count={props.pending} />
+      {props.board && (
+        <button
+          className="icon-btn bare chantier-entry"
+          title={t("chantier.entry.openHint")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            props.onSelect({ kind: "chantier", key: p.key });
+          }}
+        >
+          <ClipboardList size={13} />
+        </button>
+      )}
       <span className="project-meta">
         {p.sessions.length > 0 ? `${p.sessions.length} · ${relativeDate(p.lastActivity)}` : t("sidebar.project.empty")}
       </span>
