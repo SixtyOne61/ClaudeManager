@@ -9,8 +9,12 @@
 //!   `%APPDATA%\claude-manager\context\<session_id>.json` ([`ContextInfo`]), seulement si
 //!   la valeur a changé. Un fichier par conversation : deux conversations qui répondent en
 //!   même temps ne se gênent pas.
-//! - La taille de la fenêtre sert au pied de la conversation : c'est celle que Claude Code
-//!   applique vraiment, qu'une table par modèle ne peut pas deviner à coup sûr.
+//!   Avec eux, les jetons d'entrée de la dernière réponse (`context_window.total_input_tokens`).
+//! - Depuis Claude Code 2.1.33x, `used_percentage` est compté sur la fenêtre d'auto-compact
+//!   (comme `/context`), plus petite que `context_window_size` (constaté : 400 k sur 1 M pour
+//!   Opus 5.5). Le pied de la conversation reprend ce pourcentage, pour dire la même chose que
+//!   le bandeau de hand off ; les jetons relevés lui servent à vérifier qu'il porte sur la même
+//!   réponse, et à en déduire la fenêtre d'auto-compact sinon.
 //! - Le fichier reste quand le terminal intégré est fermé : c'est la dernière valeur connue.
 //! - [`ContextInfo::since`] marque le début du remplissage en cours : il est remis à l'heure
 //!   de la mise à jour quand le contexte baisse nettement (`/compact`). Une suggestion
@@ -46,6 +50,10 @@ pub struct ContextInfo {
     /// dans les fichiers écrits par une version plus ancienne de l'app).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window_size: Option<u64>,
+    /// Jetons d'entrée de la réponse sur laquelle porte le pourcentage (absents dans les
+    /// fichiers écrits par une version plus ancienne de l'app ou de Claude Code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
     /// Dernière mise à jour, en millisecondes depuis 1970.
     pub at: u64,
     /// Début du remplissage en cours (dernière baisse nette du contexte), en millisecondes.
@@ -58,6 +66,7 @@ pub struct Reading {
     pub session_id: String,
     pub pct: f64,
     pub window: Option<u64>,
+    pub tokens: Option<u64>,
 }
 
 /// Lit la conversation et le remplissage de son contexte dans l'entrée de la ligne d'état.
@@ -67,8 +76,9 @@ pub fn parse_input(input: &Value) -> Option<Reading> {
     crate::actions::validate_session_id(id).ok()?;
     let pct = input.pointer("/context_window/used_percentage")?.as_f64().filter(|p| p.is_finite() && *p >= 0.0)?;
     let window = input.pointer("/context_window/context_window_size").and_then(Value::as_u64).filter(|w| *w > 0);
+    let tokens = input.pointer("/context_window/total_input_tokens").and_then(Value::as_u64).filter(|t| *t > 0);
     // Au dixième près : de petites variations d'arrondi ne réécrivent pas le fichier.
-    Some(Reading { session_id: id.to_string(), pct: ((pct.min(100.0)) * 10.0).round() / 10.0, window })
+    Some(Reading { session_id: id.to_string(), pct: ((pct.min(100.0)) * 10.0).round() / 10.0, window, tokens })
 }
 
 /// Nouvelle valeur, à partir de la précédente : `since` est gardé, sauf après une baisse nette.
@@ -77,7 +87,7 @@ pub fn merge(prev: Option<&ContextInfo>, r: &Reading, at: u64) -> ContextInfo {
         Some(p) if r.pct > p.used_percentage - DROP_RESTART => p.since,
         _ => at,
     };
-    ContextInfo { session_id: r.session_id.clone(), used_percentage: r.pct, context_window_size: r.window, at, since }
+    ContextInfo { session_id: r.session_id.clone(), used_percentage: r.pct, context_window_size: r.window, tokens: r.tokens, at, since }
 }
 
 pub fn context_dir(app_dir: &Path) -> PathBuf {
@@ -110,7 +120,7 @@ pub fn read_all(dir: &Path) -> HashMap<String, ContextInfo> {
 /// renommage). `None` : valeurs inchangées, rien n'est écrit.
 pub fn record(dir: &Path, r: &Reading, at: u64) -> std::io::Result<Option<ContextInfo>> {
     let prev = read(dir, &r.session_id);
-    if prev.as_ref().is_some_and(|p| p.used_percentage == r.pct && p.context_window_size == r.window) {
+    if prev.as_ref().is_some_and(|p| p.used_percentage == r.pct && p.context_window_size == r.window && p.tokens == r.tokens) {
         return Ok(None);
     }
     let info = merge(prev.as_ref(), r, at);
@@ -202,13 +212,16 @@ mod tests {
     const ID2: &str = "0f2c1a9e-1111-4222-8333-444455556666";
 
     fn reading(id: &str, pct: f64, window: Option<u64>) -> Reading {
-        Reading { session_id: id.into(), pct, window }
+        Reading { session_id: id.into(), pct, window, tokens: None }
     }
 
     #[test]
     fn parses_statusline_input() {
         let input = json!({"session_id": ID, "context_window": {"used_percentage": 42.36, "context_window_size": 200000}});
         assert_eq!(parse_input(&input), Some(reading(ID, 42.4, Some(200_000))));
+        // Jetons de la dernière réponse (pourcentage compté sur la fenêtre d'auto-compact).
+        let input = json!({"session_id": ID, "context_window": {"used_percentage": 19, "context_window_size": 1000000, "total_input_tokens": 76431}});
+        assert_eq!(parse_input(&input), Some(Reading { tokens: Some(76_431), ..reading(ID, 19.0, Some(1_000_000)) }));
         assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": 130}})), Some(reading(ID, 100.0, None)));
         // Taille absurde : ignorée, le pourcentage reste.
         assert_eq!(parse_input(&json!({"session_id": ID, "context_window": {"used_percentage": 5, "context_window_size": 0}})), Some(reading(ID, 5.0, None)));
@@ -239,7 +252,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().join("context");
         let first = record(&d, &reading(ID, 12.0, None), 1).unwrap().unwrap();
-        assert_eq!(first, ContextInfo { session_id: ID.into(), used_percentage: 12.0, context_window_size: None, at: 1, since: 1 });
+        assert_eq!(first, ContextInfo { session_id: ID.into(), used_percentage: 12.0, context_window_size: None, tokens: None, at: 1, since: 1 });
         // Valeur inchangée : rien n'est réécrit.
         assert_eq!(record(&d, &reading(ID, 12.0, None), 2).unwrap(), None);
         assert_eq!(read(&d, ID).unwrap().at, 1);
@@ -248,7 +261,7 @@ mod tests {
         record(&d, &reading(ID2, 30.0, None), 4).unwrap();
         let all = read_all(&d);
         assert_eq!(all.len(), 2);
-        assert_eq!(all[ID], ContextInfo { session_id: ID.into(), used_percentage: 64.5, context_window_size: Some(400_000), at: 3, since: 1 });
+        assert_eq!(all[ID], ContextInfo { session_id: ID.into(), used_percentage: 64.5, context_window_size: Some(400_000), tokens: None, at: 3, since: 1 });
         assert_eq!(all[ID2].used_percentage, 30.0);
         // Format du fichier, sans fichier temporaire restant.
         let v: Value = serde_json::from_str(&std::fs::read_to_string(d.join(format!("{ID}.json"))).unwrap()).unwrap();
@@ -263,6 +276,9 @@ mod tests {
         assert!(record(&d, &reading(ID, 64.5, Some(1_000_000)), 5).unwrap().is_some());
         std::fs::write(d.join(format!("{ID2}.json")), format!(r#"{{"sessionId":"{ID2}","usedPercentage":30.0,"at":4,"since":4}}"#)).unwrap();
         assert_eq!(read(&d, ID2).unwrap().context_window_size, None);
+        // Jetons seuls changés (même pourcentage arrondi) : réécrit.
+        let r = Reading { tokens: Some(640_000), ..reading(ID, 64.5, Some(1_000_000)) };
+        assert_eq!(record(&d, &r, 6).unwrap().unwrap().tokens, Some(640_000));
     }
 
     #[test]

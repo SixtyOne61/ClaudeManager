@@ -10,9 +10,9 @@
 //   dans la sortie du terminal (« ⏵⏵ accept edits on (shift+tab to cycle) »). S'il n'y est pas
 //   reconnu, le badge l'indique (« visible au prochain message ») et `onReadMiss` signale le
 //   repli (bandeau « Ouvrir le terminal », voir TerminalView).
-// - Contexte : entrée + cache écrit + cache lu de la dernière réponse, rapportés à la fenêtre
-//   de contexte que Claude Code applique (relevée par la ligne d'état, voir context.rs) ; à
-//   défaut (pas encore de relevé), à celle que donne `contextWindow` pour le modèle.
+// - Contexte : entrée + cache écrit + cache lu de la dernière réponse ; le pourcentage est
+//   celui de Claude Code (fenêtre d'auto-compact, comme `/context` et le bandeau de hand off),
+//   voir src/contextFill.ts ; à défaut de relevé, rapporté à la fenêtre du modèle.
 // - Cache : pastille « Cache : 3 min » qui décompte la durée de vie du cache de prompt depuis
 //   la dernière réponse, puis « Cache expiré » (voir src/cacheWarning.ts).
 
@@ -25,6 +25,7 @@ import { modelIdFromName, modelLabel, contextWindow } from "../models";
 import { modeFromOutput } from "../permissionMode";
 import { locale, t } from "../i18n";
 import { useSuggestions } from "../suggestions";
+import { contextFill } from "../contextFill";
 
 interface Props {
   sessionId: string;
@@ -216,11 +217,11 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
   const currentOneM = model ? /\[1m\]$/i.test(model.id) : false;
   const usage = meta.usage;
   const used = usage ? usage.inputTokens + usage.cacheCreationInputTokens + usage.cacheReadInputTokens : null;
-  // La fenêtre relevée par la ligne d'état prime : Claude Code n'applique pas toujours la
-  // fenêtre maximale de l'API (constaté : 400 k et non 1 M pour Opus 5.5).
-  const measuredWindow = useSuggestions().contexts.get(sessionId)?.contextWindowSize ?? null;
-  const ctxWindow = measuredWindow ?? (model ? contextWindow(model.id) : null);
-  const ratio = used != null && ctxWindow ? Math.min(1, used / ctxWindow) : null;
+  // Même pourcentage que le bandeau de hand off (relevé de la ligne d'état), voir contextFill.
+  const reading = useSuggestions().contexts.get(sessionId);
+  const fill = used != null ? contextFill(used, reading, model ? contextWindow(model.id) : null) : null;
+  const ctxWindow = fill?.window ?? null;
+  const ratio = fill?.percent != null ? fill.percent / 100 : null;
 
   const contextTitle = usage
     ? [
@@ -229,6 +230,9 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
         t("conversation.footer.contextCacheWrite", { tokens: exact(usage.cacheCreationInputTokens) }),
         t("conversation.footer.contextCacheRead", { tokens: exact(usage.cacheReadInputTokens) }),
         ctxWindow ? t("conversation.footer.contextWindow", { tokens: exact(ctxWindow) }) : t("conversation.footer.contextWindowUnknown"),
+        ...(fill?.autoCompactWindow
+          ? [t("conversation.footer.contextAutoCompact", { tokens: exact(Math.round(fill.autoCompactWindow / 1000) * 1000) })]
+          : []),
         t(headSkipped ? "conversation.footer.outputTotalPartial" : "conversation.footer.outputTotal", { tokens: exact(meta.outputTotal) }),
       ].join("\n")
     : t("conversation.footer.noReply");
@@ -291,9 +295,11 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
               <span style={{ width: `${Math.max(2, ratio * 100)}%` }} />
             </span>
           )}
-          {ctxWindow
-            ? t("conversation.footer.tokensOfWindow", { used: tokens(used), window: tokens(ctxWindow), percent: Math.round(ratio! * 100) })
-            : t("conversation.footer.tokens", { used: tokens(used) })}
+          {ratio == null
+            ? t("conversation.footer.tokens", { used: tokens(used) })
+            : fill?.autoCompactWindow
+              ? t("conversation.footer.tokensPercent", { used: tokens(used), percent: Math.round(ratio * 100) })
+              : t("conversation.footer.tokensOfWindow", { used: tokens(used), window: tokens(ctxWindow!), percent: Math.round(ratio * 100) })}
         </span>
       )}
     </div>

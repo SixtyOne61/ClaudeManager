@@ -42,6 +42,10 @@ export interface ContextInfo {
   usedPercentage: number;
   /** Taille de la fenêtre de contexte (tokens) appliquée par Claude Code, si connue. */
   contextWindowSize?: number;
+  /** Jetons d'entrée de la réponse sur laquelle porte `usedPercentage`, si relevés. Depuis
+   *  Claude Code 2.1.33x, ce pourcentage est compté sur la fenêtre d'auto-compact (voir
+   *  src/contextFill.ts). */
+  tokens?: number;
   /** Dernière mise à jour (ms depuis 1970). */
   at: number;
   /** Début du remplissage en cours : dernière baisse nette (`/compact`). */
