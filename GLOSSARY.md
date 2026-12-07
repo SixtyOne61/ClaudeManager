@@ -87,8 +87,22 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut) et **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut) et **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut).
 _Éviter_ : plugin, extension, add-on
+
+## Chantier
+
+**Chantier** :
+Le module (anglais : *Board*) qui montre l'avancement du travail découpé sous `.scratch/` d'un projet, dans une vue en onglet, et lance un ticket en un clic. L'app lit et surveille les fichiers sans jamais les écrire : c'est Claude qui change les statuts.
+_Éviter_ : avancement, roadmap, tableau de bord, kanban
+
+**Lot** :
+Un dossier `.scratch/<nom>/` vu par le Chantier : une **phase** si son nom commence par `phase-`, sinon une **feature**. Il a une spec et des tickets.
+_Éviter_ : epic, milestone, jalon
+
+**Ticket** :
+Un fichier `.scratch/<lot>/issues/NN-<slug>.md`, avec sa ligne `Status:` et éventuellement `Blocked by:`. Rangé par le Chantier dans *À faire*, *En cours* ou *Fait*.
+_Éviter_ : issue, tâche (une tâche est un élément de la liste de tâches d'une conversation), slice
 
 ## Review
 
