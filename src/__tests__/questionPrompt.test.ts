@@ -170,6 +170,14 @@ describe("parseQuestionScreen", () => {
     expect(parseQuestionScreen(REVIEW_SCREEN, QUESTIONS)).toMatchObject({ kind: "review", selected: 0, submitRow: 0 });
   });
 
+  it("lit l'écran de validation sans « Ready to submit your answers? » (Claude Code 2.1.3xx)", () => {
+    const screen = REVIEW_SCREEN.filter((l) => !l.includes("Ready to submit"));
+    expect(parseQuestionScreen(screen, QUESTIONS)).toMatchObject({ kind: "review", selected: 0, submitRow: 0 });
+    // Réponses collées aux boutons, sans ligne vide.
+    const tight = [RULE, " Review your answers", "", "  ● Quel cadre utiliser pour l'interface ?", "    → Vue", " ❯ 1. Submit answers", "   2. Cancel"];
+    expect(parseQuestionScreen(tight, QUESTIONS)).toMatchObject({ kind: "review", submitRow: 0 });
+  });
+
   it("refuse ce qui ne correspond pas à la demande", () => {
     // Options différentes.
     const other = FRAMEWORK_SCREEN.map((l) => l.replace("2. Vue", "2. Angular"));
@@ -243,6 +251,8 @@ interface FakeOpts {
   frozen?: boolean;
   /** Lectures d'écran vide avant que l'écran de validation s'affiche (redessin lent). */
   slowReview?: number;
+  /** Écran de validation : actuel (par défaut), ancien (« Ready to submit… ») ou illisible. */
+  reviewScreen?: "current" | "legacy" | "unreadable";
 }
 
 function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
@@ -270,8 +280,13 @@ function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
       return [""];
     }
     const tabs = " ←  " + questions.map((q, i) => `${st.answers[i] ? "☒" : "☐"} ${q.header}`).join("  ") + "  ✔ Submit  →";
-    if (st.tab === questions.length)
-      return [RULE, tabs, "", " Review your answers", "", " Ready to submit your answers?", "", ...["Submit answers", "Cancel"].map((l, i) => `${i === st.cursor ? " ❯ " : "   "}${i + 1}. ${l}`), ""];
+    if (st.tab === questions.length) {
+      const buttons = ["Submit answers", "Cancel"].map((l, i) => `${i === st.cursor ? " ❯ " : "   "}${i + 1}. ${l}`);
+      if (opts.reviewScreen === "unreadable") return [RULE, tabs, "", " Submit?", ""];
+      if (opts.reviewScreen === "legacy") return [RULE, tabs, "", " Review your answers", "", " Ready to submit your answers?", "", ...buttons, ""];
+      const summary = questions.flatMap((q, i) => [`  ● ${q.question}`, `    → ${(st.answers[i] ?? []).join(", ")}`]);
+      return [RULE, tabs, "", " Review your answers", "", ...summary, "", ...buttons, "", " Enter to select · Esc to cancel"];
+    }
     const q = questions[st.tab];
     const rows = rowsOf(st.tab).map((l, i) => {
       const box = q.multiSelect && i <= q.options.length ? `[${st.checked[st.tab].has(i) ? "✔" : " "}] ` : "";
@@ -375,6 +390,21 @@ describe("driveQuestionAnswers", () => {
     const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
     expect(await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast)).toEqual({ ok: true });
     expect(fake.st.closed).toBe(true);
+  });
+
+  it("valide avec l'ancien écran de validation", async () => {
+    const fake = fakeClaude(QUESTIONS, { reviewScreen: "legacy" });
+    const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
+    expect(await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast)).toEqual({ ok: true });
+    expect(fake.st.closed).toBe(true);
+  });
+
+  it("échoue (repli sur le terminal) si l'écran de validation reste illisible", async () => {
+    const fake = fakeClaude(QUESTIONS, { reviewScreen: "unreadable" });
+    const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
+    const r = await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast);
+    expect(r.ok).toBe(false);
+    expect(fake.st.closed).toBe(false);
   });
 
   it("échoue si l'écran ne réagit pas", async () => {

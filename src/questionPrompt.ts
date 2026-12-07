@@ -24,8 +24,9 @@
 //   Enter to select · Tab/Arrow keys to navigate · Esc to cancel
 //
 // Choix multiple : « 1. [ ] Vitest » / « 2. [✔] Playwright », puis une ligne « Next » ou
-// « Submit ». Écran final : « Review your answers » … « Ready to submit your answers? »
-// « ❯ 1. Submit answers  2. Cancel ». La ligne « Autre réponse » devient un champ de texte quand
+// « Submit ». Écran final : « Review your answers », le rappel des réponses (« ● question »
+// « → réponse »), puis « ❯ 1. Submit answers  2. Cancel » (avant 2.1.3xx, une ligne « Ready to
+// submit your answers? » précédait les boutons). La ligne « Autre réponse » devient un champ de texte quand
 // le curseur est dessus : on y tape la réponse.
 
 import type { PermissionRequest } from "./permissionPrompt";
@@ -139,6 +140,8 @@ const CHAT = /chat about this|discuter/i;
 /** Écran final de validation. */
 const REVIEW = /submit|review|envoyer|valider/i;
 const SUBMIT = /^(submit|envoyer|valider)/i;
+/** Titre de l'écran final (Claude Code 2.1.3xx n'affiche plus « Ready to submit your answers? »). */
+const REVIEW_TITLE = /review your answers|vérifie[rz]? (vos|tes) réponses/i;
 /** Lignes non numérotées permises entre deux options (descriptions sur plusieurs lignes). */
 const MAX_BETWEEN = 8;
 /** Lignes non vides permises sous la dernière option (pied). */
@@ -224,10 +227,14 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
   while (q >= 0 && !lines[q].trim()) q--;
   const text: string[] = [];
   for (; q >= 0 && lines[q].trim() && !RULE.test(lines[q]) && !TABS.test(lines[q]) && text.length < MAX_QUESTION_LINES; q--) text.unshift(lines[q].trim());
-  if (text.length === 0) return null;
-  const shown = text.join(" ");
   const rows: ScreenRow[] = found.map(({ num, label, checked, cursor }) => ({ num, label, checked, cursor }));
   const selected = rows.findIndex((r) => r.cursor);
+  // Écran final de validation : « Submit answers » sous « Review your answers » (ou une phrase
+  // « Ready to submit your answers? » juste au-dessus, dans les versions plus anciennes).
+  const submitRow = rows.findIndex((r) => SUBMIT.test(r.label));
+  const reviewShown = submitRow >= 0 && (REVIEW.test(text.join(" ")) || lines.slice(0, first).some((l) => REVIEW_TITLE.test(l)));
+  if (text.length === 0) return reviewShown ? { kind: "review", rows, selected, submitRow } : null;
+  const shown = text.join(" ");
 
   // Une question de la demande, dont toutes les options sont là, dans l'ordre.
   for (let index = 0; index < questions.length; index++) {
@@ -246,10 +253,7 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
     }
     return { kind: "question", index, rows, selected, optionRows: qu.options.map((_, k) => k), otherRow, nextRow };
   }
-  // Écran final de validation.
-  const submitRow = rows.findIndex((r) => SUBMIT.test(r.label));
-  if (submitRow >= 0 && REVIEW.test(shown)) return { kind: "review", rows, selected, submitRow };
-  return null;
+  return reviewShown ? { kind: "review", rows, selected, submitRow } : null;
 }
 
 // ---- Suite de touches ----------------------------------------------------------------------
@@ -439,7 +443,12 @@ export async function driveQuestionAnswers(
         await io.sleep(pollMs);
         screen = io.read();
       }
-      if (!screen) return committed.every(Boolean) ? { ok: true } : { ok: false, reason: "écran des questions introuvable" };
+      // Plusieurs questions : l'écran de validation doit suivre ; s'il reste illisible,
+      // « Submit answers » n'est pas parti, le terminal remonte plutôt qu'une attente muette.
+      if (!screen)
+        return committed.every(Boolean) && questions.length === 1
+          ? { ok: true }
+          : { ok: false, reason: committed.every(Boolean) ? "écran de validation introuvable" : "écran des questions introuvable" };
     }
     const step = planStep(screen, questions, answers, committed);
     if ("done" in step) return { ok: true };
