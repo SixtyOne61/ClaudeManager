@@ -6,7 +6,12 @@
 //! sinon une feature) ; ses tickets sont les fichiers `issues/NN-*.md`. Seules les lignes
 //! d'en-tête d'un ticket (avant le premier `## `) sont lues : `Status:` et `Blocked by:`.
 //!
-//! Le passage *en cours* par une conversation liée n'est pas calculé ici (voir le ticket 05).
+//! Lien ticket ↔ conversation (`ProjectBoard::conversations`) : ajouté par l'interface quand
+//! une conversation est lancée pour un ticket (src/modules/chantier/links.ts) ; ici, la suite
+//! d'un hand off remplace sa parente ([`replace_conversation`], appelé par `handoff::apply`) et
+//! une conversation qui n'existe plus est retirée ([`prune_links`], appelé par
+//! `config::prune_conversations`). Le passage *en cours* d'un ticket par sa conversation liée
+//! est calculé par l'interface, qui connaît l'état des conversations.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -31,12 +36,53 @@ pub struct ProjectBoard {
     /// `.scratch/`) → identifiant de la section. Renommée ou déplacée, elle reste la cible.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sections: std::collections::BTreeMap<String, String>,
+    /// Conversations lancées pour chaque ticket (chemin relatif du ticket), de la plus ancienne
+    /// à la dernière. Gardées une fois le ticket fait.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub conversations: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl ProjectBoard {
     pub fn is_empty(&self) -> bool {
-        self.sections.is_empty()
+        self.sections.is_empty() && self.conversations.is_empty()
     }
+}
+
+/// Hand off : dans le lien de chaque ticket, la suite prend la place de la parente (sans
+/// doublon si elle y était déjà).
+pub fn replace_conversation(cfg: &mut crate::config::Config, parent: &str, successor: &str) {
+    for prefs in cfg.projects.values_mut() {
+        for ids in prefs.chantier.conversations.values_mut() {
+            if !ids.iter().any(|id| id == parent) {
+                continue;
+            }
+            ids.retain(|id| id != successor);
+            for id in ids.iter_mut().filter(|id| *id == parent) {
+                *id = successor.to_string();
+            }
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
+        }
+    }
+}
+
+/// Retire des liens ticket ↔ conversation les conversations que `keep` refuse (supprimées ou
+/// mises à la Corbeille) ; un ticket sans conversation restante quitte la liste. Renvoie
+/// `true` si quelque chose a changé.
+pub fn prune_links(cfg: &mut crate::config::Config, keep: impl Fn(&str) -> bool) -> bool {
+    let mut changed = false;
+    for prefs in cfg.projects.values_mut() {
+        let links = &mut prefs.chantier.conversations;
+        for ids in links.values_mut() {
+            let before = ids.len();
+            ids.retain(|id| keep(id));
+            changed |= ids.len() != before;
+        }
+        let before = links.len();
+        links.retain(|_, ids| !ids.is_empty());
+        changed |= links.len() != before;
+    }
+    changed
 }
 
 /// Ticket d'où vient un futur prompt (« Mettre en futur prompt » ou lancement direct) : son
@@ -487,5 +533,68 @@ mod tests {
         assert!(back.contains(r#""lotTitle":"Chantier""#) && back.contains(r#""sections":{"chantier":"s1"}"#));
         let plain: crate::config::PendingPrompt = serde_json::from_str(r#"{"id":"p","text":"x"}"#).unwrap();
         assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"id":"p","text":"x"}"#);
+    }
+
+    const T4: &str = ".scratch/chantier/issues/04-lancer.md";
+    const T5: &str = ".scratch/chantier/issues/05-lien.md";
+
+    /// Configuration telle que l'interface l'écrit après des lancements : le ticket 04 lancé
+    /// deux fois (historique), le 05 une fois.
+    fn linked_config() -> crate::config::Config {
+        let json = format!(r#"{{"projects":{{"C--p":{{"chantier":{{"conversations":{{"{T4}":["a","b"],"{T5}":["c"]}}}}}}}}}}"#);
+        serde_json::from_str(&json).unwrap()
+    }
+
+    fn links<'a>(cfg: &'a crate::config::Config, ticket: &str) -> Vec<&'a str> {
+        cfg.projects["C--p"].chantier.conversations.get(ticket).map_or(Vec::new(), |v| v.iter().map(String::as_str).collect())
+    }
+
+    #[test]
+    fn launches_are_kept_in_order_and_round_trip() {
+        let cfg = linked_config();
+        // Relance : la dernière conversation est en fin de liste, les précédentes restent.
+        assert_eq!(links(&cfg, T4), ["a", "b"]);
+        assert_eq!(links(&cfg, T5), ["c"]);
+        assert!(!cfg.projects["C--p"].chantier.is_empty());
+        let back: crate::config::Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.projects["C--p"].chantier, cfg.projects["C--p"].chantier);
+    }
+
+    #[test]
+    fn handoff_successor_replaces_parent_in_the_link() {
+        let mut cfg = linked_config();
+        crate::handoff::apply(&mut cfg, "b", "b2", 1);
+        assert_eq!(links(&cfg, T4), ["a", "b2"], "la suite prend la place de la parente");
+        assert_eq!(links(&cfg, T5), ["c"]);
+        // Hand off d'une conversation plus ancienne : elle garde son rang dans l'historique.
+        crate::handoff::apply(&mut cfg, "a", "a2", 2);
+        assert_eq!(links(&cfg, T4), ["a2", "b2"]);
+        // Appliqué deux fois, ou suite déjà dans le lien : pas de doublon.
+        crate::handoff::apply(&mut cfg, "a", "a2", 3);
+        replace_conversation(&mut cfg, "a2", "b2");
+        assert_eq!(links(&cfg, T4), ["b2"]);
+        // Conversation sans ticket : rien ne change.
+        crate::handoff::apply(&mut cfg, "x", "y", 4);
+        assert_eq!(links(&cfg, T5), ["c"]);
+    }
+
+    #[test]
+    fn deleted_or_trashed_conversations_leave_the_link() {
+        use std::collections::HashSet;
+        let mut cfg = linked_config();
+        // « a » archivée (pas supprimée) : gardée ; « c » supprimée : son ticket quitte la liste.
+        cfg.archives.push(crate::config::ArchiveEntry { session_id: "a".into(), project_key: "C--p".into(), ..Default::default() });
+        let existing: HashSet<String> = ["b"].map(String::from).into();
+        assert!(crate::config::prune_conversations(&mut cfg, &existing));
+        assert_eq!(links(&cfg, T4), ["a", "b"]);
+        assert!(!cfg.projects["C--p"].chantier.conversations.contains_key(T5));
+        assert!(!crate::config::prune_conversations(&mut cfg, &existing), "rien de plus à retirer");
+        // « a » mise à la Corbeille depuis les archives.
+        cfg.archives.clear();
+        assert!(crate::config::prune_conversations(&mut cfg, &existing));
+        assert_eq!(links(&cfg, T4), ["b"]);
+        // Plus aucune : plus rien d'écrit.
+        assert!(crate::config::prune_conversations(&mut cfg, &HashSet::new()));
+        assert!(cfg.projects["C--p"].chantier.is_empty());
     }
 }

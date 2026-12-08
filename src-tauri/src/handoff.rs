@@ -159,6 +159,7 @@ pub fn apply(cfg: &mut Config, parent: &str, successor: &str, at: u64) {
         cfg.conversations.entry(successor.to_string()).or_default().color = Some(color);
     }
     crate::hubs::replace_member(cfg, parent, successor);
+    crate::chantier::replace_conversation(cfg, parent, successor);
     cfg.handoff_links.insert(parent.to_string(), HandoffLink { successor_id: successor.to_string(), at });
 }
 

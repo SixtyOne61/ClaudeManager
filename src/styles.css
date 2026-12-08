@@ -1309,3 +1309,10 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-launch-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .chantier-launch-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 2px 4px !important; }
 .chantier-launch-error { flex: none; max-width: 260px; font-size: 11px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chantier-conv { flex: none; display: inline-flex; align-self: center; }
+.chantier-conv .btn.small { padding: 2px 6px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; }
+.chantier-conv .session-activity { margin: 0; }
+.chantier-conv-main:has(+ .chantier-conv-more) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chantier-conv-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 2px 4px !important; color: var(--text-muted); }
+.chantier-conv-item { display: flex; align-items: center; gap: 6px; max-width: 320px; }
+.chantier-conv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

@@ -75,7 +75,7 @@ pub struct ProjectPrefs {
     /// l'ordre : le premier motif qui correspond au fichier l'emporte (voir [`tool_for`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_diff_tools: Vec<ExternalDiffTool>,
-    /// Module Chantier : section de chaque lot (voir chantier.rs).
+    /// Module Chantier : section de chaque lot, conversations de chaque ticket (voir chantier.rs).
     #[serde(skip_serializing_if = "crate::chantier::ProjectBoard::is_empty")]
     pub chantier: crate::chantier::ProjectBoard,
 }
@@ -539,8 +539,8 @@ pub fn migrate(mut cfg: Config) -> Config {
 /// les conversations archivées sont conservées (elles retrouvent ainsi leur section et
 /// leur couleur à la restauration). Une conversation présente dans plusieurs sections
 /// n'est gardée que dans la première. Un lien de hand off est gardé tant que la parente ou
-/// la suite existe. Une conversation qui n'existe plus quitte son hub. Renvoie `true` si
-/// quelque chose a changé.
+/// la suite existe. Une conversation qui n'existe plus quitte son hub et le lien de son ticket
+/// (module Chantier). Renvoie `true` si quelque chose a changé.
 pub fn prune_conversations(cfg: &mut Config, existing: &HashSet<String>) -> bool {
     let archived: HashSet<String> = cfg.archives.iter().map(|a| a.session_id.clone()).collect();
     let keep = |id: &str| existing.contains(id) || archived.contains(id);
@@ -563,6 +563,7 @@ pub fn prune_conversations(cfg: &mut Config, existing: &HashSet<String>) -> bool
     let before = cfg.handoff_links.len();
     cfg.handoff_links.retain(|parent, link| keep(parent) || keep(&link.successor_id));
     changed |= cfg.handoff_links.len() != before;
+    changed |= crate::chantier::prune_links(cfg, keep);
     crate::hubs::prune(cfg, keep) || changed
 }
 

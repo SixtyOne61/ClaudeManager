@@ -5,13 +5,17 @@
 // d'un ticket ouvre son fichier ; « Lancer ▾ » démarre une conversation pour le ticket (voir
 // launch.ts). L'app lit les fichiers sans jamais les modifier.
 //
+// Lien ticket ↔ conversation (voir links.ts) : un ticket lancé montre la pastille d'état de sa
+// dernière conversation (clic : l'ouvrir) et un menu des précédentes ; tant que cette
+// conversation est *en cours* ou *action requise*, un ticket encore *À faire* est affiché *En cours*.
+//
 // Tant que la vue est ouverte, le backend surveille `.scratch/` (voir chantier_watch.rs) et
 // l'évènement `chantier-changed` fait relire le chantier, sans replier ni déplier les lots.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ChevronRight, ClipboardList, FileText, GitBranchPlus, ListPlus, Play } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
 import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
@@ -19,7 +23,10 @@ import { worktreeNameError } from "../../pty";
 import type { PromptRun } from "../../pendingPrompts";
 import { ContextMenu, type MenuPosition } from "../../components/ContextMenu";
 import { WorktreePrompt } from "../../components/Dialogs";
+import { activityDisplay, useActivities, type Activity } from "../../activity";
+import { ActivityDot } from "../../components/Activity";
 import { lotProgress, lotState, sortLots, ticketGroups, ticketNumber } from "./board";
+import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
 import { chantierTemplate } from "./settings";
 
@@ -37,13 +44,17 @@ interface Props {
   onLaunch: (prompt: PendingPrompt, worktree?: string) => void;
   /** « Mettre en futur prompt » : ajoute le prompt du ticket à la liste du projet. */
   onQueue: (prompt: PendingPrompt) => void;
+  /** Ouvre une conversation liée à un ticket. */
+  onOpenConversation: (sessionId: string) => void;
+  /** Titre d'une conversation (null : inconnue), pour le menu des conversations d'un ticket. */
+  titleOf: (sessionId: string) => string | null;
   onError: (e: unknown) => void;
 }
 
 /** Action demandée sur un ticket. */
 type LaunchMode = "now" | "worktree" | "queue";
 
-export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onError }: Props) {
+export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onOpenConversation, titleOf, onError }: Props) {
   // null : lecture en cours.
   const [lots, setLots] = useState<Lot[] | null>(null);
   // Lots dépliés ou repliés à la main (par dossier) ; sinon, seuls les lots terminés sont repliés.
@@ -61,7 +72,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       path
         ? api
             .chantierRead(path)
-            .then((l) => alive() && setLots(sortLots(l)))
+            .then((l) => alive() && setLots(l))
             .catch((e) => {
               if (!alive()) return;
               setLots((prev) => prev ?? []);
@@ -88,6 +99,18 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       api.chantierUnwatch(path).catch(() => {});
     };
   }, [path, read]);
+
+  // Tickets passés *En cours* par leur dernière conversation, puis ordre des lots.
+  const activities = useActivities();
+  const conversationsOf = useCallback((ticketPath: string) => ticketConversations(config, project.key, ticketPath), [config, project.key]);
+  const shown = useMemo(() => {
+    if (!lots) return null;
+    const isLive = (id: string) => {
+      const d = activityDisplay(activities.get(id));
+      return d === "running" || d === "action";
+    };
+    return sortLots(withLiveConversations(lots, (path) => lastOf(conversationsOf(path)), isLive));
+  }, [lots, activities, conversationsOf]);
 
   const openFile = (rel: string) => path && api.chantierOpen(path, rel).catch(onError);
   const isOpen = (lot: Lot) => toggled.get(lot.dir) ?? lotState(lot) !== "finished";
@@ -123,12 +146,12 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         <p className="muted">{t("chantier.view.intro")}</p>
       </header>
       <div className="session-list chantier-body">
-        {lots === null ? (
+        {shown === null ? (
           <p className="muted">{t("chantier.view.loading")}</p>
-        ) : lots.length === 0 ? (
+        ) : shown.length === 0 ? (
           <p className="muted">{t("chantier.view.empty")}</p>
         ) : (
-          lots.map((lot) => (
+          shown.map((lot) => (
             <LotBlock
               key={lot.dir}
               lot={lot}
@@ -138,6 +161,10 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
               canLaunch={!!path}
               runOf={runOf}
               onLaunch={(ticket, mode) => void launch(lot, ticket, mode)}
+              conversationsOf={conversationsOf}
+              activities={activities}
+              titleOf={titleOf}
+              onOpenConversation={onOpenConversation}
             />
           ))
         )}
@@ -157,6 +184,8 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   );
 }
 
+const lastOf = (ids: string[]): string | undefined => ids[ids.length - 1];
+
 /** Bloqué au sens de l'affichage : un ticket fait ou `wontfix` ne l'est plus. */
 const isBlocked = (tk: Ticket) => tk.blocked && tk.group !== "done" && tk.group !== "wontfix";
 
@@ -165,6 +194,10 @@ interface TicketActions {
   canLaunch: boolean;
   runOf: (ticket: Ticket) => PromptRun | undefined;
   onLaunch: (ticket: Ticket, mode: LaunchMode) => void;
+  conversationsOf: (ticketPath: string) => string[];
+  activities: ReadonlyMap<string, Activity>;
+  titleOf: (sessionId: string) => string | null;
+  onOpenConversation: (sessionId: string) => void;
 }
 
 function LotBlock({ lot, open, onToggle, ...actions }: { lot: Lot; open: boolean; onToggle: () => void } & TicketActions) {
@@ -216,7 +249,7 @@ function TicketGroup({ label, tickets, ...actions }: { label: string; tickets: T
   );
 }
 
-function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch }: { ticket: Ticket } & TicketActions) {
+function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv }: { ticket: Ticket } & TicketActions) {
   const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
   const run = runOf(tk);
   const launching = run?.status === "launching";
@@ -233,6 +266,7 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch }: { tic
       {tk.unknownStatus && tk.status && <span className="chantier-status">{tk.status}</span>}
       {tk.group === "wontfix" && <span className="chantier-status">wontfix</span>}
       {isBlocked(tk) && <span className="chantier-blocked">{t("chantier.ticket.blockedBy", { numbers: tk.blockedBy.map(ticketNumber).join(", ") })}</span>}
+      <TicketConversations ids={conv.conversationsOf(tk.path)} {...conv} />
       {run?.status === "error" && (
         <span className="chantier-launch-error" title={run.error}>
           {run.error}
@@ -271,5 +305,62 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch }: { tic
         </ContextMenu>
       )}
     </div>
+  );
+}
+
+/**
+ * Conversations liées à un ticket : pastille d'état de la dernière (clic : l'ouvrir) et, s'il y
+ * en a plusieurs, un menu qui les liste de la plus récente à la plus ancienne.
+ */
+function TicketConversations({
+  ids,
+  activities,
+  titleOf,
+  onOpenConversation,
+}: { ids: string[] } & Pick<TicketActions, "activities" | "titleOf" | "onOpenConversation">) {
+  const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
+  const latest = lastOf(ids);
+  if (!latest) return null;
+  const label = (id: string) => titleOf(id) ?? t("chantier.conversation.unknown");
+  const open = (id: string) => {
+    setMenuAt(null);
+    onOpenConversation(id);
+  };
+  return (
+    <span className="chantier-conv">
+      <button
+        className="btn small chantier-conv-main"
+        title={t("chantier.conversation.open", { title: label(latest) })}
+        onClick={() => open(latest)}
+      >
+        <ActivityDot activity={activities.get(latest)} compact />
+        <MessageSquare size={12} />
+      </button>
+      {ids.length > 1 && (
+        <button
+          className="btn small chantier-conv-more"
+          title={t("chantier.conversation.history", { count: ids.length })}
+          aria-label={t("chantier.conversation.history", { count: ids.length })}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenuAt({ x: r.right - 260, y: r.bottom + 2 });
+          }}
+        >
+          {ids.length}
+          <ChevronDown size={11} />
+        </button>
+      )}
+      {menuAt && (
+        <ContextMenu at={menuAt} onClose={() => setMenuAt(null)}>
+          {[...ids].reverse().map((id, i) => (
+            <button key={id} className="menu-item chantier-conv-item" onClick={() => open(id)}>
+              <ActivityDot activity={activities.get(id)} />
+              <span className="chantier-conv-title">{label(id)}</span>
+              {i === 0 && <span className="chantier-status">{t("chantier.conversation.latest")}</span>}
+            </button>
+          ))}
+        </ContextMenu>
+      )}
+    </span>
   );
 }

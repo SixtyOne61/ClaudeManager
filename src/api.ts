@@ -89,7 +89,7 @@ export interface ProjectPrefs {
   pendingPrompts?: PendingPrompt[];
   /** Outils de diff externes, dans l'ordre : le premier motif qui correspond l'emporte (voir config.rs). */
   externalDiffTools?: ExternalDiffTool[];
-  /** Module Chantier : section de chaque lot (voir src/modules/chantier/launch.ts). */
+  /** Module Chantier : section de chaque lot, conversations de chaque ticket (voir src/modules/chantier/). */
   chantier?: ProjectBoard;
 }
 
@@ -397,6 +397,8 @@ export interface ChantierSettings {
 export interface ProjectBoard {
   /** Section des conversations lancées depuis un lot : dossier du lot → identifiant de section. */
   sections?: Record<string, string>;
+  /** Conversations lancées pour chaque ticket (chemin relatif), de la plus ancienne à la dernière (voir links.ts). */
+  conversations?: Record<string, string[]>;
 }
 
 /** Ticket d'où vient un futur prompt : son lancement range la conversation dans la section du lot. */

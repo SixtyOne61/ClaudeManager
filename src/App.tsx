@@ -75,6 +75,7 @@ import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { chantierEnabled } from "./modules/chantier/settings";
 import { ChantierView } from "./modules/chantier/ChantierView";
 import { lotSection } from "./modules/chantier/launch";
+import { linkConversation, unlinkConversation } from "./modules/chantier/links";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
@@ -183,8 +184,11 @@ export default function App() {
   // Nouvelles conversations lancées dans le terminal intégré dont le fichier n'existe pas
   // encore : affichées tout de suite dans leur projet, avec un titre provisoire.
   const [pending, setPending] = useState<SessionInfo[]>([]);
-  /** Section où ranger une nouvelle conversation, une fois `claude` démarré (`after` : copie, juste après l'originale). */
-  const placeIn = useRef(new Map<string, { projectKey: string; sectionId: string | null; after?: string }>());
+  /**
+   * Section où ranger une nouvelle conversation, une fois `claude` démarré (`after` : copie,
+   * juste après l'originale ; `ticket` : ticket du Chantier auquel la lier, voir links.ts).
+   */
+  const placeIn = useRef(new Map<string, { projectKey: string; sectionId: string | null; after?: string; ticket?: string }>());
   /** Copies faites par « Dupliquer » dans cette session de l'app (voir src/duplicate.ts). */
   const [copies, setCopies] = useState<ReadonlyMap<string, CopyInfo>>(() => new Map());
   const copyTitles = useRef<CopyTitleCache>(new Map());
@@ -645,10 +649,15 @@ export default function App() {
     startNewConversation(p.key, cwd, null, undefined, { title: t("conversation.duplicate.title", { title: s.title }), inWorktree: s.worktree, copyOf: s });
   };
 
-  /** Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas). */
+  /**
+   * Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas).
+   * Prompt venu d'un ticket du Chantier : la conversation sera liée au ticket une fois `claude` démarré.
+   */
   const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
     const id = startNewConversation(projectKey, path, sectionId, worktree, prompt?.name ? { name: prompt.name } : undefined);
     if (!prompt) return;
+    const place = id ? placeIn.current.get(id) : undefined;
+    if (place && prompt.chantier) place.ticket = prompt.chantier.ticket;
     if (id) sendPendingPrompt(id, projectKey, prompt);
     else setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
   };
@@ -683,8 +692,9 @@ export default function App() {
   };
 
   /**
-   * `claude` a démarré : une nouvelle conversation est rangée dans sa section. Fait après le
-   * lancement, pour que le backend garde sa place (terminal ouvert) même sans fichier.
+   * `claude` a démarré : une nouvelle conversation est rangée dans sa section, et liée à son
+   * ticket si elle vient du Chantier. Fait après le lancement, pour que le backend garde sa
+   * place (terminal ouvert) même sans fichier.
    */
   const terminalStarted = (t: OpenTerminal) => {
     // Nouvel exécutant : rangé dans son hub une fois son terminal ouvert (sans fichier, il
@@ -697,8 +707,15 @@ export default function App() {
     const place = placeIn.current.get(t.sessionId);
     if (!place) return;
     placeIn.current.delete(t.sessionId);
-    if (place.after) updateConfigRef.current((c) => putConversationAfter(c, place.projectKey, place.after!, t.sessionId));
-    else if (place.sectionId) updateConfigRef.current((c) => putConversationInSection(c, place.projectKey, place.sectionId, t.sessionId));
+    const { projectKey, sectionId, after, ticket } = place;
+    if (!after && !sectionId && !ticket) return;
+    updateConfigRef.current((c) => {
+      let next = c;
+      if (after) next = putConversationAfter(next, projectKey, after, t.sessionId);
+      else if (sectionId) next = putConversationInSection(next, projectKey, sectionId, t.sessionId);
+      if (ticket) next = linkConversation(next, projectKey, ticket, t.sessionId);
+      return next;
+    });
   };
 
   /** Nouvelle conversation fermée sans message (aucun fichier) : elle disparaît, de sa section aussi. */
@@ -710,7 +727,7 @@ export default function App() {
     placeIn.current.delete(id);
     joinHub.current.delete(id);
     setPending((ps) => ps.filter((s) => s.id !== id));
-    updateConfigRef.current((c) => putConversationInSection(c, "", null, id));
+    updateConfigRef.current((c) => unlinkConversation(putConversationInSection(c, "", null, id), id));
   };
 
   const closeTerminal = async (tab: OpenTerminal) => {
@@ -1572,6 +1589,8 @@ export default function App() {
             updateConfig((c) => addPendingPrompt(c, boardProject.key, prompt.text, { name: prompt.name, chantier: prompt.chantier }));
             toast(t("chantier.launch.queued"));
           })}
+          onOpenConversation={openConversationById}
+          titleOf={stable.fn("cv.titleOf", (id: string) => findSession(id)?.s.title ?? config.archives.find((a) => a.sessionId === id)?.title ?? null)}
           onError={showError}
         />
       ) : selection?.kind === "usage" ? (
