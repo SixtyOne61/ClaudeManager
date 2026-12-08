@@ -22,7 +22,8 @@ Quand on mène une feature ou une phase avec Claude, le travail est découpé en
 - Lignes lues en tête de ticket (avant le premier `## `) :
   - `Status: <valeur>` ;
   - `Blocked by: …` : on ne garde que les **numéros** (`08 (done)` → 08 ; `none` et texte libre → aucun) ; `all` = tous les autres tickets du lot.
-- Un lot sans `issues/` s'affiche quand même (0 ticket, lien vers la spec).
+- Un dossier sans `spec.md` ni ticket (notes, audit…) n'est pas un lot : il n'apparaît pas parmi les lots, mais en bas de la vue dans « À nettoyer » (nom, nombre de fichiers), avec un bouton **Mettre à la Corbeille** (confirmation listant ses fichiers). C'est la seule écriture de l'app dans `.scratch/`, et elle reste récupérable.
+- Un lot sans ticket (spec globale découpée dans d'autres lots, ou spec pas encore découpée) s'affiche comme une **spec seule** : une ligne simple, en bas de la liste, qui ouvre la spec ; ni barre de progression ni compté dans le résumé.
 
 ### Statuts
 

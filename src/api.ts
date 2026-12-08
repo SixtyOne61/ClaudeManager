@@ -414,6 +414,14 @@ export interface TicketRef {
 /** Groupe d'un ticket du Chantier, tiré de sa ligne `Status:`. */
 export type TicketGroup = "todo" | "inProgress" | "done" | "wontfix";
 
+/** Dossier de `.scratch/` qui n'est pas un lot (ni spec ni ticket), proposé au nettoyage. */
+export interface Stray {
+  /** Nom du dossier sous `.scratch/`. */
+  dir: string;
+  /** Ses fichiers, chemins relatifs au dossier, triés. */
+  files: string[];
+}
+
 /** Ticket du Chantier : `.scratch/<lot>/issues/NN-<slug>.md` (voir src-tauri/src/chantier.rs). */
 export interface Ticket {
   number: number;
@@ -754,6 +762,10 @@ export const api = {
   // Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/).
   /** Lots du `.scratch/` d'un projet ; liste vide : module désactivé ou pas de chantier. */
   chantierRead: (project: string) => invoke<Lot[]>("chantier_read", { project }),
+  /** Dossiers du `.scratch/` d'un projet qui ne sont pas des lots ; liste vide : module désactivé. */
+  chantierStrays: (project: string) => invoke<Stray[]>("chantier_strays", { project }),
+  /** Met à la Corbeille un dossier du `.scratch/` qui n'est pas un lot. */
+  chantierTrashStray: (project: string, dir: string) => invoke<void>("chantier_trash_stray", { project, dir }),
   /** Parmi ces dossiers de projet, ceux qui ont un chantier ; liste vide : module désactivé. */
   chantierProjects: (projects: string[]) => invoke<string[]>("chantier_projects", { projects }),
   /** Ouvre un fichier du chantier (spec ou ticket, chemin relatif au projet) avec l'application par défaut. */

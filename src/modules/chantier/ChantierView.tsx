@@ -2,8 +2,12 @@
 // principale comme la vue Hub (voir .scratch/chantier/spec.md, « Vue Chantier »). Lots avec
 // leur barre de progression (en cours, puis non terminés, puis terminés repliés en bas) ;
 // un lot déplié montre le lien vers sa spec et ses tickets en trois groupes. Cliquer le titre
-// d'un ticket ouvre son fichier ; « Lancer ▾ » démarre une conversation pour le ticket (voir
+// d'un ticket ouvre son fichier. Un lot sans ticket n'est qu'une spec : une ligne simple, en bas,
+// qui ouvre la spec ; « Lancer ▾ » démarre une conversation pour le ticket (voir
 // launch.ts). L'app lit les fichiers sans jamais les modifier.
+//
+// Les dossiers de `.scratch/` sans spec ni ticket (notes, audit…) ne sont pas des lots : ils sont
+// listés en bas, « À nettoyer », et peuvent être mis à la Corbeille (seule écriture de la vue).
 //
 // Lien ticket ↔ conversation (voir links.ts) : un ticket lancé montre la pastille d'état de sa
 // dernière conversation (clic : l'ouvrir) et un menu des précédentes ; tant que cette
@@ -18,8 +22,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Ban, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
-import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Ticket } from "../../api";
+import { ArrowLeft, Ban, FolderX, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
+import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
 import { worktreeNameError } from "../../pty";
@@ -62,6 +66,8 @@ type LaunchMode = "now" | "worktree" | "queue";
 export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onOpenConversation, titleOf, onBack, onError }: Props) {
   // null : lecture en cours.
   const [lots, setLots] = useState<Lot[] | null>(null);
+  // Dossiers de `.scratch/` qui ne sont pas des lots.
+  const [strays, setStrays] = useState<Stray[]>([]);
   // Lots dépliés ou repliés à la main (par dossier) ; sinon, seuls les lots terminés sont repliés.
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   // Groupes de tickets dépliés ou repliés à la main, par « dossier du lot + groupe ».
@@ -75,22 +81,31 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
 
   // Lecture initiale (avec « Lecture… ») ou relecture après un changement (sans).
   const read = useCallback(
-    (alive: () => boolean) =>
-      path
-        ? api
-            .chantierRead(path)
-            .then((l) => alive() && setLots(l))
-            .catch((e) => {
-              if (!alive()) return;
-              setLots((prev) => prev ?? []);
-              onErrorRef.current(e);
-            })
-        : setLots([]),
+    (alive: () => boolean) => {
+      if (!path) {
+        setLots([]);
+        setStrays([]);
+        return;
+      }
+      api
+        .chantierRead(path)
+        .then((l) => alive() && setLots(l))
+        .catch((e) => {
+          if (!alive()) return;
+          setLots((prev) => prev ?? []);
+          onErrorRef.current(e);
+        });
+      api
+        .chantierStrays(path)
+        .then((st) => alive() && setStrays(st))
+        .catch(() => {});
+    },
     [path],
   );
 
   useEffect(() => {
     setLots(null);
+    setStrays([]);
     setToggled(new Map());
     setGroupToggled(new Map());
     let alive = true;
@@ -122,18 +137,40 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
 
   const openFile = (rel: string) => path && api.chantierOpen(path, rel).catch(onError);
   const isOpen = (lot: Lot) => toggled.get(lot.dir) ?? lotState(lot) !== "finished";
+  // Specs seules : ni dépliables ni comptées dans le résumé.
+  const boards = useMemo(() => (shown ?? []).filter((l) => lotState(l) !== "spec"), [shown]);
   const toggle = (lot: Lot) => setToggled((m) => new Map(m).set(lot.dir, !isOpen(lot)));
-  const setAll = (open: boolean) => shown && setToggled(new Map(shown.map((l) => [l.dir, open])));
-  const allOpen = !!shown && shown.length > 0 && shown.every(isOpen);
+  const setAll = (open: boolean) => setToggled(new Map(boards.map((l) => [l.dir, open])));
+  const allOpen = boards.length > 0 && boards.every(isOpen);
   const groupKey = (lot: Lot, g: GroupKey) => `${lot.dir}\n${g}`;
   const isGroupOpen = (lot: Lot, g: GroupKey) => groupToggled.get(groupKey(lot, g)) ?? groupOpenByDefault(lot, g);
   const toggleGroup = (lot: Lot, g: GroupKey) => setGroupToggled((m) => new Map(m).set(groupKey(lot, g), !isGroupOpen(lot, g)));
 
   // Totaux pour l'en-tête.
   const totals = useMemo(() => {
-    const all = (shown ?? []).map(lotProgress);
+    const all = boards.map(lotProgress);
     return { lots: all.length, done: all.reduce((n, p) => n + p.done, 0), total: all.reduce((n, p) => n + p.total, 0) };
-  }, [shown]);
+  }, [boards]);
+
+  // Le watcher relit la vue ensuite ; on retire le dossier tout de suite pour ne pas attendre.
+  const trashStray = async (stray: Stray) => {
+    if (!path) return;
+    const shownFiles = stray.files.slice(0, 10).join("\n");
+    const more = stray.files.length > 10 ? "\n" + t("chantier.stray.moreFiles", { count: stray.files.length - 10 }) : "";
+    const ok = await ask(t("chantier.stray.confirm", { dir: stray.dir, count: stray.files.length }) + (shownFiles ? "\n\n" + shownFiles + more : ""), {
+      title: t("chantier.stray.confirmTitle"),
+      kind: "warning",
+      okLabel: t("chantier.stray.trash"),
+      cancelLabel: t("common.cancel"),
+    });
+    if (!ok) return;
+    try {
+      await api.chantierTrashStray(path, stray.dir);
+      setStrays((list) => list.filter((x) => x.dir !== stray.dir));
+    } catch (e) {
+      onError(e);
+    }
+  };
 
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
   const launch = async (lot: Lot, ticket: Ticket, mode: LaunchMode) => {
@@ -167,9 +204,9 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         </div>
         <div className="chantier-toolbar">
           <span className="muted" title={t("chantier.view.intro")}>
-            {shown && shown.length > 0 ? t("chantier.view.summary", { lots: totals.lots, done: totals.done, total: totals.total }) : t("chantier.view.intro")}
+            {boards.length > 0 ? t("chantier.view.summary", { lots: totals.lots, done: totals.done, total: totals.total }) : t("chantier.view.intro")}
           </span>
-          {shown && shown.length > 0 && (
+          {boards.length > 0 && (
             <button className="btn ghost small" onClick={() => setAll(!allOpen)}>
               {allOpen ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />} {allOpen ? t("chantier.view.collapseAll") : t("chantier.view.expandAll")}
             </button>
@@ -179,28 +216,33 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       <div className="session-list chantier-body">
         {shown === null ? (
           <p className="muted">{t("chantier.view.loading")}</p>
-        ) : shown.length === 0 ? (
+        ) : shown.length === 0 && strays.length === 0 ? (
           <p className="muted">{t("chantier.view.empty")}</p>
         ) : (
-          shown.map((lot) => (
-            <LotBlock
-              key={lot.dir}
-              lot={lot}
-              open={isOpen(lot)}
-              onToggle={() => toggle(lot)}
-              isGroupOpen={(g) => isGroupOpen(lot, g)}
-              onToggleGroup={(g) => toggleGroup(lot, g)}
-              onOpenFile={openFile}
-              canLaunch={!!path}
-              runOf={runOf}
-              onLaunch={(ticket, mode) => void launch(lot, ticket, mode)}
-              conversationsOf={conversationsOf}
-              activities={activities}
-              titleOf={titleOf}
-              onOpenConversation={onOpenConversation}
-            />
-          ))
+          shown.map((lot) =>
+            lotState(lot) === "spec" ? (
+              <SpecBlock key={lot.dir} lot={lot} onOpenFile={openFile} />
+            ) : (
+              <LotBlock
+                key={lot.dir}
+                lot={lot}
+                open={isOpen(lot)}
+                onToggle={() => toggle(lot)}
+                isGroupOpen={(g) => isGroupOpen(lot, g)}
+                onToggleGroup={(g) => toggleGroup(lot, g)}
+                onOpenFile={openFile}
+                canLaunch={!!path}
+                runOf={runOf}
+                onLaunch={(ticket, mode) => void launch(lot, ticket, mode)}
+                conversationsOf={conversationsOf}
+                activities={activities}
+                titleOf={titleOf}
+                onOpenConversation={onOpenConversation}
+              />
+            ),
+          )
         )}
+        {shown !== null && strays.length > 0 && <StrayList strays={strays} onTrash={(st) => void trashStray(st)} />}
       </div>
       {worktreeFor && (
         <WorktreePrompt
@@ -241,6 +283,40 @@ interface LotProps {
   onToggleGroup: (g: GroupKey) => void;
 }
 
+/** Dossiers sans spec ni ticket, à mettre à la Corbeille. */
+function StrayList({ strays, onTrash }: { strays: Stray[]; onTrash: (stray: Stray) => void }) {
+  return (
+    <section className="chantier-strays">
+      <div className="chantier-strays-title" title={t("chantier.stray.hint")}>
+        {t("chantier.stray.title")} <span className="count">{strays.length}</span>
+      </div>
+      {strays.map((st) => (
+        <div key={st.dir} className="chantier-stray" title={st.files.join("\n")}>
+          <FolderX size={14} />
+          <span className="chantier-stray-dir">{st.dir}</span>
+          <span className="muted">{t("chantier.stray.files", { count: st.files.length })}</span>
+          <button className="btn ghost small chantier-stray-trash" onClick={() => onTrash(st)}>
+            <Trash2 size={12} /> {t("chantier.stray.trash")}
+          </button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Lot sans ticket : sa spec seule, une ligne qui l'ouvre (le backend ne garde un tel lot que s'il a une spec). */
+function SpecBlock({ lot, onOpenFile }: { lot: Lot; onOpenFile: (rel: string) => void }) {
+  return (
+    <section className="chantier-lot spec">
+      <button className="chantier-lot-head chantier-spec-head" title={lot.spec ?? lot.dir} disabled={!lot.spec} onClick={() => lot.spec && onOpenFile(lot.spec)}>
+        <FileText size={14} />
+        <span className="chantier-lot-title">{lot.title}</span>
+        <span className="chantier-kind">{t("chantier.lot.specOnly")}</span>
+      </button>
+    </section>
+  );
+}
+
 function LotBlock({ lot, open, onToggle, isGroupOpen, onToggleGroup, ...actions }: LotProps & TicketActions) {
   const progress = lotProgress(lot);
   const state = lotState(lot);
@@ -279,7 +355,6 @@ function LotBlock({ lot, open, onToggle, isGroupOpen, onToggleGroup, ...actions 
       </div>
       {open && (
         <div className="chantier-lot-body">
-          {lot.tickets.length === 0 && <p className="muted">{t("chantier.lot.noTickets")}</p>}
           {group("inProgress", t("chantier.group.inProgress"))}
           {group("todo", t("chantier.group.todo"))}
           {group("done", t("chantier.group.done"))}

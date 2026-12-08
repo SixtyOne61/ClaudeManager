@@ -2,7 +2,8 @@
 //! GLOSSARY.md, « Chantier », « Lot », « Ticket », et `.scratch/chantier/spec.md`).
 //!
 //! L'app lit `.scratch/*/` sans jamais l'écrire : c'est Claude qui change les lignes
-//! `Status:`. Chaque sous-dossier est un **lot** (une phase si son nom commence par `phase-`,
+//! `Status:`. Seule exception, à la demande : un dossier qui n'est pas un lot (ni spec ni
+//! ticket, voir [`strays`]) peut être mis à la Corbeille depuis la vue. Chaque sous-dossier est un **lot** (une phase si son nom commence par `phase-`,
 //! sinon une feature) ; ses tickets sont les fichiers `issues/NN-*.md`. Seules les lignes
 //! d'en-tête d'un ticket (avant le premier `## `) sont lues : `Status:` et `Blocked by:`.
 //!
@@ -155,22 +156,86 @@ pub struct Lot {
 }
 
 /// Lots du `.scratch/` de `project`, triés par dossier. Liste vide : pas de chantier (pas de
-/// `.scratch/`, ou aucun sous-dossier).
+/// `.scratch/`, ou aucun lot).
 pub fn read(project: &Path) -> Vec<Lot> {
     let mut dirs = lot_dirs(project);
     dirs.sort_by_key(|d| d.to_lowercase());
     dirs.into_iter().map(|dir| read_lot(project, dir)).collect()
 }
 
-/// Sous-dossiers de lots de `.scratch/` (les dossiers cachés sont ignorés).
+/// Sous-dossiers de lots de `.scratch/` : ceux qui ont une `spec.md` ou au moins un ticket.
+/// Les dossiers cachés et ceux sans l'un ni l'autre (notes, audits…) sont ignorés.
 fn lot_dirs(project: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(project.join(SCRATCH)) else { return Vec::new() };
+    let scratch = project.join(SCRATCH);
+    let Ok(entries) = std::fs::read_dir(&scratch) else { return Vec::new() };
     entries
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.'))
+        .filter(|name| !name.starts_with('.') && is_lot(&scratch.join(name)))
         .collect()
+}
+
+/// Dossier de `.scratch/` qui n'est pas un lot (ni `spec.md` ni ticket : notes, audit…),
+/// proposé au nettoyage dans la vue Chantier.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Stray {
+    /// Nom du dossier sous `.scratch/`.
+    pub dir: String,
+    /// Ses fichiers, chemins relatifs au dossier avec des `/`, triés.
+    pub files: Vec<String>,
+}
+
+/// Dossiers de `.scratch/` qui ne sont pas des lots (les dossiers cachés sont ignorés), triés.
+pub fn strays(project: &Path) -> Vec<Stray> {
+    let scratch = project.join(SCRATCH);
+    let Ok(entries) = std::fs::read_dir(&scratch) else { return Vec::new() };
+    let mut out: Vec<Stray> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.') && !is_lot(&scratch.join(name)))
+        .map(|dir| {
+            let mut files = Vec::new();
+            list_files(&scratch.join(&dir), "", &mut files);
+            files.sort();
+            Stray { dir, files }
+        })
+        .collect();
+    out.sort_by_key(|s| s.dir.to_lowercase());
+    out
+}
+
+fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let Ok(name) = e.file_name().into_string() else { continue };
+        let rel = format!("{prefix}{name}");
+        match e.file_type() {
+            Ok(t) if t.is_dir() => list_files(&e.path(), &format!("{rel}/"), out),
+            Ok(_) => out.push(rel),
+            Err(_) => {}
+        }
+    }
+}
+
+/// Chemin absolu d'un dossier de `.scratch/` qui n'est pas un lot, pour le mettre à la
+/// Corbeille. None : nom invalide, dossier absent, ou c'est un lot (spec ou ticket apparu).
+pub fn stray_path(project: &Path, dir: &str) -> Option<std::path::PathBuf> {
+    let ok = !dir.is_empty() && !dir.starts_with('.') && !dir.contains(['/', '\\', ':']);
+    let path = project.join(SCRATCH).join(dir);
+    (ok && path.is_dir() && !is_lot(&path)).then_some(path)
+}
+
+/// Le dossier a-t-il une `spec.md` ou au moins un fichier de ticket dans `issues/` ?
+fn is_lot(root: &Path) -> bool {
+    root.join("spec.md").is_file()
+        || std::fs::read_dir(root.join("issues")).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                e.file_type().map(|t| t.is_file()).unwrap_or(false) && e.file_name().to_str().and_then(ticket_number).is_some()
+            })
+        })
 }
 
 /// Le projet a-t-il un chantier (un `.scratch/` avec au moins un lot) ? Sans lire les tickets.
@@ -392,8 +457,40 @@ mod tests {
         fs::write(p.join(".scratch/notes.md"), "x").unwrap();
         assert!(read(&p).is_empty());
         assert!(!has_board(&p));
-        fs::create_dir_all(p.join(".scratch/lot")).unwrap();
+        // Dossier sans spec ni ticket (notes, audit) : pas un lot.
+        fs::create_dir_all(p.join(".scratch/lot/issues")).unwrap();
+        fs::write(p.join(".scratch/lot/audit.md"), "x").unwrap();
+        fs::write(p.join(".scratch/lot/issues/notes.md"), "x").unwrap();
+        assert!(!has_board(&p));
+        assert!(read(&p).is_empty());
+        fs::write(p.join(".scratch/lot/issues/01-a.md"), "# A").unwrap();
         assert!(has_board(&p));
+    }
+
+    #[test]
+    fn strays_are_folders_without_spec_or_ticket() {
+        let (_t, p) = project();
+        write(&p, ".scratch/audit/audit-1.md", "x");
+        write(&p, ".scratch/audit/sous/notes.md", "x");
+        write(&p, ".scratch/mvp/spec.md", "# MVP");
+        write(&p, ".scratch/f/issues/01-a.md", "# A");
+        write(&p, ".scratch/.cache/x", "x");
+        fs::create_dir_all(p.join(".scratch/Vide")).unwrap();
+        assert_eq!(
+            strays(&p),
+            [
+                Stray { dir: "audit".into(), files: vec!["audit-1.md".into(), "sous/notes.md".into()] },
+                Stray { dir: "Vide".into(), files: vec![] },
+            ]
+        );
+        assert_eq!(stray_path(&p, "audit"), Some(p.join(".scratch").join("audit")));
+        assert_eq!(stray_path(&p, "mvp"), None);
+        assert_eq!(stray_path(&p, "f"), None);
+        assert_eq!(stray_path(&p, ".cache"), None);
+        assert_eq!(stray_path(&p, "absent"), None);
+        assert_eq!(stray_path(&p, ".."), None);
+        assert_eq!(stray_path(&p, "audit/sous"), None);
+        assert_eq!(stray_path(&p, r"audit\sous"), None);
     }
 
     #[test]
@@ -416,10 +513,11 @@ mod tests {
         write(&p, ".scratch/phase-3a-local-chat/issues/01-a.md", "# A\n");
         write(&p, ".scratch/phase-4-x/spec.md", "intro\n# Phase quatre\n");
         write(&p, ".scratch/review/spec.md", "# Review du code\n\n## Objectif\n");
-        fs::create_dir_all(p.join(".scratch/sans-spec")).unwrap();
+        fs::create_dir_all(p.join(".scratch/vide")).unwrap();
         let lots = read(&p);
         let by = |d: &str| lots.iter().find(|l| l.dir == d).unwrap();
-        assert_eq!(lots.iter().map(|l| l.dir.as_str()).collect::<Vec<_>>(), ["phase-3a-local-chat", "phase-4-x", "review", "sans-spec"]);
+        // `vide` (ni spec ni ticket) n'est pas un lot.
+        assert_eq!(lots.iter().map(|l| l.dir.as_str()).collect::<Vec<_>>(), ["phase-3a-local-chat", "phase-4-x", "review"]);
         assert_eq!(by("phase-3a-local-chat").kind, LotKind::Phase);
         assert_eq!(by("phase-3a-local-chat").title, "Phase 3a — Local chat");
         assert_eq!(by("phase-3a-local-chat").spec, None);
@@ -427,9 +525,8 @@ mod tests {
         assert_eq!(by("review").kind, LotKind::Feature);
         assert_eq!(by("review").title, "Review du code");
         assert_eq!(by("review").spec.as_deref(), Some(".scratch/review/spec.md"));
-        // Lot sans issues/ : affiché quand même, sans ticket.
-        assert_eq!(by("sans-spec").title, "sans-spec");
-        assert!(by("sans-spec").tickets.is_empty());
+        // Lot sans issues/ : une spec seule, sans ticket.
+        assert!(by("review").tickets.is_empty());
     }
 
     #[test]

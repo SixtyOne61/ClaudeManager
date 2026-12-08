@@ -29,17 +29,17 @@ describe("lotProgress", () => {
 });
 
 describe("lotState", () => {
-  it("en cours, non terminé, terminé", () => {
+  it("en cours, non terminé, terminé, spec seule", () => {
     expect(lotState(lot("a", ["done", "inProgress"]))).toBe("active");
     expect(lotState(lot("a", ["done", "todo"]))).toBe("open");
     expect(lotState(lot("a", ["done", "wontfix"]))).toBe("finished");
     expect(lotState(lot("a", ["wontfix"]))).toBe("finished");
-    expect(lotState(lot("a", []))).toBe("open");
+    expect(lotState(lot("a", []))).toBe("spec");
   });
 });
 
 describe("sortLots", () => {
-  it("lots en cours, puis non terminés, puis terminés ; alphabétique dans chaque groupe", () => {
+  it("lots en cours, puis non terminés, puis terminés, puis specs seules ; alphabétique dans chaque groupe", () => {
     const lots = [
       lot("zeta", ["done"]),
       lot("Beta", ["todo"]),
@@ -48,7 +48,7 @@ describe("sortLots", () => {
       lot("delta", []),
       lot("Abc", ["todo", "inProgress"]),
     ];
-    expect(sortLots(lots).map((l) => l.dir)).toEqual(["Abc", "gamma", "Beta", "delta", "alpha", "zeta"]);
+    expect(sortLots(lots).map((l) => l.dir)).toEqual(["Abc", "gamma", "Beta", "alpha", "zeta", "delta"]);
     expect(lots[0].dir).toBe("zeta"); // pas de modification de la liste reçue
   });
 });

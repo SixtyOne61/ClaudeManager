@@ -1287,6 +1287,18 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-lot { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; background: var(--bg-elev); }
 .chantier-lot.active { border-left: 3px solid var(--accent); }
 .chantier-lot.finished { opacity: .7; }
+.chantier-lot.spec { background: none; }
+.chantier-spec-head { width: 100%; border: none; background: none; color: var(--text-muted); font: inherit; text-align: left; padding: 7px 12px; }
+.chantier-spec-head .chantier-lot-title { font-weight: 500; font-size: 13px; }
+.chantier-spec-head:hover { color: var(--text); }
+.chantier-strays { margin-top: 18px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.chantier-strays-title { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin-bottom: 4px; }
+.chantier-strays-title .count { font-weight: 500; margin-left: 4px; padding: 0 6px; border-radius: 8px; background: var(--bg-hover); }
+.chantier-stray { display: flex; align-items: center; gap: 8px; padding: 4px 6px; font-size: 13px; border-radius: 6px; color: var(--text-muted); }
+.chantier-stray:hover { background: var(--bg-hover); }
+.chantier-stray-dir { color: var(--text); }
+.chantier-stray-trash { margin-left: auto; opacity: 0; }
+.chantier-stray:hover .chantier-stray-trash, .chantier-stray-trash:focus-visible { opacity: 1; }
 .chantier-lot.finished .chantier-bar-fill { background: var(--activity-running); }
 .chantier-lot-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; min-width: 0; border-radius: var(--radius); }
 .chantier-lot-head:hover { background: var(--bg-hover); }

@@ -30,6 +30,7 @@ export default {
   "error.archives.projectNotArchived": "This project is not archived.",
   "error.archives.restoreItemFailed": "“{title}”: {reason, select, actions.archiveFileMissing {Archive file not found: {path}} actions.restoreConflict {A conversation with the same ID already exists at the original location.} actions.restoreFailed {Couldn't restore: {cause, select, exists {The destination already exists: {path}} other {{detail}}}} actions.sessionDirNotRestored {Conversation folder not restored: {cause, select, exists {The destination already exists: {path}} other {{detail}}}} other {{detail}}}",
   "error.attachments.fileNotFound": "File not found.",
+  "error.chantier.strayNotFound": "The .scratch/{dir} folder is gone, or it now holds a spec or tickets.",
   "error.config.saveFailed": "Couldn't save the configuration: {detail}",
   "error.hubs.notFound": "This hub no longer exists.",
   "error.hubs.emptyName": "The hub name is empty.",

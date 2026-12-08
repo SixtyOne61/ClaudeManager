@@ -730,6 +730,25 @@ fn chantier_read(state: State<AppState>, project: String) -> Vec<chantier::Lot> 
     chantier::read(Path::new(&project))
 }
 
+/// Dossiers du `.scratch/` du projet `project` qui ne sont pas des lots (voir chantier.rs),
+/// proposés au nettoyage. Liste vide si le module Chantier est désactivé.
+#[tauri::command(async)]
+fn chantier_strays(state: State<AppState>, project: String) -> Vec<chantier::Stray> {
+    if !state.config.lock().unwrap().modules.chantier.enabled {
+        return Vec::new();
+    }
+    chantier::strays(Path::new(&project))
+}
+
+/// Met à la Corbeille le dossier `dir` du `.scratch/` de `project`, s'il n'est pas un lot.
+#[tauri::command(async)]
+fn chantier_trash_stray(project: String, dir: String) -> Result<(), String> {
+    let Some(path) = chantier::stray_path(Path::new(&project), &dir) else {
+        return Err(ui_err("chantier.strayNotFound", json!({ "dir": dir })));
+    };
+    actions::to_trash(&[path])
+}
+
 /// Parmi les dossiers de projet `projects`, ceux qui ont un chantier (voir chantier.rs). Liste
 /// vide si le module Chantier est désactivé.
 #[tauri::command(async)]
@@ -1255,6 +1274,8 @@ pub fn run() {
             skills_set_status,
             skills_creation_message,
             chantier_read,
+            chantier_strays,
+            chantier_trash_stray,
             chantier_projects,
             chantier_open,
             chantier_watch,

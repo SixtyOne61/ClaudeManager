@@ -17,19 +17,21 @@ export function lotProgress(lot: Lot): Progress {
 
 /**
  * État d'un lot pour l'ordre d'affichage : un ticket en cours, sinon non terminé, sinon
- * terminé (au moins un ticket, tous faits ou `wontfix`). Un lot sans ticket n'est pas terminé.
+ * terminé (tous ses tickets faits ou `wontfix`). Un lot sans ticket n'est qu'une spec (spec
+ * globale découpée ailleurs, ou pas encore découpée) : ni avancement ni groupes de tickets.
  */
-export type LotState = "active" | "open" | "finished";
+export type LotState = "active" | "open" | "finished" | "spec";
 
 export function lotState(lot: Lot): LotState {
+  if (lot.tickets.length === 0) return "spec";
   if (lot.tickets.some((t) => t.group === "inProgress")) return "active";
-  if (lot.tickets.length > 0 && lot.tickets.every((t) => t.group === "done" || t.group === "wontfix")) return "finished";
+  if (lot.tickets.every((t) => t.group === "done" || t.group === "wontfix")) return "finished";
   return "open";
 }
 
-const RANK: Record<LotState, number> = { active: 0, open: 1, finished: 2 };
+const RANK: Record<LotState, number> = { active: 0, open: 1, finished: 2, spec: 3 };
 
-/** Lots en cours, puis non terminés, puis terminés ; ordre alphabétique du dossier dans chaque groupe. */
+/** Lots en cours, puis non terminés, puis terminés, puis specs seules ; ordre alphabétique du dossier dans chaque groupe. */
 export function sortLots(lots: Lot[]): Lot[] {
   return [...lots].sort(
     (a, b) => RANK[lotState(a)] - RANK[lotState(b)] || a.dir.toLowerCase().localeCompare(b.dir.toLowerCase()),

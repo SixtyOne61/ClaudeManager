@@ -30,6 +30,7 @@ export default {
   "error.archives.projectNotArchived": "Ce projet n'est pas archivé.",
   "error.archives.restoreItemFailed": "« {title} » : {reason, select, actions.archiveFileMissing {Fichier d'archive introuvable : {path}} actions.restoreConflict {Une conversation avec le même identifiant existe déjà à l'emplacement d'origine.} actions.restoreFailed {Restauration impossible : {cause, select, exists {La destination existe déjà : {path}} other {{detail}}}} actions.sessionDirNotRestored {Dossier de la session non restauré : {cause, select, exists {La destination existe déjà : {path}} other {{detail}}}} other {{detail}}}",
   "error.attachments.fileNotFound": "Fichier introuvable.",
+  "error.chantier.strayNotFound": "Le dossier .scratch/{dir} est introuvable, ou il contient maintenant une spec ou des tickets.",
   "error.config.saveFailed": "Enregistrement de la configuration impossible : {detail}",
   "error.hubs.notFound": "Ce hub n'existe plus.",
   "error.hubs.emptyName": "Le nom du hub est vide.",
