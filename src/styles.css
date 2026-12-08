@@ -1304,3 +1304,8 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 /* Icône vers la vue Chantier sur une ligne de projet (barre latérale). */
 .project-row .chantier-entry { flex: none; opacity: .6; }
 .project-row .chantier-entry:hover { opacity: 1; }
+.chantier-launch { margin-left: auto; flex: none; display: inline-flex; align-self: center; }
+.chantier-launch .btn.small { padding: 2px 8px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.chantier-launch-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.chantier-launch-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 2px 4px !important; }
+.chantier-launch-error { flex: none; max-width: 260px; font-size: 11px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

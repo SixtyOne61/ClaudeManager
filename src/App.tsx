@@ -33,7 +33,7 @@ import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { isTerminalRunning, killTerminal, ptyApi, startAsFork, startInNewWorktree, worktreeNameError } from "./pty";
+import { isTerminalRunning, killTerminal, ptyApi, startAsFork, startInNewWorktree, startWithName, worktreeNameError } from "./pty";
 import { inActiveHub, sleepDelayMs } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -74,6 +74,7 @@ import { cancelAnalysis, isAnalysing, onAnalysisDone, runAnalysis } from "./modu
 import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { chantierEnabled } from "./modules/chantier/settings";
 import { ChantierView } from "./modules/chantier/ChantierView";
+import { lotSection } from "./modules/chantier/launch";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
@@ -541,18 +542,21 @@ export default function App() {
    * liste (titre provisoire) et sera rangée dans `sectionId` (null = « Sans section »).
    * `opts.title` : titre provisoire ; `opts.inWorktree` : worktree existant dans lequel elle
    * tourne (`path` est alors son dossier) ; `opts.copyOf` : conversation dupliquée (copie
-   * lancée avec `--fork-session`, rangée juste après elle). Renvoie son identifiant.
+   * lancée avec `--fork-session`, rangée juste après elle) ; `opts.name` : nom donné à la
+   * conversation (`claude --name`, par exemple un ticket du Chantier), aussi titre provisoire.
+   * Renvoie son identifiant.
    */
   const startNewConversation = (
     projectKey: string,
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string },
   ): string | null => {
     if (!path) return null;
     const id = newId();
-    const title = opts?.title ?? newConversationTitle();
+    const title = opts?.name || opts?.title || newConversationTitle();
+    if (opts?.name) startWithName(id, opts.name);
     const now = new Date();
     const source = opts?.copyOf;
     if (source) {
@@ -643,7 +647,7 @@ export default function App() {
 
   /** Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas). */
   const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
-    const id = startNewConversation(projectKey, path, sectionId, worktree);
+    const id = startNewConversation(projectKey, path, sectionId, worktree, prompt?.name ? { name: prompt.name } : undefined);
     if (!prompt) return;
     if (id) sendPendingPrompt(id, projectKey, prompt);
     else setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
@@ -651,13 +655,22 @@ export default function App() {
 
   /**
    * Lance un prompt en attente : même parcours que « Nouvelle conversation » (fenêtre de
-   * worktree comprise), conversation hors section, puis le texte est tapé quand Claude est
-   * prêt. Le prompt n'est retiré de la liste qu'une fois envoyé ; sinon il reste, avec l'erreur.
+   * worktree comprise), puis le texte est tapé quand Claude est prêt. Le prompt n'est retiré de
+   * la liste qu'une fois envoyé ; sinon il reste, avec l'erreur. Conversation hors section, sauf
+   * pour un prompt venu d'un ticket du Chantier : rangée dans la section du lot (créée au besoin,
+   * voir `lotSection`). Un ticket lancé directement passe par ici avec un prompt hors liste ;
+   * `worktree` : « Lancer dans un worktree » (pas de fenêtre de worktree alors).
    */
-  const launchPendingPrompt = (projectKey: string, path: string | null, prompt: PendingPrompt) => {
+  const launchPendingPrompt = (projectKey: string, path: string | null, prompt: PendingPrompt, worktree?: string) => {
     if (promptRuns[prompt.id]?.status === "launching") return;
     setPromptRun(prompt.id, { status: "launching" });
-    newConversation(projectKey, path, null, undefined, prompt);
+    let sectionId: string | null = null;
+    if (prompt.chantier && path) {
+      const placed = lotSection(config, projectKey, prompt.chantier.lot, prompt.chantier.lotTitle);
+      if (placed.config !== config) updateConfig(() => placed.config);
+      sectionId = placed.sectionId;
+    }
+    newConversation(projectKey, path, sectionId, worktree, prompt);
   };
 
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
@@ -1552,6 +1565,13 @@ export default function App() {
           project={boardProject}
           name={projectName(boardProject, config)}
           color={config.projects[boardProject.key]?.color}
+          config={config}
+          promptRuns={promptRuns}
+          onLaunch={stable.fn("cv.launch", (prompt: PendingPrompt, worktree?: string) => launchPendingPrompt(boardProject.key, boardProject.path, prompt, worktree))}
+          onQueue={stable.fn("cv.queue", (prompt: PendingPrompt) => {
+            updateConfig((c) => addPendingPrompt(c, boardProject.key, prompt.text, { name: prompt.name, chantier: prompt.chantier }));
+            toast(t("chantier.launch.queued"));
+          })}
           onError={showError}
         />
       ) : selection?.kind === "usage" ? (

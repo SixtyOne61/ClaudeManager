@@ -1,5 +1,6 @@
 // Réglages du module Chantier (voir src-tauri/src/chantier.rs et .scratch/chantier/spec.md) :
-// lecture avec valeurs par défaut et modifications de la configuration.
+// lecture avec valeurs par défaut et modifications de la configuration (activation, modèle
+// du premier message d'un ticket lancé).
 
 import type { ChantierSettings, Config } from "../../api";
 
@@ -17,4 +18,23 @@ export function chantierEnabled(cfg: Config | null): boolean {
 
 export function setChantierEnabled(cfg: Config, enabled: boolean): Config {
   return { ...cfg, modules: { ...cfg.modules, chantier: { ...chantierSettings(cfg), enabled } } };
+}
+
+/**
+ * Modèle par défaut du premier message d'un ticket lancé (voir la spec). Comme les autres
+ * textes envoyés aux conversations, il ne passe pas par la traduction.
+ */
+export const DEFAULT_TEMPLATE =
+  "Traite le ticket `{ticket}` (spec : `{spec}`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini.";
+
+/** Modèle du premier message d'un ticket lancé : celui des réglages, sinon le modèle par défaut. */
+export function chantierTemplate(cfg: Config | null): string {
+  return chantierSettings(cfg).template?.trim() || DEFAULT_TEMPLATE;
+}
+
+/** Change le modèle (null, vide ou modèle par défaut : retour au modèle par défaut). */
+export function setChantierTemplate(cfg: Config, text: string | null): Config {
+  const trimmed = text?.trim();
+  const template = trimmed && trimmed !== DEFAULT_TEMPLATE ? trimmed : null;
+  return { ...cfg, modules: { ...cfg.modules, chantier: { ...chantierSettings(cfg), template } } };
 }

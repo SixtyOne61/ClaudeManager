@@ -166,6 +166,14 @@ pub fn new_session_launch_args(session_id: &str, file_exists: bool, worktree: Op
     }
 }
 
+/// `--name <nom>` pour une nouvelle conversation nommée par l'app ; rien si le nom est vide.
+/// Les retours à la ligne et caractères de contrôle deviennent des espaces.
+pub fn name_args(name: Option<&str>) -> Vec<String> {
+    let clean: String = name.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() { Vec::new() } else { vec!["--name".into(), clean] }
+}
+
 /// Vrai si `<id>.jsonl` existe dans l'un des dossiers de projets de Claude Code.
 pub fn session_file_exists(projects_root: &Path, session_id: &str) -> bool {
     let name = format!("{session_id}.jsonl");
@@ -652,6 +660,10 @@ mod tests {
         assert_eq!(new_session_launch_args(id, true, None, Some(src)).unwrap(), ["--resume", id]);
         assert_eq!(new_session_launch_args(id, false, Some("w1"), None).unwrap(), ["--worktree", "w1", "--session-id", id]);
         assert_eq!(new_session_launch_args(id, false, None, None).unwrap(), ["--session-id", id]);
+        assert_eq!(name_args(Some("04 Lancer un ticket")), ["--name", "04 Lancer un ticket"]);
+        assert_eq!(name_args(Some(" a
+b	 c ")), ["--name", "a b c"]);
+        assert!(name_args(Some("  ")).is_empty() && name_args(None).is_empty());
     }
 
     #[test]
@@ -717,7 +729,7 @@ mod tests {
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{new_session_launch_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use super::{name_args, new_session_launch_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
     use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
@@ -753,7 +765,8 @@ pub mod commands {
     /// `claude --worktree [nom] --session-id <id>` (ticket 11). `review_of` : conversation
     /// reviewer de la review de cet auteur (voir review/mod.rs, `reviewer_args`). `fork_of` :
     /// conversation dupliquée, lancée avec `claude --resume <fork_of> --fork-session
-    /// --session-id <id>` tant que la copie n'a pas de fichier.
+    /// --session-id <id>` tant que la copie n'a pas de fichier. `name` : nom donné à la
+    /// conversation au premier lancement (`claude --name`), par exemple celui d'un ticket.
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -766,10 +779,14 @@ pub mod commands {
         worktree: Option<String>,
         review_of: Option<String>,
         fork_of: Option<String>,
+        name: Option<String>,
         on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let exists = session_file_exists(state.scanner.root(), &session_id);
         let mut args = new_session_launch_args(&session_id, exists, worktree.as_deref(), fork_of.as_deref())?;
+        if !exists {
+            args.extend(name_args(name.as_deref()));
+        }
         // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
         let review_of_set = review_of.is_some();
         if let Some(author) = review_of {

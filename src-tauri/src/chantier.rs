@@ -17,6 +17,39 @@ use std::path::Path;
 pub struct ChantierSettings {
     /// Module activé (désactivé par défaut) : vue Chantier et ses points d'entrée.
     pub enabled: bool,
+    /// Modèle du premier message d'un ticket lancé (`{ticket}`, `{spec}`, `{title}`, `{lot}`) ;
+    /// absent : modèle par défaut de l'interface, dans sa langue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+}
+
+/// Données du Chantier propres à un projet (`ProjectPrefs::chantier`), écrites par l'interface.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectBoard {
+    /// Section qui reçoit les conversations lancées depuis un lot : dossier du lot (sous
+    /// `.scratch/`) → identifiant de la section. Renommée ou déplacée, elle reste la cible.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sections: std::collections::BTreeMap<String, String>,
+}
+
+impl ProjectBoard {
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty()
+    }
+}
+
+/// Ticket d'où vient un futur prompt (« Mettre en futur prompt » ou lancement direct) : son
+/// lancement range la conversation dans la section du lot.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TicketRef {
+    /// Dossier du lot sous `.scratch/`.
+    pub lot: String,
+    /// Titre du lot : nom de la section créée pour lui.
+    pub lot_title: String,
+    /// Chemin relatif du ticket.
+    pub ticket: String,
 }
 
 /// Dossier du chantier, à la racine du projet.
@@ -435,5 +468,24 @@ mod tests {
         assert!(!s.enabled);
         let m: crate::config::Modules = serde_json::from_str("{}").unwrap();
         assert_eq!(m.chantier, ChantierSettings::default());
+        let p: crate::config::ProjectPrefs = serde_json::from_str("{}").unwrap();
+        assert!(p.chantier.is_empty());
+        assert!(!serde_json::to_string(&p).unwrap().contains("chantier"), "rien d'écrit tant que vide");
+        let s: ChantierSettings = serde_json::from_str(r#"{"enabled":true,"template":"T {ticket}"}"#).unwrap();
+        assert_eq!(s.template.as_deref(), Some("T {ticket}"));
+    }
+
+    #[test]
+    fn board_prefs_and_ticket_prompts_round_trip() {
+        let json = r#"{"chantier":{"sections":{"chantier":"s1"}},"pendingPrompts":[{"id":"p","text":"x","name":"04 Lancer","chantier":{"lot":"chantier","lotTitle":"Chantier","ticket":".scratch/chantier/issues/04-a.md"}}]}"#;
+        let p: crate::config::ProjectPrefs = serde_json::from_str(json).unwrap();
+        assert_eq!(p.chantier.sections.get("chantier").map(String::as_str), Some("s1"));
+        let prompt = &p.pending_prompts[0];
+        assert_eq!(prompt.name.as_deref(), Some("04 Lancer"));
+        assert_eq!(prompt.chantier.as_ref().map(|t| t.lot_title.as_str()), Some("Chantier"));
+        let back = serde_json::to_string(&p).unwrap();
+        assert!(back.contains(r#""lotTitle":"Chantier""#) && back.contains(r#""sections":{"chantier":"s1"}"#));
+        let plain: crate::config::PendingPrompt = serde_json::from_str(r#"{"id":"p","text":"x"}"#).unwrap();
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"id":"p","text":"x"}"#);
     }
 }

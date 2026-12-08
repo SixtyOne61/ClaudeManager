@@ -28,7 +28,8 @@ use std::path::{Path, PathBuf};
 ///   (`ProjectPrefs::vcs`). Champs nouveaux avec valeur par défaut : rien à convertir.
 /// - 7 : les propositions de skills deviennent un module : `skills` (racine) passe dans
 ///   `modules.skills` (voir [`migrate`]). Plus tard, sans changer de version : outils de diff
-///   externes (`ProjectPrefs::external_diff_tools`), champ nouveau avec valeur par défaut.
+///   externes (`ProjectPrefs::external_diff_tools`), champ nouveau avec valeur par défaut ;
+///   module Chantier (`ProjectPrefs::chantier`, `PendingPrompt::name` et `chantier`), idem.
 pub const CONFIG_VERSION: u32 = 7;
 
 /// Une catégorie, avec la liste ordonnée des projets qu'elle contient.
@@ -74,6 +75,9 @@ pub struct ProjectPrefs {
     /// l'ordre : le premier motif qui correspond au fichier l'emporte (voir [`tool_for`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_diff_tools: Vec<ExternalDiffTool>,
+    /// Module Chantier : section de chaque lot (voir chantier.rs).
+    #[serde(skip_serializing_if = "crate::chantier::ProjectBoard::is_empty")]
+    pub chantier: crate::chantier::ProjectBoard,
 }
 
 /// Un outil de diff externe : motif glob sur le chemin relatif → ligne de commande avec
@@ -177,6 +181,12 @@ fn match_segment(p: &str, s: &str) -> bool {
 pub struct PendingPrompt {
     pub id: String,
     pub text: String,
+    /// Nom donné à la conversation lancée (`claude --name`), par exemple celui d'un ticket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Ticket du Chantier d'où vient ce prompt (voir chantier.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chantier: Option<crate::chantier::TicketRef>,
 }
 
 /// Archivage d'un projet entier (propre à Claude Manager : le dossier n'est pas touché).
@@ -622,7 +632,7 @@ mod tests {
         assert!(cfg.projects["a"].pending_prompts.is_empty());
 
         let mut cfg = Config::default();
-        let prompt = |id: &str| PendingPrompt { id: id.into(), text: format!("texte {id}") };
+        let prompt = |id: &str| PendingPrompt { id: id.into(), text: format!("texte {id}"), ..Default::default() };
         for key in ["vivant", "disparu", "archive"] {
             cfg.projects.insert(key.into(), ProjectPrefs { pending_prompts: vec![prompt("1"), prompt("2")], ..Default::default() });
         }

@@ -89,6 +89,8 @@ export interface ProjectPrefs {
   pendingPrompts?: PendingPrompt[];
   /** Outils de diff externes, dans l'ordre : le premier motif qui correspond l'emporte (voir config.rs). */
   externalDiffTools?: ExternalDiffTool[];
+  /** Module Chantier : section de chaque lot (voir src/modules/chantier/launch.ts). */
+  chantier?: ProjectBoard;
 }
 
 /** Outil de diff externe : glob sur le chemin relatif → commande avec `{old}` et `{new}`. */
@@ -102,6 +104,10 @@ export interface ExternalDiffTool {
 export interface PendingPrompt {
   id: string;
   text: string;
+  /** Nom donné à la conversation lancée (`claude --name`), par exemple celui d'un ticket. */
+  name?: string;
+  /** Ticket du Chantier d'où vient ce prompt (module Chantier). */
+  chantier?: TicketRef;
 }
 
 /** Gestionnaire de versions d'un projet (voir src-tauri/src/vcs/mod.rs). */
@@ -383,6 +389,24 @@ export interface Modules {
 export interface ChantierSettings {
   /** Module activé (désactivé par défaut) : vue Chantier et ses points d'entrée. */
   enabled: boolean;
+  /** Modèle du premier message d'un ticket lancé (null ou absent : modèle par défaut, voir launch.ts). */
+  template?: string | null;
+}
+
+/** Données du Chantier propres à un projet (`ProjectPrefs.chantier`). */
+export interface ProjectBoard {
+  /** Section des conversations lancées depuis un lot : dossier du lot → identifiant de section. */
+  sections?: Record<string, string>;
+}
+
+/** Ticket d'où vient un futur prompt : son lancement range la conversation dans la section du lot. */
+export interface TicketRef {
+  /** Dossier du lot sous `.scratch/`. */
+  lot: string;
+  /** Titre du lot : nom de la section créée pour lui. */
+  lotTitle: string;
+  /** Chemin relatif du ticket. */
+  ticket: string;
 }
 
 /** Groupe d'un ticket du Chantier, tiré de sa ligne `Status:`. */

@@ -14,6 +14,8 @@ import { ReviewSettingsPanel } from "../modules/review/ReviewSettings";
 import { reviewEnabled } from "../modules/review/settings";
 import { SkillsSettingsPanel } from "../modules/skills/SkillsSettings";
 import { skillsEnabled } from "../modules/skills/settings";
+import { ChantierSettingsPanel } from "../modules/chantier/ChantierSettings";
+import { chantierEnabled } from "../modules/chantier/settings";
 import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
@@ -43,6 +45,7 @@ const SETTINGS_TABS = [
   // Onglets des modules, affichés seulement si le module est activé (voir `visibleTabs`).
   { id: "review", labelKey: "review.module.label" },
   { id: "skills", labelKey: "skills.module.label" },
+  { id: "chantier", labelKey: "chantier.module.label" },
 ] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
@@ -60,7 +63,8 @@ function loadTab(): SettingsTab {
 
 /** Onglets affichés : ceux des modules désactivés sont masqués. */
 function visibleTabs(config: Config) {
-  return SETTINGS_TABS.filter((tb) => (tb.id === "review" ? reviewEnabled(config) : tb.id === "skills" ? skillsEnabled(config) : true));
+  const moduleOn: Partial<Record<SettingsTab, (c: Config) => boolean>> = { review: reviewEnabled, skills: skillsEnabled, chantier: chantierEnabled };
+  return SETTINGS_TABS.filter((tb) => moduleOn[tb.id]?.(config) ?? true);
 }
 
 export function SettingsDialog(props: {
@@ -156,6 +160,7 @@ export function SettingsDialog(props: {
     ),
     review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} />,
     skills: <SkillsSettingsPanel config={config} onChange={onChange} />,
+    chantier: <ChantierSettingsPanel config={config} onChange={onChange} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>
