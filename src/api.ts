@@ -732,6 +732,10 @@ export const api = {
   chantierProjects: (projects: string[]) => invoke<string[]>("chantier_projects", { projects }),
   /** Ouvre un fichier du chantier (spec ou ticket, chemin relatif au projet) avec l'application par défaut. */
   chantierOpen: (project: string, path: string) => invoke<void>("chantier_open", { project, path }),
+  /** Une vue Chantier s'ouvre : `.scratch/` du projet surveillé, évènement `chantier-changed` (dossier du projet). */
+  chantierWatch: (project: string) => invoke<void>("chantier_watch", { project }),
+  /** La vue se ferme : surveillance arrêtée quand plus aucune vue ne la demande. */
+  chantierUnwatch: (project: string) => invoke<void>("chantier_unwatch", { project }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),

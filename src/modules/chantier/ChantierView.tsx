@@ -3,13 +3,20 @@
 // leur barre de progression (en cours, puis non terminés, puis terminés repliés en bas) ;
 // un lot déplié montre le lien vers sa spec et ses tickets en trois groupes. Cliquer le titre
 // d'un ticket ouvre son fichier. L'app lit les fichiers sans jamais les modifier.
+//
+// Tant que la vue est ouverte, le backend surveille `.scratch/` (voir chantier_watch.rs) et
+// l'évènement `chantier-changed` fait relire le chantier, sans replier ni déplier les lots.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, ChevronRight, ClipboardList, FileText } from "lucide-react";
 import { api, type Lot, type ProjectInfo, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
 import { lotProgress, lotState, sortLots, ticketGroups, ticketNumber } from "./board";
+
+/** Évènement du backend : le `.scratch/` d'un projet surveillé a changé (dossier du projet). */
+const EVT_CHANGED = "chantier-changed";
 
 interface Props {
   project: ProjectInfo;
@@ -25,23 +32,42 @@ export function ChantierView({ project, name, color, onError }: Props) {
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
 
   const path = project.path;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
+  // Lecture initiale (avec « Lecture… ») ou relecture après un changement (sans).
+  const read = useCallback(
+    (alive: () => boolean) =>
+      path
+        ? api
+            .chantierRead(path)
+            .then((l) => alive() && setLots(sortLots(l)))
+            .catch((e) => {
+              if (!alive()) return;
+              setLots((prev) => prev ?? []);
+              onErrorRef.current(e);
+            })
+        : setLots([]),
+    [path],
+  );
+
   useEffect(() => {
     setLots(null);
     setToggled(new Map());
-    if (!path) return setLots([]);
     let alive = true;
-    api
-      .chantierRead(path)
-      .then((l) => alive && setLots(sortLots(l)))
-      .catch((e) => {
-        if (!alive) return;
-        setLots([]);
-        onError(e);
-      });
+    const isAlive = () => alive;
+    read(isAlive);
+    if (!path) return;
+    api.chantierWatch(path).catch(() => {});
+    const off = listen<string>(EVT_CHANGED, (e) => {
+      if (e.payload === path) read(isAlive);
+    });
     return () => {
       alive = false;
+      off.then((f) => f());
+      api.chantierUnwatch(path).catch(() => {});
     };
-  }, [path, onError]);
+  }, [path, read]);
 
   const openFile = (rel: string) => path && api.chantierOpen(path, rel).catch(onError);
   const isOpen = (lot: Lot) => toggled.get(lot.dir) ?? lotState(lot) !== "finished";

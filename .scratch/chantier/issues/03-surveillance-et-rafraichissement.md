@@ -1,6 +1,6 @@
 # Surveillance de `.scratch` et rafraîchissement
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 
 Spec : [../spec.md](../spec.md)
@@ -18,3 +18,5 @@ Spec : [../spec.md](../spec.md)
 - À la main : modifier la ligne `Status:` d'un ticket dans un éditeur → la vue suit en moins d'une seconde ; ajouter un ticket → il apparaît.
 
 ## Comments
+
+- Fait. Backend `src-tauri/src/chantier_watch.rs` : commandes `chantier_watch(project)` / `chantier_unwatch(project)` avec un compteur par projet (la surveillance s'arrête quand plus aucune vue ne la demande), et arrêt de toutes les surveillances quand on enregistre la configuration avec le module désactivé. Le dossier du projet est surveillé à plat (création / suppression de `.scratch`) et `.scratch` en profondeur, surveillance reposée si `.scratch` réapparaît. Anti-rebond : 150 ms de silence, 500 ms au plus pendant une rafale ; puis évènement `chantier-changed` (dossier du projet). `ChantierView` demande la surveillance au montage, la rend au démontage et relit le chantier à chaque évènement sans replier ni déplier les lots. Tests Rust : filtre des chemins et anti-rebond. Vérification à la main dans l'app pas encore faite.

@@ -20,7 +20,7 @@ pub struct ChantierSettings {
 }
 
 /// Dossier du chantier, à la racine du projet.
-const SCRATCH: &str = ".scratch";
+pub const SCRATCH: &str = ".scratch";
 
 /// Nature d'un lot, d'après le nom de son dossier.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

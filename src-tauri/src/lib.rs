@@ -10,6 +10,7 @@ mod activity;
 mod actions;
 mod attachments;
 mod chantier;
+mod chantier_watch;
 mod commands_list;
 mod config;
 mod context;
@@ -370,6 +371,9 @@ fn save_config(app: AppHandle, state: State<AppState>, mut cfg: Config) -> Resul
         cfg.version = config::CONFIG_VERSION;
         state.save_config(&cfg)?;
         *current = cfg.clone();
+    }
+    if !cfg.modules.chantier.enabled {
+        app.state::<chantier_watch::BoardWatches>().clear();
     }
     emit_suggestions(&app);
     Ok(cfg)
@@ -745,6 +749,22 @@ fn chantier_open(app: tauri::AppHandle, project: String, path: String) -> Result
         return Err(ui_err("attachments.fileNotFound", json!({})));
     };
     app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Une vue Chantier s'ouvre sur `project` : son `.scratch/` est surveillé, et chaque changement
+/// envoie `chantier-changed` (voir chantier_watch.rs). Rien si le module est désactivé.
+#[tauri::command]
+fn chantier_watch(app: AppHandle, state: State<AppState>, watches: State<chantier_watch::BoardWatches>, project: String) {
+    if !state.config.lock().unwrap().modules.chantier.enabled {
+        return;
+    }
+    watches.watch(&app, &project);
+}
+
+/// Une vue Chantier sur `project` se ferme : surveillance arrêtée à la dernière.
+#[tauri::command]
+fn chantier_unwatch(watches: State<chantier_watch::BoardWatches>, project: String) {
+    watches.unwatch(&project);
 }
 
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
@@ -1160,6 +1180,7 @@ pub fn run() {
         .manage(state)
         // Terminaux intégrés (voir pty.rs).
         .manage(pty::PtyManager::default())
+        .manage(chantier_watch::BoardWatches::default())
         .manage(commands_list::ListingCache::default())
         .manage(files_list::FileListCache::default())
         // Messages entre conversations déjà lus, par fichier (voir messages.rs).
@@ -1236,6 +1257,8 @@ pub fn run() {
             chantier_read,
             chantier_projects,
             chantier_open,
+            chantier_watch,
+            chantier_unwatch,
             hub_create,
             hub_update,
             hub_delete,
