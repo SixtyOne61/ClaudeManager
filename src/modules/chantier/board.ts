@@ -46,6 +46,14 @@ export function ticketGroups(lot: Lot): { todo: Ticket[]; inProgress: Ticket[]; 
   };
 }
 
+/** Groupe de tickets d'un lot (clé de `ticketGroups`). */
+export type GroupKey = "todo" | "inProgress" | "done";
+
+/** Groupe déplié par défaut : tous sauf « Fait », qui ne l'est que dans un lot terminé. */
+export function groupOpenByDefault(lot: Lot, group: GroupKey): boolean {
+  return group !== "done" || lotState(lot) === "finished";
+}
+
 /** Numéro de ticket sur deux chiffres, comme dans le nom du fichier (« 02 »). */
 export function ticketNumber(n: number): string {
   return String(n).padStart(2, "0");

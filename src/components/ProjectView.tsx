@@ -24,6 +24,7 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   ExternalLink,
   FileSearch,
   FolderInput,
@@ -579,6 +580,11 @@ function ProjectViewImpl(props: Props) {
           <button className="btn ghost" onClick={() => setAddingPrompt(true)} title={t("pendingPrompts.addHint")}>
             <NotebookPen size={14} /> {t("pendingPrompts.add")}
           </button>
+          {props.onBoard && (
+            <button className="btn ghost" onClick={props.onBoard} title={t("chantier.entry.openHint")}>
+              <ClipboardList size={14} /> {t("chantier.entry.open")}
+            </button>
+          )}
           <ProjectMenu
             config={config}
             color={color}
@@ -588,7 +594,6 @@ function ProjectViewImpl(props: Props) {
             onMove={props.onMove}
             onArchive={props.onArchiveProject}
             onForget={props.onForget}
-            onBoard={props.onBoard}
           />
         </div>
       </header>

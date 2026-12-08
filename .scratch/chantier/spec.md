@@ -40,10 +40,13 @@ Un ticket est **bloqué** si un des tickets qu'il cite n'est pas *Fait* (ni `won
 ## Vue Chantier
 
 - Ouverte dans un **onglet** (comme la vue Hub), une par projet.
-- Points d'entrée : une **icône** sur le projet dans la barre latérale (seulement si le module est actif et le projet a un chantier, **sans compteur**), le menu du projet, la palette de commandes (« Chantier : <projet> »).
+- Points d'entrée : une **icône** sur le projet dans la barre latérale (seulement si le module est actif et le projet a un chantier, **sans compteur**), un bouton « Chantier » dans l'en-tête du projet (à côté de « Préparer un prompt »), la palette de commandes (« Chantier : <projet> »).
+- Retour : un lien « ← <projet> » en haut de la vue ramène à la vue du projet.
+- En-tête : résumé global (« 3 lots · 12/20 tickets faits ») et bouton « Tout déplier / Tout replier » (agit sur les lots).
 - Liste des lots avec une **barre de progression** (« 14/15 faits », `wontfix` exclus du total). Ordre : lots avec un ticket en cours, puis lots non terminés, puis lots terminés **repliés en bas**. À l'intérieur d'un groupe, ordre alphabétique du dossier.
-- Déplier un lot : lien « Ouvrir la spec », puis ses tickets en trois groupes **À faire / En cours / Fait**, triés par numéro.
-- Un ticket affiche : numéro, titre, statut brut si inconnu, badge « Bloqué par 02, 03 » s'il est bloqué, pastille d'état de sa dernière conversation liée, bouton **Lancer ▾**. Cliquer le titre ouvre le fichier du ticket.
+- Ligne d'un lot : titre, compteurs « N en cours » / « N à faire », barre de progression, icône qui ouvre la spec.
+- Déplier un lot : ses tickets en trois groupes **En cours / À faire / Fait**, triés par numéro. Chaque groupe se replie d'un clic sur son titre ; « Fait » est replié par défaut sauf dans un lot terminé.
+- Un ticket affiche : icône d'état, numéro, titre, statut brut si inconnu, badge « Bloqué par 02, 03 » s'il est bloqué, pastille d'état de sa dernière conversation liée, bouton **Lancer ▾** (sur un ticket fait ou `wontfix`, visible seulement au survol). Cliquer le titre ouvre le fichier du ticket.
 - Pas de kanban ni de glisser-déposer (l'app n'écrit pas les statuts).
 
 ## Lancer un ticket

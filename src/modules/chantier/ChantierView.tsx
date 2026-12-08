@@ -9,13 +9,16 @@
 // dernière conversation (clic : l'ouvrir) et un menu des précédentes ; tant que cette
 // conversation est *en cours* ou *action requise*, un ticket encore *À faire* est affiché *En cours*.
 //
+// Chaque groupe de tickets (À faire, En cours, Fait) se replie d'un clic sur son titre ; « Fait »
+// est replié par défaut sauf dans un lot terminé. « Tout déplier / Tout replier » agit sur les lots.
+//
 // Tant que la vue est ouverte, le backend surveille `.scratch/` (voir chantier_watch.rs) et
 // l'évènement `chantier-changed` fait relire le chantier, sans replier ni déplier les lots.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ChevronRight, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
+import { ArrowLeft, Ban, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
 import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
@@ -25,7 +28,7 @@ import { ContextMenu, type MenuPosition } from "../../components/ContextMenu";
 import { WorktreePrompt } from "../../components/Dialogs";
 import { activityDisplay, useActivities, type Activity } from "../../activity";
 import { ActivityDot } from "../../components/Activity";
-import { lotProgress, lotState, sortLots, ticketGroups, ticketNumber } from "./board";
+import { groupOpenByDefault, lotProgress, lotState, sortLots, ticketGroups, ticketNumber, type GroupKey } from "./board";
 import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
 import { chantierTemplate } from "./settings";
@@ -48,17 +51,21 @@ interface Props {
   onOpenConversation: (sessionId: string) => void;
   /** Titre d'une conversation (null : inconnue), pour le menu des conversations d'un ticket. */
   titleOf: (sessionId: string) => string | null;
+  /** Revient à la vue du projet. */
+  onBack: () => void;
   onError: (e: unknown) => void;
 }
 
 /** Action demandée sur un ticket. */
 type LaunchMode = "now" | "worktree" | "queue";
 
-export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onOpenConversation, titleOf, onError }: Props) {
+export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onOpenConversation, titleOf, onBack, onError }: Props) {
   // null : lecture en cours.
   const [lots, setLots] = useState<Lot[] | null>(null);
   // Lots dépliés ou repliés à la main (par dossier) ; sinon, seuls les lots terminés sont repliés.
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
+  // Groupes de tickets dépliés ou repliés à la main, par « dossier du lot + groupe ».
+  const [groupToggled, setGroupToggled] = useState<Map<string, boolean>>(new Map());
   // Ticket dont on demande le nom du worktree.
   const [worktreeFor, setWorktreeFor] = useState<{ lot: Lot; ticket: Ticket } | null>(null);
 
@@ -85,6 +92,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   useEffect(() => {
     setLots(null);
     setToggled(new Map());
+    setGroupToggled(new Map());
     let alive = true;
     const isAlive = () => alive;
     read(isAlive);
@@ -115,6 +123,17 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   const openFile = (rel: string) => path && api.chantierOpen(path, rel).catch(onError);
   const isOpen = (lot: Lot) => toggled.get(lot.dir) ?? lotState(lot) !== "finished";
   const toggle = (lot: Lot) => setToggled((m) => new Map(m).set(lot.dir, !isOpen(lot)));
+  const setAll = (open: boolean) => shown && setToggled(new Map(shown.map((l) => [l.dir, open])));
+  const allOpen = !!shown && shown.length > 0 && shown.every(isOpen);
+  const groupKey = (lot: Lot, g: GroupKey) => `${lot.dir}\n${g}`;
+  const isGroupOpen = (lot: Lot, g: GroupKey) => groupToggled.get(groupKey(lot, g)) ?? groupOpenByDefault(lot, g);
+  const toggleGroup = (lot: Lot, g: GroupKey) => setGroupToggled((m) => new Map(m).set(groupKey(lot, g), !isGroupOpen(lot, g)));
+
+  // Totaux pour l'en-tête.
+  const totals = useMemo(() => {
+    const all = (shown ?? []).map(lotProgress);
+    return { lots: all.length, done: all.reduce((n, p) => n + p.done, 0), total: all.reduce((n, p) => n + p.total, 0) };
+  }, [shown]);
 
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
   const launch = async (lot: Lot, ticket: Ticket, mode: LaunchMode) => {
@@ -138,12 +157,24 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   return (
     <main className="main chantier-view">
       <header className="project-header" style={colorStyle(color)}>
+        <button className="link-btn chantier-back" onClick={onBack} title={t("chantier.view.backToProjectHint", { project: name })}>
+          <ArrowLeft size={13} /> {t("chantier.view.backToProject", { project: name })}
+        </button>
         <div className="project-title">
           <h2>
             <ClipboardList size={18} className="chantier-view-icon" aria-hidden /> {t("chantier.view.title", { project: name })}
           </h2>
         </div>
-        <p className="muted">{t("chantier.view.intro")}</p>
+        <div className="chantier-toolbar">
+          <span className="muted" title={t("chantier.view.intro")}>
+            {shown && shown.length > 0 ? t("chantier.view.summary", { lots: totals.lots, done: totals.done, total: totals.total }) : t("chantier.view.intro")}
+          </span>
+          {shown && shown.length > 0 && (
+            <button className="btn ghost small" onClick={() => setAll(!allOpen)}>
+              {allOpen ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />} {allOpen ? t("chantier.view.collapseAll") : t("chantier.view.expandAll")}
+            </button>
+          )}
+        </div>
       </header>
       <div className="session-list chantier-body">
         {shown === null ? (
@@ -157,6 +188,8 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
               lot={lot}
               open={isOpen(lot)}
               onToggle={() => toggle(lot)}
+              isGroupOpen={(g) => isGroupOpen(lot, g)}
+              onToggleGroup={(g) => toggleGroup(lot, g)}
               onOpenFile={openFile}
               canLaunch={!!path}
               runOf={runOf}
@@ -200,53 +233,94 @@ interface TicketActions {
   onOpenConversation: (sessionId: string) => void;
 }
 
-function LotBlock({ lot, open, onToggle, ...actions }: { lot: Lot; open: boolean; onToggle: () => void } & TicketActions) {
+interface LotProps {
+  lot: Lot;
+  open: boolean;
+  onToggle: () => void;
+  isGroupOpen: (g: GroupKey) => boolean;
+  onToggleGroup: (g: GroupKey) => void;
+}
+
+function LotBlock({ lot, open, onToggle, isGroupOpen, onToggleGroup, ...actions }: LotProps & TicketActions) {
   const progress = lotProgress(lot);
   const state = lotState(lot);
-  const percent = progress.total > 0 ? (progress.done / progress.total) * 100 : 0;
+  const percent = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
   const groups = ticketGroups(lot);
+  const group = (g: GroupKey, label: string) => (
+    <TicketGroup kind={g} label={label} tickets={groups[g]} open={isGroupOpen(g)} onToggle={() => onToggleGroup(g)} {...actions} />
+  );
   return (
-    <section className={"chantier-lot" + (state === "finished" ? " finished" : "")}>
+    <section className={"chantier-lot " + state}>
       <div className="chantier-lot-head" onClick={onToggle} title={open ? t("common.collapse") : t("common.expand")}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <span className="chantier-lot-title">{lot.title}</span>
         {lot.kind === "phase" && <span className="chantier-kind">{t("chantier.lot.phase")}</span>}
+        {groups.inProgress.length > 0 && <span className="chantier-pill inProgress">{t("chantier.lot.inProgressCount", { count: groups.inProgress.length })}</span>}
+        {groups.todo.length > 0 && <span className="chantier-pill todo">{t("chantier.lot.todoCount", { count: groups.todo.length })}</span>}
         <span className="chantier-progress" title={lot.dir}>
           <span className="chantier-bar">
             <span className="chantier-bar-fill" style={{ width: `${percent}%` }} />
           </span>
           <span className="chantier-progress-text">{t("chantier.lot.progress", { done: progress.done, total: progress.total })}</span>
         </span>
+        {lot.spec && (
+          <button
+            className="icon-btn bare chantier-spec"
+            title={t("chantier.lot.openSpec")}
+            aria-label={t("chantier.lot.openSpec")}
+            onClick={(e) => {
+              e.stopPropagation();
+              actions.onOpenFile(lot.spec!);
+            }}
+          >
+            <FileText size={14} />
+          </button>
+        )}
       </div>
       {open && (
         <div className="chantier-lot-body">
-          {lot.spec && (
-            <button className="link-btn chantier-spec" onClick={() => actions.onOpenFile(lot.spec!)}>
-              <FileText size={13} /> {t("chantier.lot.openSpec")}
-            </button>
-          )}
           {lot.tickets.length === 0 && <p className="muted">{t("chantier.lot.noTickets")}</p>}
-          <TicketGroup label={t("chantier.group.todo")} tickets={groups.todo} {...actions} />
-          <TicketGroup label={t("chantier.group.inProgress")} tickets={groups.inProgress} {...actions} />
-          <TicketGroup label={t("chantier.group.done")} tickets={groups.done} {...actions} />
+          {group("inProgress", t("chantier.group.inProgress"))}
+          {group("todo", t("chantier.group.todo"))}
+          {group("done", t("chantier.group.done"))}
         </div>
       )}
     </section>
   );
 }
 
-function TicketGroup({ label, tickets, ...actions }: { label: string; tickets: Ticket[] } & TicketActions) {
+function TicketGroup({
+  kind,
+  label,
+  tickets,
+  open,
+  onToggle,
+  ...actions
+}: { kind: GroupKey; label: string; tickets: Ticket[]; open: boolean; onToggle: () => void } & TicketActions) {
   if (tickets.length === 0) return null;
   return (
-    <div className="chantier-group">
-      <h4 className="chantier-group-title">
+    <div className={"chantier-group " + kind}>
+      <button className="chantier-group-title" onClick={onToggle} title={open ? t("common.collapse") : t("common.expand")} aria-expanded={open}>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {label} <span className="count">{tickets.length}</span>
-      </h4>
-      {tickets.map((tk) => (
-        <TicketRow key={tk.path} ticket={tk} {...actions} />
-      ))}
+      </button>
+      {open && (
+        <div className="chantier-tickets">
+          {tickets.map((tk) => (
+            <TicketRow key={tk.path} ticket={tk} {...actions} />
+          ))}
+        </div>
+      )}
     </div>
   );
+}
+
+/** Icône d'état d'un ticket. */
+function TicketIcon({ ticket: tk }: { ticket: Ticket }) {
+  if (tk.group === "wontfix") return <Ban size={14} className="chantier-ticket-icon wontfix" />;
+  if (tk.group === "done") return <CircleCheck size={14} className="chantier-ticket-icon done" />;
+  if (tk.group === "inProgress") return <CircleDot size={14} className="chantier-ticket-icon inProgress" />;
+  return <Circle size={14} className="chantier-ticket-icon todo" />;
 }
 
 function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv }: { ticket: Ticket } & TicketActions) {
@@ -258,7 +332,8 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv
     onLaunch(tk, mode);
   };
   return (
-    <div className={"chantier-ticket" + (tk.group === "wontfix" ? " wontfix" : "")}>
+    <div className={"chantier-ticket " + tk.group + (launching || menuAt ? " active" : "")}>
+      <TicketIcon ticket={tk} />
       <span className="chantier-ticket-number">{ticketNumber(tk.number)}</span>
       <button className="link-btn chantier-ticket-title" title={tk.path} onClick={() => onOpenFile(tk.path)}>
         {tk.title}

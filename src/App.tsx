@@ -1591,6 +1591,7 @@ export default function App() {
           })}
           onOpenConversation={openConversationById}
           titleOf={stable.fn("cv.titleOf", (id: string) => findSession(id)?.s.title ?? config.archives.find((a) => a.sessionId === id)?.title ?? null)}
+          onBack={stable.fn("cv.back", () => selectView({ kind: "project", key: boardProject.key }))}
           onError={showError}
         />
       ) : selection?.kind === "usage" ? (

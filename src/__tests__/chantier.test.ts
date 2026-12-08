@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Lot, Ticket, TicketGroup } from "../api";
-import { lotProgress, lotState, sortLots, ticketGroups, ticketNumber } from "../modules/chantier/board";
+import { groupOpenByDefault, lotProgress, lotState, sortLots, ticketGroups, ticketNumber } from "../modules/chantier/board";
 
 const ticket = (number: number, group: TicketGroup): Ticket => ({
   number,
@@ -61,6 +61,17 @@ describe("ticketGroups", () => {
     expect(g.todo.map((t) => t.number)).toEqual([1, 5]);
     expect(g.inProgress.map((t) => t.number)).toEqual([4]);
     expect(g.done.map((t) => t.number)).toEqual([2, 3]);
+  });
+});
+
+describe("groupOpenByDefault", () => {
+  it("« Fait » replié sauf dans un lot terminé ; les autres groupes dépliés", () => {
+    const open = lot("a", ["done", "todo"]);
+    expect(groupOpenByDefault(open, "done")).toBe(false);
+    expect(groupOpenByDefault(open, "todo")).toBe(true);
+    expect(groupOpenByDefault(open, "inProgress")).toBe(true);
+    expect(groupOpenByDefault(lot("a", ["done", "inProgress"]), "done")).toBe(false);
+    expect(groupOpenByDefault(lot("a", ["done", "wontfix"]), "done")).toBe(true);
   });
 });
 
