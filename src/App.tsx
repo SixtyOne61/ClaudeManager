@@ -1570,6 +1570,10 @@ export default function App() {
           if (found) setDialog({ kind: "addPendingPrompt", projectKey: found.p.key });
           else toast(t("pendingPrompts.noProject"), true);
         }}
+        boardOf={(id) => {
+          const key = findSession(id)?.p.key;
+          return key && boardProjects.has(key) ? () => selectView({ kind: "chantier", key }) : undefined;
+        }}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch

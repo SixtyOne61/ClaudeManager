@@ -221,6 +221,9 @@ interface StackProps {
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
   /** « Mettre un prompt en attente » (pied de conversation) : ouvre la saisie pour le projet de cette conversation. */
   onAddPrompt?: (sessionId: string) => void;
+  /** Bouton « Chantier » de la barre d'outils : ouvre la vue Chantier du projet de cette
+   *  conversation (undefined : module inactif, ou projet sans chantier). */
+  boardOf?: (sessionId: string) => (() => void) | undefined;
   active: string | null;
   onClose: (t: OpenTerminal) => void;
   /** `claude` a démarré dans le terminal de cette conversation. */
@@ -268,6 +271,7 @@ export function TerminalStack({
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
+  boardOf,
   sleepAfterMs,
   cacheAlertPercent,
   onMuteCacheAlert,
@@ -296,6 +300,7 @@ export function TerminalStack({
           onOpenReview={onOpenReview}
           onOpenReviewer={onOpenReviewer}
           onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}
+          onBoard={boardOf?.(t.sessionId)}
           sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
           cacheAlertPercent={cacheAlertPercent?.(t.sessionId) ?? null}
           onMuteCacheAlert={onMuteCacheAlert && (() => onMuteCacheAlert(t.sessionId))}

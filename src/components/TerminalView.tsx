@@ -44,7 +44,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { ArrowLeft, ArrowRight, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ClipboardList, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
 import { activityDisplay, getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
@@ -126,6 +126,8 @@ interface Props {
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
   /** Pied de conversation : « Mettre un prompt en attente » dans le projet de cette conversation. */
   onAddPrompt?: () => void;
+  /** Barre d'outils : « Chantier », ouvre la vue Chantier du projet (absent : module inactif ou pas de chantier). */
+  onBoard?: () => void;
   /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: number | null;
   /** Alerte « cache expiré » avant envoi : seuil en % du contexte (null : coupée), voir src/cacheWarning.ts. */
@@ -239,6 +241,7 @@ export function TerminalView({
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
+  onBoard,
   sleepAfterMs = null,
   cacheAlertPercent = null,
   onMuteCacheAlert,
@@ -867,6 +870,11 @@ export function TerminalView({
             title={handoffReason ?? t("conversation.toolbar.handoffTitle")}
           >
             <Handshake size={13} /> {t("conversation.toolbar.handoff")}
+          </button>
+        )}
+        {onBoard && (
+          <button className="btn small" onClick={onBoard} title={t("chantier.entry.openHint")}>
+            <ClipboardList size={13} /> {t("chantier.entry.open")}
           </button>
         )}
         {upReason(up) && <span className="conv-toolbar-reason">{upReason(up)}</span>}
