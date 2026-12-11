@@ -30,6 +30,7 @@ import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { modKey, newId, projectName, relativeDate, worktreePath } from "./util";
 import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
+import { moveGroup } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
@@ -790,6 +791,22 @@ export default function App() {
     const folder = t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
     return { ...tab, group: { key: `cwd:${t.cwd}`, kind: "project", name: folder, color: null } };
   });
+  /** Glisser-déposer d'un groupe d'onglets : ses conversations passent à la place du groupe visé. */
+  const moveTabGroup = (from: string, to: string) => {
+    const order = moveGroup(tabs, from, to).map((t) => t.sessionId);
+    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+    setTerminals((ts) => [...ts].sort((a, b) => rank(a.sessionId) - rank(b.sessionId)));
+  };
+  /** Glisser-déposer d'un onglet seul (onglets non regroupés) : il prend la place de l'onglet visé. */
+  const moveTab = (from: string, to: string) =>
+    setTerminals((ts) => {
+      const i = ts.findIndex((t) => t.sessionId === from);
+      const j = ts.findIndex((t) => t.sessionId === to);
+      if (i < 0 || j < 0) return ts;
+      const next = [...ts];
+      next.splice(j, 0, ...next.splice(i, 1));
+      return next;
+    });
   notifyTarget.current = {
     config,
     activeTab: searchOpen ? null : activeTerminal,
@@ -1524,7 +1541,7 @@ export default function App() {
           setSelection({ kind: "project", key: activeProject.key });
         }
         setActiveTerminal(id);
-      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}

@@ -3,9 +3,14 @@
 // La barre d'onglets et les terminaux sont séparés : la barre s'affiche au-dessus de la
 // vue courante, les terminaux restent tous montés (seul l'onglet actif est visible).
 // Quand chaque onglet a un groupe (réglage « Regrouper les onglets », calculé dans App.tsx),
-// les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut.
+// les onglets sont rangés côte à côte par hub ou par projet, avec un liseré de sa couleur en haut ;
+// un groupe se déplace d'un bloc par glisser-déposer. Sans regroupement, chaque onglet se
+// déplace seul.
 
 import { useCallback, useState } from "react";
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
+import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { ClipboardList, Copy, FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView } from "./TerminalView";
@@ -17,6 +22,7 @@ import type { SuggestionActionHandler } from "./Suggestions";
 import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
 import { t as tr } from "../i18n";
+import { groupTabs, type TabGroup } from "../tabGroups";
 
 /** Une conversation ouverte dans le terminal intégré. */
 export interface OpenTerminal {
@@ -27,28 +33,50 @@ export interface OpenTerminal {
   isNew?: boolean;
 }
 
-/** Groupe d'un onglet : le hub de la conversation, sinon son projet. */
-export interface TabGroup {
-  /** Clé stable (`hub:<id>` ou `project:<clé>`). */
-  key: string;
-  kind: "hub" | "project";
-  name: string;
-  color: string | null;
-}
-
 /** Onglet de la barre, avec son groupe quand les onglets sont regroupés (voir les réglages). */
 export type TabInfo = OpenTerminal & { group?: TabGroup };
+export type { TabGroup };
 
-/** Onglets rangés par groupe, les groupes dans l'ordre d'ouverture de leur premier onglet. */
-function groupTabs(tabs: TabInfo[]): { group: TabGroup; tabs: TabInfo[] }[] {
-  const groups = new Map<string, { group: TabGroup; tabs: TabInfo[] }>();
-  for (const t of tabs) {
-    if (!t.group) continue;
-    const g = groups.get(t.group.key);
-    if (g) g.tabs.push(t);
-    else groups.set(t.group.key, { group: t.group, tabs: [t] });
-  }
-  return [...groups.values()];
+/** Glissement d'un groupe limité à l'axe horizontal de la barre. */
+const horizontalOnly: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+
+/** Groupe d'onglets déplaçable par glisser-déposer (n'importe où sur le groupe). */
+function SortableTabGroup({ group, children }: { group: TabGroup; children: React.ReactNode }) {
+  const s = useSortable({ id: group.key });
+  return (
+    <div
+      ref={s.setNodeRef}
+      {...s.attributes}
+      {...s.listeners}
+      className={"terminal-tab-group" + (s.isDragging ? " dragging" : "")}
+      role="group"
+      aria-label={tr(group.kind === "hub" ? "conversation.tabs.groupHub" : "conversation.tabs.groupProject", { name: group.name })}
+      style={{
+        ...(group.color ? { "--group-color": group.color } : {}),
+        transform: CSS.Translate.toString(s.transform),
+        transition: s.transition,
+      } as React.CSSProperties}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Onglet seul déplaçable par glisser-déposer (onglets non regroupés). */
+function SortableTab({ id, children }: { id: string; children: React.ReactNode }) {
+  const s = useSortable({ id });
+  return (
+    <div
+      ref={s.setNodeRef}
+      {...s.attributes}
+      {...s.listeners}
+      role="presentation"
+      className={"terminal-tab-slot" + (s.isDragging ? " dragging" : "")}
+      style={{ transform: CSS.Translate.toString(s.transform), transition: s.transition }}
+    >
+      {children}
+    </div>
+  );
 }
 
 interface BarProps {
@@ -64,17 +92,23 @@ interface BarProps {
   /** « Dupliquer » (menu contextuel d'un onglet), proposé si `canDuplicate` l'accepte (conversation qui a un fichier). */
   onDuplicate?: (t: OpenTerminal) => void;
   canDuplicate?: (t: OpenTerminal) => boolean;
+  /** Groupe d'onglets `from` glissé à la place du groupe `to` (onglets regroupés). */
+  onMoveGroup?: (from: string, to: string) => void;
+  /** Onglet `from` glissé à la place de l'onglet `to` (onglets non regroupés). */
+  onMoveTab?: (from: string, to: string) => void;
   /** Placé à droite des onglets (rappel « Skills proposés ») ; affiche la barre même sans onglet. */
   extra?: React.ReactNode;
 }
 
-export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, onDuplicate, canDuplicate, extra }: BarProps) {
+export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, onDuplicate, canDuplicate, onMoveGroup, onMoveTab, extra }: BarProps) {
   // État de chaque conversation ouverte : pastille dans son onglet.
   const activities = useActivities();
   const asleep = useAsleep();
   // Menu contextuel ouvert sur un onglet.
   const [menu, setMenu] = useState<{ at: MenuPosition; tab: OpenTerminal } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  // Un léger déplacement avant de glisser : un simple clic sélectionne toujours l'onglet.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   if (terminals.length === 0 && !extra) return null;
   const renderTab = (t: TabInfo) => (
     <div
@@ -130,19 +164,34 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
         {home === "hub" ? <Network size={14} /> : home === "chantier" ? <ClipboardList size={14} /> : <FolderKanban size={14} />}{" "}
         {home === "hub" ? tr("conversation.tabs.hub") : home === "chantier" ? tr("chantier.entry.open") : tr("conversation.tabs.projects")}
       </button>
-      {grouped
-        ? grouped.map(({ group, tabs }) => (
-            <div
-              key={group.key}
-              className="terminal-tab-group"
-              role="group"
-              aria-label={tr(group.kind === "hub" ? "conversation.tabs.groupHub" : "conversation.tabs.groupProject", { name: group.name })}
-              style={group.color ? ({ "--group-color": group.color } as React.CSSProperties) : undefined}
-            >
-              {tabs.map(renderTab)}
-            </div>
-          ))
-        : terminals.map(renderTab)}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[horizontalOnly]}
+        onDragEnd={({ active, over }: DragEndEvent) => {
+          if (!over || active.id === over.id) return;
+          if (grouped) onMoveGroup?.(String(active.id), String(over.id));
+          else onMoveTab?.(String(active.id), String(over.id));
+        }}
+      >
+        {grouped ? (
+          <SortableContext items={grouped.map((g) => g.group.key)} strategy={horizontalListSortingStrategy}>
+            {grouped.map(({ group, tabs }) => (
+              <SortableTabGroup key={group.key} group={group}>
+                {tabs.map(renderTab)}
+              </SortableTabGroup>
+            ))}
+          </SortableContext>
+        ) : (
+          <SortableContext items={terminals.map((t) => t.sessionId)} strategy={horizontalListSortingStrategy}>
+            {terminals.map((t) => (
+              <SortableTab key={t.sessionId} id={t.sessionId}>
+                {renderTab(t)}
+              </SortableTab>
+            ))}
+          </SortableContext>
+        )}
+      </DndContext>
       {extra && <span className="terminal-tabs-extra">{extra}</span>}
       {menu && (
         <ContextMenu at={menu.at} onClose={closeMenu}>
