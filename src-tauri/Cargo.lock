@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "claude-manager"
-version = "0.16.3"
+version = "0.16.4"
 dependencies = [
  "base64 0.21.7",
  "dirs",
