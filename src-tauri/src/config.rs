@@ -229,6 +229,10 @@ pub struct ConversationPrefs {
     /// Suggestions ignorées, par clé de suggestion (voir suggestions.rs).
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub dismissed_suggestions: HashMap<String, Dismissal>,
+    /// « Garder éveillé » (menu de l'onglet) : jamais mise en veille, même inactive
+    /// (voir src/sleep.ts).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
 }
 
 /// « Ignorer » sur une suggestion : elle reste masquée tant que son palier ne dépasse pas

@@ -203,6 +203,9 @@ export default {
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projets",
   "conversation.tabs.asleep": "En veille : Claude Code sera relancé à l'ouverture de l'onglet",
+  "conversation.tabs.keepAwake": "Garder éveillé",
+  "conversation.tabs.stopKeepAwake": "Ne plus garder éveillé",
+  "conversation.tabs.keptAwake": "Gardé éveillé : jamais mis en veille, même inactif",
   "conversation.tabs.groupHub": "Hub « {name} »",
   "conversation.tabs.groupProject": "Projet « {name} »",
 

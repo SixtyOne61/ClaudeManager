@@ -11,7 +11,7 @@ export default {
   "settings.display.groupTabs": "Group tabs by hub or by project",
   "settings.display.groupTabsHelp": "The tabs of open conversations, at the top of the screen, are grouped under the name of their hub, or else their project.",
   "settings.display.sleepIdleTabs": "Put idle tabs to sleep",
-  "settings.display.sleepIdleTabsHelp": "A background tab where Claude is waiting for your message frees its memory (about 200 MB): Claude Code is stopped, then restarted automatically when you return to the tab. Never during a turn, a pending permission, a hand off or a review.",
+  "settings.display.sleepIdleTabsHelp": "A background tab where Claude is waiting for your message frees its memory (about 200 MB): Claude Code is stopped, then restarted automatically when you return to the tab. Never during a turn, a pending permission, a hand off or a review. To exclude a conversation: right-click its tab, \"Keep awake\".",
   "settings.display.sleepMinutesBefore": "After",
   "settings.display.sleepMinutesAfter": "minutes of inactivity",
   "settings.display.notifications": "System notifications",

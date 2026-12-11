@@ -203,6 +203,9 @@ export default {
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projects",
   "conversation.tabs.asleep": "Sleeping: Claude Code will be restarted when the tab is opened",
+  "conversation.tabs.keepAwake": "Keep awake",
+  "conversation.tabs.stopKeepAwake": "Stop keeping awake",
+  "conversation.tabs.keptAwake": "Kept awake: never put to sleep, even when idle",
   "conversation.tabs.groupHub": "Hub “{name}”",
   "conversation.tabs.groupProject": "Project “{name}”",
 

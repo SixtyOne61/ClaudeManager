@@ -191,6 +191,8 @@ export interface ConversationPrefs {
   color?: string | null;
   /** Suggestions ignorées, par clé de suggestion (voir src/suggestions.ts). */
   dismissedSuggestions?: Record<string, Dismissal>;
+  /** « Garder éveillé » (menu de l'onglet) : jamais mise en veille (voir src/sleep.ts). */
+  keepAwake?: boolean;
 }
 
 /** « Ignorer » sur une suggestion : masquée jusqu'à un palier plus élevé (voir suggestions.rs). */

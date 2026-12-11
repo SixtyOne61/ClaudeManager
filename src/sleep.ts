@@ -7,6 +7,9 @@
 // - sleepDelayMs(config)        délai avant la mise en veille, ou null si le réglage est coupé
 // - inActiveHub(config, id)      conversation membre d'un hub non archivé (jamais mise en veille :
 //                               elle ne recevrait plus les messages des autres, ADR 0002)
+// - keptAwake / setKeepAwake    « Garder éveillé » (menu de l'onglet) : par exemple Claude qui
+//                               surveille une tâche externe à intervalles réguliers
+// - sleepDelayFor(config, id)   délai pour une conversation donnée, null si elle ne dort jamais
 // - setAsleep(id, asleep)       note l'état de veille d'une conversation
 // - useAsleep()                 conversations en veille (composants React)
 
@@ -28,6 +31,25 @@ export function sleepDelayMs(config: Config | null | undefined): number | null {
 /** Membre d'un hub non archivé : les autres conversations lui écrivent, elle doit rester lancée. */
 export function inActiveHub(config: Config | null | undefined, sessionId: string): boolean {
   return !!config?.hubs?.some((h) => !h.archived && h.members.some((m) => m.conversationId === sessionId));
+}
+
+/** « Garder éveillé » coché dans le menu de l'onglet. */
+export function keptAwake(config: Config | null | undefined, sessionId: string): boolean {
+  return config?.conversations[sessionId]?.keepAwake === true;
+}
+
+/** Coche ou décoche « Garder éveillé » pour une conversation. */
+export function setKeepAwake(config: Config, sessionId: string, value: boolean): Config {
+  const { keepAwake: _, ...rest } = config.conversations[sessionId] ?? {};
+  const prefs = value ? { ...rest, keepAwake: true } : rest;
+  return { ...config, conversations: { ...config.conversations, [sessionId]: prefs } };
+}
+
+/** Délai avant la mise en veille de cette conversation, ou null si elle ne doit jamais dormir
+ *  (réglage coupé, membre d'un hub actif, ou « Garder éveillé »). */
+export function sleepDelayFor(config: Config | null | undefined, sessionId: string): number | null {
+  if (inActiveHub(config, sessionId) || keptAwake(config, sessionId)) return null;
+  return sleepDelayMs(config);
 }
 
 let asleep: ReadonlySet<string> = new Set();

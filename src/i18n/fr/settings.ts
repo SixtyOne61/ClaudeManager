@@ -11,7 +11,7 @@ export default {
   "settings.display.groupTabs": "Regrouper les onglets par hub ou par projet",
   "settings.display.groupTabsHelp": "Les onglets des conversations ouvertes, en haut de l'écran, sont rangés sous le nom de leur hub, sinon de leur projet.",
   "settings.display.sleepIdleTabs": "Mettre en veille les onglets inactifs",
-  "settings.display.sleepIdleTabsHelp": "Un onglet en arrière-plan dont Claude attend ton message libère sa mémoire (environ 200 Mo) : Claude Code est arrêté, puis relancé tout seul quand tu reviens sur l'onglet. Jamais pendant un tour, une permission en attente, un hand off ou une review.",
+  "settings.display.sleepIdleTabsHelp": "Un onglet en arrière-plan dont Claude attend ton message libère sa mémoire (environ 200 Mo) : Claude Code est arrêté, puis relancé tout seul quand tu reviens sur l'onglet. Jamais pendant un tour, une permission en attente, un hand off ou une review. Pour exclure une conversation : clic droit sur son onglet, « Garder éveillé ».",
   "settings.display.sleepMinutesBefore": "Après",
   "settings.display.sleepMinutesAfter": "minutes d'inactivité",
   "settings.display.notifications": "Notifications système",

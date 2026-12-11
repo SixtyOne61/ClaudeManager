@@ -35,7 +35,7 @@ import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
 import { isTerminalRunning, killTerminal, ptyApi, startAsFork, startInNewWorktree, startWithName, worktreeNameError } from "./pty";
-import { inActiveHub, sleepDelayMs } from "./sleep";
+import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
@@ -1541,7 +1541,7 @@ export default function App() {
           setSelection({ kind: "project", key: activeProject.key });
         }
         setActiveTerminal(id);
-      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}
@@ -1553,7 +1553,7 @@ export default function App() {
           updateConfig((c) => dismissSuggestion(c, s));
         }}
         onTyping={(id, cold) => noteTyping(id, config, cold)}
-        sleepAfterMs={(id) => (inActiveHub(config, id) ? null : sleepDelayMs(config))}
+        sleepAfterMs={(id) => sleepDelayFor(config, id)}
         cacheAlertPercent={(id) => cacheAlertThreshold(config, id)}
         onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
         permissionCards={config?.permissionCards !== false}
