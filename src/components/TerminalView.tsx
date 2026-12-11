@@ -167,8 +167,9 @@ function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undef
 //   arrêtée dès que la question s'affiche, au premier hook reçu (`SessionStart`…) ou après
 //   TRUST_WATCH_MS.
 // - Boîte de confirmation (« Switch model? ») : seulement après l'envoi d'une commande
-//   « silencieuse » (`watchConfirm`), arrêtée quand la boîte disparaît ou si elle n'est pas
-//   apparue après CONFIRM_APPEAR_MS.
+//   « silencieuse » ou un tour arrêté par une erreur (menu de la limite d'utilisation)
+//   (`watchConfirm`), arrêtée quand la boîte disparaît ou si elle n'est pas apparue après
+//   CONFIRM_APPEAR_MS. Relue aussi une fois avant chaque envoi (`guardConfirm`).
 // - Carte de permission : seulement pendant qu'une permission attend (hook `PermissionRequest`).
 const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
 /** Entre le lancement et le hook `SessionStart`, l'écran du terminal est relu à cet intervalle… */
@@ -375,9 +376,11 @@ export function TerminalView({
   /**
    * `model` : la commande est `/model …` ; sans boîte de confirmation, sa réponse (« Set model
    * to … », à l'écran ou dans le `.jsonl`) doit apparaître à temps, sinon bandeau de repli.
+   * `limitMenu` : tour arrêté par la limite d'utilisation ; Claude Code ouvre son menu
+   * (« Stop and wait for limit to reset »…). Non reconnu : l'écran est noté dans la console.
    */
   const watchConfirm = useCallback(
-    (model: boolean) => {
+    (model: boolean, limitMenu = false) => {
       clearInterval(confirmWatch.current);
       const until = Date.now() + CONFIRM_APPEAR_MS;
       const switchLine = modelSwitchLine.current;
@@ -396,6 +399,7 @@ export function TerminalView({
           clearInterval(confirmWatch.current);
           setConfirm(null);
           if (model && !shown && !replied) reportReadMiss("model");
+          if (limitMenu && !shown) console.warn(`[ClaudeManager] Menu de limite d'utilisation non reconnu. Écran lu :\n${screenLines().join("\n")}`);
         }
       }, CONFIRM_POLL_MS);
     },
@@ -436,6 +440,10 @@ export function TerminalView({
         // Fin du tour lancé par une commande `/…` : sa réponse s'affiche dans la conversation.
         commandTurn.current = false;
         setUp((u) => (u === "command" ? null : u));
+      } else if (a?.state === "waiting" && a.kind === "error") {
+        // Limite d'utilisation atteinte : Claude Code ouvre un menu. Caché sous la conversation,
+        // il avalerait le premier message envoyé après la remise à zéro : il passe en carte.
+        watchConfirm(false, a.detail === "rate_limit");
       } else if (a?.kind === "start" && a.event === "Launch") {
         // `claude` lancé, aucun hook encore : on guette la question de confiance du dossier à
         // l'écran (le terminal ne remonte que si elle s'affiche vraiment).
@@ -465,7 +473,7 @@ export function TerminalView({
       clearInterval(trustWatch);
       unsubscribe();
     };
-  }, [sessionId, lowerAuto, trustPromptShown, reportReadMiss]);
+  }, [sessionId, lowerAuto, trustPromptShown, reportReadMiss, watchConfirm]);
 
   /**
    * « Arrêter » : interrompt l'agent. Pendant la rédaction d'un résumé de hand off, c'est aussi
@@ -620,10 +628,23 @@ export function TerminalView({
     else setUp((u) => u ?? "permission");
     throw new Error("permission pending");
   };
+  /**
+   * Boîte de Claude Code encore ouverte (menu de la limite d'utilisation, confirmation…) :
+   * le texte collé serait ignoré et l'Entrée choisirait une option. Rien n'est envoyé, la
+   * boîte revient en carte ; le texte reste dans la zone de saisie.
+   */
+  const guardConfirm = () => {
+    const box = parseConfirmPrompt(screenLines());
+    if (!box) return;
+    setConfirm(box);
+    watchConfirm(false);
+    throw new Error("confirm pending");
+  };
 
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
   const send = async (text: string, opts?: { quiet?: boolean }) => {
     guardPermission();
+    guardConfirm();
     if (onReview && /^\/pair-review\s*$/.test(text.trim())) {
       onReview();
       return;
