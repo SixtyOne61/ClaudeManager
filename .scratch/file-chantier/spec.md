@@ -1,6 +1,6 @@
 # File de tickets du Chantier
 
-Vocabulaire : voir [GLOSSARY.md](../../GLOSSARY.md) (*Chantier*, *Lot*, *Ticket*, *File*, *État*, *Veille*, *Notification système*). Décisions : [ADR 0005](../../docs/adr/0005-gestion-de-versions-dans-le-coeur.md) (c'est l'app qui commit), [ADR 0009](../../docs/adr/0009-file-de-tickets-sans-surveillance.md) (ce que l'app fait seule une fois la file démarrée). Prolonge [la spec du Chantier](../chantier/spec.md).
+Vocabulaire : voir [GLOSSARY.md](../../GLOSSARY.md) (*Chantier*, *Lot*, *Ticket*, *File*, *État*, *Veille*, *Notification système*). Décisions : [ADR 0005](../../docs/adr/0005-gestion-de-versions-dans-le-coeur.md) (c'est l'app qui commit), [ADR 0009](../../docs/adr/0009-file-de-tickets-sans-surveillance.md) (ce que l'app fait seule une fois la file démarrée), [ADR 0004](../../docs/adr/0004-boucle-de-review-automatique.md) (la boucle de review). Prolonge [la spec du Chantier](../chantier/spec.md).
 
 ## Objectif
 
@@ -34,6 +34,7 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
 | **Un commit par ticket** | oui | Après chaque ticket réussi, l'app commit tout le travail (git). Masquée hors git. |
 | **Ignorer les tickets `ready-for-human`** | oui | Ils ne sont pas ajoutés par « Mettre le lot en file » ; un ticket qui le devient avant son tour est **sauté** (marqué « Ignoré »). |
 | **Reprendre après la limite d'utilisation** | oui | Voir « Limite d'utilisation ». Sinon, la file se met en pause. |
+| **Review avant le commit** | Aucune | Voir « Review avant le commit ». Proposée seulement si le module Review est actif. |
 
 ## Déroulement
 
@@ -73,6 +74,31 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
 - Menu non reconnu au moment de reprendre : la file passe **En pause**, rien n'est tapé.
 - Seule la conversation du ticket en cours est relancée, jamais les autres conversations.
 
+## Review avant le commit
+
+Une relecture automatique de chaque ticket réussi par une conversation reviewer, sur le modèle de `/pair-review` (voir [la spec de la Review](../review/spec.md), ADR 0004), mais **en arrière-plan** : tant que le reviewer et l'auteur s'accordent, personne n'a rien à valider.
+
+### L'option
+
+- Menu **Review avant le commit** dans le bloc File : *Aucune*, *Reviewer de base*, puis un choix par reviewer spécialisé (agents du projet et personnels, comme dans l'onglet Review). Retenue avec la file ; défaut réglé dans l'onglet Chantier (*Aucune*). Le même reviewer vaut pour tous les tickets de la file.
+- **Masquée et ignorée** si le module Review est désactivé (sa valeur reste conservée) ou si le projet n'a pas de gestion de versions.
+- En git, **grisée** tant que « Un commit par ticket » est décoché (« nécessite un commit par ticket ») : sans commit entre deux tickets, on ne sait pas isoler le travail d'un ticket.
+
+### Déroulement
+
+- Le ticket passe à `done` → l'app lance la review, **avant** le commit. Un ticket qui n'est pas passé à `done` n'est jamais relu.
+- **Ce que relit le reviewer** : le travail du ticket seul, c'est-à-dire les changements non commités (git), ou la changelist de conversation du ticket (p4). Jamais tout le travail non poussé de la branche, qui contiendrait les tickets précédents.
+- Même boucle que `/pair-review` (passages, fils `[Review #…]`, réponse de l'auteur, nombre maximum d'itérations du module Review), mais :
+  - l'onglet du reviewer ne prend pas le focus ; il reste rangé comme enfant de la conversation du ticket et les messages `[Review]` restent visibles chez l'auteur ;
+  - **pas de fenêtre de diff, pas d'Approuver, rien n'est poussé ni soumis**. L'état de la review reste enregistré comme d'habitude.
+- **Review approuvée** (`approved`, remarques non bloquantes comprises) → le reviewer est fermé ; la file commit (git) puis passe au ticket suivant. En p4, rien n'est soumis : elle passe au suivant.
+- **Review non approuvée** (N itérations avec des points bloquants ouverts, ou « Interrompre ») → la file passe **En pause** (« 04 review non approuvée »), sans commit, avec notification système. Le reviewer reste ouvert. « Reprendre » commit le travail tel quel et continue.
+- **Permission ou question** chez le reviewer ou l'auteur → **En pause** (« 04 review : attend ta réponse »), et la file repart d'elle-même quand la boucle reprend.
+- **Limite d'utilisation** pendant la review, option « Reprendre après la limite d'utilisation » active → même attente que pour un ticket, puis l'app relance **seulement la conversation arrêtée** : au reviewer, elle renvoie la demande de relecture en cours ; chez l'auteur, elle tape le message fixe de reprise et la boucle attend sa réponse. Option inactive → **En pause**.
+- **Reviewer spécialisé introuvable** (agent supprimé) : vérifié à **Démarrer** (la file refuse de démarrer) et avant chaque review (la file s'**arrête** : « reviewer security introuvable »). Jamais de repli silencieux sur le reviewer de base.
+- Pendant la review, la ligne du ticket affiche « Review 2/3 » (itération / maximum), puis le hash du commit.
+- Message de commit : une ligne de plus, `Review : approuvée (<reviewer>, <n> itérations)` ou `Review : non approuvée, reprise à la main`.
+
 ## Tickets
 
 | # | Ticket | Bloqué par |
@@ -82,6 +108,10 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
 | 03 | Enchaîner les tickets : lancement, fin, pause, arrêt, notifications | 02 |
 | 04 | Un commit par ticket | 03 |
 | 05 | Reprise après la limite d'utilisation et ordinateur éveillé | 03 |
+| 06 | Review avant le commit : option, modèle de la file et transitions | 04 |
+| 07 | Review de file en arrière-plan : cible du ticket seul, sans fenêtre de diff | 06 |
+| 08 | Enchaîner la review : lancement, approuvée, conflit, pauses, commit | 07 |
+| 09 | Reprise après la limite pendant la review | 08, 05 |
 
 ## Hors périmètre (pour plus tard)
 
@@ -91,3 +121,5 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
 - Push après chaque ticket ou en fin de file.
 - Perforce : la changelist de conversation sépare déjà le travail de chaque ticket ; rien n'est soumis.
 - Continuer après un échec (sauter le ticket et ceux qu'il bloque).
+- Soumettre en p4 après une review approuvée.
+- Un reviewer différent par ticket, ou une commande quelconque (autre que la review) en fin de ticket.

@@ -11,6 +11,8 @@ On décide donc que **taper `/pair-review` vaut consentement pour toute la boucl
 
 Dans la fenêtre de diff, chaque commentaire de l'utilisateur est un clic explicite. L'app tape ensuite chez l'auteur, au fil d'une file d'attente, ce qui reste dans l'esprit de l'ADR 0002.
 
+**Démarrer une file du Chantier** avec l'option « Review avant le commit » vaut le même consentement, pour chaque ticket réussi de la file (ADR 0009). Cette review-là tourne en arrière-plan : l'onglet du reviewer ne prend pas le focus, elle relit le travail du ticket seul, et elle finit **sans fenêtre de diff ni Approuver**. Approuvée, la file commit sans push ; sinon la file se met en pause. Les quatre conditions ci-dessus s'appliquent toujours.
+
 ## Options écartées
 
 - **Un clic par aller-retour** : c'est le plus fidèle à l'ADR 0002, mais la boucle devient un formulaire à valider sans cesse.
