@@ -1393,6 +1393,8 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-queue-lot { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chantier-queue-state { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chantier-queue-state.running { color: var(--accent); }
+.chantier-queue-state.reviewing { color: var(--accent); }
+.chantier-queue-review select { font-size: 12px; }
 .chantier-queue-state.failed { color: var(--danger); }
 .chantier-queue-commit { display: inline-flex; align-items: center; gap: 3px; font-family: "Cascadia Code", Consolas, monospace; }
 .chantier-queue-item.done .chantier-ticket-title, .chantier-queue-item.alreadyDone .chantier-ticket-title, .chantier-queue-item.skipped .chantier-ticket-title { color: var(--text-muted); }

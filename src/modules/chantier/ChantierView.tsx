@@ -44,6 +44,7 @@ import { addLot, addTicket, canAdd, lotCandidates, newQueue, type TicketQueue } 
 import { isQueueConversation, useQueue } from "./queueStore";
 import { editQueue } from "./queueRunner";
 import { QueuePanel } from "./QueuePanel";
+import { reviewEnabled } from "../review/settings";
 
 /** Évènement du backend : le `.scratch/` d'un projet surveillé a changé (dossier du projet). */
 const EVT_CHANGED = "chantier-changed";
@@ -240,6 +241,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
             queue={queue}
             lots={lots}
             activities={activities}
+            reviewEnabled={reviewEnabled(config)}
             otherLiveConversations={otherLiveConversations}
             onOpenFile={openFile}
             onOpenConversation={onOpenConversation}

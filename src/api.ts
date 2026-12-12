@@ -405,6 +405,16 @@ export interface QueueOptions {
   skipHuman: boolean;
   /** Reprendre la conversation quand la limite d'utilisation est remise à zéro. */
   resumeAfterLimit: boolean;
+  /**
+   * Review avant le commit : null (ou absente) : aucune ; `agent` null : reviewer de base ;
+   * sinon nom du reviewer spécialisé. Ignorée sans module Review ni gestion de versions.
+   */
+  review?: QueueReview | null;
+}
+
+/** Reviewer d'une file de tickets (`agent` null : reviewer de base). */
+export interface QueueReview {
+  agent: string | null;
 }
 
 /** Données du Chantier propres à un projet (`ProjectPrefs.chantier`). */

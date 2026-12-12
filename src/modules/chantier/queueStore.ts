@@ -9,8 +9,9 @@
 // - updateQueue(key, f)       change la file d'un projet et l'enregistre
 // - subscribeQueues(f)        appelé à chaque changement
 // - useQueue(key)             file d'un projet (composants React)
-// - isQueueConversation(id)   conversation d'un ticket en cours d'une file (jamais en veille,
-//                             pas de notification de fin de tour : c'est l'app qui l'a lancée)
+// - isQueueConversation(id)   conversation d'un ticket en cours d'une file, ou de son reviewer
+//                             (jamais en veille, pas de notification de fin de tour : c'est
+//                             l'app qui l'a lancée)
 
 import { useSyncExternalStore } from "react";
 import { api } from "../../api";
@@ -80,8 +81,9 @@ export function useQueue(key: string): TicketQueue | undefined {
   return useQueues().get(key);
 }
 
-/** Conversation du ticket en cours d'une file. */
+/** Conversation du ticket en cours d'une file, ou de son reviewer. */
 export function isQueueConversation(sessionId: string): boolean {
-  for (const q of queues.values()) if (q.items.some((it) => it.state === "running" && it.sessionId === sessionId)) return true;
+  for (const q of queues.values())
+    if (q.items.some((it) => (it.state === "running" || it.state === "reviewing") && (it.sessionId === sessionId || it.review?.reviewerId === sessionId))) return true;
   return false;
 }

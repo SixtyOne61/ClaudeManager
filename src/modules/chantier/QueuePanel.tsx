@@ -1,17 +1,18 @@
 // Bloc « File » en haut de la vue Chantier (voir .scratch/file-chantier/spec.md) : état de la
 // file, ses tickets (état, commit, avertissement de blocage, conversation), monter / descendre /
-// retirer, options, et les boutons Démarrer / Reprendre, Pause, Arrêter, Vider, et Annuler
+// retirer, options (dont la review avant le commit, proposée avec le module Review), et les boutons Démarrer / Reprendre, Pause, Arrêter, Vider, et Annuler
 // (une Pause ou un Arrêter demandés pendant un ticket). Les décisions
 // sont dans queue.ts, l'exécution dans queueRunner.ts.
 
 import { useEffect, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, Ban, CircleCheck, CircleDot, Circle, CircleX, GitCommitHorizontal, Hourglass, ListOrdered, Pause, Play, Square, Trash2, Undo2, X } from "lucide-react";
-import { api, type Lot, type QueueOptions } from "../../api";
+import { api, reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type VcsKind } from "../../api";
 import { t } from "../../i18n";
 import { ActivityDot } from "../../components/Activity";
 import type { Activity } from "../../activity";
-import { blockWarning, waitsForUser, canClear, clearQueue, isQueueActive, moveItem, removeItem, runningItem, setQueueOptions, type QueueItem, type TicketQueue } from "./queue";
+import { cachedReviewerAgents, loadReviewerAgents } from "../review/command";
+import { activeReview, blockWarning, missingReviewer, reviewOffered, waitsForUser, canClear, clearQueue, isQueueActive, moveItem, removeItem, runningItem, setQueueOptions, type QueueItem, type TicketQueue } from "./queue";
 import { editQueue, keepQueueGoing, pauseQueue, reasonText, startQueue, stopQueue } from "./queueRunner";
 
 interface Props {
@@ -21,6 +22,8 @@ interface Props {
   /** Chantier lu (null : lecture en cours), pour les avertissements de blocage. */
   lots: Lot[] | null;
   activities: ReadonlyMap<string, Activity>;
+  /** Module Review activé : propose la review avant le commit. */
+  reviewEnabled: boolean;
   /** Conversations du projet qui tournent dans son dossier (hors worktree), hors file : prévenir avant de démarrer. */
   otherLiveConversations: () => number;
   onOpenFile: (rel: string) => void;
@@ -30,15 +33,17 @@ interface Props {
 const num = (n: number) => String(n).padStart(2, "0");
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-export function QueuePanel({ projectKey, path, queue, lots, activities, otherLiveConversations, onOpenFile, onOpenConversation }: Props) {
-  const [git, setGit] = useState<boolean | null>(null);
+export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEnabled, otherLiveConversations, onOpenFile, onOpenConversation }: Props) {
+  const [vcs, setVcs] = useState<VcsKind | null>(null);
   useEffect(() => {
     let alive = true;
-    if (path) api.vcsDetect(path).then((r) => alive && setGit(r.kind === "git"), () => alive && setGit(false));
+    if (path) api.vcsDetect(path).then((r) => alive && setVcs(r.kind), () => alive && setVcs("none"));
     return () => {
       alive = false;
     };
   }, [path]);
+  const git = vcs === "git";
+  const reviewCtx = { reviewEnabled, vcs };
 
   const edit = (f: (q: TicketQueue) => TicketQueue) => editQueue(projectKey, (q) => (q ? f(q) : q));
   const setOption = (patch: Partial<QueueOptions>) => edit((q) => setQueueOptions(q, patch));
@@ -52,6 +57,16 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, otherLiv
   const canStart = !active && (!userTurn || recheck) && (pending || !!current);
 
   const start = async () => {
+    // Reviewer spécialisé supprimé : la file ne démarre pas (jamais de repli sur le reviewer de base).
+    const review = activeReview(queue.options, reviewCtx);
+    if (review?.agent) {
+      const agents = await loadReviewerAgents(path).catch(() => null);
+      const missing = agents ? missingReviewer(review, agents) : null;
+      if (missing) {
+        await message(t("chantier.queue.reviewerMissingStart", { agent: missing }), { title: t("chantier.queue.title"), kind: "warning" });
+        return;
+      }
+    }
     const others = otherLiveConversations();
     if (others > 0 && queue.options.commit && git) {
       const ok = await ask(t("chantier.queue.othersConfirm", { count: others }), {
@@ -135,6 +150,9 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, otherLiv
           <input type="checkbox" checked={queue.options.resumeAfterLimit} onChange={(e) => setOption({ resumeAfterLimit: e.target.checked })} />{" "}
           {t("chantier.queue.option.resumeAfterLimit")}
         </label>
+        {reviewOffered(reviewCtx) && (
+          <ReviewOption cwd={path} value={queue.options.review ?? null} needsCommit={git && !queue.options.commit} onChange={(review) => setOption({ review })} />
+        )}
       </div>
       <div className="chantier-queue-items">
         {queue.items.map((it, i) => (
@@ -156,6 +174,53 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, otherLiv
   );
 }
 
+/** Valeur du menu : aucune, reviewer de base, ou `a:<nom>`. */
+const reviewValue = (r: QueueReview | null) => (!r ? "none" : r.agent === null ? "base" : `a:${r.agent}`);
+const reviewOf = (v: string): QueueReview | null => (v === "none" ? null : v === "base" ? { agent: null } : { agent: v.slice(2) });
+
+/**
+ * Menu « Review avant le commit » : Aucune, Reviewer de base, puis les reviewers spécialisés
+ * utilisables (même liste que le menu de `/pair-review`). Un reviewer choisi puis supprimé reste
+ * affiché, marqué introuvable. Grisé en git sans « Un commit par ticket ».
+ */
+export function ReviewOption({
+  cwd,
+  value,
+  needsCommit = false,
+  onChange,
+}: {
+  cwd: string | null;
+  value: QueueReview | null;
+  needsCommit?: boolean;
+  onChange: (review: QueueReview | null) => void;
+}) {
+  const [agents, setAgents] = useState<ReviewerAgent[]>(() => cachedReviewerAgents(cwd) ?? []);
+  const reload = () => {
+    loadReviewerAgents(cwd).then(setAgents, () => {
+      /* backend indisponible : on garde la liste connue */
+    });
+  };
+  useEffect(reload, [cwd]);
+  const usable = agents.filter(reviewerAgentUsable);
+  const missing = value?.agent && !usable.some((a) => a.name === value.agent) ? value.agent : null;
+  return (
+    <label className="chantier-queue-review" title={needsCommit ? t("chantier.queue.option.reviewNeedsCommit") : t("chantier.queue.option.reviewHint")}>
+      {t("chantier.queue.option.review")}{" "}
+      <select value={reviewValue(value)} disabled={needsCommit} onFocus={reload} onChange={(e) => onChange(reviewOf(e.target.value))}>
+        <option value="none">{t("chantier.queue.option.reviewNone")}</option>
+        <option value="base">{t("chantier.queue.option.reviewBase")}</option>
+        {usable.map((a) => (
+          <option key={a.name} value={`a:${a.name}`}>
+            {a.name}
+          </option>
+        ))}
+        {missing && <option value={`a:${missing}`}>{t("chantier.queue.option.reviewMissing", { agent: missing })}</option>}
+      </select>
+      {needsCommit && <span className="muted"> ({t("chantier.queue.option.reviewNeedsCommit")})</span>}
+    </label>
+  );
+}
+
 /** État d'un ticket de la file (clés écrites en entier, pour la vérification du catalogue). */
 function itemStateText(it: QueueItem): string {
   switch (it.state) {
@@ -163,6 +228,10 @@ function itemStateText(it: QueueItem): string {
       return t("chantier.queue.item.waiting");
     case "running":
       return t("chantier.queue.item.running");
+    case "reviewing":
+      return it.review?.outcome === "notApproved"
+        ? t("chantier.queue.item.reviewNotApproved")
+        : t("chantier.queue.item.reviewing", { iteration: it.review?.iteration ?? 1, max: it.review?.max ?? 1 });
     case "done":
       return t("chantier.queue.item.done");
     case "alreadyDone":
@@ -177,6 +246,7 @@ function itemStateText(it: QueueItem): string {
 function ItemIcon({ item }: { item: QueueItem }) {
   switch (item.state) {
     case "running":
+    case "reviewing":
       return <CircleDot size={14} className="chantier-ticket-icon inProgress" />;
     case "done":
     case "alreadyDone":
@@ -244,7 +314,7 @@ function QueueRow({
         <button className="icon-btn bare" disabled={last || it.state !== "waiting"} onClick={() => onMove(1)} title={t("chantier.queue.item.down")} aria-label={t("chantier.queue.item.down")}>
           <ArrowDown size={13} />
         </button>
-        <button className="icon-btn bare" disabled={it.state === "running"} onClick={onRemove} title={t("chantier.queue.item.remove")} aria-label={t("chantier.queue.item.remove")}>
+        <button className="icon-btn bare" disabled={it.state === "running" || it.state === "reviewing"} onClick={onRemove} title={t("chantier.queue.item.remove")} aria-label={t("chantier.queue.item.remove")}>
           <X size={13} />
         </button>
       </span>

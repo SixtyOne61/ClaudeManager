@@ -1,11 +1,14 @@
 // Onglet « Chantier » des réglages, visible quand le module est activé : modèle du premier
 // message d'un ticket lancé depuis la vue Chantier (voir launch.ts), avec retour au modèle par
 // défaut, enregistré quand le champ perd le focus ; options par défaut d'une nouvelle file de
-// tickets (voir queue.ts).
+// tickets (voir queue.ts), dont la review avant le commit (reviewers personnels : les reviewers
+// du projet se choisissent dans le bloc File).
 
 import { useEffect, useState } from "react";
 import type { Config } from "../../api";
 import { t } from "../../i18n";
+import { reviewEnabled } from "../review/settings";
+import { ReviewOption } from "./QueuePanel";
 import { DEFAULT_TEMPLATE, chantierTemplate, queueDefaults, setChantierTemplate, setQueueDefaults } from "./settings";
 
 /** Variables affichées telles quelles dans l'aide. */
@@ -62,6 +65,10 @@ export function ChantierSettingsPanel(props: { config: Config; onChange: (change
           {t("chantier.queue.option.resumeAfterLimit")}
         </label>
       </div>
+      <div className="settings-rule">
+        <ReviewOption cwd={null} value={defaults.review ?? null} onChange={(review) => onChange((c) => setQueueDefaults(c, { review }))} />
+      </div>
+      {!reviewEnabled(config) && <p className="settings-help">{t("chantier.queue.option.reviewOffHint")}</p>}
     </>
   );
 }

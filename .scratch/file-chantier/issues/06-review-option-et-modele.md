@@ -1,6 +1,6 @@
 # Review avant le commit : option, modèle de la file et transitions
 
-Status: ready-for-agent
+Status: done
 Blocked by: 04
 
 Spec : [../spec.md](../spec.md), section « Review avant le commit »

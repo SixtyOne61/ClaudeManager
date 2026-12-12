@@ -43,6 +43,16 @@ pub struct QueueOptions {
     pub skip_human: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_after_limit: Option<bool>,
+    /// Review avant le commit ; absente : aucune.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<QueueReview>,
+}
+
+/// Reviewer d'une file de tickets : `agent` absent ou null : reviewer de base.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueueReview {
+    pub agent: Option<String>,
 }
 
 /// Données du Chantier propres à un projet (`ProjectPrefs::chantier`), écrites par l'interface.

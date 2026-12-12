@@ -121,6 +121,12 @@ export function reasonText(r: QueueReason): string {
       return t("chantier.queue.reason.launchFailed", { ticket: n(r.ticket), error: r.error });
     case "commitFailed":
       return t("chantier.queue.reason.commitFailed", { ticket: n(r.ticket), error: r.error });
+    case "reviewNotApproved":
+      return t("chantier.queue.reason.reviewNotApproved", { ticket: n(r.ticket) });
+    case "reviewWaitingUser":
+      return t("chantier.queue.reason.reviewWaitingUser", { ticket: n(r.ticket) });
+    case "reviewerMissing":
+      return t("chantier.queue.reason.reviewerMissing", { agent: r.agent });
   }
 }
 
@@ -131,7 +137,7 @@ function announce(key: string, before: QueueStatus, after: QueueStatus) {
   if (after.kind === "finished") body = t("chantier.queue.notify.finished");
   else if (after.kind === "stopped" && after.reason.code !== "user") body = t("chantier.queue.notify.stopped", { reason: reasonText(after.reason) });
   else if (after.kind === "waitingLimit") body = t("chantier.queue.notify.waitingLimit", { time: new Date(after.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
-  else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
+  else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu" || after.reason.code === "reviewNotApproved")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
   if (body) notifySystem(host.config(), t("chantier.queue.notify.title", { project: host.projectName(key) }), body);
 }
 
@@ -225,7 +231,8 @@ function itemOf(sessionId: string): { key: string; item: QueueItem } | null {
   const cfg = host?.config() ?? null;
   for (const [key, q] of allQueues()) {
     const it = runningItem(q);
-    if (!it) continue;
+    // Ticket en review avant le commit : sa fin de tour n'est plus la fin du ticket.
+    if (!it || it.state !== "running") continue;
     if (it.sessionId === sessionId) return { key, item: it };
     const links = ticketConversations(cfg, key, it.ticket);
     if (links[links.length - 1] === sessionId) {
@@ -238,7 +245,7 @@ function itemOf(sessionId: string): { key: string; item: QueueItem } | null {
 
 const stillRunning = (key: string, ticket: string, sessionId: string) => {
   const it = runningItem(getQueue(key));
-  return it?.ticket === ticket && it.sessionId === sessionId;
+  return it?.state === "running" && it.ticket === ticket && it.sessionId === sessionId;
 };
 
 const turnChecks = new Map<string, ReturnType<typeof setTimeout>>();

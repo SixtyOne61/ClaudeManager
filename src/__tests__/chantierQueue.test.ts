@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Lot, Ticket, TicketGroup } from "../api";
+import type { Lot, ReviewerAgent, Ticket, TicketGroup } from "../api";
 import {
+  activeReview,
   addLot,
   addTicket,
   blockWarning,
@@ -10,11 +11,14 @@ import {
   LIMIT_MARGIN_MS,
   LIMIT_RETRY_MS,
   limitResumeAt,
+  missingReviewer,
   moveItem,
   newQueue,
   nextStep,
   reduce,
   removeItem,
+  reviewOffered,
+  runningItem,
   waitsForUser,
   type TicketQueue,
 } from "../modules/chantier/queue";
@@ -262,5 +266,108 @@ describe("commit", () => {
     const lot = lotOf(tk(4, "ready-for-agent"));
     const it = addLot(newQueue(null), lot).items[0];
     expect(commitMessage(it)).toBe("04 Ticket 4\n\nChantier : .scratch/lot/issues/04-t.md");
+  });
+});
+
+describe("review avant le commit", () => {
+  const lot = lotOf(tk(1, "ready-for-agent"), tk(2, "ready-for-agent"));
+  const base = { agent: null };
+  const security = { agent: "security" };
+  /** Ticket 1 passé à done, review lancée (3 itérations au plus). */
+  const reviewing = (opts = {}) => {
+    let q = reduce(addLot(newQueue({ review: security, ...opts }), lot), { type: "start" });
+    q = reduce(q, { type: "launched", ticket: P(1), sessionId: "s1" });
+    return reduce(q, { type: "reviewStarted", ticket: P(1), agent: "security", max: 3, reviewerId: "r1" });
+  };
+
+  it("option : aucune par défaut, ignorée sans module Review (valeur conservée), sans gestion de versions, ou en git sans commit", () => {
+    expect(newQueue(null).options.review).toBeNull();
+    const opts = newQueue({ review: security }).options;
+    expect(activeReview(opts, { reviewEnabled: true, vcs: "git" })).toEqual(security);
+    expect(activeReview(opts, { reviewEnabled: true, vcs: "p4" })).toEqual(security);
+    expect(activeReview(opts, { reviewEnabled: false, vcs: "git" })).toBeNull();
+    expect(opts.review).toEqual(security);
+    expect(activeReview(opts, { reviewEnabled: true, vcs: "none" })).toBeNull();
+    expect(activeReview(opts, { reviewEnabled: true, vcs: null })).toBeNull();
+    expect(activeReview({ ...opts, commit: false }, { reviewEnabled: true, vcs: "git" })).toBeNull();
+    expect(activeReview({ ...opts, commit: false }, { reviewEnabled: true, vcs: "p4" })).toEqual(security);
+    expect(activeReview({ ...opts, review: null }, { reviewEnabled: true, vcs: "git" })).toBeNull();
+    expect(reviewOffered({ reviewEnabled: false, vcs: "git" })).toBe(false);
+    expect(reviewOffered({ reviewEnabled: true, vcs: "none" })).toBe(false);
+  });
+
+  it("reviewer spécialisé introuvable : signalé (Démarrer, avant une review), jamais pour le reviewer de base", () => {
+    const agent = (name: string, extra: Partial<ReviewerAgent> = {}): ReviewerAgent =>
+      ({ name, description: "", model: null, location: "project", path: `${name}.md`, masked: false, error: null, ...extra }) as ReviewerAgent;
+    expect(missingReviewer(security, [agent("security")])).toBeNull();
+    expect(missingReviewer(security, [agent("perf")])).toBe("security");
+    expect(missingReviewer(security, [agent("security", { masked: true })])).toBe("security");
+    expect(missingReviewer(base, [])).toBeNull();
+    expect(missingReviewer(null, [])).toBeNull();
+    // Avant une review : la file s'arrête.
+    const q = reduce(reviewing(), { type: "ticketFailed", ticket: P(1), reason: { code: "reviewerMissing", agent: "security" } });
+    expect(q.status).toEqual({ kind: "stopped", reason: { code: "reviewerMissing", agent: "security" } });
+  });
+
+  it("ticket done → étape review (itération / maximum), le ticket reste en cours", () => {
+    let q = reviewing();
+    expect(q.items[0]).toMatchObject({ state: "reviewing", review: { agent: "security", reviewerId: "r1", iteration: 1, max: 3 } });
+    expect(runningItem(q)?.ticket).toBe(P(1));
+    expect(nextStep(q, [lot])).toEqual({ kind: "wait" });
+    expect(removeItem(q, P(1))).toBe(q);
+    expect(canClear(q)).toBe(false);
+    q = reduce(q, { type: "reviewIteration", ticket: P(1), iteration: 2 });
+    expect(q.items[0].review).toMatchObject({ iteration: 2, max: 3 });
+  });
+
+  it("approuvée → commit (avec la ligne Review) puis ticket suivant", () => {
+    let q = reduce(reduce(reviewing(), { type: "reviewIteration", ticket: P(1), iteration: 2 }), { type: "reviewApproved", ticket: P(1) });
+    expect(q.status.kind).toBe("running");
+    expect(commitMessage(q.items[0])).toBe("01 Ticket 1\n\nChantier : .scratch/lot/issues/01-t.md\nReview : approuvée (security, 2 itérations)");
+    q = reduce(q, { type: "ticketDone", ticket: P(1), commit: "abc123" });
+    expect(q.items[0]).toMatchObject({ state: "done", commit: "abc123" });
+    expect(nextStep(q, [lot])).toMatchObject({ kind: "launch", index: 1 });
+    const approvedBase = { ...q.items[0], review: { agent: null, iteration: 1, max: 3, outcome: "approved" as const } };
+    expect(commitMessage(approvedBase)).toContain("Review : approuvée (reviewer de base, 1 itération)");
+  });
+
+  it("non approuvée → En pause ; Reprendre → commit tel quel puis suivant", () => {
+    let q = reduce(reviewing(), { type: "reviewRejected", ticket: P(1) });
+    expect(q.status).toEqual({ kind: "paused", reason: { code: "reviewNotApproved", ticket: 1 } });
+    expect(waitsForUser(q.status)).toBe(false);
+    expect(q.items[0]).toMatchObject({ state: "reviewing", review: { outcome: "notApproved" } });
+    // La boucle ne repart pas d'elle-même.
+    expect(reduce(q, { type: "working", ticket: P(1) })).toBe(q);
+    q = reduce(q, { type: "start" });
+    expect(q.status.kind).toBe("running");
+    expect(nextStep(q, [lot])).toEqual({ kind: "acceptReview", index: 0 });
+    expect(commitMessage(q.items[0])).toBe("01 Ticket 1\n\nChantier : .scratch/lot/issues/01-t.md\nReview : non approuvée, reprise à la main");
+    q = reduce(q, { type: "ticketDone", ticket: P(1), commit: "def456" });
+    expect(q.items[0].state).toBe("done");
+    expect(nextStep(q, [lot])).toMatchObject({ kind: "launch", index: 1 });
+  });
+
+  it("non approuvée avec Arrêter demandé : arrêtée, avec la raison de la review", () => {
+    const q = reduce(reduce(reviewing(), { type: "stop" }), { type: "reviewRejected", ticket: P(1) });
+    expect(q.status).toEqual({ kind: "stopped", reason: { code: "reviewNotApproved", ticket: 1 } });
+    expect(q.then).toBeNull();
+  });
+
+  it("permission ou question pendant la review : pause levée quand la boucle repart, pas par Reprendre", () => {
+    let q = reduce(reviewing(), { type: "needsUser", ticket: P(1), reason: { code: "reviewWaitingUser", ticket: 1 } });
+    expect(q.status).toEqual({ kind: "paused", reason: { code: "reviewWaitingUser", ticket: 1 } });
+    expect(waitsForUser(q.status)).toBe(true);
+    expect(reduce(q, { type: "start" }).status.kind).toBe("paused");
+    q = reduce(q, { type: "working", ticket: P(1) });
+    expect(q.status.kind).toBe("running");
+    // Approuvée pendant la pause : la file repart.
+    const paused = reduce(reviewing(), { type: "needsUser", ticket: P(1), reason: { code: "reviewWaitingUser", ticket: 1 } });
+    expect(reduce(paused, { type: "reviewApproved", ticket: P(1) }).status.kind).toBe("running");
+  });
+
+  it("relance du ticket : la review précédente est oubliée", () => {
+    const q = reduce(reduce(reviewing(), { type: "requeue", ticket: P(1) }), { type: "launched", ticket: P(1), sessionId: "s2" });
+    expect(q.items[0].review).toBeUndefined();
+    expect(commitMessage(q.items[0])).toBe("01 Ticket 1\n\nChantier : .scratch/lot/issues/01-t.md");
   });
 });
