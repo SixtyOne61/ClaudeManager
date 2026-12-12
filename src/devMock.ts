@@ -1425,6 +1425,13 @@ export function installDevMock() {
       return fakePtys.has(id) ? (fakeNames.find((n) => n.sessionId === id)?.name ?? `fictif-${id.slice(0, 4)}`) : null;
     }
     if (cmd === "list_slash_commands") return fakeSlashCommands();
+    if (cmd === "list_reviewer_agents")
+      return [
+        { name: "securite", description: "Relit les failles et les secrets", model: "opus", location: "personal", path: "~/.claude/agents/securite.md", masked: true, error: null },
+        { name: "securite", description: "Sécurité, règles du projet", model: null, location: "project", path: ".claude/agents/securite.md", masked: false, error: null },
+        { name: "unreal", description: "Spécialiste Unreal Engine", model: "sonnet", location: "project", path: ".claude/agents/unreal.md", masked: false, error: null },
+        { name: "casse", description: "", model: null, location: "project", path: ".claude/agents/casse.md", masked: false, error: "invalidHeader" },
+      ];
     if (cmd === "list_files") return fakeFiles();
     if (cmd === "run_integrated") return fakeRun(a);
     if (cmd === "plugin:opener|open_url") return void window.open(String(a.url), "_blank");

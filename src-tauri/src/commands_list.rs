@@ -130,6 +130,8 @@ pub struct Frontmatter {
     pub name: Option<String>,
     pub description: Option<String>,
     pub argument_hint: Option<String>,
+    /// `model:` d'un agent (`.claude/agents/*.md`).
+    pub model: Option<String>,
     /// `user-invocable: false` : caché du menu `/`.
     pub user_invocable: bool,
     /// Première ligne non vide du corps (description par défaut).
@@ -197,6 +199,7 @@ pub fn parse_frontmatter(text: &str) -> Frontmatter {
             "name" if !v.is_empty() => fm.name = Some(v),
             "description" if !v.is_empty() && v != ">" && v != "|" => fm.description = Some(v),
             "argument-hint" if !v.is_empty() => fm.argument_hint = Some(v),
+            "model" if !v.is_empty() => fm.model = Some(v),
             "user-invocable" => fm.user_invocable = !v.eq_ignore_ascii_case("false"),
             _ => {}
         }

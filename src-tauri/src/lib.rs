@@ -1348,6 +1348,7 @@ pub fn run() {
             vcs::commands::vcs_open_external_diff,
             review::commands::review_default_pitch,
             review::commands::review_default_model,
+            review::commands::list_reviewer_agents,
             review::commands::review_first_message,
             review::commands::review_cancel_check,
             review::commands::review_changed_since_approval,

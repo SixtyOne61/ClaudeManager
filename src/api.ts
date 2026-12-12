@@ -496,6 +496,26 @@ export interface ReviewThread {
   anchor?: string[];
 }
 
+/** Reviewer spécialisé : un agent de Claude Code (`.claude/agents/<nom>.md`). */
+export interface ReviewerAgent {
+  /** `name:` de l'en-tête, à défaut le nom du fichier. */
+  name: string;
+  description: string;
+  /** `model:` de l'agent ; null : modèle des réglages Review. */
+  model: string | null;
+  location: "project" | "personal";
+  path: string;
+  /** Agent personnel masqué par un agent du projet de même nom (absent du menu). */
+  masked: boolean;
+  /** Fichier inutilisable (absent du menu). */
+  error: "unreadable" | "missingHeader" | "invalidHeader" | null;
+}
+
+/** Reviewer proposé dans le menu de `/pair-review`. */
+export function reviewerAgentUsable(a: ReviewerAgent): boolean {
+  return !a.masked && a.error === null;
+}
+
 export interface Review {
   authorId: string;
   reviewerId: string;
@@ -673,6 +693,11 @@ export const api = {
   reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
   /** Modèle du reviewer par défaut (sans réglage). */
   reviewDefaultModel: () => invoke<string>("review_default_model"),
+  /**
+   * Reviewers spécialisés possibles pour une conversation dans `cwd` : agents personnels puis
+   * du projet, y compris les masqués et ceux en erreur (voir `ReviewerAgent.usable`).
+   */
+  listReviewerAgents: (cwd: string | null) => invoke<ReviewerAgent[]>("list_reviewer_agents", { cwd }),
   /** `/pair-review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
   reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string) =>
     invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),

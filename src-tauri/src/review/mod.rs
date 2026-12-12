@@ -2,6 +2,7 @@
 //! **reviewer** en lecture seule, puis par l'utilisateur, avant de pousser. Voir
 //! `.scratch/review/spec.md`, ADR 0004 et 0005.
 
+pub mod agents;
 pub mod check;
 pub mod exchange;
 pub mod interdiff;
@@ -148,6 +149,15 @@ pub mod commands {
     #[tauri::command]
     pub fn review_default_model() -> &'static str {
         super::DEFAULT_REVIEWER_MODEL
+    }
+
+    /// Reviewers spécialisés possibles pour une conversation dans `cwd` (agents personnels,
+    /// puis du projet), y compris les masqués et ceux en erreur. Lecture seule.
+    #[tauri::command(async)]
+    pub fn list_reviewer_agents(app: AppHandle, cwd: Option<String>) -> Vec<super::agents::ReviewerAgent> {
+        let claude_dir = app.state::<crate::AppState>().paths.claude_projects.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let cwd_path = cwd.as_deref().filter(|c| !c.is_empty()).map(std::path::Path::new).filter(|p| p.is_dir());
+        super::agents::discover(&claude_dir, cwd_path)
     }
 
     fn app_dir(app: &AppHandle) -> std::path::PathBuf {

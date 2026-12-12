@@ -489,12 +489,16 @@ pub struct AppPaths {
     pub claude_projects: PathBuf,
 }
 
+/// Dossier de Claude Code : `$CLAUDE_CONFIG_DIR` s'il est défini (et non vide), sinon
+/// `~/.claude`.
+pub fn claude_dir_from(config_dir: Option<std::ffi::OsString>, home: PathBuf) -> PathBuf {
+    config_dir.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"))
+}
+
 impl AppPaths {
     pub fn detect() -> Self {
         let app_dir = dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("claude-manager");
-        let claude_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".claude"));
+        let claude_dir = claude_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), dirs::home_dir().unwrap_or_default());
         Self {
             config_file: app_dir.join("config.json"),
             cache_file: app_dir.join("cache.json"),
