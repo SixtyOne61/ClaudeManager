@@ -425,7 +425,7 @@ export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {
       return { ...q, status: { kind: "waitingLimit", until: known ? ev.until! + LIMIT_MARGIN_MS : ev.now + LIMIT_RETRY_MS, known } };
     }
     case "limitRetry":
-      if (q.status.kind !== "waitingLimit" && q.status.kind !== "running") return q;
+      if (q.status.kind !== "waitingLimit") return q;
       return { ...q, status: { kind: "waitingLimit", until: ev.until, known: false } };
   }
 }

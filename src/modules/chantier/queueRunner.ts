@@ -14,7 +14,7 @@
 //   pause levée quand la boucle repart, l'une des deux conversations fermée → arrêt, limite
 //   d'utilisation chez l'une des deux → même attente que pour un ticket ;
 // - à l'heure de reprise après la limite, le menu de la limite est fermé (reconnu à l'écran,
-//   jamais à l'aveugle), puis seule la conversation arrêtée est relancée : celle du ticket ou
+//   jamais à l'aveugle : écran illisible ou boîte inconnue → pause), puis seule la conversation arrêtée est relancée : celle du ticket ou
 //   l'auteur de sa review reçoivent le message de reprise, le reviewer sa demande de relecture ;
 // - l'ordinateur reste éveillé tant qu'une file est en marche ;
 // - une notification système prévient quand une file s'arrête, se termine ou attend la limite.
@@ -511,12 +511,17 @@ async function resumeAfterLimit(key: string) {
   // Remise à zéro repoussée (fenêtre hebdomadaire pleine, relevé plus récent) : nouvelle attente.
   const now = Date.now();
   const later = limitResumeAt(await api.usageLimits().catch(() => null), now);
+  // Arrêtée, mise en pause ou repartie pendant le relevé : plus rien à reprendre.
+  if (getQueue(key)?.status.kind !== "waitingLimit") return;
   if (later !== null && later + LIMIT_MARGIN_MS > now + 5_000) {
     dispatch(key, { type: "limitRetry", until: later + LIMIT_MARGIN_MS });
     return;
   }
+  // Écran illisible (aucun terminal affiché pour cette conversation) : pause plutôt que de taper
+  // sans savoir si le menu de la limite est ouvert.
   const read = screens.get(id);
-  const box = read ? parseConfirmPrompt(read()) : null;
+  if (!read) return menuUnknown(key, it, "");
+  const box = parseConfirmPrompt(read());
   if (box) {
     const wait = box.options.findIndex((o) => /wait/i.test(o));
     const aboutLimit = /limit/i.test([box.title, ...box.details, ...box.options].join(" "));
@@ -524,7 +529,8 @@ async function resumeAfterLimit(key: string) {
     else if (aboutLimit) await writeToTerminal(id, CANCEL_KEYS).catch(() => {});
     else return menuUnknown(key, it, box.title);
     await sleep(MENU_SETTLE_MS);
-    const still = read ? parseConfirmPrompt(read()) : null;
+    if (getQueue(key)?.status.kind !== "waitingLimit") return;
+    const still = parseConfirmPrompt(read());
     if (still) return menuUnknown(key, it, still.title);
   }
   if (getQueue(key)?.status.kind !== "waitingLimit") return;
@@ -536,9 +542,13 @@ async function resumeAfterLimit(key: string) {
   }
 }
 
-/** Boîte non reconnue au moment de reprendre : pause plutôt que de taper à l'aveugle. */
+/** Boîte non reconnue (ou écran illisible, `title` vide) au moment de reprendre : pause plutôt que de taper à l'aveugle. */
 function menuUnknown(key: string, it: QueueItem, title: string) {
-  console.warn(`[ClaudeManager] File du Chantier : boîte non reconnue au moment de reprendre (« ${title} »).`);
+  console.warn(
+    title
+      ? `[ClaudeManager] File du Chantier : boîte non reconnue au moment de reprendre (« ${title} »).`
+      : "[ClaudeManager] File du Chantier : écran de la conversation illisible au moment de reprendre.",
+  );
   dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "limitMenu", ticket: it.number } });
 }
 

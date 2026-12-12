@@ -1,6 +1,6 @@
 # Chantier : la reprise après limite d'usage envoie le message sans lire l'écran
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (chemin), PLAUSIBLE (effet)
 Lignes supprimables: 0
 

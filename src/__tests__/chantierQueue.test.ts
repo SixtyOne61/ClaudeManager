@@ -247,6 +247,8 @@ describe("limite d'utilisation", () => {
     expect(reduce(waiting, { type: "working", ticket: P(1) }).status.kind).toBe("running");
     expect(reduce(waiting, { type: "limitRetry", until: now + 1 }).status).toEqual({ kind: "waitingLimit", until: now + 1, known: false });
     expect(reduce(waiting, { type: "stop" }).status).toEqual({ kind: "stopped", reason: { code: "user" } });
+    // Repartie entre-temps : pas de nouvelle attente.
+    expect(reduce(running(), { type: "limitRetry", until: now + 1 }).status).toEqual({ kind: "running" });
   });
 
   it("heure de reprise : fenêtre pleine la plus tardive", () => {

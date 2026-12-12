@@ -239,6 +239,13 @@ describe("limite d'utilisation pendant la review", () => {
   const limited = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "error", event: "StopFailure", detail: "rate_limit", at: 0 });
   const working = (id: string): Activity => ({ sessionId: id, state: "running", kind: "prompt", event: "UserPromptSubmit", at: 0 });
 
+  // Écrans des deux conversations affichés, sans boîte ouverte.
+  let offScreens: (() => void)[] = [];
+  beforeEach(() => {
+    offScreens = ["s1", "r1"].map((id) => registerScreen(id, () => []));
+  });
+  afterEach(() => offScreens.forEach((off) => off()));
+
   /** Review lancée pour le ticket 1 (auteur s1, reviewer r1), boucle en cours. */
   async function reviewing(resumeAfterLimit = true) {
     runningQueue(null, resumeAfterLimit);
@@ -329,6 +336,33 @@ describe("limite d'utilisation pendant la review", () => {
     expect(getQueue(key)!.status).toEqual({ kind: "paused", reason: { code: "limitMenu", ticket: 1 } });
     expect(sendMessage).not.toHaveBeenCalled();
     expect(writeToTerminal).not.toHaveBeenCalled();
+  });
+
+  it("écran de la conversation illisible (aucun terminal affiché) : pause, rien n'est tapé", async () => {
+    await reviewing();
+    offScreens.forEach((off) => off());
+    await hitLimit("r1", "reviewer");
+    await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000);
+    expect(getQueue(key)!.status).toEqual({ kind: "paused", reason: { code: "limitMenu", ticket: 1 } });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(writeToTerminal).not.toHaveBeenCalled();
+  });
+
+  it("conversation repartie pendant le relevé de la limite : rien n'est tapé, la file reste en marche", async () => {
+    await reviewing();
+    await hitLimit("s1", "author");
+    let release!: () => void;
+    // Le relevé annonce une remise à zéro plus tardive : sans contrôle, nouvelle attente puis message tapé.
+    api.usageLimits.mockImplementationOnce(
+      () => new Promise((r) => (release = () => r({ fiveHour: { usedPercentage: 100, resetsAt: (Date.now() + 30 * 60_000) / 1000 }, sevenDay: null, at: Date.now() }))),
+    );
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    activity.listener?.("s1", limited("s1"), working("s1"));
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+    release();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
   });
 
   it("seule la conversation arrêtée est relancée", async () => {
