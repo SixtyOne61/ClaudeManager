@@ -405,7 +405,8 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
       if (toAuthor && !(await authorTurn(toAuthor))) return fail("authorTurn");
       return finish(authorId, "approved");
     }
-    if (turn.review.iteration >= turn.review.maxIterations) return finish(authorId, "maxIterations");
+    // `iteration` part de 0 : ce passage du reviewer est le n° `iteration + 1`.
+    if (turn.review.iteration + 1 >= turn.review.maxIterations) return finish(authorId, "maxIterations");
     if (interrupted()) return finish(authorId, "interrupted");
     const toAuthor = await api.reviewAuthorMessage(authorId);
     // « Changements demandés » sans rien à transmettre : la boucle ne peut pas avancer.

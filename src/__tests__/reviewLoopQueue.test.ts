@@ -122,6 +122,9 @@ describe("review en mode file", () => {
 
     expect(api.reviewStart.mock.calls[0][4]).toBe("securite");
     expect(seen).toContain(2);
+    // Au plus `maxIterations` passages du reviewer, jamais « itération 3 sur 2 ».
+    expect(api.reviewReviewerTurn).toHaveBeenCalledTimes(2);
+    expect(Math.max(...seen)).toBe(2);
     expect(pty.killTerminal).not.toHaveBeenCalled();
   });
 

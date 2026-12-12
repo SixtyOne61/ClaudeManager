@@ -1,6 +1,6 @@
 # La boucle de review fait max+1 passages et affiche « itération 4 sur 3 »
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 
