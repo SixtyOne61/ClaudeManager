@@ -1678,22 +1678,25 @@ export function installDevMock() {
         };
         return config;
       case "restore_project": {
-        // Même règle que lib.rs : les conversations archivées avec le projet reviennent, puis le projet.
+        // Même règle que lib.rs : les conversations archivées avec le projet reviennent, puis le
+        // projet, et le hub archivé d'une conversation restaurée revient avec elle.
         const key = String(a.projectKey);
         const ids = config.projects[key]?.archived?.sessionIds ?? [];
-        let restored = 0;
+        const back: string[] = [];
         for (const id of ids) {
           const s = archived.get(id);
           const p = s && scan.projects.find((x) => x.key === key);
           if (s && p) {
             p.sessions = [...p.sessions, s].sort((x, y) => (y.updatedAt ?? "").localeCompare(x.updatedAt ?? ""));
             archived.delete(id);
-            restored++;
+            back.push(id);
           }
         }
+        const restored = back.length;
         scan = { ...scan };
         config = {
           ...config,
+          hubs: config.hubs?.map((h) => (h.archived?.sessionIds.some((id) => back.includes(id)) ? { ...h, archived: null } : h)),
           archives: config.archives.filter((x) => !ids.includes(x.sessionId)),
           projects: { ...config.projects, [key]: { ...config.projects[key], archived: null } },
         };

@@ -375,8 +375,13 @@ pub fn restore(entry: &ArchiveEntry) -> Result<(), String> {
     move_path(&archived_file, &original_file).map_err(|e| move_failed("actions.restoreFailed", e))?;
     if let (Some(a), Some(o)) = (&entry.archived_dir, &entry.original_dir) {
         let (a, o) = (PathBuf::from(a), PathBuf::from(o));
-        if a.is_dir() && !o.exists() {
-            move_path(&a, &o).map_err(|e| move_failed("actions.sessionDirNotRestored", e))?;
+        if a.is_dir()
+            && !o.exists()
+            && let Err(e) = move_path(&a, &o)
+        {
+            // On remet le .jsonl aux archives pour ne pas laisser une session à moitié restaurée.
+            let _ = move_path(&original_file, &archived_file);
+            return Err(move_failed("actions.sessionDirNotRestored", e));
         }
     }
     let _ = fs::remove_file(manifest_path(entry));
@@ -491,5 +496,29 @@ mod tests {
         fs::write(proj.join("s.jsonl"), "nouveau").unwrap();
         assert!(restore(&e).unwrap_err().contains(r#""uiError":"actions.restoreConflict""#));
         assert_eq!(fs::read_to_string(proj.join("s.jsonl")).unwrap(), "nouveau");
+    }
+
+    #[test]
+    fn restore_puts_file_back_if_dir_cannot_move() {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path().join("projects");
+        let proj = projects.join("k");
+        fs::create_dir_all(proj.join("s")).unwrap();
+        fs::write(proj.join("s.jsonl"), "a").unwrap();
+        let files = SessionFiles::locate(&projects, "k", "s").unwrap();
+        let mut e = archive(&files, &tmp.path().join("arch"), entry("k", "s")).unwrap();
+        // Dossier d'origine impossible à recréer : son parent est un fichier.
+        fs::write(tmp.path().join("bloque"), "").unwrap();
+        e.original_dir = Some(tmp.path().join("bloque").join("s").to_string_lossy().to_string());
+
+        let err = restore(&e).unwrap_err();
+        assert!(err.contains(r#""uiError":"actions.sessionDirNotRestored""#));
+        assert!(!proj.join("s.jsonl").exists());
+        assert!(Path::new(&e.archived_file).is_file());
+        assert!(manifest_path(&e).is_file());
+        // L'archive reste restaurable une fois l'obstacle levé.
+        e.original_dir = Some(proj.join("s").to_string_lossy().to_string());
+        restore(&e).unwrap();
+        assert!(proj.join("s.jsonl").is_file() && proj.join("s").is_dir());
     }
 }

@@ -585,30 +585,46 @@ struct RestoreProjectResult {
 /// fait revenir dans la barre latérale. Une conversation qui ne peut pas être restaurée
 /// reste dans les archives (signalée dans `errors`), le projet revient quand même.
 #[tauri::command(async)]
-fn restore_project(state: State<AppState>, project_key: String) -> Result<RestoreProjectResult, String> {
+fn restore_project(app: AppHandle, project_key: String) -> Result<RestoreProjectResult, String> {
+    let result = restore_project_inner(&app.state::<AppState>(), &project_key);
+    emit_suggestions(&app);
+    result
+}
+
+fn restore_project_inner(state: &AppState, project_key: &str) -> Result<RestoreProjectResult, String> {
     let mut cfg = state.config.lock().unwrap();
     let ids = cfg
         .projects
-        .get(&project_key)
+        .get(project_key)
         .and_then(|p| p.archived.as_ref())
         .map(|a| a.session_ids.clone())
         .ok_or_else(|| ui_err("archives.projectNotArchived", json!({})))?;
+    let (restored, errors) = restore_ids(&mut cfg, &ids);
+    if let Some(p) = cfg.projects.get_mut(project_key) {
+        p.archived = None;
+    }
+    state.save_config(&cfg)?;
+    Ok(RestoreProjectResult { config: cfg.clone(), restored, errors })
+}
+
+/// Remet en place les conversations archivées `ids` (celles absentes des archives sont
+/// ignorées). Chaque conversation restaurée sort des archives et fait revenir le projet et le
+/// hub archivés avec elle. Renvoie le nombre de restaurées et les erreurs des autres.
+fn restore_ids(cfg: &mut Config, ids: &[String]) -> (u32, Vec<String>) {
     let (mut restored, mut errors) = (0, Vec::new());
     for id in ids {
-        let Some(entry) = cfg.archives.iter().find(|a| a.session_id == id).cloned() else { continue };
+        let Some(entry) = cfg.archives.iter().find(|a| &a.session_id == id).cloned() else { continue };
         match actions::restore(&entry) {
             Ok(()) => {
-                cfg.archives.retain(|a| a.session_id != id);
+                cfg.archives.retain(|a| &a.session_id != id);
+                config::detach_from_archived_project(cfg, id, true);
+                hubs::detach_from_archived_hub(cfg, id, true);
                 restored += 1;
             }
             Err(e) => errors.push(restore_item_error(&entry.title, &e)),
         }
     }
-    if let Some(p) = cfg.projects.get_mut(&project_key) {
-        p.archived = None;
-    }
-    state.save_config(&cfg)?;
-    Ok(RestoreProjectResult { config: cfg.clone(), restored, errors })
+    (restored, errors)
 }
 
 /// Envoie une conversation (fichier + dossier compagnon) dans la Corbeille Windows.
@@ -1021,19 +1037,7 @@ fn hub_restore(app: AppHandle, hub_id: String) -> Result<RestoreProjectResult, S
 fn hub_restore_inner(state: &AppState, hub_id: &str) -> Result<RestoreProjectResult, String> {
     let mut cfg = state.config.lock().unwrap();
     let ids = hubs::archived_ids(&cfg, hub_id)?;
-    let (mut restored, mut errors) = (0, Vec::new());
-    for id in ids {
-        let Some(entry) = cfg.archives.iter().find(|a| a.session_id == id).cloned() else { continue };
-        match actions::restore(&entry) {
-            Ok(()) => {
-                cfg.archives.retain(|a| a.session_id != id);
-                // Archivée avec son projet : le projet revient avec elle.
-                config::detach_from_archived_project(&mut cfg, &id, true);
-                restored += 1;
-            }
-            Err(e) => errors.push(restore_item_error(&entry.title, &e)),
-        }
-    }
+    let (restored, errors) = restore_ids(&mut cfg, &ids);
     hubs::unarchive(&mut cfg, hub_id)?;
     state.save_config(&cfg)?;
     Ok(RestoreProjectResult { config: cfg.clone(), restored, errors })

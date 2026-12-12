@@ -1,6 +1,6 @@
 # Restauration d'archive : état incohérent en cas d'échec partiel, hub non détaché
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (restore), PLAUSIBLE (hub)
 Lignes supprimables: 0
 
