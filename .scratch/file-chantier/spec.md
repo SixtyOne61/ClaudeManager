@@ -46,12 +46,13 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
   - **bloqué** (un ticket qu'il cite n'est pas *Fait*) → la file s'**arrête** (« 05 bloqué par 03 »).
 - **Fin d'un ticket** : la conversation passe à l'état *à toi*. L'app relit le ticket (après la mise à jour du fichier, avec un court délai de stabilisation) :
   - statut `done` / `resolved` → **réussi** : commit (si l'option est active), puis ticket suivant ;
-  - autre statut → **échec** : la file s'**arrête** (« 04 pas passé à done »). La conversation reste ouverte pour que l'utilisateur voie ce qui s'est passé.
+  - autre statut → la file passe **En pause** (« 04 pas passé à done »), le ticket reste en cours. Un tour peut finir avant le ticket (Claude attend une tâche de fond qui le relancera) : dès que la conversation redevient *en cours*, la file repart et relit le ticket à la fin du tour suivant. « Reprendre » relit le ticket (fini à la main) ; fermer la conversation arrête la file, et « Reprendre » relance alors le ticket.
 - **Permission, question ou erreur** (état *action requise*) : la file passe **En pause** (« 04 attend ta réponse »), et la notification système habituelle prévient. Elle repart d'elle-même dès que la conversation redevient *en cours* ; « Reprendre » ne lève pas cette pause.
 - **Lancement** : comme « Lancer », l'onglet de la nouvelle conversation s'affiche ; pas de fenêtre de worktree.
 - Conversation fermée ou passée à la corbeille pendant son ticket → la file s'arrête.
 - La conversation d'un ticket en cours n'est **jamais mise en veille**.
 - **Notification système** quand la file s'arrête, attend la limite ou se termine (même réglage que les autres notifications).
+- **Terminée** : la file se vide d'elle-même (le bloc File disparaît).
 - Pendant que la file est *En marche* ou *Attente de la limite*, l'app empêche l'ordinateur de se mettre en veille (l'écran peut s'éteindre).
 
 ## Un commit par ticket

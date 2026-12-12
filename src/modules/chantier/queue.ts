@@ -258,11 +258,13 @@ function afterTicket(q: TicketQueue): TicketQueue {
 
 /**
  * La file attend que l'utilisateur intervienne dans la conversation du ticket (permission,
- * question, erreur, limite sans reprise automatique, menu non reconnu) : une pause qui repart
- * seule quand la conversation retravaille, et que « Reprendre » ne lève pas.
+ * question, erreur, limite sans reprise automatique, menu non reconnu, fin de tour sans
+ * `done`) : une pause qui repart seule quand la conversation retravaille, et que
+ * « Reprendre » ne lève pas (sauf fin de tour sans `done` : il relit le ticket).
  */
 export const waitsForUser = (s: QueueStatus) =>
-  s.kind === "paused" && (s.reason.code === "waitingUser" || s.reason.code === "turnError" || s.reason.code === "limit" || s.reason.code === "limitMenu");
+  s.kind === "paused" &&
+  (s.reason.code === "waitingUser" || s.reason.code === "turnError" || s.reason.code === "limit" || s.reason.code === "limitMenu" || s.reason.code === "notDone");
 
 export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {
   switch (ev.type) {

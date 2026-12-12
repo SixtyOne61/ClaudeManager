@@ -15,6 +15,7 @@ import {
   nextStep,
   reduce,
   removeItem,
+  waitsForUser,
   type TicketQueue,
 } from "../modules/chantier/queue";
 
@@ -166,6 +167,18 @@ describe("pause, arrêt, attente de l'utilisateur", () => {
     expect(q.status).toEqual({ kind: "stopped", reason: { code: "user" } });
     const failed = reduce(reduce(running(), { type: "stop" }), { type: "ticketFailed", ticket: P(1), reason: { code: "notDone", ticket: 1 } });
     expect(failed.status).toEqual({ kind: "stopped", reason: { code: "notDone", ticket: 1 } });
+  });
+
+  it("fin de tour sans done : pause, repart quand la conversation retravaille puis finit", () => {
+    let q = reduce(running(), { type: "needsUser", ticket: P(1), reason: { code: "notDone", ticket: 1 } });
+    expect(q.status).toEqual({ kind: "paused", reason: { code: "notDone", ticket: 1 } });
+    expect(waitsForUser(q.status)).toBe(true);
+    expect(q.items[0].state).toBe("running");
+    q = reduce(q, { type: "working", ticket: P(1) });
+    expect(q.status.kind).toBe("running");
+    q = reduce(reduce(q, { type: "needsUser", ticket: P(1), reason: { code: "notDone", ticket: 1 } }), { type: "ticketDone", ticket: P(1) });
+    expect(q.status.kind).toBe("running");
+    expect(q.items[0].state).toBe("done");
   });
 
   it("Annuler : la file continue après le ticket", () => {

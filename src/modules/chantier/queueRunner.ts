@@ -29,6 +29,7 @@ import { ticketPrompt } from "./launch";
 import { ticketConversations } from "./links";
 import { chantierTemplate } from "./settings";
 import {
+  clearQueue,
   commitMessage,
   isQueueActive,
   limitResumeAt,
@@ -269,7 +270,10 @@ async function checkTurn(key: string, it: QueueItem, sessionId: string) {
       return;
     }
   }
-  if (stillRunning(key, it.ticket, sessionId)) dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "notDone", ticket: it.number } });
+  // Pas un échec définitif : un tour peut finir avant le ticket (Claude attend une tâche de fond
+  // qui le relancera, sans hook « message envoyé »). La file attend : la conversation qui
+  // retravaille la relance, et sa prochaine fin de tour relit le ticket.
+  if (stillRunning(key, it.ticket, sessionId)) dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "notDone", ticket: it.number } });
 }
 
 async function rateLimited(key: string, it: QueueItem) {
@@ -383,6 +387,8 @@ function onQueuesChanged() {
       limitTimers.set(key, { until, timer: setTimeout(() => void resumeAfterLimit(key), Math.max(0, until - Date.now())) });
     }
     if (q.status.kind === "running" && !runningItem(q)) scheduleDrive(key);
+    // File terminée : elle se vide d'elle-même (la notification est déjà partie).
+    if (q.status.kind === "finished") updateQueue(key, (x) => (x && x.status.kind === "finished" ? clearQueue(x) : x));
   }
 }
 
