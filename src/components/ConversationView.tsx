@@ -36,6 +36,7 @@ import { ActionGroup } from "./ConversationActions";
 import type { SearchFocus } from "./GlobalSearch";
 import { useSlashMenu } from "./SlashMenu";
 import { useFileMenu } from "./FileMenu";
+import { useReviewerMenu } from "../modules/review/ReviewerMenu";
 import type { SlashEntry } from "../slashCommands";
 import { AttachmentViewer } from "./AttachmentViewer";
 import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
@@ -558,6 +559,9 @@ interface InputProps {
   onTyping?: () => void;
   /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
   appCommands?: SlashEntry[];
+  /** Module Review activé : menu des reviewers après `/pair-review `, dont la dernière ligne
+   *  ouvre l'onglet Review des réglages (absent : pas de menu). */
+  onManageReviewers?: () => void;
   /** Alerte avant envoi quand le cache a probablement expiré (voir src/cacheWarning.ts). */
   cacheGuard?: CacheGuard;
   /** Chaque changement de valeur met la zone au point (refus d'une permission : la consigne
@@ -577,7 +581,7 @@ export interface CacheGuard {
   onMute: () => void;
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard, focusSignal }: InputProps) {
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, onManageReviewers, cacheGuard, focusSignal }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   /** Envoi refusé (voir `InputError`), effacé dès que le texte change. */
@@ -588,6 +592,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   const wrapRef = useRef<HTMLDivElement>(null);
   const slash = useSlashMenu({ text, setText, cwd, sessionId, inputRef: ref, appCommands });
   const files = useFileMenu({ text, setText, cwd, inputRef: ref });
+  const reviewers = useReviewerMenu({ text, setText, cwd, inputRef: ref, onManage: onManageReviewers, onPickDefault: slash.dismiss });
   /** Brouillon en cours quand la modification a commencé. */
   const draft = useRef<{ text: string; attachments: Attachment[] } | null>(null);
 
@@ -728,7 +733,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Menu des commandes `/…` ou des fichiers `@…` ouvert : il prend ↑ ↓ Tab Entrée Échap.
-    if (slash.onKeyDown(e) || files.onKeyDown(e)) return;
+    if (slash.onKeyDown(e) || reviewers.onKeyDown(e) || files.onKeyDown(e)) return;
     if (e.key === "Escape" && cacheCard != null) {
       e.preventDefault();
       closeCacheCard();
@@ -796,6 +801,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
     )}
     <div className="conv-input" ref={wrapRef}>
       {enabled && slash.menu}
+      {enabled && reviewers.menu}
       {enabled && files.menu}
       {attachments.length > 0 && (
         <div className="conv-attachments">
@@ -826,12 +832,14 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
           setText(e.target.value);
           setInputError(null);
           slash.onSelect(e);
+          reviewers.onSelect(e);
           files.onSelect(e);
           onTyping?.();
         }}
         onKeyDown={onKeyDown}
         onSelect={(e) => {
           slash.onSelect(e);
+          reviewers.onSelect(e);
           files.onSelect(e);
         }}
         onPaste={onPaste}

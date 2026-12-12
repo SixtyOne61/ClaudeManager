@@ -229,6 +229,8 @@ interface StackProps {
   terminals: OpenTerminal[];
   /** Module Review activé : `/pair-review` dans une conversation (absent : module désactivé). */
   onReview?: (t: OpenTerminal, agent: string | null) => Promise<void>;
+  /** Module Review activé : « Gérer les reviewers… » (onglet Review des réglages). */
+  onManageReviewers?: () => void;
   /** Ouvre la fenêtre de diff de la review d'un auteur. */
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -282,6 +284,7 @@ export function TerminalStack({
   onOpenConversation,
   onTyping,
   onReview,
+  onManageReviewers,
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
@@ -311,6 +314,7 @@ export function TerminalStack({
           onOpenConversation={onOpenConversation}
           onTyping={onTyping && ((cold) => onTyping(t.sessionId, cold))}
           onReview={onReview && ((agent) => onReview(t, agent))}
+          onManageReviewers={onManageReviewers}
           onOpenReview={onOpenReview}
           onOpenReviewer={onOpenReviewer}
           onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}

@@ -47,7 +47,7 @@ const SETTINGS_TABS = [
   { id: "skills", labelKey: "skills.module.label" },
   { id: "chantier", labelKey: "chantier.module.label" },
 ] as const;
-type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
+export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
 
 /** Dernier onglet consulté (préférence locale, comme celles de la barre latérale). */
 const TAB_PREF = "claudeManager.settingsTab";
@@ -72,6 +72,8 @@ export function SettingsDialog(props: {
   projects: ProjectInfo[];
   onChange: (change: (c: Config) => Config) => void;
   onClose: () => void;
+  /** Onglet ouvert d'abord (ex. Review depuis le menu des reviewers) ; sinon le dernier consulté. */
+  initialTab?: SettingsTab;
 }) {
   const { config, onChange } = props;
   const saved = suggestionSettings(config).contextThreshold;
@@ -128,7 +130,7 @@ export function SettingsDialog(props: {
     props.onClose();
   };
 
-  const [tab, setTab] = useState<SettingsTab>(loadTab);
+  const [tab, setTab] = useState<SettingsTab>(() => props.initialTab ?? loadTab());
   const chooseTab = (id: SettingsTab) => {
     setTab(id);
     try {

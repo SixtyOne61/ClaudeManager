@@ -103,10 +103,10 @@ function fuzzyScore(s: string, q: string): number | null {
  * exact en tête, puis ordre alphabétique), puis celles dont un segment (`plugin:nom`,
  * `mot-composé`) commence par elle, puis les correspondances approchées (lettres dans l'ordre). Saisie vide : tout, par ordre alphabétique.
  */
-export function filterSlashCommands(entries: SlashEntry[], query: string): SlashEntry[] {
+export function filterSlashCommands<T extends { name: string }>(entries: T[], query: string): T[] {
   const q = query.toLowerCase();
   if (!q) return [...entries].sort((a, b) => a.name.localeCompare(b.name));
-  const scored: { e: SlashEntry; tier: number; score: number }[] = [];
+  const scored: { e: T; tier: number; score: number }[] = [];
   for (const e of entries) {
     const n = e.name.toLowerCase();
     if (n.startsWith(q)) {

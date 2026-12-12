@@ -124,6 +124,9 @@ interface Props {
    *  base. Rejetée avec une `InputError` (reviewer inconnu) : le message s'affiche sous la zone
    *  de saisie et le texte y reste. */
   onReview?: (agent: string | null) => Promise<void>;
+  /** Module Review activé : « Gérer les reviewers… » du menu après `/pair-review ` (onglet
+   *  Review des réglages). */
+  onManageReviewers?: () => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -161,7 +164,7 @@ type TerminalUp = null | "manual" | "permission" | "question" | "command" | "lau
 /** Commandes de l'app dans le menu `/…`, selon les modules activés (interceptées par `send`). */
 function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undefined {
   const list: SlashEntry[] = [];
-  if (review) list.push({ name: "pair-review", description: t("review.command.description"), source: "app", argumentHint: null });
+  if (review) list.push({ name: "pair-review", description: t("review.command.description"), source: "app", argumentHint: t("review.command.hint") });
   if (checkSkill) list.push({ name: CHECK_SKILL_COMMAND, description: t("skills.command.description"), source: "app", argumentHint: null });
   return list.length ? list : undefined;
 }
@@ -243,6 +246,7 @@ export function TerminalView({
   onOpenConversation,
   onTyping,
   onReview,
+  onManageReviewers,
   onOpenReview,
   onOpenReviewer,
   onAddPrompt,
@@ -1019,6 +1023,7 @@ export function TerminalView({
         onTyping={() => onTypingRef.current?.()}
         focusSignal={inputFocus}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
+        onManageReviewers={onReview ? onManageReviewers : undefined}
         cacheGuard={
           // Jamais pendant un hand off ou une boucle de review (auteur ou reviewer).
           cacheAlertPercent != null && onMuteCacheAlert && !handoffPhase && !reviewRun && !reviewerRun

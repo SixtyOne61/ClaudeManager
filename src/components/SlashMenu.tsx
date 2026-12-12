@@ -119,7 +119,10 @@ export function useSlashMenu({ text, setText, cwd, sessionId, inputRef, appComma
     <SlashMenu matches={matches} selected={Math.min(selected, Math.max(0, matches.length - 1))} loading={loading} onHover={setSelected} onPick={pick} />
   ) : null;
 
-  return { open, onKeyDown, onSelect, menu };
+  /** Ferme le menu comme Échap (texte remis à `/pair-review` par le menu des reviewers). */
+  const dismiss = () => setDismissed(true);
+
+  return { open, onKeyDown, onSelect, menu, dismiss };
 }
 
 interface MenuProps {

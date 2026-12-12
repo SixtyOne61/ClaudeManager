@@ -52,7 +52,7 @@ import {
   noteTyping,
   type Suggestion,
 } from "./suggestions";
-import { SettingsDialog } from "./components/Settings";
+import { SettingsDialog, type SettingsTab } from "./components/Settings";
 import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
@@ -106,7 +106,7 @@ type DialogState =
   | { kind: "renameCategory"; category: Category }
   | { kind: "renameProject"; project: ProjectInfo }
   | { kind: "newProject" }
-  | { kind: "settings" }
+  | { kind: "settings"; tab?: SettingsTab }
   | { kind: "skills" }
   | { kind: "newHub" }
   | { kind: "renameHub"; hub: Hub }
@@ -1623,6 +1623,7 @@ export default function App() {
         lineageOf={lineageOf}
         onOpenConversation={openConversationById}
         onReview={reviewEnabled(config) ? runReview : undefined}
+        onManageReviewers={() => setDialog({ kind: "settings", tab: "review" })}
         onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
         onOpenReviewer={openReviewer}
         onAddPrompt={(id) => {
@@ -1888,7 +1889,7 @@ export default function App() {
         />
       )}
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
       <div className="toasts">
         {toasts.map((t) => (
