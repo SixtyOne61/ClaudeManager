@@ -318,7 +318,7 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
             let k = known.get(id).cloned().unwrap_or_else(|| Known {
                 project_key: f.storage_key.clone(),
                 project_path: None,
-                title: format!("Session {}", &id[..id.len().min(8)]),
+                title: format!("Session {}", id.chars().take(8).collect::<String>()),
             });
             ConversationUsage {
                 session_id: id.to_string(),

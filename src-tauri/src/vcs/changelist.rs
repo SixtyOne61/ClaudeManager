@@ -224,7 +224,7 @@ fn change_gone(message: &str) -> bool {
 /// Titre de la conversation pour la description de la changelist : début du premier message de
 /// l'utilisateur dans le `.jsonl`.
 fn conversation_title(transcript: Option<&str>, session_id: &str) -> String {
-    let fallback = || format!("conversation {}", &session_id[..session_id.len().min(8)]);
+    let fallback = || format!("conversation {}", session_id.chars().take(8).collect::<String>());
     let Some(text) = transcript.and_then(|p| std::fs::read_to_string(p).ok()) else { return fallback() };
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };

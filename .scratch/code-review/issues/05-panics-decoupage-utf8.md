@@ -1,6 +1,6 @@
 # Panics par découpage de chaîne au milieu d'un caractère UTF-8
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (export.rs vérifié), PLAUSIBLE (autres)
 Lignes supprimables: 0
 

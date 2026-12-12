@@ -161,7 +161,7 @@ fn split_diff(text: &str) -> Vec<(String, String)> {
         if let Some(rest) = line.strip_prefix(HEAD) {
             // « a/<p> b/<p> » sans renommage : les deux chemins sont identiques.
             let rest = rest.trim_end_matches('\n');
-            let path = if rest.len() >= 3 { &rest[..(rest.len() - 3) / 2] } else { rest };
+            let path = rest.get(..rest.len().saturating_sub(3) / 2).filter(|p| !p.is_empty()).unwrap_or(rest);
             out.push((path.to_string(), String::new()));
         } else if let Some((_, chunk)) = out.last_mut() {
             chunk.push_str(line);

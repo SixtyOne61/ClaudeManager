@@ -134,8 +134,8 @@ fn relative(path: &str, cwd: Option<&str>) -> String {
     let p = norm(path);
     if let Some(c) = cwd.map(norm) {
         let c = c.trim_end_matches('/');
-        if !c.is_empty() && p.len() > c.len() + 1 && p[..c.len()].eq_ignore_ascii_case(c) && p.as_bytes()[c.len()] == b'/' {
-            return p[c.len() + 1..].to_string();
+        if let Some(rest) = crate::vcs::strip_dir_prefix(&p, c).filter(|r| !c.is_empty() && !r.is_empty()) {
+            return rest.to_string();
         }
     }
     p
@@ -204,6 +204,8 @@ mod tests {
         assert_eq!(relative(r"C:\Projets\Site\src\x.ts", Some(r"c:\projets\site\")), "src/x.ts");
         assert_eq!(relative(r"C:\Projets\Sites\x.ts", Some(r"C:\Projets\Site")), "C:/Projets/Sites/x.ts");
         assert_eq!(relative("/a/b", None), "/a/b");
+        // L'octet de coupe tombe au milieu de « é » : pas de panic.
+        assert_eq!(relative(r"C:\Projets\aé\x.ts", Some(r"C:\Projets\ab")), "C:/Projets/aé/x.ts");
         assert_eq!(format_date("2026-11-20T10:00:00.000Z").as_deref(), Some("2026-11-20 10:00 UTC"));
         assert_eq!(format_date("hier"), None);
     }

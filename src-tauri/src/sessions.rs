@@ -472,7 +472,7 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
     } else if let Some(p) = &first_prompt {
         (truncate(p, TITLE_MAX_CHARS), TitleSource::Prompt)
     } else {
-        (format!("Session {}", &id[..id.len().min(8)]), TitleSource::None)
+        (format!("Session {}", id.chars().take(8).collect::<String>()), TitleSource::None)
     };
 
     Some(SessionInfo {

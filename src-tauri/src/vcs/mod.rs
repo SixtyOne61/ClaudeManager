@@ -348,12 +348,17 @@ fn write_base(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
 pub fn relative(root: &Path, path: &Path) -> String {
     let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let (r, p) = (norm(root), norm(path));
-    let r = r.trim_end_matches('/');
-    if p.len() > r.len() && p[..r.len()].eq_ignore_ascii_case(r) && p.as_bytes()[r.len()] == b'/' {
-        p[r.len() + 1..].to_string()
-    } else {
-        p
+    match strip_dir_prefix(&p, r.trim_end_matches('/')) {
+        Some(rest) => rest.to_string(),
+        None => p,
     }
+}
+
+/// Reste de `path` après `dir/`, la casse ignorée (ASCII) ; `None` si `path` n'est pas sous `dir`.
+/// Sans découper au milieu d'un caractère UTF-8.
+pub fn strip_dir_prefix<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    let head = path.get(..dir.len())?;
+    head.eq_ignore_ascii_case(dir).then(|| path[dir.len()..].strip_prefix('/')).flatten()
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +486,7 @@ mod tests {
         assert_eq!(relative(Path::new("C:\\a\\b"), Path::new("C:\\a\\b\\c\\d.rs")), "c/d.rs");
         assert_eq!(relative(Path::new("c:/a/b/"), Path::new("C:\\A\\B\\x")), "x");
         assert_eq!(relative(Path::new("C:\\a\\b"), Path::new("C:\\a\\bc\\x")), "C:/a/bc/x");
+        assert_eq!(relative(Path::new("D:/ws/Gab"), Path::new("D:/ws/Gaé/x")), "D:/ws/Gaé/x");
     }
 
     #[test]
