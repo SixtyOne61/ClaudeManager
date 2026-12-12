@@ -1,6 +1,6 @@
 # Aucune surveillance des conversations si ~/.claude/projects n'existe pas au démarrage
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 

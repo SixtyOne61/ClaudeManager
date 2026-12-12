@@ -1130,6 +1130,8 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
         }
     });
     let Ok(mut watcher) = watcher else { return };
+    // Absent tant que Claude Code n'a jamais tourné : on ne peut surveiller qu'un dossier existant.
+    let _ = std::fs::create_dir_all(&root);
     if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
         return;
     }
