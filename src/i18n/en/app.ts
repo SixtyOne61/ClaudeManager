@@ -56,6 +56,10 @@ export default {
   "app.archive.trashConfirm": "Move the archived conversation “{title}” to Trash?",
   "app.archive.trashTitle": "Delete archive",
   "app.archive.trashed": "Archive moved to Trash",
+  "app.archive.autoTrashed":
+    "{count, plural, =0 {Projects and hubs archived more than {days} days ago removed} one {# conversation archived more than {days} days ago moved to Trash} other {# conversations archived more than {days} days ago moved to Trash}}",
+  "app.archive.autoTrashErrors":
+    "{count, plural, one {# archived conversation couldn't be moved} other {# archived conversations couldn't be moved}} to Trash:\n{list}",
 
   // Hand off
   "app.handoff.cancelled": "Hand off cancelled: nothing was created or archived.",
@@ -209,6 +213,7 @@ export default {
 
   // Archive
   "app.archives.title": "Archive",
+  "app.archives.autoTrash": "Moved to Trash after {days, plural, one {# day} other {# days}} in the archive (change it in Settings › Display).",
   "app.archives.intro": "Archived conversations are stored in {path} and no longer appear in Claude Code.",
   "app.archives.projects": "Archived projects",
   "app.archives.hubs": "Archived hubs",

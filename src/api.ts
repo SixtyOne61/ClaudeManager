@@ -310,6 +310,16 @@ export interface HubCreated {
   hubId: string;
 }
 
+/** Résultat de la mise à la Corbeille automatique des archives anciennes. */
+export interface PurgeResult {
+  /** Configuration à jour, `null` si rien n'a changé. */
+  config: Config | null;
+  trashed: number;
+  /** Projets et hubs archivés oubliés. */
+  forgotten: number;
+  errors: string[];
+}
+
 export interface ArchiveEntry {
   sessionId: string;
   projectKey: string;
@@ -338,6 +348,10 @@ export interface Config {
   sleepIdleTabs?: boolean;
   /** Minutes d'inactivité avant la mise en veille (absent : 30). */
   sleepIdleMinutes?: number;
+  /** Archives anciennes mises à la Corbeille automatiquement (voir src/archivePurge.ts) ; absent : oui. */
+  archiveAutoTrash?: boolean;
+  /** Jours dans les archives avant la Corbeille (absent : 15). */
+  archiveTrashDays?: number;
   /** Notifications système (voir src/notifications.ts) ; absent : oui. */
   notificationsEnabled?: boolean;
   /** Notification à la fin d'un tour ; absent : oui. */
@@ -834,6 +848,7 @@ export const api = {
   trashSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<void>("trash_session", { projectKey, sessionId, force }),
   trashArchive: (sessionId: string) => invoke<Config>("trash_archive", { sessionId }),
+  purgeExpiredArchives: (days: number) => invoke<PurgeResult>("purge_expired_archives", { days }),
   /**
    * Erreur `SESSION_ACTIVE` si la conversation a été modifiée il y a moins de 2 minutes par
    * un autre programme. `releasedAt` : fermeture (ms) du terminal intégré de l'app pour elle.

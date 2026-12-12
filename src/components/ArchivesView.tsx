@@ -4,6 +4,7 @@
 import { ArchiveRestore, ArrowLeft, ArrowRight, FolderArchive, Trash2 } from "lucide-react";
 import type { ArchiveEntry, Config, Hub } from "../api";
 import { archivedHubs } from "../hubs";
+import { archiveTrashDays } from "../archivePurge";
 import { colorStyle, formatDate } from "../util";
 import { conversationColor } from "../sections";
 import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
@@ -46,6 +47,7 @@ export function ArchivesView({ config, onRestore, onTrash, onRestoreProject, onR
       count: x.archived.sessionIds.filter((id) => archivedIds.has(id)).length,
     }));
   const hubs = archivedHubs(config);
+  const trashDays = archiveTrashDays(config);
 
   return (
     <main className="main">
@@ -54,6 +56,7 @@ export function ArchivesView({ config, onRestore, onTrash, onRestoreProject, onR
           <h2>{t("app.archives.title")}</h2>
         </div>
         <p className="muted">{tRich("app.archives.intro", {}, { path: <code>%APPDATA%\claude-manager\archive</code> })}</p>
+        {trashDays !== null && <p className="muted">{t("app.archives.autoTrash", { days: trashDays })}</p>}
       </header>
       <div className="session-list">
         {projects.length > 0 && (

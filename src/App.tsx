@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
+import { ARCHIVE_PURGE_INTERVAL_MS, archiveTrashDays } from "./archivePurge";
 import {
   api,
   ERR_ACTIVE,
@@ -311,6 +312,29 @@ export default function App() {
       unsubscribe();
     };
   }, [refreshSkills]);
+
+  // Archives anciennes mises à la Corbeille (voir src/archivePurge.ts) : au démarrage, quand le
+  // réglage change, puis toutes les heures. Une même erreur n'est signalée qu'une fois.
+  const trashDays = archiveTrashDays(config);
+  const purgeErrorsShown = useRef(new Set<string>());
+  useEffect(() => {
+    if (trashDays === null) return;
+    const purge = async () => {
+      try {
+        const r = await api.purgeExpiredArchives(trashDays);
+        if (r.config) setConfig(r.config);
+        if (r.trashed > 0 || r.forgotten > 0) toast(t("app.archive.autoTrashed", { count: r.trashed, days: trashDays }));
+        const fresh = r.errors.filter((e) => !purgeErrorsShown.current.has(e));
+        fresh.forEach((e) => purgeErrorsShown.current.add(e));
+        if (fresh.length > 0) toast(t("app.archive.autoTrashErrors", { count: fresh.length, list: shortList(fresh.map(errorMessage)) }), true);
+      } catch (e) {
+        showError(e);
+      }
+    };
+    purge();
+    const timer = setInterval(purge, ARCHIVE_PURGE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [trashDays, toast, showError]);
 
   /** Identifiants des conversations qui ont un fichier. */
   const knownIds = useMemo(() => new Set((scan?.projects ?? []).flatMap((p) => p.sessions.map((s) => s.id))), [scan]);

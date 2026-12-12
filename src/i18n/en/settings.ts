@@ -10,6 +10,11 @@ export default {
   "settings.display.showTempProjectsHelp": "Projects located in a temporary folder, hidden by default in the sidebar.",
   "settings.display.groupTabs": "Group tabs by hub or by project",
   "settings.display.groupTabsHelp": "The tabs of open conversations, at the top of the screen, are grouped under the name of their hub, or else their project.",
+  "settings.display.archiveAutoTrash": "Move old archives to Trash",
+  "settings.display.archiveAutoTrashHelp":
+    "A conversation archived for too long goes to the Trash, where it can still be recovered. A project or hub archived for too long leaves the Archives once it has no archived conversation left (its folder is not touched). Checked at startup, then every hour.",
+  "settings.display.archiveTrashDaysBefore": "After",
+  "settings.display.archiveTrashDaysAfter": "days in the archive",
   "settings.display.sleepIdleTabs": "Put idle tabs to sleep",
   "settings.display.sleepIdleTabsHelp": "A background tab where Claude is waiting for your message frees its memory (about 200 MB): Claude Code is stopped, then restarted automatically when you return to the tab. Never during a turn, a pending permission, a hand off or a review. To exclude a conversation: right-click its tab, \"Keep awake\".",
   "settings.display.sleepMinutesBefore": "After",

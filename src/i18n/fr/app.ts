@@ -56,6 +56,10 @@ export default {
   "app.archive.trashConfirm": "Mettre la conversation archivée « {title} » à la Corbeille ?",
   "app.archive.trashTitle": "Supprimer l'archive",
   "app.archive.trashed": "Archive envoyée à la Corbeille",
+  "app.archive.autoTrashed":
+    "{count, plural, =0 {Projets et hubs archivés depuis plus de {days} jours retirés} one {# conversation archivée depuis plus de {days} jours mise à la Corbeille} other {# conversations archivées depuis plus de {days} jours mises à la Corbeille}}",
+  "app.archive.autoTrashErrors":
+    "{count, plural, one {# conversation archivée n'a pas pu être mise} other {# conversations archivées n'ont pas pu être mises}} à la Corbeille :\n{list}",
 
   // Hand off
   "app.handoff.cancelled": "Hand off annulé : rien n'a été créé ni archivé.",
@@ -209,6 +213,7 @@ export default {
 
   // Archives
   "app.archives.title": "Archives",
+  "app.archives.autoTrash": "Mises à la Corbeille après {days, plural, one {# jour} other {# jours}} dans les archives (réglable dans Réglages › Affichage).",
   "app.archives.intro": "Les conversations archivées sont rangées dans {path} et n'apparaissent plus dans Claude Code.",
   "app.archives.projects": "Projets archivés",
   "app.archives.hubs": "Hubs archivés",

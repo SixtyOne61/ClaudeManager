@@ -412,6 +412,12 @@ pub struct Config {
     pub sleep_idle_tabs: bool,
     /// Minutes d'inactivité avant la mise en veille d'un onglet.
     pub sleep_idle_minutes: u32,
+    /// Conversations archivées depuis plus de `archive_trash_days` jours mises à la Corbeille
+    /// automatiquement, avec les projets et hubs archivés vidés (activé par défaut, voir
+    /// archive_purge.rs). Plus tard, sans changer de version : champs nouveaux avec valeur par
+    /// défaut.
+    pub archive_auto_trash: bool,
+    pub archive_trash_days: u32,
     /// Notifications système (activées par défaut, voir `src/notifications.ts`) : une
     /// conversation qu'on ne regarde pas passe à l'état *à toi* ou *action requise*.
     pub notifications_enabled: bool,
@@ -461,6 +467,8 @@ impl Default for Config {
             group_tabs: true,
             sleep_idle_tabs: true,
             sleep_idle_minutes: 30,
+            archive_auto_trash: true,
+            archive_trash_days: 15,
             notifications_enabled: true,
             notify_turn_end: true,
             notify_action_required: true,

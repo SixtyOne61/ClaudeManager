@@ -105,6 +105,8 @@ let config: Config = {
   groupTabs: true,
   sleepIdleTabs: true,
   sleepIdleMinutes: 30,
+  archiveAutoTrash: true,
+  archiveTrashDays: 15,
   notificationsEnabled: true,
   notifyTurnEnd: true,
   notifyActionRequired: true,
@@ -1623,6 +1625,8 @@ export function installDevMock() {
         setTimeout(() => emit("sessions-changed", null), 300);
         return { config, archiveError: null };
       }
+      case "purge_expired_archives":
+        return { config: null, trashed: 0, forgotten: 0, errors: [] };
       case "trash_archive":
         config = { ...config, archives: config.archives.filter((x) => x.sessionId !== a.sessionId) };
         dropFromHubs(String(a.sessionId));

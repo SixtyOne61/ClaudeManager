@@ -7,6 +7,7 @@
 //! apparaît, change ou disparaît.
 
 mod activity;
+mod archive_purge;
 mod actions;
 mod attachments;
 mod chantier;
@@ -636,6 +637,48 @@ fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, S
     hubs::detach_from_archived_hub(&mut cfg, &session_id, false);
     state.save_config(&cfg)?;
     Ok(cfg.clone())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PurgeResult {
+    /// Configuration à jour, `None` si rien n'a changé.
+    config: Option<Config>,
+    /// Conversations mises à la Corbeille.
+    trashed: u32,
+    /// Projets et hubs archivés oubliés (plus aucune conversation dans les archives).
+    forgotten: u32,
+    /// Conversations restées dans les archives, avec la raison (code `archives.restoreItemFailed`).
+    errors: Vec<String>,
+}
+
+/// Met à la Corbeille les conversations archivées depuis plus de `days` jours, puis oublie
+/// les projets et hubs archivés depuis plus de `days` jours qui n'ont plus rien dans les
+/// archives (voir archive_purge.rs). Appelée par l'interface quand le réglage est activé.
+#[tauri::command(async)]
+fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResult, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let cutoff = archive_purge::cutoff(actions::now_ms(), days);
+    let (mut trashed, mut errors) = (0, Vec::new());
+    for entry in archive_purge::expired_conversations(&cfg, cutoff) {
+        match actions::trash_archive(&entry) {
+            Ok(()) => {
+                cfg.archives.retain(|a| a.session_id != entry.session_id);
+                config::detach_from_archived_project(&mut cfg, &entry.session_id, false);
+                hubs::detach_from_archived_hub(&mut cfg, &entry.session_id, false);
+                trashed += 1;
+            }
+            Err(e) => errors.push(restore_item_error(&entry.title, &e)),
+        }
+    }
+    let forgotten = archive_purge::forget_expired_containers(&mut cfg, cutoff);
+    let config = if trashed + forgotten > 0 {
+        state.save_config(&cfg)?;
+        Some(cfg.clone())
+    } else {
+        None
+    };
+    Ok(PurgeResult { config, trashed, forgotten, errors })
 }
 
 // ---------------------------------------------------------------------------
@@ -1306,6 +1349,7 @@ pub fn run() {
             restore_project,
             trash_session,
             trash_archive,
+            purge_expired_archives,
             check_open_elsewhere,
             handoff_summary,
             handoff_finish,

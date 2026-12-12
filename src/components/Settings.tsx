@@ -28,6 +28,7 @@ import {
   suggestionSettings,
 } from "../suggestions";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "../cacheWarning";
+import { ARCHIVE_TRASH_DAYS_DEFAULT, ARCHIVE_TRASH_DAYS_MAX, ARCHIVE_TRASH_DAYS_MIN, clampArchiveTrashDays } from "../archivePurge";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
@@ -120,14 +121,29 @@ export function SettingsDialog(props: {
     return clamped !== savedSleep ? (c) => ({ ...c, sleepIdleMinutes: clamped }) : null;
   };
 
+  // Jours dans les archives avant la Corbeille, enregistrés quand le champ perd le focus.
+  const savedTrashDays = clampArchiveTrashDays(config.archiveTrashDays ?? ARCHIVE_TRASH_DAYS_DEFAULT);
+  const [trashDays, setTrashDays] = useState(String(savedTrashDays));
+  const trashDaysChange = (): Change => {
+    const n = Number(trashDays);
+    if (!Number.isFinite(n) || trashDays.trim() === "") {
+      setTrashDays(String(savedTrashDays));
+      return null;
+    }
+    const clamped = clampArchiveTrashDays(n);
+    setTrashDays(String(clamped));
+    return clamped !== savedTrashDays ? (c) => ({ ...c, archiveTrashDays: clamped }) : null;
+  };
+
   const commit = (change: Change) => change && onChange(change);
   const commitThreshold = () => commit(thresholdChange());
   const commitSleep = () => commit(sleepChange());
+  const commitTrashDays = () => commit(trashDaysChange());
   const commitPrompt = () => commit(promptChange());
 
   /** Fermeture : les champs pas encore enregistrés le sont en une seule fois. */
   const close = () => {
-    const changes = [thresholdChange(), sleepChange(), promptChange()].filter((c): c is (c: Config) => Config => c !== null);
+    const changes = [thresholdChange(), sleepChange(), trashDaysChange(), promptChange()].filter((c): c is (c: Config) => Config => c !== null);
     if (changes.length) onChange((c) => changes.reduce((acc, f) => f(acc), c));
     props.onClose();
   };
@@ -214,6 +230,31 @@ export function SettingsDialog(props: {
               onBlur={commitSleep}
             />
             {t("settings.display.sleepMinutesAfter")}
+          </label>
+        </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={config.archiveAutoTrash !== false}
+              onChange={(e) => onChange((c) => ({ ...c, archiveAutoTrash: e.target.checked }))}
+            />
+            {t("settings.display.archiveAutoTrash")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.archiveAutoTrashHelp")}</small>
+          <label className="settings-inline">
+            {t("settings.display.archiveTrashDaysBefore")}
+            <input
+              type="number"
+              min={ARCHIVE_TRASH_DAYS_MIN}
+              max={ARCHIVE_TRASH_DAYS_MAX}
+              step={1}
+              value={trashDays}
+              disabled={config.archiveAutoTrash === false}
+              onChange={(e) => setTrashDays(e.target.value)}
+              onBlur={commitTrashDays}
+            />
+            {t("settings.display.archiveTrashDaysAfter")}
           </label>
         </div>
         <div className="settings-rule">
