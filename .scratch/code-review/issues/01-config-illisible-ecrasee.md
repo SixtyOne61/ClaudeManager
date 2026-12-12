@@ -1,6 +1,6 @@
 # Une config illisible est remplacée par une config vide, puis écrasée
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: haute — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 

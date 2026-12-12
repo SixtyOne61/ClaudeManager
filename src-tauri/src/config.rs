@@ -517,21 +517,52 @@ impl AppPaths {
     }
 }
 
-/// Charge la configuration. Un fichier absent donne une configuration vide ;
-/// un fichier illisible est sauvegardé à part (`config.json.bad-<date>`) au lieu d'être écrasé.
+/// Charge la configuration. Seul un fichier absent donne d'emblée une configuration vide.
+/// Une lecture qui échoue (fichier verrouillé un instant par un antivirus ou OneDrive) est
+/// retentée. Tout fichier qui n'est pas lu tel quel est d'abord copié à part
+/// (`config.json.bad-<date>`), pour qu'aucun enregistrement ne l'écrase sans trace :
+/// un fichier qui n'est pas en UTF-8 (réenregistré en ANSI) est lu en remplaçant les
+/// caractères invalides ; un JSON invalide ou un fichier toujours illisible donne une
+/// configuration vide.
 pub fn load(path: &Path) -> Config {
-    let Ok(text) = fs::read_to_string(path) else { return Config::default() };
-    match serde_json::from_str::<Config>(&text) {
-        Ok(cfg) => migrate(cfg),
-        Err(_) => {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let _ = fs::copy(path, path.with_extension(format!("json.bad-{stamp}")));
+    let mut attempt = 0;
+    let bytes = loop {
+        match fs::read(path) {
+            Ok(bytes) => break Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
+            Err(_) if attempt < 4 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(_) => break None,
+        }
+    };
+    let parsed = bytes.and_then(|bytes| {
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) => {
+                backup_unreadable(path);
+                String::from_utf8_lossy(e.as_bytes()).into_owned()
+            }
+        };
+        serde_json::from_str::<Config>(&text).ok()
+    });
+    match parsed {
+        Some(cfg) => migrate(cfg),
+        None => {
+            backup_unreadable(path);
             Config::default()
         }
     }
+}
+
+/// Copie `config.json` en `config.json.bad-<secondes>` à côté de l'original.
+fn backup_unreadable(path: &Path) {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = fs::copy(path, path.with_extension(format!("json.bad-{stamp}")));
 }
 
 /// Met une configuration lue sur disque au format courant.
@@ -685,6 +716,27 @@ mod tests {
         fs::write(&p, "{oups").unwrap();
         assert!(load(&p).categories.is_empty());
         assert!(fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("bad-")));
+    }
+
+    #[test]
+    fn non_utf8_file_is_read_and_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        // « Thé » en Windows-1252 : 0xE9 n'est pas de l'UTF-8 valide.
+        let mut ansi = br#"{"categories":[{"id":"c1","name":"Th"#.to_vec();
+        ansi.push(0xE9);
+        ansi.extend_from_slice(br#""}]}"#);
+        fs::write(&p, &ansi).unwrap();
+        let cfg = load(&p);
+        assert_eq!(cfg.categories.len(), 1);
+        assert_eq!(cfg.categories[0].id, "c1");
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("bad-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(&backups[0]).unwrap(), ansi);
     }
 
     #[test]
