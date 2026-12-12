@@ -121,6 +121,8 @@ export default {
   "chantier.queue.reason.commitFailed": "commit du ticket {ticket} impossible ({error})",
   "chantier.queue.reason.reviewNotApproved": "{ticket} review non approuvée",
   "chantier.queue.reason.reviewWaitingUser": "{ticket} review : attend ta réponse",
+  "chantier.queue.reason.reviewClosed": "la conversation du reviewer du ticket {ticket} a été fermée",
+  "chantier.queue.reason.reviewFailed": "review du ticket {ticket} impossible ({error})",
   "chantier.queue.reason.reviewerMissing": "reviewer {agent} introuvable",
   "chantier.queue.notify.title": "Chantier : {project}",
   "chantier.queue.notify.finished": "La file est terminée.",

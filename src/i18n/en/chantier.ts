@@ -121,6 +121,8 @@ export default {
   "chantier.queue.reason.commitFailed": "could not commit ticket {ticket} ({error})",
   "chantier.queue.reason.reviewNotApproved": "{ticket} review not approved",
   "chantier.queue.reason.reviewWaitingUser": "{ticket} review: waiting for your answer",
+  "chantier.queue.reason.reviewClosed": "the reviewer conversation of ticket {ticket} was closed",
+  "chantier.queue.reason.reviewFailed": "could not review ticket {ticket} ({error})",
   "chantier.queue.reason.reviewerMissing": "reviewer {agent} not found",
   "chantier.queue.notify.title": "Board: {project}",
   "chantier.queue.notify.finished": "The queue is finished.",

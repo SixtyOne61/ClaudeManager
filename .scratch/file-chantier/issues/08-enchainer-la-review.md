@@ -1,6 +1,6 @@
 # Enchaîner la review : lancement, approuvée, conflit, pauses, commit
 
-Status: ready-for-agent
+Status: done
 Blocked by: 07
 
 Spec : [../spec.md](../spec.md), section « Review avant le commit »

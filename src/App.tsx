@@ -464,6 +464,7 @@ export default function App() {
         projectPath: (key) => queueHost.current?.projectPath(key) ?? null,
         projectName: (key) => queueHost.current?.projectName(key) ?? key,
         launch: (key, path, prompt, started) => queueHost.current?.launch(key, path, prompt, started) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
+        applyConfig: (cfg) => queueHost.current?.applyConfig(cfg),
       }),
     [],
   );
@@ -747,6 +748,7 @@ export default function App() {
       return p && config ? projectName(p, config) : key;
     },
     launch: launchQueuedTicket,
+    applyConfig: setConfig,
   };
 
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {

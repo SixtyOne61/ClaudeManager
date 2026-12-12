@@ -44,6 +44,10 @@ export type QueueReason =
   | { code: "reviewNotApproved"; ticket: number }
   /** Permission ou question chez le reviewer ou l'auteur pendant la review. */
   | { code: "reviewWaitingUser"; ticket: number }
+  /** Conversation du reviewer fermée pendant la review. */
+  | { code: "reviewClosed"; ticket: number }
+  /** Review impossible à lancer (autre raison qu'un reviewer introuvable). */
+  | { code: "reviewFailed"; ticket: number; error: string }
   /** Reviewer spécialisé introuvable (agent supprimé). */
   | { code: "reviewerMissing"; agent: string };
 

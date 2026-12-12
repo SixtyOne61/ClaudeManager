@@ -8,6 +8,10 @@
 //   ticket est relu (réussi : commit puis suivant ; sinon la file s'arrête), permission ou
 //   question → pause, retour au travail → reprise, limite d'utilisation → attente, fermée →
 //   arrêt ;
+// - option « Review avant le commit » : un ticket réussi est d'abord relu en arrière-plan
+//   (`startQueueReview`, mode file) ; approuvée → commit puis suivant, non approuvée → pause
+//   (« Reprendre » commit tel quel), permission ou question chez l'auteur ou le reviewer →
+//   pause levée quand la boucle repart, l'une des deux conversations fermée → arrêt ;
 // - à l'heure de reprise après la limite, le menu de la limite est fermé (reconnu à l'écran,
 //   jamais à l'aveugle) et le message de reprise est tapé ;
 // - l'ordinateur reste éveillé tant qu'une file est en marche ;
@@ -18,22 +22,27 @@
 // - registerScreen(id, read)      lignes visibles du terminal d'une conversation (TerminalView)
 
 import { activityDisplay, getActivity, onActivityChange, type Activity } from "../../activity";
-import { api, errorMessage, type Config, type PendingPrompt } from "../../api";
+import { api, errorMessage, isUiError, type Config, type PendingPrompt, type QueueReview } from "../../api";
 import { isHandoffRunning } from "../../handoff";
 import { sendMessage } from "../../conversation";
 import { notifySystem } from "../../notify";
 import { isTerminalRunning, writeToTerminal } from "../../pty";
 import { answerKeys, CANCEL_KEYS, parseConfirmPrompt } from "../../terminalPrompt";
 import { t } from "../../i18n";
+import { loadReviewerAgents } from "../review/command";
+import { isReviewRunning, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
+import { reviewEnabled } from "../review/settings";
 import { ticketPrompt } from "./launch";
 import { ticketConversations } from "./links";
 import { chantierTemplate } from "./settings";
 import {
+  activeReview,
   clearQueue,
   commitMessage,
   isQueueActive,
   limitResumeAt,
   LIMIT_MARGIN_MS,
+  missingReviewer,
   LIMIT_RETRY_MS,
   NO_COMMIT_NOTE,
   nextStep,
@@ -60,6 +69,8 @@ export interface QueueHost {
    * premier message envoyé, ou le texte de l'erreur.
    */
   launch: (key: string, path: string, prompt: PendingPrompt, started: (sessionId: string) => void) => Promise<string | null>;
+  /** Configuration à jour renvoyée par le backend (reviewer rangé enfant de l'auteur). */
+  applyConfig: (cfg: Config) => void;
 }
 
 /** Après la fin d'un tour, délai avant de relire le ticket (écriture du fichier). */
@@ -125,6 +136,10 @@ export function reasonText(r: QueueReason): string {
       return t("chantier.queue.reason.reviewNotApproved", { ticket: n(r.ticket) });
     case "reviewWaitingUser":
       return t("chantier.queue.reason.reviewWaitingUser", { ticket: n(r.ticket) });
+    case "reviewClosed":
+      return t("chantier.queue.reason.reviewClosed", { ticket: n(r.ticket) });
+    case "reviewFailed":
+      return t("chantier.queue.reason.reviewFailed", { ticket: n(r.ticket), error: r.error });
     case "reviewerMissing":
       return t("chantier.queue.reason.reviewerMissing", { agent: r.agent });
   }
@@ -142,6 +157,15 @@ function announce(key: string, before: QueueStatus, after: QueueStatus) {
 }
 
 // ---- Avancer -------------------------------------------------------------------------------
+
+/**
+ * Un ticket occupe-t-il la file (sa conversation ou sa review tourne) ? Une review non approuvée
+ * ne l'occupe plus : elle attend « Reprendre », qui commit le travail tel quel.
+ */
+function busy(q: TicketQueue): boolean {
+  const it = runningItem(q);
+  return !!it && !(it.state === "reviewing" && it.review?.outcome === "notApproved");
+}
 
 const driving = new Set<string>();
 const driveAgain = new Set<string>();
@@ -165,7 +189,7 @@ async function drive(key: string) {
   try {
     for (let guard = 0; guard < 1000; guard++) {
       const q = getQueue(key);
-      if (!q || q.status.kind !== "running" || runningItem(q)) return;
+      if (!q || q.status.kind !== "running" || busy(q)) return;
       const path = host.projectPath(key);
       if (!path) {
         const it = q.items.find((x) => x.state === "waiting");
@@ -174,7 +198,7 @@ async function drive(key: string) {
       }
       const lots = await api.chantierRead(path).catch(() => null);
       const fresh = getQueue(key);
-      if (!lots || !fresh || fresh.status.kind !== "running" || runningItem(fresh)) return;
+      if (!lots || !fresh || fresh.status.kind !== "running" || busy(fresh)) return;
       const step = nextStep(fresh, lots);
       switch (step.kind) {
         case "wait":
@@ -189,6 +213,9 @@ async function drive(key: string) {
           dispatch(key, { type: "skip", ticket: fresh.items[step.index].ticket, as: step.as });
           continue;
         case "doneByHand":
+          await ticketSucceeded(key, fresh.items[step.index]);
+          continue;
+        case "acceptReview":
           await completeTicket(key, fresh.items[step.index]);
           continue;
         case "launch": {
@@ -205,6 +232,79 @@ async function drive(key: string) {
     driving.delete(key);
     if (driveAgain.delete(key)) scheduleDrive(key);
   }
+}
+
+/**
+ * Ticket passé à `done` : review avant le commit si elle s'applique, sinon commit (si l'option
+ * est active) et ticket suivant. Pas de review si la conversation du ticket est fermée (ticket
+ * fini à la main) : personne ne répondrait au reviewer. Déjà relu (file arrêtée pendant sa
+ * review, puis reprise) : le backend refuserait une deuxième review, le travail est commité
+ * comme une review non approuvée reprise à la main.
+ */
+async function ticketSucceeded(key: string, it: QueueItem) {
+  const q = getQueue(key);
+  const path = host?.projectPath(key);
+  if (!q || !path || !host) return;
+  const vcs = (await api.vcsDetect(path).catch(() => null))?.kind ?? null;
+  const review = activeReview(q.options, { reviewEnabled: reviewEnabled(host.config()), vcs });
+  if (!review || !it.sessionId || !isTerminalRunning(it.sessionId)) return completeTicket(key, it);
+  if (it.review) return completeTicket(key, { ...it, review: { ...it.review, outcome: it.review.outcome ?? "notApproved" } });
+  await runTicketReview(key, it, it.sessionId, path, review);
+}
+
+/** Ticket de la file `key` en review (et pas relancé entre-temps). */
+const reviewingItem = (key: string, ticket: string) => getQueue(key)?.items.find((x) => x.ticket === ticket && x.state === "reviewing");
+
+/** Review avant le commit du ticket : lancée en arrière-plan, suivie jusqu'à son issue. */
+async function runTicketReview(key: string, it: QueueItem, authorId: string, path: string, review: QueueReview) {
+  const fail = (reason: QueueReason) => dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason });
+  // Reviewer spécialisé supprimé : la file s'arrête (jamais de repli sur le reviewer de base).
+  if (review.agent) {
+    const agents = await loadReviewerAgents(path).catch(() => null);
+    const missing = agents ? missingReviewer(review, agents) : null;
+    if (missing) return fail({ code: "reviewerMissing", agent: missing });
+  }
+  let started: QueueReviewStarted;
+  try {
+    started = await startQueueReview({ authorId, cwd: path, projectKey: key, agent: review.agent });
+  } catch (e) {
+    // Rien à relire : rien à commiter non plus, le ticket est fini.
+    if (isUiError(e, "review.nothingToReview")) return completeTicket(key, it);
+    return fail({ code: "reviewFailed", ticket: it.number, error: errorMessage(e) });
+  }
+  if (started.config) host?.applyConfig(started.config);
+  if (started.reviewerId) dispatch(key, { type: "reviewStarted", ticket: it.ticket, agent: review.agent, max: started.maxIterations, reviewerId: started.reviewerId });
+  const off = subscribeReviewRun(authorId, (run) => {
+    if (run && reviewingItem(key, it.ticket)) dispatch(key, { type: "reviewIteration", ticket: it.ticket, iteration: run.iteration + 1 });
+  });
+  let outcome: QueueReviewOutcome;
+  try {
+    outcome = await started.outcome;
+  } finally {
+    off();
+  }
+  await reviewFinished(key, it.ticket, outcome, authorId, started.reviewerId);
+}
+
+/** Fin de la boucle de review d'un ticket. */
+async function reviewFinished(key: string, ticket: string, o: QueueReviewOutcome, authorId: string, reviewerId: string | null) {
+  if (o.kind === "reviewerMissing") {
+    dispatch(key, { type: "ticketFailed", ticket, reason: { code: "reviewerMissing", agent: o.agent } });
+    return;
+  }
+  const it = reviewingItem(key, ticket);
+  if (!it) return; // arrêtée (conversation fermée) ou relancée entre-temps
+  if (o.kind === "approved") {
+    dispatch(key, { type: "reviewIteration", ticket, iteration: o.iterations });
+    dispatch(key, { type: "reviewApproved", ticket });
+    const approved = reviewingItem(key, ticket);
+    if (approved) await completeTicket(key, approved);
+    return;
+  }
+  // Boucle en échec parce que l'une des deux conversations a été fermée : la file s'arrête.
+  if (!isTerminalRunning(authorId)) dispatch(key, { type: "ticketFailed", ticket, reason: { code: "closed", ticket: it.number } });
+  else if (reviewerId && !isTerminalRunning(reviewerId)) dispatch(key, { type: "ticketFailed", ticket, reason: { code: "reviewClosed", ticket: it.number } });
+  else dispatch(key, { type: "reviewRejected", ticket });
 }
 
 /** Ticket réussi : commit si l'option est active (git), puis le ticket est marqué fait. */
@@ -226,18 +326,31 @@ async function completeTicket(key: string, it: QueueItem) {
 
 // ---- Suivi de la conversation du ticket en cours ----------------------------------------------
 
-/** File et ticket en cours dont `sessionId` est la conversation (lancée par la file, ou sa suite après un hand off). */
-function itemOf(sessionId: string): { key: string; item: QueueItem } | null {
+/** Rôle d'une conversation suivie : celle du ticket, ou l'auteur / le reviewer de sa review. */
+type Role = "ticket" | "author" | "reviewer";
+
+/**
+ * File et ticket en cours dont `sessionId` est la conversation (lancée par la file, ou sa suite
+ * après un hand off), ou l'une des deux conversations de sa review en cours.
+ */
+function itemOf(sessionId: string): { key: string; item: QueueItem; role: Role } | null {
   const cfg = host?.config() ?? null;
   for (const [key, q] of allQueues()) {
     const it = runningItem(q);
-    // Ticket en review avant le commit : sa fin de tour n'est plus la fin du ticket.
-    if (!it || it.state !== "running") continue;
-    if (it.sessionId === sessionId) return { key, item: it };
+    if (!it) continue;
+    // Ticket en review avant le commit : sa fin de tour n'est plus la fin du ticket (la boucle
+    // de review suit les tours) ; une review finie ne regarde plus les conversations.
+    if (it.state === "reviewing") {
+      if (it.review?.outcome || !it.sessionId) continue;
+      if (it.sessionId === sessionId) return { key, item: it, role: "author" };
+      if (it.review?.reviewerId === sessionId) return { key, item: it, role: "reviewer" };
+      continue;
+    }
+    if (it.sessionId === sessionId) return { key, item: it, role: "ticket" };
     const links = ticketConversations(cfg, key, it.ticket);
     if (links[links.length - 1] === sessionId) {
       dispatch(key, { type: "conversation", ticket: it.ticket, sessionId });
-      return { key, item: { ...it, sessionId } };
+      return { key, item: { ...it, sessionId }, role: "ticket" };
     }
   }
   return null;
@@ -273,7 +386,7 @@ async function checkTurn(key: string, it: QueueItem, sessionId: string) {
     const lots = await api.chantierRead(path).catch(() => []);
     const tk = lots.find((l) => l.dir === it.lot)?.tickets.find((x) => x.path === it.ticket);
     if (tk?.group === "done") {
-      if (stillRunning(key, it.ticket, sessionId)) await completeTicket(key, it);
+      if (stillRunning(key, it.ticket, sessionId)) await ticketSucceeded(key, it);
       return;
     }
   }
@@ -293,7 +406,8 @@ async function rateLimited(key: string, it: QueueItem) {
 function onActivity(sessionId: string, next: Activity | null) {
   const found = itemOf(sessionId);
   if (!found) return;
-  const { key, item } = found;
+  const { key, item, role } = found;
+  if (role !== "ticket") return onReviewActivity(key, item, role, sessionId, next);
   if (!next) {
     clearTimeout(turnChecks.get(sessionId));
     if (isHandoffRunning(sessionId)) return; // la suite va la remplacer
@@ -314,6 +428,34 @@ function onActivity(sessionId: string, next: Activity | null) {
   else if (next.kind === "error" && next.detail === "rate_limit") void rateLimited(key, item);
   else if (next.kind === "error") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "turnError", ticket: item.number } });
   else if (activityDisplay(next) === "action") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "waitingUser", ticket: item.number } });
+}
+
+/**
+ * Pendant la review d'un ticket : l'auteur ou le reviewer attend une réponse → pause, levée quand
+ * il retravaille ; l'un des deux fermé → arrêt. Les fins de tour sont l'affaire de la boucle.
+ */
+function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: string, next: Activity | null) {
+  if (!item.sessionId || !isReviewRunning(item.sessionId)) return; // boucle finie : voir reviewFinished
+  if (!next) {
+    setTimeout(() => {
+      const cur = reviewingItem(key, item.ticket);
+      if (getActivity(sessionId) || !cur || cur.review?.outcome || isTerminalRunning(sessionId)) return;
+      const reason: QueueReason = role === "author" ? { code: "closed", ticket: item.number } : { code: "reviewClosed", ticket: item.number };
+      dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason });
+    }, CLOSED_SETTLE_MS);
+    return;
+  }
+  if (next.state === "running") {
+    dispatch(key, { type: "working", ticket: item.ticket });
+    return;
+  }
+  if (next.state !== "waiting" || next.kind === "turn") return;
+  // Limite d'utilisation pendant la review : reprise automatique au ticket 09 ; en attendant, la
+  // file attend que l'utilisateur relance la conversation.
+  if (next.kind === "error" && next.detail === "rate_limit") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "limit" } });
+  else if (next.kind === "error" || activityDisplay(next) === "action") {
+    dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "reviewWaitingUser", ticket: item.number } });
+  }
 }
 
 // ---- Limite d'utilisation ------------------------------------------------------------------
@@ -393,7 +535,7 @@ function onQueuesChanged() {
       const until = q.status.until;
       limitTimers.set(key, { until, timer: setTimeout(() => void resumeAfterLimit(key), Math.max(0, until - Date.now())) });
     }
-    if (q.status.kind === "running" && !runningItem(q)) scheduleDrive(key);
+    if (q.status.kind === "running" && !busy(q)) scheduleDrive(key);
     // File terminée : elle se vide d'elle-même (la notification est déjà partie).
     if (q.status.kind === "finished") updateQueue(key, (x) => (x && x.status.kind === "finished" ? clearQueue(x) : x));
   }
@@ -403,13 +545,24 @@ function onQueuesChanged() {
 
 /**
  * Démarrer / Reprendre. Un ticket resté en cours (app redémarrée, pause) est rattrapé : sa
- * conversation fermée → il sera relancé ; sinon son état actuel est pris en compte.
+ * conversation fermée → il sera relancé ; sinon son état actuel est pris en compte. Une review
+ * non approuvée : son travail est commité tel quel. Une review qui ne tourne plus (app
+ * redémarrée en pleine boucle) devient non approuvée : la file reste en pause, et un nouveau
+ * « Reprendre » commit le travail tel quel.
  */
 export function startQueue(key: string) {
   const q = getQueue(key);
   if (!q) return;
   const it = runningItem(q);
   const id = it?.sessionId;
+  if (it?.state === "reviewing") {
+    if (!it.review?.outcome && !(id && isReviewRunning(id))) {
+      dispatch(key, { type: "reviewRejected", ticket: it.ticket });
+      return;
+    }
+    dispatch(key, { type: "start" });
+    return;
+  }
   if (it && (!id || !getActivity(id))) dispatch(key, { type: "requeue", ticket: it.ticket });
   dispatch(key, { type: "start" });
   if (it && id && getActivity(id)) onActivity(id, getActivity(id));
