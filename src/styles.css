@@ -985,7 +985,11 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .settings-field input:focus { border-color: var(--accent); }
 
 /* ---------- Module Review (voir src/modules/review/) ---------- */
-.review-settings-project-heading { margin-top: 18px; }
+.settings-subtabs { display: flex; gap: 2px; margin: 4px 0 14px; border-bottom: 1px solid var(--border); }
+.settings-subtab { padding: 6px 12px; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 13px; }
+.settings-subtab:hover { color: var(--text); }
+.settings-subtab.active { color: var(--text); border-bottom-color: var(--accent); }
+.review-settings-project-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; }
 .review-settings-configured { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .review-settings-configured li { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-elev-2); }
 .review-settings-configured li.active { outline: 1px solid var(--accent); }
@@ -996,7 +1000,6 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .reviewer-agents .settings-field select { max-width: 280px; }
 .reviewer-agents-list { list-style: none; margin: 4px 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .reviewer-agents-list li { display: flex; align-items: flex-start; gap: 4px; padding: 5px 8px; border-radius: 6px; background: var(--bg-elev-2); }
-.reviewer-agents-list li.active { outline: 1px solid var(--accent); }
 .reviewer-agents-list li.dimmed .reviewer-agents-name { opacity: .6; }
 .reviewer-agents-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .reviewer-agents-name { font-weight: 600; }

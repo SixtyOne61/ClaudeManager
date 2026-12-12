@@ -1,6 +1,9 @@
 // Section « Reviewers spécialisés » de l'onglet Review des réglages (voir
 // .scratch/reviewers-specialises/spec.md et ADR 0010) : liste des agents de Claude Code
 // personnels puis du projet choisi, création, modification, suppression, ouverture du fichier.
+// Pendant une création ou une modification, la liste est masquée (elle revient à l'enregistrement
+// ou à l'annulation) ; le choix du projet reste affiché pendant une création, pour l'emplacement
+// « ce projet ».
 // L'app n'écrit un fichier d'agent que sur Enregistrer ou Supprimer ; le backend conserve tout ce
 // que l'éditeur ne connaît pas (src-tauri/src/review/agents.rs).
 
@@ -100,9 +103,10 @@ export function ReviewerAgentsEditor(props: {
     startCreate();
   }, [props.initialCreate, props.defaultPitch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Autre projet : le formulaire en cours ne vaut plus (emplacement « ce projet »).
+  // Autre projet : un reviewer ouvert en modification ne vaut plus. Une création est gardée : son
+  // emplacement « ce projet » suit le projet choisi, affiché dans le formulaire.
   useEffect(() => {
-    setEditing((e) => (e && (e.path !== null || e.form.location === "project") ? null : e));
+    setEditing((e) => (e && e.path !== null ? null : e));
   }, [projectKey]);
 
   const startEdit = async (a: ReviewerAgent) => {
@@ -188,43 +192,42 @@ export function ReviewerAgentsEditor(props: {
 
   return (
     <div className="settings-rule reviewer-agents" id="review-agents">
-      <strong className="settings-subheading">{t("review.agents.title")}</strong>
       <small className="settings-rule-help">{t("review.agents.help")}</small>
-      <label className="settings-field">
-        {t("review.agents.project")}
-        <select className="select" value={projectKey} onChange={(e) => setProjectKey(e.target.value)}>
-          <option value="">{t("review.agents.projectNone")}</option>
-          {projects.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      {(!editing || editing.path === null) && (
+        <label className="settings-field">
+          {t("review.agents.project")}
+          <select className="select" value={projectKey} onChange={(e) => setProjectKey(e.target.value)}>
+            <option value="">{t("review.agents.projectNone")}</option>
+            {projects.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
-      {loading && agents.length === 0 ? (
+      {editing ? null : loading && agents.length === 0 ? (
         <small className="settings-rule-help">{t("review.agents.loading")}</small>
       ) : agents.length === 0 ? (
         <small className="settings-rule-help">{t(project ? "review.agents.empty" : "review.agents.emptyPersonal")}</small>
       ) : (
         <ul className="reviewer-agents-list" aria-label={t("review.agents.title")}>
           {agents.map((a) => {
-            const active = editing?.path === a.path;
             return (
-              <li key={a.path} className={(active ? "active" : "") + (a.masked || a.error ? " dimmed" : "")}>
+              <li key={a.path} className={a.masked || a.error ? "dimmed" : undefined}>
                 <div className="reviewer-agents-main">
-                  <span className="reviewer-agents-name">{a.name}</span>
+                  <span className="reviewer-agents-name" title={a.path}>
+                    {a.name}
+                  </span>
                   <span className="reviewer-agents-badge">{t(a.location === "project" ? "review.menu.project" : "review.menu.personal")}</span>
                   <span className="reviewer-agents-model">{a.model ?? t("review.agents.modelInherited")}</span>
                   {a.masked && <span className="reviewer-agents-warn">{t("review.agents.masked")}</span>}
                   {a.error && <span className="reviewer-agents-error">{t(`review.agents.error.${a.error}`)}</span>}
                   {a.description && <span className="reviewer-agents-desc">{a.description}</span>}
-                  <span className="reviewer-agents-path" title={a.path}>
-                    {a.path}
-                  </span>
                 </div>
                 {!a.error && (
-                  <button type="button" className={active ? "icon-btn bare on" : "icon-btn bare"} title={t("review.agents.edit")} onClick={() => (active ? setEditing(null) : void startEdit(a))}>
+                  <button type="button" className="icon-btn bare" title={t("review.agents.edit")} onClick={() => void startEdit(a)}>
                     <Pencil size={13} />
                   </button>
                 )}

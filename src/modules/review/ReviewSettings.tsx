@@ -1,6 +1,9 @@
-// Onglet « Review » des réglages, visible quand le module est activé : pitch de base du
-// reviewer, reviewers spécialisés (ReviewerAgentsEditor), nombre maximum d'itérations, modèle, puis la liste des projets ayant des réglages propres
-// (ajout au pitch, modèle, gestionnaire de versions, outils de diff), avec un bouton pour en ajouter un.
+// Onglet « Review » des réglages, visible quand le module est activé, en trois sous-onglets :
+// Général (pitch de base du reviewer, modèle, nombre maximum d'itérations), Reviewers (reviewers
+// spécialisés, voir ReviewerAgentsEditor) et Projets (projets ayant des réglages propres : ajout au
+// pitch, modèle, vérification, gestionnaire de versions, outils de diff ; bouton pour en ajouter un).
+// Les trois sous-onglets restent montés (les inactifs sont masqués) : un reviewer en cours de
+// création ou de modification, qui ne s'écrit que sur Enregistrer, survit à un changement d'onglet.
 
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Pencil, Plus, Trash2 } from "lucide-react";
@@ -27,6 +30,23 @@ import {
 } from "./settings";
 
 type OnChange = (change: (c: Config) => Config) => void;
+
+type Section = "general" | "reviewers" | "projects";
+const SECTIONS: Section[] = ["general", "reviewers", "projects"];
+/** Libellés écrits en entier, pour la vérification du catalogue. */
+const sectionLabel = (s: Section) =>
+  s === "general" ? t("review.settings.section.general") : s === "reviewers" ? t("review.settings.section.reviewers") : t("review.settings.section.projects");
+const SECTION_PREF = "claudeManager.reviewSettingsSection";
+
+function loadSection(): Section {
+  try {
+    const v = localStorage.getItem(SECTION_PREF);
+    if (SECTIONS.includes(v as Section)) return v as Section;
+  } catch {
+    /* stockage indisponible */
+  }
+  return "general";
+}
 
 /** Ouverture depuis le menu de `/pair-review ` : section des reviewers, sur le projet de la conversation. */
 export interface ReviewersFocus {
@@ -73,11 +93,16 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
   );
   const [projectKey, setProjectKey] = useState<string>("");
 
-  // Ouvert depuis le menu des reviewers : la section est amenée à l'écran.
-  const agentsRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (props.reviewers) agentsRef.current?.scrollIntoView({ block: "start" });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Ouvert depuis le menu des reviewers : sous-onglet Reviewers ; sinon le dernier consulté.
+  const [section, setSection] = useState<Section>(() => (props.reviewers ? "reviewers" : loadSection()));
+  const pickSection = (s: Section) => {
+    setSection(s);
+    try {
+      localStorage.setItem(SECTION_PREF, s);
+    } catch {
+      /* stockage indisponible */
+    }
+  };
   const project = projects.find((p) => p.key === projectKey) ?? null;
   const configured = projects.filter((p) => hasProjectReviewConfig(config, p.key));
   // Le projet en cours d'ajout figure dans la liste tant qu'il est édité, même sans réglage encore.
@@ -113,32 +138,71 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
       <h3 className="settings-heading">{t("review.settings.title")}</h3>
       <p className="settings-help">{t("review.settings.help")}</p>
 
-      <div className="settings-rule">
-        <strong className="settings-subheading">{t("review.settings.basePitch")}</strong>
-        <textarea
-          className="settings-textarea"
-          rows={8}
-          value={pitch}
-          onChange={(e) => setPitch(e.target.value)}
-          onBlur={commitPitch}
-          aria-label={t("review.settings.basePitch")}
-        />
-        <div className="settings-inline-actions">
-          <button
-            type="button"
-            className="btn small ghost"
-            disabled={settings.basePitch === null}
-            onClick={() => {
-              setPitch(defaultPitch);
-              onChange((c) => setReviewBasePitch(c, null));
-            }}
-          >
-            {t("review.settings.resetPitch")}
+      <div className="settings-subtabs" role="tablist">
+        {SECTIONS.map((s) => (
+          <button key={s} type="button" role="tab" aria-selected={section === s} className={section === s ? "settings-subtab active" : "settings-subtab"} onClick={() => pickSection(s)}>
+            {sectionLabel(s)}
           </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" hidden={section !== "general"}>
+        <div className="settings-rule">
+          <strong className="settings-subheading">{t("review.settings.basePitch")}</strong>
+          <textarea
+            className="settings-textarea"
+            rows={8}
+            value={pitch}
+            onChange={(e) => setPitch(e.target.value)}
+            onBlur={commitPitch}
+            aria-label={t("review.settings.basePitch")}
+          />
+          <div className="settings-inline-actions">
+            <button
+              type="button"
+              className="btn small ghost"
+              disabled={settings.basePitch === null}
+              onClick={() => {
+                setPitch(defaultPitch);
+                onChange((c) => setReviewBasePitch(c, null));
+              }}
+            >
+              {t("review.settings.resetPitch")}
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-rule">
+          <ModelField
+            label={t("review.settings.model")}
+            placeholder={t("review.settings.modelDefault", { model: defaultModel })}
+            value={settings.model ?? ""}
+            onCommit={(m) => onChange((c) => setReviewModel(c, m))}
+          />
+          <small className="settings-rule-help">{t("review.settings.modelCost")}</small>
+          <div className="settings-inline-actions">
+            <button type="button" className="btn small ghost" disabled={!settings.model} onClick={() => onChange((c) => setReviewModel(c, ""))}>
+              {t("review.settings.resetModel")}
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-rule">
+          <NumberSetting
+            before={t("review.settings.maxIterationsBefore")}
+            after={t("review.settings.maxIterationsAfter")}
+            min={REVIEW_MAX_ITERATIONS_MIN}
+            max={REVIEW_MAX_ITERATIONS_MAX}
+            step={1}
+            value={settings.maxIterations}
+            disabled={false}
+            onCommit={(n) => onChange((c) => setReviewMaxIterations(c, n))}
+          />
+          <small className="settings-rule-help">{t("review.settings.maxIterationsHelp")}</small>
         </div>
       </div>
 
-      <div ref={agentsRef}>
+      <div role="tabpanel" hidden={section !== "reviewers"}>
         <ReviewerAgentsEditor
           projects={projects}
           initialProjectKey={props.reviewers?.projectKey}
@@ -148,96 +212,74 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
         />
       </div>
 
-      <div className="settings-rule">
-        <NumberSetting
-          before={t("review.settings.maxIterationsBefore")}
-          after={t("review.settings.maxIterationsAfter")}
-          min={REVIEW_MAX_ITERATIONS_MIN}
-          max={REVIEW_MAX_ITERATIONS_MAX}
-          step={1}
-          value={settings.maxIterations}
-          disabled={false}
-          onCommit={(n) => onChange((c) => setReviewMaxIterations(c, n))}
-        />
-        <small className="settings-rule-help">{t("review.settings.maxIterationsHelp")}</small>
-      </div>
-
-      <div className="settings-rule">
-        <ModelField
-          label={t("review.settings.model")}
-          placeholder={t("review.settings.modelDefault", { model: defaultModel })}
-          value={settings.model ?? ""}
-          onCommit={(m) => onChange((c) => setReviewModel(c, m))}
-        />
-        <small className="settings-rule-help">{t("review.settings.modelCost")}</small>
-        <div className="settings-inline-actions">
-          <button type="button" className="btn small ghost" disabled={!settings.model} onClick={() => onChange((c) => setReviewModel(c, ""))}>
-            {t("review.settings.resetModel")}
-          </button>
-        </div>
-      </div>
-
-      <h4 className="settings-heading review-settings-project-heading">{t("review.settings.projectTitle")}</h4>
-      {listed.length > 0 && (
-        <ul className="review-settings-configured" aria-label={t("review.settings.projectConfigured")}>
-          {listed.map((p) => {
-            const isNew = !hasProjectReviewConfig(config, p.key);
-            const active = p.key === projectKey;
-            return (
-              <li key={p.key} className={active ? "active" : undefined}>
-                <span className="review-settings-configured-name">{p.name}</span>
-                {isNew && <span className="review-settings-configured-new">{t("review.settings.projectNew")}</span>}
-                <button
-                  type="button"
-                  className={active ? "icon-btn bare on" : "icon-btn bare"}
-                  title={t(active ? "review.settings.projectEditClose" : "review.settings.projectEdit")}
-                  onClick={() => setProjectKey(active ? "" : p.key)}
-                >
-                  <Pencil size={13} />
-                </button>
-                {!isNew && (
-                  <button type="button" className="icon-btn danger" title={t("review.settings.projectClear")} onClick={() => clearProject(p)}>
-                    <Trash2 size={13} />
+      <div role="tabpanel" hidden={section !== "projects"}>
+        <p className="settings-help">{t("review.settings.projectHelp")}</p>
+        {listed.length > 0 && (
+          <ul className="review-settings-configured" aria-label={t("review.settings.projectConfigured")}>
+            {listed.map((p) => {
+              const isNew = !hasProjectReviewConfig(config, p.key);
+              const active = p.key === projectKey;
+              return (
+                <li key={p.key} className={active ? "active" : undefined}>
+                  <span className="review-settings-configured-name">{p.name}</span>
+                  {isNew && <span className="review-settings-configured-new">{t("review.settings.projectNew")}</span>}
+                  <button
+                    type="button"
+                    className={active ? "icon-btn bare on" : "icon-btn bare"}
+                    title={t(active ? "review.settings.projectEditClose" : "review.settings.projectEdit")}
+                    onClick={() => setProjectKey(active ? "" : p.key)}
+                  >
+                    <Pencil size={13} />
                   </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {addable.length > 0 && (
-        <div className="settings-inline-actions review-settings-add">
-          {adding ? (
-            <select
-              ref={addSelect}
-              className="select"
-              value=""
-              autoFocus
-              onChange={(e) => {
-                setProjectKey(e.target.value);
-                setAdding(false);
-              }}
-              onBlur={() => setAdding(false)}
-              onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
-              aria-label={t("review.settings.projectChoose")}
-            >
-              <option value="" disabled>
-                {t("review.settings.projectChoose")}
-              </option>
-              {addable.map((p) => (
-                <option key={p.key} value={p.key}>
-                  {p.name}
+                  {!isNew && (
+                    <button type="button" className="icon-btn danger" title={t("review.settings.projectClear")} onClick={() => clearProject(p)}>
+                      <Trash2 size={13} />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {addable.length > 0 && (
+          <div className="settings-inline-actions review-settings-add">
+            {adding ? (
+              <select
+                ref={addSelect}
+                className="select"
+                value=""
+                autoFocus
+                onChange={(e) => {
+                  setProjectKey(e.target.value);
+                  setAdding(false);
+                }}
+                onBlur={() => setAdding(false)}
+                onKeyDown={(e) => e.key === "Escape" && setAdding(false)}
+                aria-label={t("review.settings.projectChoose")}
+              >
+                <option value="" disabled>
+                  {t("review.settings.projectChoose")}
                 </option>
-              ))}
-            </select>
-          ) : (
-            <button type="button" className="btn small ghost" onClick={() => setAdding(true)}>
-              <Plus size={13} /> {t("review.settings.projectAdd")}
-            </button>
-          )}
-        </div>
-      )}
-      {project && <ProjectSection key={project.key} config={config} projectKey={project.key} path={project.path} onChange={onChange} />}
+                {addable.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <button type="button" className="btn small ghost" onClick={() => setAdding(true)}>
+                <Plus size={13} /> {t("review.settings.projectAdd")}
+              </button>
+            )}
+          </div>
+        )}
+        {project && (
+          <div className="review-settings-project-card">
+            <strong className="settings-subheading">{t("review.settings.projectCardTitle", { name: project.name })}</strong>
+            <ProjectSection key={project.key} config={config} projectKey={project.key} path={project.path} onChange={onChange} />
+          </div>
+        )}
+      </div>
     </>
   );
 }

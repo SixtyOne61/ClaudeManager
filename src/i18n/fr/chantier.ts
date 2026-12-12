@@ -91,7 +91,6 @@ export default {
   "chantier.queue.option.reviewBase": "Reviewer de base",
   "chantier.queue.option.reviewNeedsCommit": "nécessite un commit par ticket",
   "chantier.queue.option.reviewMissing": "{agent} (introuvable)",
-  "chantier.queue.option.reviewOffHint": "Proposée seulement si le module Review est activé",
   "chantier.queue.item.waiting": "En attente",
   "chantier.queue.item.running": "En cours",
   "chantier.queue.item.done": "Fait",
