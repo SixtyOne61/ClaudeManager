@@ -38,6 +38,7 @@ export default {
   "error.projects.folderMissing": "Ce dossier n'existe pas : {path}",
   "error.projectSettings.invalidJson": "{path} n'est pas un JSON valide : {detail}",
   "error.projectSettings.createDirFailed": "Impossible de créer {path} : {detail}",
+  "error.projectSettings.readFailed": "Impossible de lire {path} : {detail}",
   "error.projectSettings.writeFailed": "Impossible d'écrire {path} : {detail}",
   "error.pty.invalidWorktreeName": "Nom de worktree invalide : « {name} ». Utilisez des lettres, chiffres, « - », « _ » ou « . » (sans espace, 64 caractères au plus).",
   "error.pty.claudeMissing": "Claude Code (la commande « claude ») est introuvable.\nInstallez-le (par exemple, {platform, select, windows {dans PowerShell : irm https://claude.ai/install.ps1 | iex} other {dans un terminal : curl -fsSL https://claude.ai/install.sh | bash}} ; voir la documentation de Claude Code), vérifiez que « claude » fonctionne dans un terminal, puis redémarrez Claude Manager.",

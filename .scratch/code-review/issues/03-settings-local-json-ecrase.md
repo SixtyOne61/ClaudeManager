@@ -1,6 +1,6 @@
 # settings.local.json du projet écrasé si sa lecture échoue
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 

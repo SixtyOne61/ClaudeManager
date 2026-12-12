@@ -7,12 +7,14 @@ use std::fs;
 use std::path::Path;
 
 /// Réglages personnels du projet (objet vide si le fichier est absent ou vide).
+/// Toute autre erreur de lecture (encodage, verrou, droits) est remontée : la traiter
+/// comme un fichier vide ferait perdre les autres réglages à la prochaine écriture.
 fn read_local(file: &Path) -> Result<Map<String, Value>, String> {
     match fs::read_to_string(file) {
-        Ok(text) if !text.trim().is_empty() => {
-            serde_json::from_str(&text).map_err(|e| failed("projectSettings.invalidJson", file, e))
-        }
-        _ => Ok(Map::new()),
+        Ok(text) if text.trim().is_empty() => Ok(Map::new()),
+        Ok(text) => serde_json::from_str(&text).map_err(|e| failed("projectSettings.invalidJson", file, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(failed("projectSettings.readFailed", file, e)),
     }
 }
 
@@ -47,7 +49,8 @@ pub fn update_language(project_dir: &Path, language: Option<&str>) -> Result<(),
     }
     fs::create_dir_all(&dir).map_err(|e| failed("projectSettings.createDirFailed", &dir, e))?;
     let text = serde_json::to_string_pretty(&Value::Object(settings)).unwrap();
-    fs::write(&file, text + "\n").map_err(|e| failed("projectSettings.writeFailed", &file, e))
+    crate::config::write_atomic(&file, (text + "\n").as_bytes())
+        .map_err(|e| failed("projectSettings.writeFailed", &file, e))
 }
 
 /// Erreur codée avec le chemin concerné et le détail technique.
@@ -123,5 +126,21 @@ mod tests {
         fs::write(&file, "{ pas du json").unwrap();
         assert!(set_language(tmp.path(), "french").is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ pas du json");
+    }
+
+    #[test]
+    fn refuse_un_fichier_illisible_sans_l_ecraser() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join(".claude")).unwrap();
+        let file = tmp.path().join(".claude/settings.local.json");
+        // UTF-16 LE avec BOM, comme l'écrit `>` sous PowerShell 5.1 : pas de l'UTF-8.
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(r#"{"permissions":{}}"#.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        fs::write(&file, &utf16).unwrap();
+        assert!(language(tmp.path()).is_err());
+        assert!(set_language(tmp.path(), "french").is_err());
+        assert_eq!(fs::read(&file).unwrap(), utf16);
     }
 }
