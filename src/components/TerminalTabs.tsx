@@ -120,7 +120,14 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       aria-selected={active === t.sessionId}
       className={"terminal-tab" + (active === t.sessionId ? " active" : "")}
       onClick={() => onSelect(t.sessionId)}
-      onAuxClick={(e) => e.button === 1 && onClose(t)}
+      // Clic molette : ferme l'onglet. La barre défile (overflow-x), donc sans preventDefault
+      // l'appui molette y lance le défilement automatique et le clic n'arrive jamais.
+      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+      onAuxClick={(e) => {
+        if (e.button !== 1) return;
+        e.preventDefault();
+        onClose(t);
+      }}
       onContextMenu={
         onExport || onDuplicate || onToggleKeepAwake
           ? (e) => {
