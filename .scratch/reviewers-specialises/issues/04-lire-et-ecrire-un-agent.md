@@ -1,6 +1,6 @@
 # Lire et écrire un fichier d'agent sans rien perdre
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Spec : [../spec.md](../spec.md) · Décision : [ADR 0010](../../../docs/adr/0010-l-app-ecrit-les-agents-de-claude-code.md)

@@ -187,10 +187,65 @@ pub mod commands {
         reviewer_agents(&app, cwd.as_deref().unwrap_or(""))
     }
 
+    fn claude_dir(app: &AppHandle) -> std::path::PathBuf {
+        app.state::<crate::AppState>().paths.claude_projects.parent().map(std::path::Path::to_path_buf).unwrap_or_default()
+    }
+
     fn reviewer_agents(app: &AppHandle, cwd: &str) -> Vec<super::agents::ReviewerAgent> {
-        let claude_dir = app.state::<crate::AppState>().paths.claude_projects.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
         let cwd_path = Some(std::path::Path::new(cwd)).filter(|p| !cwd.is_empty() && p.is_dir());
-        super::agents::discover(&claude_dir, cwd_path)
+        super::agents::discover(&claude_dir(app), cwd_path)
+    }
+
+    /// Workspace p4 du dossier `path` (préférences du projet de ce dossier comprises), sinon
+    /// `None` : en git ou sans gestion de versions, un fichier d'agent est seulement écrit.
+    /// Dossier absent (`.claude/agents` à créer) : son premier parent existant.
+    fn p4_repo(app: &AppHandle, path: &std::path::Path) -> Option<vcs::Repo> {
+        let dir = std::iter::successors(Some(path), |d| d.parent()).find(|d| d.is_dir())?;
+        let repo = vcs::commands::repo(app, &dir.to_string_lossy());
+        (repo.kind == Kind::P4).then_some(repo)
+    }
+
+    /// Fichier d'agent ouvert dans l'éditeur des reviewers : champs et empreinte du contenu.
+    #[tauri::command(async)]
+    pub fn read_reviewer_agent(path: String) -> Result<super::agents::OpenedAgent, String> {
+        super::agents::open(std::path::Path::new(&path))
+    }
+
+    /// Enregistre un reviewer (ADR 0010) : création (`original_path` absent) dans `location`
+    /// (`.claude/agents` de `cwd` pour le projet), ou modification d'`original_path`, refusée si
+    /// le fichier n'a plus l'empreinte `fingerprint`. Renommer = nouveau fichier, ancien supprimé.
+    /// En p4 : ouvert dans la changelist par défaut (voir [`super::agents::apply_save`]).
+    #[tauri::command(async)]
+    pub fn save_reviewer_agent(
+        app: AppHandle,
+        location: super::agents::Location,
+        cwd: Option<String>,
+        original_path: Option<String>,
+        fields: super::agents::AgentFields,
+        fingerprint: Option<String>,
+    ) -> Result<super::agents::Saved, String> {
+        let cwd = cwd.filter(|c| !c.is_empty()).map(std::path::PathBuf::from);
+        let original = original_path.filter(|p| !p.is_empty()).map(std::path::PathBuf::from);
+        let plan = super::agents::plan_save(&claude_dir(&app), location, cwd.as_deref(), original.as_deref(), &fields, fingerprint.as_deref())?;
+        // Agent du projet : le dossier du projet, pour que ses préférences (gestion de versions
+        // forcée) s'appliquent ; agent personnel : son dossier.
+        let vcs_dir = match (location, &cwd) {
+            (super::agents::Location::Project, Some(cwd)) => cwd.clone(),
+            _ => plan.target.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        };
+        let repo = p4_repo(&app, &vcs_dir);
+        let p4 = repo.as_ref().map(super::agents::RepoP4);
+        super::agents::apply_save(&plan, p4.as_ref().map(|p| p as &dyn super::agents::P4))
+    }
+
+    /// Supprime un reviewer s'il a toujours l'empreinte `fingerprint` (p4 : `p4 delete` dans la
+    /// changelist par défaut).
+    #[tauri::command(async)]
+    pub fn delete_reviewer_agent(app: AppHandle, path: String, fingerprint: String) -> Result<super::agents::VcsReport, String> {
+        let path = std::path::PathBuf::from(path);
+        let repo = path.parent().and_then(|dir| p4_repo(&app, dir));
+        let p4 = repo.as_ref().map(super::agents::RepoP4);
+        super::agents::delete(&path, &claude_dir(&app), &fingerprint, p4.as_ref().map(|p| p as &dyn super::agents::P4))
     }
 
     /// Reviewer spécialisé utilisable de ce nom (ni masqué, ni en erreur), comparé tel quel.

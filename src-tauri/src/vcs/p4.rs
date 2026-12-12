@@ -393,6 +393,36 @@ pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<()
     Ok(())
 }
 
+/// Un fichier local vu du serveur.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileState {
+    /// Le fichier a une révision au dépôt, non supprimée à la tête.
+    pub tracked: bool,
+    /// Action si le fichier est ouvert (`edit`, `add`, `move/add`…), dans une changelist ou une autre.
+    pub opened: Option<String>,
+}
+
+/// État de `path` (chemin local). Fichier inconnu du serveur : ni suivi ni ouvert.
+pub fn file_state(repo: &Repo, path: &str) -> Result<FileState, String> {
+    let recs = p4(&repo.root, &["fstat", "-T", "headRev,headAction,action", path], None).map_err(|e| raw_error(&e))?;
+    let Some(rec) = recs.first() else { return Ok(FileState::default()) };
+    let head_action = field(rec, "headAction");
+    Ok(FileState {
+        tracked: !field(rec, "headRev").is_empty() && !head_action.contains("delete"),
+        opened: Some(field(rec, "action").to_string()).filter(|a| !a.is_empty()),
+    })
+}
+
+/// `p4 move -c <change> <from> <to>` (fichier déjà ouvert). Erreur : texte brut du serveur.
+pub fn move_file(repo: &Repo, change: &str, from: &str, to: &str) -> Result<(), String> {
+    p4(&repo.root, &["move", "-c", change, from, to], None).map(|_| ()).map_err(|e| raw_error(&e))
+}
+
+/// `p4 revert <fichier>` : annule l'ouverture (un fichier ouvert en ajout reste sur le disque).
+pub fn revert_file(repo: &Repo, path: &str) -> Result<(), String> {
+    p4(&repo.root, &["revert", path], None).map(|_| ()).map_err(|e| raw_error(&e))
+}
+
 /// Version de base (`#have`, la révision dont le workspace est parti) d'un fichier **modifié**
 /// (`rel_path` : relatif au dossier du projet), écrite dans `dest_dir` sous `<nom>#<have>.<ext>`.
 /// Fichier ajouté, supprimé ou absent du dépôt : erreur.

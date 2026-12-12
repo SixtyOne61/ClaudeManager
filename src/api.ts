@@ -511,6 +511,30 @@ export interface ReviewerAgent {
   error: "unreadable" | "missingHeader" | "invalidHeader" | null;
 }
 
+/** Champs d'un reviewer dans l'éditeur (le reste du fichier est conservé tel quel). */
+export interface ReviewerAgentFields {
+  name: string;
+  description: string;
+  /** null : pas de ligne `model:`, modèle des réglages Review. */
+  model: string | null;
+  /** Corps du fichier (fins de ligne `\n`). */
+  prompt: string;
+}
+
+/** Fichier d'agent ouvert dans l'éditeur ; `fingerprint` est à renvoyer pour enregistrer. */
+export interface OpenedReviewerAgent {
+  path: string;
+  fields: ReviewerAgentFields;
+  fingerprint: string;
+}
+
+/** Commandes p4 passées par l'app sur un fichier d'agent (changelist par défaut). */
+export interface ReviewerAgentVcs {
+  actions: { verb: "edit" | "add" | "move" | "delete" | "revert"; path: string }[];
+  /** Erreur p4 après l'écriture (fichier écrit mais pas ajouté), texte brut. */
+  error: string | null;
+}
+
 /** Reviewer proposé dans le menu de `/pair-review`. */
 export function reviewerAgentUsable(a: ReviewerAgent): boolean {
   return !a.masked && a.error === null;
@@ -700,6 +724,20 @@ export const api = {
    * du projet, y compris les masqués et ceux en erreur (voir `ReviewerAgent.usable`).
    */
   listReviewerAgents: (cwd: string | null) => invoke<ReviewerAgent[]>("list_reviewer_agents", { cwd }),
+  readReviewerAgent: (path: string) => invoke<OpenedReviewerAgent>("read_reviewer_agent", { path }),
+  /**
+   * Crée (`originalPath` null) ou modifie un reviewer ; refusé (`review.agentChanged`) si le
+   * fichier a changé depuis `fingerprint`. Renommer change le fichier.
+   */
+  saveReviewerAgent: (
+    location: ReviewerAgent["location"],
+    cwd: string | null,
+    originalPath: string | null,
+    fields: ReviewerAgentFields,
+    fingerprint: string | null,
+  ) =>
+    invoke<{ path: string; fingerprint: string; vcs: ReviewerAgentVcs }>("save_reviewer_agent", { location, cwd, originalPath, fields, fingerprint }),
+  deleteReviewerAgent: (path: string, fingerprint: string) => invoke<ReviewerAgentVcs>("delete_reviewer_agent", { path, fingerprint }),
   /**
    * `/pair-review [agent]` : prépare une review ; le reviewer `reviewerId` est lancé ensuite.
    * `agent` : reviewer spécialisé, refusé (`review.unknownAgent`) s'il n'est pas utilisable.
