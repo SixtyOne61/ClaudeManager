@@ -37,6 +37,9 @@
 //!   outil, paramètres raccourcis, identifiant de l'appel), repris par la `Notification`
 //!   permission_prompt qui suit ([`carry_request`]) : l'interface l'affiche en carte dans la
 //!   conversation (ADR 0008).
+//! - Un travail lancé en arrière-plan pendant le tour (commande ou sous-agent en fond,
+//!   `Monitor`, `ScheduleWakeup`, `CronCreate`) marque l'état ([`Activity::background`]) :
+//!   l'agent « à toi » attend en fait ce travail, l'onglet n'est pas mis en veille.
 //!
 //! Pas de réseau, pas de port local.
 
@@ -114,6 +117,12 @@ pub struct Activity {
     /// conversation (ADR 0008). Absente des fichiers d'avant les cartes de permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<PermissionRequest>,
+    /// L'agent a lancé du travail en arrière-plan pendant ce tour (ou le dernier tour fini) :
+    /// commande ou sous-agent en fond, `Monitor`, `ScheduleWakeup`, `CronCreate`. À la fin
+    /// du tour, il attend ce travail et non le prochain message : l'onglet n'est pas mis en
+    /// veille (src/sleep.ts). Voir [`carry_background`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 /// Résumé d'une demande de permission, lu dans l'entrée du hook `PermissionRequest`.
@@ -181,6 +190,36 @@ pub fn carry_request(prev: Option<&Activity>, mut next: Activity) -> Activity {
     next
 }
 
+/// Appel d'outil qui laisse du travail tourner après la fin du tour : Claude Code réveille
+/// l'agent quand ce travail se termine (ou à l'heure prévue).
+fn launches_background(tool_name: &str, tool_input: Option<&Value>) -> bool {
+    let flag = |key: &str| tool_input.and_then(|i| i.get(key)).is_some_and(|v| v == &json!(true) || v == &json!("true"));
+    match tool_name {
+        "Bash" | "PowerShell" | "Agent" | "Task" => flag("run_in_background"),
+        "Monitor" | "CronCreate" => true,
+        "ScheduleWakeup" => !flag("stop"),
+        _ => false,
+    }
+}
+
+/// Reporte [`Activity::background`] d'un hook au suivant. Un tour commence au premier
+/// évènement de l'agent qui suit une fin de tour (`Stop`, `StopFailure`, lancement) : la
+/// marque repart alors de zéro, et seul un nouveau lancement en arrière-plan la remet. Les
+/// notifications (`idle_prompt`…) ne sont pas l'agent : elles gardent la marque telle quelle.
+///
+/// Limite connue : si l'utilisateur écrit pendant l'attente et que le tour qui suit ne
+/// relance rien en arrière-plan, la marque tombe alors que l'ancien travail tourne encore.
+pub fn carry_background(prev: Option<&Activity>, mut next: Activity) -> Activity {
+    let prev = prev.filter(|p| p.session_id == next.session_id);
+    let carried = match next.event.as_str() {
+        "SessionStart" | "SessionEnd" => false,
+        "Notification" => prev.is_some_and(|p| p.background),
+        _ => prev.is_some_and(|p| p.background && !(p.state != State::Running && matches!(p.kind, Kind::Turn | Kind::Error | Kind::Start | Kind::End))),
+    };
+    next.background |= carried;
+    next
+}
+
 /// Évènement envoyé à l'interface. `activity: None` : conversation fermée.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -212,6 +251,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
     let h: HookInput = serde_json::from_str(input).ok()?;
     let session_id = h.session_id.filter(|id| crate::actions::validate_session_id(id).is_ok())?;
     let event = h.hook_event_name?;
+    let background = event == "PostToolUse" && h.tool_name.as_deref().is_some_and(|n| launches_background(n, h.tool_input.as_ref()));
     let mut request = None;
     let (state, kind, detail) = match event.as_str() {
         "SessionStart" => (State::Waiting, Kind::Start, None),
@@ -239,7 +279,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
         "SessionEnd" => (State::Ended, Kind::End, h.reason),
         _ => return None,
     };
-    Some(Activity { session_id, state, kind, event, detail, at, request })
+    Some(Activity { session_id, state, kind, event, detail, at, request, background })
 }
 
 /// Types de notification suivis (filtre des hooks `Notification`, pour ne pas lancer
@@ -326,7 +366,8 @@ pub fn run_hook() {
     }
     if let Some(a) = activity_from_hook(&input, now_ms()) {
         let dir = state_dir(&AppPaths::detect().app_dir);
-        let a = carry_request(read_activity(&dir, &a.session_id).as_ref(), a);
+        let prev = read_activity(&dir, &a.session_id);
+        let a = carry_background(prev.as_ref(), carry_request(prev.as_ref(), a));
         let _ = write_activity(&dir, &a);
     }
     // Changelist de conversation (p4) : ouvre le fichier que l'agent modifie.
@@ -355,7 +396,7 @@ pub fn settings_args() -> Vec<String> {
 /// (question de confiance du dossier, ou attente du premier message), qui remplace un
 /// éventuel état périmé d'un lancement précédent. Le hook `SessionStart` suivra.
 pub fn on_launched(session_id: &str) {
-    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None };
+    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None, background: false };
     let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
 }
 
@@ -480,6 +521,68 @@ mod tests {
         // idle_prompt n'est ni une permission ni une question.
         let idle = hook("Notification", r#","notification_type":"idle_prompt""#).unwrap();
         assert!(!matches!(idle.kind, Permission | Question | Error));
+    }
+
+    /// Enchaîne des hooks comme `run_hook` (l'état d'avant est relu à chaque fois) et renvoie
+    /// la marque « travail en arrière-plan » après chacun.
+    fn background_marks(steps: &[(&str, &str)]) -> Vec<bool> {
+        let mut prev: Option<Activity> = None;
+        steps
+            .iter()
+            .map(|(event, extra)| {
+                let next = carry_background(prev.as_ref(), hook(event, extra).unwrap());
+                let b = next.background;
+                prev = Some(next);
+                b
+            })
+            .collect()
+    }
+
+    #[test]
+    fn detects_background_launches() {
+        let post = |tool: &str, input: &str| hook("PostToolUse", &format!(r#","tool_name":"{tool}","tool_input":{input}"#)).unwrap().background;
+        assert!(post("Bash", r#"{"command":"gh run watch","run_in_background":true}"#));
+        assert!(post("PowerShell", r#"{"command":"x","run_in_background":true}"#));
+        assert!(post("Agent", r#"{"prompt":"x","run_in_background":true}"#));
+        assert!(post("Monitor", r#"{"command":"x"}"#));
+        assert!(post("ScheduleWakeup", r#"{"delaySeconds":600}"#));
+        assert!(post("CronCreate", r#"{"cron":"*/5 * * * *"}"#));
+        assert!(!post("ScheduleWakeup", r#"{"stop":true}"#));
+        assert!(!post("Bash", r#"{"command":"npm test"}"#));
+        assert!(!post("Bash", r#"{"command":"npm test","run_in_background":false}"#));
+        assert!(!post("Agent", r#"{"prompt":"x"}"#));
+        assert!(!post("Read", r#"{"file_path":"x","run_in_background":true}"#));
+        // Seul PostToolUse compte : l'outil a vraiment été lancé (pas refusé).
+        assert!(!hook("PreToolUse", r#","tool_name":"Monitor","tool_input":{}"#).unwrap().background);
+    }
+
+    #[test]
+    fn background_mark_lasts_until_a_turn_without_launch() {
+        let bg = r#","tool_name":"Bash","tool_input":{"command":"gh run watch","run_in_background":true}"#;
+        let read = r#","tool_name":"Read","tool_input":{"file_path":"x"}"#;
+        let idle = r#","notification_type":"idle_prompt""#;
+        let marks = background_marks(&[
+            ("UserPromptSubmit", ""),
+            ("PreToolUse", bg),
+            ("PostToolUse", bg),
+            ("PreToolUse", read),
+            ("PostToolUse", read),
+            // Fin de tour : l'agent attend la tâche de fond.
+            ("Stop", ""),
+            ("Notification", idle),
+            // La tâche se termine : Claude Code réveille l'agent, qui répond sans rien relancer.
+            ("PreToolUse", read),
+            ("PostToolUse", read),
+            ("Stop", ""),
+        ]);
+        assert_eq!(marks, vec![false, false, true, true, true, true, true, false, false, false]);
+        // Réveil sans aucun outil : le Stop suivant ouvre un nouveau tour.
+        assert_eq!(background_marks(&[("PostToolUse", bg), ("Stop", ""), ("Stop", "")]), vec![true, true, false]);
+        // Une permission en cours de tour ne coupe pas le tour.
+        let marks = background_marks(&[("PostToolUse", bg), ("PermissionRequest", read), ("Notification", r#","notification_type":"permission_prompt""#), ("PostToolUse", read), ("Stop", "")]);
+        assert_eq!(marks, vec![true, true, true, true, true]);
+        // Relance de la conversation : le travail de l'ancien processus est perdu.
+        assert_eq!(background_marks(&[("PostToolUse", bg), ("Stop", ""), ("SessionStart", "")]), vec![true, true, false]);
     }
 
     #[test]

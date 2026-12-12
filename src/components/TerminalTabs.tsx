@@ -11,11 +11,11 @@ import { useCallback, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ClipboardList, Coffee, Copy, FileDown, FolderKanban, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView } from "./TerminalView";
 import { ActivityDot } from "./Activity";
-import { useActivities } from "../activity";
+import { awaitsBackground, useActivities } from "../activity";
 import { useAsleep } from "../sleep";
 import type { SearchFocus } from "./GlobalSearch";
 import type { SuggestionActionHandler } from "./Suggestions";
@@ -149,6 +149,11 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
         </span>
       ) : (
         <ActivityDot activity={activities.get(t.sessionId)} compact />
+      )}
+      {!asleep.has(t.sessionId) && awaitsBackground(activities.get(t.sessionId)) && (
+        <span className="terminal-tab-asleep" title={tr("conversation.tabs.awaitingBackground")}>
+          <Hourglass size={11} />
+        </span>
       )}
       {isKeptAwake?.(t.sessionId) && (
         <span className="terminal-tab-asleep" title={tr("conversation.tabs.keptAwake")}>

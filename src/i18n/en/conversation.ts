@@ -206,6 +206,7 @@ export default {
   "conversation.tabs.keepAwake": "Keep awake",
   "conversation.tabs.stopKeepAwake": "Stop keeping awake",
   "conversation.tabs.keptAwake": "Kept awake: never put to sleep, even when idle",
+  "conversation.tabs.awaitingBackground": "Waiting for a background task: Claude will come back on its own, the tab is not put to sleep",
   "conversation.tabs.groupHub": "Hub “{name}”",
   "conversation.tabs.groupProject": "Project “{name}”",
 

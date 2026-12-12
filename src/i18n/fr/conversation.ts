@@ -206,6 +206,7 @@ export default {
   "conversation.tabs.keepAwake": "Garder éveillé",
   "conversation.tabs.stopKeepAwake": "Ne plus garder éveillé",
   "conversation.tabs.keptAwake": "Gardé éveillé : jamais mis en veille, même inactif",
+  "conversation.tabs.awaitingBackground": "En attente d'une tâche de fond : Claude reviendra de lui-même, l'onglet n'est pas mis en veille",
   "conversation.tabs.groupHub": "Hub « {name} »",
   "conversation.tabs.groupProject": "Projet « {name} »",
 

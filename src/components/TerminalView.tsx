@@ -47,7 +47,7 @@ import "@xterm/xterm/css/xterm.css";
 import { ArrowLeft, ArrowRight, ClipboardList, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
-import { activityDisplay, getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
+import { activityDisplay, awaitsBackground, getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
 import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
@@ -829,6 +829,8 @@ export function TerminalView({
     !active &&
     state.kind === "running" &&
     activityDisplay(activity) === "yours" &&
+    // L'agent attend un travail lancé en arrière-plan : l'arrêter le perdrait.
+    !awaitsBackground(activity) &&
     !handoffPhase &&
     !reviewRun &&
     !reviewerRun;

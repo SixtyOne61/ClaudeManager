@@ -3,6 +3,8 @@
 // certain temps voit son processus `claude` arrêté (environ 200 Mo chacun) ; il est relancé
 // avec `claude --resume` dès que l'onglet est réaffiché. La décision est prise dans
 // TerminalView ; ce module ne fait que retenir quelles conversations dorment, pour l'onglet.
+// Un agent qui attend un travail lancé en arrière-plan (awaitsBackground, src/activity.ts)
+// ne s'endort pas : l'arrêter tuerait ce travail.
 //
 // - sleepDelayMs(config)        délai avant la mise en veille, ou null si le réglage est coupé
 // - inActiveHub(config, id)      conversation membre d'un hub non archivé (jamais mise en veille :

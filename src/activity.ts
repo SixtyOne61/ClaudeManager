@@ -51,6 +51,14 @@ export interface Activity {
   at: number;
   /** Demande de permission en attente (outil et paramètres), pour la carte de permission (ADR 0008). */
   request?: PermissionRequest | null;
+  /** Travail lancé en arrière-plan pendant ce tour (ou le dernier) : en fin de tour, l'agent
+   *  attend ce travail, pas le prochain message ; l'onglet n'est pas mis en veille (src/sleep.ts). */
+  background?: boolean;
+}
+
+/** Fin de tour, mais l'agent attend un travail lancé en arrière-plan (il reviendra seul). */
+export function awaitsBackground(a: Activity | null | undefined): boolean {
+  return activityDisplay(a ?? null) === "yours" && a?.background === true;
 }
 
 /** Conversations dont le terminal intégré tourne (les autres sont fermées). */
