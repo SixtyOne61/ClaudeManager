@@ -19,6 +19,7 @@ import { api, type Config, type Review, type ReviewStopReason } from "../../api"
 import { ptyApi, startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
 import { readWithRetry, talk } from "./turns";
+import { t } from "../../i18n";
 
 // ---- Reviews connues ----------------------------------------------------------------------
 
@@ -69,6 +70,12 @@ function subscribeReviews(f: () => void) {
 /** Toutes les reviews (par identifiant de l'auteur). */
 export function useReviews(): ReadonlyMap<string, Review> {
   return useSyncExternalStore(subscribeReviews, () => reviews);
+}
+
+/** Reviews connues maintenant, hors rendu (voir `useReviews`). */
+export function knownReviews(): ReadonlyMap<string, Review> {
+  ensureReviews();
+  return reviews;
 }
 
 export function reviewOfAuthor(all: ReadonlyMap<string, Review>, authorId: string): Review | null {
@@ -151,6 +158,13 @@ export interface StartRequest {
   authorId: string;
   cwd: string;
   projectKey: string;
+  /** Reviewer spécialisé (`/pair-review <nom>`), null : pitch de base. */
+  agent: string | null;
+}
+
+/** Titre de la conversation d'un reviewer spécialisé (« Review (securite) ») ; sans agent : null. */
+export function reviewerTitle(review: Pick<Review, "agent">): string | null {
+  return review.agent ? t("review.reviewerTitle", { name: review.agent }) : null;
 }
 
 /**
@@ -161,7 +175,7 @@ export interface StartRequest {
 export async function startReview(req: StartRequest): Promise<Config> {
   if (runs.has(req.authorId)) throw '{"uiError":"review.alreadyRunning","params":{}}';
   const reviewerId = newId();
-  const started = await api.reviewStart(req.authorId, reviewerId, req.cwd, req.projectKey);
+  const started = await api.reviewStart(req.authorId, reviewerId, req.cwd, req.projectKey, req.agent);
   setReview(started.review);
   setRun(req.authorId, { step: "checking", iteration: 0, interrupting: false });
   runLoop(started.review, () => api.reviewFirstMessage(req.authorId)).catch(() => finish(req.authorId, "failed"));
@@ -214,7 +228,7 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
   patchRun(authorId, { step: "reviewer" });
   // Le reviewer est (re)lancé avec ses options (lecture seule, modèle) s'il ne tourne pas.
   const reviewerUp = (await ptyApi.list().catch(() => [])).some((p) => p.key === reviewerId && p.running);
-  if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId);
+  if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId, reviewerTitle(review) ?? undefined);
 
   if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, reviewerUp ? "failed" : "reviewerStart");
   let reformatted = false;

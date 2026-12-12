@@ -31,11 +31,15 @@ fn context_block(sections: &[String]) -> String {
     sections.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| format!("{s}\n\n")).collect()
 }
 
-/// Premier message du reviewer. `context` : sections placées avant le diff (demande de
+/// Premier message du reviewer. `pitch` : sa consigne (voir `ReviewSettings::reviewer_pitch`),
+/// vide pour un reviewer spécialisé sans ajout du projet (le CLAUDE.md du dépôt est chargé
+/// avec `--agent`, vérifié sur Claude Code 2.1.346 : rien à rappeler). `context` : sections placées avant le diff (demande de
 /// l'utilisateur à l'auteur, résultat de la vérification), vides ignorées.
 pub fn reviewer_first(pitch: &str, root: &str, context: &[String], diff: &str, binaries: &[String]) -> String {
+    let pitch = pitch.trim();
+    let head = if pitch.is_empty() { String::new() } else { format!("{pitch}\n\n---\n\n") };
     let mut s = format!(
-        "[Review] {pitch}\n\n---\n\nLe dépôt est dans `{root}` (chemins du diff relatifs à ce dossier). Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera.\n\n{}Voici le diff à relire, tout ce qui sera poussé ; lis le code autour dans le dépôt si besoin.\n\n{}",
+        "[Review] {head}Le dépôt est dans `{root}` (chemins du diff relatifs à ce dossier). Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera.\n\n{}Voici le diff à relire, tout ce qui sera poussé ; lis le code autour dans le dépôt si besoin.\n\n{}",
         context_block(context),
         inline_diff(diff)
     );
@@ -526,6 +530,28 @@ mod tests {
         assert!(m.contains("\"verdict\""));
         // Section vide : ignorée.
         assert!(m.contains("c'est l'auteur qui corrigera.\n\nVoici le diff"));
+    }
+
+    #[test]
+    fn first_message_with_agent() {
+        let mut settings = super::super::ReviewSettings::default();
+        // Sans ajout du projet : ni pitch de base, ni séparateur.
+        let pitch = settings.reviewer_pitch("p", Some("securite"));
+        assert_eq!(pitch, "");
+        let m = reviewer_first(&pitch, "C:/w", &[], "--- a/x\n+++ b/x\n", &[]);
+        assert!(m.starts_with("[Review] Le dépôt est dans `C:/w`"));
+        assert!(!m.contains(super::super::DEFAULT_PITCH) && !m.contains("\n---\n"));
+        assert!(m.contains("Tu es en lecture seule") && m.contains("````diff\n--- a/x") && m.contains("\"verdict\""));
+        // Avec l'ajout du projet : gardé, sous « Propre à ce projet : », sans le pitch de base.
+        settings.base_pitch = Some("Base".into());
+        settings.projects.insert("p".into(), super::super::ReviewProjectSettings { pitch_addition: Some(" Pas de new. ".into()), ..Default::default() });
+        let pitch = settings.reviewer_pitch("p", Some("securite"));
+        let m = reviewer_first(&pitch, "C:/w", &[], "--- a/x\n+++ b/x\n", &[]);
+        assert!(m.starts_with("[Review] Propre à ce projet :\nPas de new.\n\n---\n\nLe dépôt"));
+        assert!(!m.contains("Base") && m.contains("\"verdict\""));
+        // Sans agent : inchangé.
+        assert_eq!(settings.reviewer_pitch("p", None), settings.pitch_for("p"));
+        assert!(reviewer_first(&settings.pitch_for("p"), "C:/w", &[], "", &[]).starts_with("[Review] Base\n\nPropre à ce projet :\nPas de new.\n\n---\n\nLe dépôt"));
     }
 
     #[test]

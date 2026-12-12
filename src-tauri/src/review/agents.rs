@@ -55,6 +55,13 @@ pub struct ReviewerAgent {
     pub error: Option<AgentError>,
 }
 
+impl ReviewerAgent {
+    /// Proposé dans le menu de `/pair-review` : ni masqué ni en erreur.
+    pub fn usable(&self) -> bool {
+        !self.masked && self.error.is_none()
+    }
+}
+
 /// État de l'en-tête `---` … `---` au début du texte.
 fn header_error(text: &str) -> Option<AgentError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);

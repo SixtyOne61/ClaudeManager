@@ -57,6 +57,8 @@ export default {
   "error.run.blockTooLong": "The block is too long to run.",
   "error.run.scriptWriteFailed": "Couldn't write the script: {detail}",
   "error.review.disabled": "The review module is turned off (Settings › Modules).",
+  "error.review.unknownAgent": "No reviewer “{name}” for this conversation. Available reviewers: {names}.",
+  "error.review.unknownAgentNone": "No reviewer “{name}”: no specialized reviewer is defined (.claude/agents/<name>.md files of the project or ~/.claude/agents/). Type /pair-review alone for the default reviewer.",
   "error.review.alreadyRunning": "A review is already running for this conversation.",
   "error.review.alreadyOpen": "A review is already waiting for your read-through for this conversation: open it, or abandon it.",
   "error.review.nothingToReview": "Nothing to review: no changes waiting to be pushed.",

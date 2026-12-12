@@ -14,7 +14,7 @@ Aujourd'hui le reviewer n'a qu'une consigne : le pitch de base du module, plus l
 - Même nom dans le projet et dans `~/.claude/agents/` : **celui du projet gagne**.
 - Nom inconnu : Claude Code refuse de démarrer (`--agent 'x' not found. Available agents: …`).
 - L'agent est enregistré dans le `.jsonl` (`"agentSetting":"<nom>"`) : une reprise **sans** `--agent` retrouve ses outils et sa consigne.
-- **Non tranché** : le CLAUDE.md du projet est-il chargé avec `--agent` ? (En `-p` dans un dossier jetable, il ne l'était pas, mais pas davantage sans agent.) À vérifier dans l'app, voir le ticket 02.
+- Le CLAUDE.md du projet **est chargé** avec `--agent`, comme sans agent (vérifié dans ce dépôt, ticket 02). Dans un dossier jetable non approuvé, il ne l'est ni avec ni sans agent. Le premier message n'a donc pas à le rappeler.
 
 ## Principes
 

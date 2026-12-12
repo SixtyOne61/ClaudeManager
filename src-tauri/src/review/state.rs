@@ -193,6 +193,9 @@ pub struct Review {
     /// Dossier de l'auteur.
     pub cwd: String,
     pub project_key: String,
+    /// Reviewer spécialisé (`/pair-review <nom>`) : nom de l'agent de Claude Code lancé avec
+    /// `--agent`. `None` : pitch de base du module.
+    pub agent: Option<String>,
     /// Changelist p4 relue (`None` en git).
     pub change: Option<String>,
     pub phase: Phase,
@@ -281,6 +284,15 @@ mod tests {
         assert_eq!(load(tmp.path(), A), Some(r.clone()));
         assert_eq!(list(tmp.path()), vec![r]);
         assert!(save(tmp.path(), &Review { author_id: "../x".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn review_saved_before_agents_has_none() {
+        let r: Review = serde_json::from_str(&format!(r#"{{"authorId":"{A}","reviewerId":"x","cwd":"C:/w","projectKey":"p","phase":"loop"}}"#)).unwrap();
+        assert_eq!(r.agent, None);
+        assert_eq!(r.project_key, "p");
+        let with: Review = serde_json::from_str(r#"{"agent":"securite"}"#).unwrap();
+        assert_eq!(with.agent.as_deref(), Some("securite"));
     }
 
     #[test]

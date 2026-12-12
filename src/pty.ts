@@ -170,10 +170,11 @@ export async function newSessionInTerminal(sessionId: string, cwd: string, cols:
 /**
  * Lance la conversation reviewer d'une review (module Review), sans l'afficher : lecture seule,
  * modèle choisi dans les réglages (voir `reviewer_args` dans src-tauri/src/review/mod.rs).
+ * `name` : titre de la conversation à sa création (reviewer spécialisé : « Review (nom) »).
  * L'ouvrir ensuite dans un onglet retrouve ce terminal.
  */
-export async function startReviewerTerminal(sessionId: string, cwd: string, authorId: string): Promise<PtyInfo> {
-  const info = await ptyApi.newSession(sessionId, cwd, 120, 40, undefined, authorId);
+export async function startReviewerTerminal(sessionId: string, cwd: string, authorId: string, name?: string): Promise<PtyInfo> {
+  const info = await ptyApi.newSession(sessionId, cwd, 120, 40, undefined, authorId, undefined, name);
   running.add(info.key);
   return info;
 }

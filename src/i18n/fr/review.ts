@@ -4,6 +4,8 @@
 
 export default {
   "review.module.label": "Review",
+  "review.reviewerTitle": "Review ({name})",
+  "review.banner.agent": "Reviewer {name}",
   "review.command.description": "Faire relire le travail de cette conversation par un reviewer",
   "review.module.description": "Faire relire le code écrit par l'agent avant de le pousser : /pair-review lance un reviewer qui en discute avec l'auteur, puis tu relis le diff, commentes et approuves (commit et push, ou submit p4).",
   "review.settings.title": "Review",

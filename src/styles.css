@@ -624,6 +624,8 @@ span.session-check { visibility: hidden !important; }
 .conv-attachment button { display: inline-flex; padding: 2px; border: 0; background: none; cursor: pointer; opacity: .7; }
 .conv-attachment button:hover { opacity: 1; }
 .conv-input textarea { flex: 1 1 0; min-width: 0; }
+/* Envoi refusé (ex. reviewer inconnu après `/pair-review`), sous la zone de saisie. */
+.conv-input-error { flex: 0 0 100%; display: flex; align-items: center; gap: 6px; color: var(--danger); font-size: 12.5px; }
 /* Pièces jointes d'un message envoyé, au-dessus de sa bulle. */
 .conv-bubble-attachments { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
 .conv-bubble-attachments .conv-attachment { padding: 4px 8px; color: var(--text-muted); }
@@ -1003,6 +1005,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-banner-text { flex: 1; min-width: 0; }
 .review-banner .btn { height: 24px; padding: 0 8px; }
 .review-banner-reviewer { color: var(--text-muted); }
+.review-banner-agent { flex: none; font-size: 12px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; white-space: nowrap; }
 .review-cost { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; cursor: help; }
 
 /* Fenêtre de diff (voir src/modules/review/ReviewWindow.tsx) */

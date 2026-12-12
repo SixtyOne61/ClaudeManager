@@ -57,6 +57,8 @@ export default {
   "error.run.blockTooLong": "Le bloc est trop long pour être exécuté.",
   "error.run.scriptWriteFailed": "Écriture du script impossible : {detail}",
   "error.review.disabled": "Le module Review est désactivé (Réglages › Modules).",
+  "error.review.unknownAgent": "Aucun reviewer « {name} » pour cette conversation. Reviewers possibles : {names}.",
+  "error.review.unknownAgentNone": "Aucun reviewer « {name} » : aucun reviewer spécialisé n'est défini (fichiers .claude/agents/<nom>.md du projet ou ~/.claude/agents/). Tape /pair-review seul pour le reviewer par défaut.",
   "error.review.alreadyRunning": "Une review est déjà en cours pour cette conversation.",
   "error.review.alreadyOpen": "Une review attend déjà ta relecture pour cette conversation : ouvre-la, ou abandonne-la.",
   "error.review.nothingToReview": "Rien à relire : aucune modification en attente d'être poussée.",

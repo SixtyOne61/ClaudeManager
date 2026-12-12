@@ -32,6 +32,9 @@ Au plus 10 remarques par passage, classées de la plus grave à la moins grave."
 /// le résout vers le dernier Opus de l'abonnement, sans constante à suivre à chaque sortie.
 pub const DEFAULT_REVIEWER_MODEL: &str = "opus";
 
+/// Titre de l'ajout du projet au pitch.
+const PROJECT_HEADING: &str = "Propre à ce projet :";
+
 /// Itérations reviewer ↔ auteur par défaut, et bornes.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 3;
 
@@ -74,10 +77,25 @@ impl ReviewSettings {
     /// Pitch complet pour un projet : pitch de base, puis l'ajout du projet.
     pub fn pitch_for(&self, project_key: &str) -> String {
         let base = self.base_pitch.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_PITCH);
-        match self.projects.get(project_key).and_then(|p| p.pitch_addition.as_deref()).map(str::trim).filter(|s| !s.is_empty()) {
-            Some(extra) => format!("{base}\n\nPropre à ce projet :\n{extra}"),
+        match self.addition_for(project_key) {
+            Some(extra) => format!("{base}\n\n{PROJECT_HEADING}\n{extra}"),
             None => base.to_string(),
         }
+    }
+
+    /// Ajout au pitch d'un projet, s'il en a un.
+    fn addition_for(&self, project_key: &str) -> Option<&str> {
+        self.projects.get(project_key).and_then(|p| p.pitch_addition.as_deref()).map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// Consigne du premier message au reviewer. Sans agent : [`Self::pitch_for`]. Avec un agent
+    /// (reviewer spécialisé), sa consigne est son prompt système : seul l'ajout du projet est
+    /// envoyé, vide s'il n'y en a pas.
+    pub fn reviewer_pitch(&self, project_key: &str, agent: Option<&str>) -> String {
+        if agent.is_none() {
+            return self.pitch_for(project_key);
+        }
+        self.addition_for(project_key).map(|extra| format!("{PROJECT_HEADING}\n{extra}")).unwrap_or_default()
     }
 
     /// Commande de vérification d'un projet, s'il en a une.
@@ -104,14 +122,25 @@ pub const REVIEWER_TOOLS: &str = "Read,Grep,Glob";
 /// qui écrivent, ni leurs définitions chargées à chaque tour). Vérifié sur Claude Code 2.1.333.
 /// Le diff lui est donné dans ses messages : pas de `--add-dir` vers un dossier hors du dépôt,
 /// qui ferait poser à Claude Code une question de confiance à chaque lancement.
-pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review) -> Vec<String> {
-    vec![
-        "--model".to_string(),
-        settings.model_for(&review.project_key),
-        // Forme `--tools=…` : l'option accepte plusieurs valeurs et avalerait l'argument suivant.
-        format!("--tools={REVIEWER_TOOLS}"),
-        "--strict-mcp-config".to_string(),
-    ]
+///
+/// Reviewer spécialisé (`review.agent`) : `--agent <nom>`, sans `--model` si l'agent déclare un
+/// modèle (`agent_model`, sinon `--model` le remplacerait). `--tools` et `--strict-mcp-config`
+/// restent : Claude Code ne garde que les outils présents dans les deux listes, quoi que
+/// déclare l'agent.
+pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review, agent_model: Option<&str>) -> Vec<String> {
+    let mut args = Vec::new();
+    let agent = review.agent.as_deref().filter(|a| !a.is_empty());
+    if let Some(agent) = agent {
+        args.extend(["--agent".to_string(), agent.to_string()]);
+    }
+    let agent_has_model = agent.is_some() && agent_model.is_some_and(|m| !m.trim().is_empty());
+    if !agent_has_model {
+        args.extend(["--model".to_string(), settings.model_for(&review.project_key)]);
+    }
+    // Forme `--tools=…` : l'option accepte plusieurs valeurs et avalerait l'argument suivant.
+    args.push(format!("--tools={REVIEWER_TOOLS}"));
+    args.push("--strict-mcp-config".to_string());
+    args
 }
 
 /// Range le reviewer juste après l'auteur, dans la section de l'auteur.
@@ -155,9 +184,26 @@ pub mod commands {
     /// puis du projet), y compris les masqués et ceux en erreur. Lecture seule.
     #[tauri::command(async)]
     pub fn list_reviewer_agents(app: AppHandle, cwd: Option<String>) -> Vec<super::agents::ReviewerAgent> {
+        reviewer_agents(&app, cwd.as_deref().unwrap_or(""))
+    }
+
+    fn reviewer_agents(app: &AppHandle, cwd: &str) -> Vec<super::agents::ReviewerAgent> {
         let claude_dir = app.state::<crate::AppState>().paths.claude_projects.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-        let cwd_path = cwd.as_deref().filter(|c| !c.is_empty()).map(std::path::Path::new).filter(|p| p.is_dir());
+        let cwd_path = Some(std::path::Path::new(cwd)).filter(|p| !cwd.is_empty() && p.is_dir());
         super::agents::discover(&claude_dir, cwd_path)
+    }
+
+    /// Reviewer spécialisé utilisable de ce nom (ni masqué, ni en erreur), comparé tel quel.
+    fn usable_agent(app: &AppHandle, cwd: &str, name: &str) -> Result<super::agents::ReviewerAgent, String> {
+        let usable: Vec<_> = reviewer_agents(app, cwd).into_iter().filter(super::agents::ReviewerAgent::usable).collect();
+        match usable.iter().find(|a| a.name == name) {
+            Some(a) => Ok(a.clone()),
+            None => {
+                let names: Vec<&str> = usable.iter().map(|a| a.name.as_str()).collect();
+                let key = if names.is_empty() { "review.unknownAgentNone" } else { "review.unknownAgent" };
+                Err(ui_err(key, json!({ "name": name, "names": names.join(", ") })))
+            }
+        }
     }
 
     fn app_dir(app: &AppHandle) -> std::path::PathBuf {
@@ -276,7 +322,8 @@ pub mod commands {
     /// cible, premier instantané), la conversation reviewer `reviewer_id` étant lancée ensuite
     /// par l'interface avec [`review_first_message`].
     #[tauri::command(async)]
-    pub fn review_start(app: AppHandle, author_id: String, reviewer_id: String, cwd: String, project_key: String) -> Result<Started, String> {
+    /// `agent` : reviewer spécialisé (`/pair-review <nom>`), refusé s'il n'est pas utilisable.
+    pub fn review_start(app: AppHandle, author_id: String, reviewer_id: String, cwd: String, project_key: String, agent: Option<String>) -> Result<Started, String> {
         crate::actions::validate_session_id(&reviewer_id)?;
         let settings = settings(&app);
         if !settings.enabled {
@@ -285,6 +332,10 @@ pub mod commands {
         if let Some(existing) = state::load(&app_dir(&app), &author_id).filter(Review::is_active) {
             return Err(ui_err(if existing.phase == Phase::Loop { "review.alreadyRunning" } else { "review.alreadyOpen" }, json!({})));
         }
+        let agent = agent.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        if let Some(name) = &agent {
+            usable_agent(&app, &cwd, name)?;
+        }
         let repo = vcs::commands::repo(&app, &cwd);
         let change = (repo.kind == Kind::P4).then(|| target_changelist(&app, &author_id, &cwd, &repo));
         let mut review = Review {
@@ -292,6 +343,7 @@ pub mod commands {
             reviewer_id: reviewer_id.clone(),
             cwd: cwd.clone(),
             project_key: project_key.clone(),
+            agent,
             change,
             phase: Phase::Loop,
             max_iterations: settings.max_iterations.max(1),
@@ -322,7 +374,8 @@ pub mod commands {
         let binaries = super::interdiff::binaries(&diff);
         let root = root(&app, &r).to_string_lossy().to_string();
         let context = [request_section(&app, &r), check_section(&app, &r)];
-        Ok(exchange::reviewer_first(&settings(&app).pitch_for(&r.project_key), &root, &context, &diff, &binaries))
+        let pitch = settings(&app).reviewer_pitch(&r.project_key, r.agent.as_deref());
+        Ok(exchange::reviewer_first(&pitch, &root, &context, &diff, &binaries))
     }
 
     /// « Interrompre » : arrête la vérification en cours, s'il y en a une.
@@ -654,7 +707,10 @@ pub mod commands {
     /// [`super::reviewer_args`]).
     pub fn launch_args(app: &AppHandle, author_id: &str) -> Result<Vec<String>, String> {
         let r = load(app, author_id)?;
-        Ok(super::reviewer_args(&settings(app), &r))
+        // Agent introuvable depuis le lancement de la review : Claude Code refusera `--agent`,
+        // l'erreur apparaît au démarrage du reviewer.
+        let model = r.agent.as_deref().and_then(|name| usable_agent(app, &r.cwd, name).ok()).and_then(|a| a.model);
+        Ok(super::reviewer_args(&settings(app), &r, model.as_deref()))
     }
 }
 
@@ -676,9 +732,24 @@ mod tests {
     #[test]
     fn reviewer_is_read_only_without_mcp() {
         let r = state::Review { project_key: "p".into(), ..Default::default() };
-        let args = reviewer_args(&ReviewSettings::default(), &r);
+        let args = reviewer_args(&ReviewSettings::default(), &r, None);
         assert_eq!(args, ["--model", DEFAULT_REVIEWER_MODEL, "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
         assert!(!args.iter().any(|a| a.contains("disallowed") || a.contains("mcp-config=")));
+    }
+
+    #[test]
+    fn reviewer_args_with_agent() {
+        let mut s = ReviewSettings::default();
+        s.model = Some("sonnet".into());
+        let r = state::Review { project_key: "p".into(), agent: Some("securite".into()), ..Default::default() };
+        // L'agent déclare un modèle : pas de `--model`, qui le remplacerait.
+        assert_eq!(reviewer_args(&s, &r, Some("haiku")), ["--agent", "securite", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        // Sans modèle déclaré : celui des réglages.
+        assert_eq!(reviewer_args(&s, &r, None), ["--agent", "securite", "--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        assert_eq!(reviewer_args(&s, &r, Some(" ")), reviewer_args(&s, &r, None));
+        // Sans agent : un modèle d'agent n'a pas de sens, rien ne change.
+        let plain = state::Review { project_key: "p".into(), ..Default::default() };
+        assert_eq!(reviewer_args(&s, &plain, Some("haiku")), ["--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
     }
 
     #[test]

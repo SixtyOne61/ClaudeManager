@@ -51,6 +51,7 @@ import { activityDisplay, getActivity, isAwaitingPermission, subscribeActivity, 
 import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
+import { parsePairReview } from "../modules/review/command";
 import { ConversationFooter, currentModel } from "./ConversationFooter";
 import { contextWindow } from "../models";
 import { ActivityBanner } from "./ActivityBanner";
@@ -118,9 +119,11 @@ interface Props {
   /** L'utilisateur tape dans le terminal ou la zone de saisie ; `cold` : cache expiré sur un
    *  contexte au-dessus du seuil (bandeau « cache expiré », voir noteTyping). */
   onTyping?: (cold: ColdInfo | null) => void;
-  /** Module Review activé : `/pair-review` tapé dans la zone de saisie lance une review au lieu
-   *  d'être envoyé à Claude Code. */
-  onReview?: () => void;
+  /** Module Review activé : `/pair-review [reviewer]` tapé dans la zone de saisie lance une
+   *  review au lieu d'être envoyé à Claude Code. `agent` : reviewer spécialisé, null : pitch de
+   *  base. Rejetée avec une `InputError` (reviewer inconnu) : le message s'affiche sous la zone
+   *  de saisie et le texte y reste. */
+  onReview?: (agent: string | null) => Promise<void>;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -649,8 +652,9 @@ export function TerminalView({
   const send = async (text: string, opts?: { quiet?: boolean }) => {
     guardPermission();
     guardConfirm();
-    if (onReview && /^\/pair-review\s*$/.test(text.trim())) {
-      onReview();
+    const review = onReview && parsePairReview(text);
+    if (onReview && review) {
+      await onReview(review.agent);
       return;
     }
     if (onCheckSkill && text.trim() === `/${CHECK_SKILL_COMMAND}`) {

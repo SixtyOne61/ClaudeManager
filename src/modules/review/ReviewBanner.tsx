@@ -5,6 +5,7 @@
 // - chez l'auteur, après la boucle : la review attend ta relecture (« Ouvrir la review ») ;
 // - chez le reviewer : lien vers l'auteur.
 // Chez l'auteur, le bandeau affiche aussi le coût de la review (jetons depuis `/pair-review`).
+// Reviewer spécialisé (`/pair-review <nom>`) : son nom est affiché chez l'auteur et chez le reviewer.
 
 import { ArrowLeft, ArrowRight, FileDiff, Loader2, ShieldAlert, Square, X } from "lucide-react";
 import { useActivities, isAwaitingPermission } from "../../activity";
@@ -30,6 +31,11 @@ const STEP: Record<LoopStep, MessageKey> = {
   reviewer: "review.banner.reviewerTurn",
   author: "review.banner.authorTurn",
 };
+
+/** Reviewer spécialisé de la review (`/pair-review <nom>`) ; rien pour le pitch de base. */
+function AgentLabel({ agent }: { agent?: string | null }) {
+  return agent ? <span className="review-banner-agent">{t("review.banner.agent", { name: agent })}</span> : null;
+}
 
 interface Props {
   sessionId: string;
@@ -66,6 +72,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
                 ? t("review.banner.interrupting")
                 : t(STEP[run.step], vars)}
         </span>
+        <AgentLabel agent={asAuthor.agent} />
         <ReviewCostLabel review={asAuthor} />
         <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />
@@ -87,6 +94,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
         <span className="review-banner-text">
           {t(STOPPED[asAuthor.stopReason ?? "approved"], { open, remarks, turns })}
         </span>
+        <AgentLabel agent={asAuthor.agent} />
         <ReviewCostLabel review={asAuthor} />
         <button className="link-btn" onClick={() => onOpenReviewer?.(asAuthor.reviewerId, asAuthor.cwd)} title={t("review.banner.openReviewerTitle")}>
           {t("review.banner.openReviewer")} <ArrowRight size={12} />
@@ -107,6 +115,7 @@ export function ReviewBanner({ sessionId, onOpenConversation, onOpenReview, onOp
     return (
       <div className="banner review-banner review-banner-reviewer" role="note">
         <span className="review-banner-text">{t("review.banner.isReviewer")}</span>
+        <AgentLabel agent={asReviewer.agent} />
         <button className="link-btn" onClick={() => onOpenConversation?.(asReviewer.authorId)}>
           <ArrowLeft size={12} /> {t("review.banner.openAuthor")}
         </button>

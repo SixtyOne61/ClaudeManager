@@ -521,6 +521,8 @@ export interface Review {
   reviewerId: string;
   cwd: string;
   projectKey: string;
+  /** Reviewer spécialisé (`/pair-review <nom>`) ; null ou absent : pitch de base. */
+  agent?: string | null;
   /** Changelist p4 relue (null en git). */
   change: string | null;
   phase: ReviewPhase;
@@ -698,9 +700,12 @@ export const api = {
    * du projet, y compris les masqués et ceux en erreur (voir `ReviewerAgent.usable`).
    */
   listReviewerAgents: (cwd: string | null) => invoke<ReviewerAgent[]>("list_reviewer_agents", { cwd }),
-  /** `/pair-review` : prépare une review ; le reviewer `reviewerId` est lancé ensuite. */
-  reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string) =>
-    invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey }),
+  /**
+   * `/pair-review [agent]` : prépare une review ; le reviewer `reviewerId` est lancé ensuite.
+   * `agent` : reviewer spécialisé, refusé (`review.unknownAgent`) s'il n'est pas utilisable.
+   */
+  reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string, agent: string | null) =>
+    invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey, agent }),
   /** Premier message au reviewer ; lance d'abord la commande de vérification du projet, s'il en a une. */
   reviewFirstMessage: (authorId: string) => invoke<string>("review_first_message", { authorId }),
   /** Arrête la vérification en cours (« Interrompre »). */

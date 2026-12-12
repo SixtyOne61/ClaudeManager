@@ -533,6 +533,13 @@ async function savePastedImage(file: File): Promise<Attachment> {
 
 // ---- Zone de saisie --------------------------------------------------------------------
 
+/**
+ * Envoi refusé avec une explication pour l'utilisateur (ex. reviewer inconnu après
+ * `/pair-review`) : `onSend` la lève, le message s'affiche sous la zone de saisie et le texte
+ * y reste. Les autres erreurs d'envoi gardent aussi le texte, sans message.
+ */
+export class InputError extends Error {}
+
 interface InputProps {
   /** `claude` tourne dans le terminal : on peut envoyer. */
   enabled: boolean;
@@ -573,6 +580,8 @@ export interface CacheGuard {
 export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, cacheGuard, focusSignal }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  /** Envoi refusé (voir `InputError`), effacé dès que le texte change. */
+  const [inputError, setInputError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -702,13 +711,15 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
       }
     }
     setSending(true);
+    setInputError(null);
     try {
       await onSend(composeMessage(trimmed, attachments.map((a) => a.path)));
       draft.current = null;
       setText("");
       setAttachments([]);
-    } catch {
-      /* terminal fermé entre-temps : le texte reste dans la zone */
+    } catch (e) {
+      /* terminal fermé entre-temps, envoi refusé : le texte reste dans la zone */
+      if (e instanceof InputError) setInputError(e.message);
     } finally {
       setSending(false);
       ref.current?.focus();
@@ -813,6 +824,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
         disabled={!enabled}
         onChange={(e) => {
           setText(e.target.value);
+          setInputError(null);
           slash.onSelect(e);
           files.onSelect(e);
           onTyping?.();
@@ -830,6 +842,11 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
       <button className="btn small primary" onClick={() => send()} disabled={!enabled || !canSend || sending} title={t("conversation.input.sendTitle")}>
         <SendHorizontal size={13} /> {editing ? t("conversation.input.resend") : t("conversation.input.send")}
       </button>
+      {inputError && (
+        <div className="conv-input-error" role="alert">
+          <TriangleAlert size={12} /> {inputError}
+        </div>
+      )}
     </div>
     </>
   );

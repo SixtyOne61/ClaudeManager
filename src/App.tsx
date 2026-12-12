@@ -53,9 +53,9 @@ import {
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog } from "./components/Settings";
-import { ShowThinkingContext } from "./components/ConversationView";
+import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
-import { EVT_REVIEW_RESUME, onLoopFinished, recoverOrphanLoops, resumeReview, startReview } from "./modules/review/loop";
+import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
 import { openReviewWindow } from "./modules/review/window";
 import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
@@ -984,21 +984,26 @@ export default function App() {
       void openInTerminal(found.s, found.p.path);
       return;
     }
-    const title = found?.s.title ?? t("review.thread.reviewer");
+    const review = reviewOfReviewer(knownReviews(), reviewerId);
+    const title = found?.s.title ?? (review && reviewerTitle(review)) ?? t("review.thread.reviewer");
     setTerminals((ts) => (ts.some((x) => x.sessionId === reviewerId) ? ts : [...ts, { sessionId: reviewerId, cwd, title }]));
     setActiveTerminal(reviewerId);
   };
 
-  /** `/pair-review` dans une conversation : lance la review de son travail (module Review). */
-  const runReview = (term: OpenTerminal) => {
+  /**
+   * `/pair-review [agent]` dans une conversation : lance la review de son travail (module
+   * Review). Reviewer inconnu : rejetée avec une `InputError`, affichée sous la zone de saisie.
+   */
+  const runReview = async (term: OpenTerminal, agent: string | null) => {
     const found = findSession(term.sessionId);
     const projectKey = found?.p.key ?? pending.find((s) => s.id === term.sessionId)?.projectKey ?? "";
-    startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey })
-      .then((cfg) => {
-        setConfig(cfg);
-        toast(t("review.started"));
-      })
-      .catch(showError);
+    try {
+      setConfig(await startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey, agent }));
+      toast(t("review.started"));
+    } catch (e) {
+      if (isUiError(e, "review.unknownAgent") || isUiError(e, "review.unknownAgentNone")) throw new InputError(errorMessage(e));
+      showError(e);
+    }
   };
 
   /** Ouvre une conversation par son identifiant : son onglet, ou les archives où elle est rangée. */
