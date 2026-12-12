@@ -1077,6 +1077,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-commit-head { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin-bottom: 4px; }
 .review-commit-wait { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
 .review-commit-text { min-height: 56px; font-family: "Cascadia Mono", Consolas, monospace; }
+.review-queue-note { margin: 0; color: var(--text-muted); font-size: 12.5px; }
 .review-tag.count { background: var(--accent); color: #fff; }
 .review-ln-new { position: relative; }
 .review-gutter-btn { position: absolute; left: 2px; top: 1px; display: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer; align-items: center; justify-content: center; }

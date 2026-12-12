@@ -1,6 +1,6 @@
 # Review de file en arrière-plan : cible du ticket seul, sans fenêtre de diff
 
-Status: ready-for-agent
+Status: done
 Blocked by: 06
 
 Spec : [../spec.md](../spec.md), section « Review avant le commit » ; [spec de la Review](../../review/spec.md) ; ADR 0004.

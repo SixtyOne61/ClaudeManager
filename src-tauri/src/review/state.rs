@@ -198,6 +198,11 @@ pub struct Review {
     pub agent: Option<String>,
     /// Changelist p4 relue (`None` en git).
     pub change: Option<String>,
+    /// Review de la file du Chantier, lancée par l'app en fin de ticket : en git, elle relit
+    /// seulement les changements non commités (le travail du ticket) ; pas de fenêtre de diff à
+    /// la fin de la boucle, pas d'« Approuver » (rien n'est poussé ni soumis : la file commit).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
     pub phase: Phase,
     pub stop_reason: Option<StopReason>,
     /// Itérations reviewer → auteur → reviewer déjà faites.

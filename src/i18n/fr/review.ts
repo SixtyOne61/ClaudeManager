@@ -157,6 +157,8 @@ export default {
   "review.window.description": "Description de la changelist",
   "review.window.askAuthor": "Demander à l'auteur",
   "review.window.authorWriting": "L'auteur rédige…",
+  "review.window.queueNote": "Review de la file du Chantier : seul le travail non commité du ticket est relu. C'est la file qui le commit ; rien n'est poussé.",
+  "review.window.queueNoteP4": "Review de la file du Chantier : rien n'est soumis depuis cette fenêtre.",
   "review.window.openThreads": "{count, plural, =0 {aucun fil ouvert} one {# fil ouvert} other {# fils ouverts}}",
   "review.window.loopRunning": "Boucle reviewer ↔ auteur en cours…",
   "review.window.resume": "Repasser par le reviewer",

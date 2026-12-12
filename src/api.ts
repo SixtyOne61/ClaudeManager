@@ -559,6 +559,11 @@ export interface Review {
   agent?: string | null;
   /** Changelist p4 relue (null en git). */
   change: string | null;
+  /**
+   * Review de la file du Chantier : en git, seulement les changements non commités ; pas de
+   * fenêtre de diff en fin de boucle, pas d'« Approuver ». Absent : `/pair-review`.
+   */
+  queue?: boolean;
   phase: ReviewPhase;
   stopReason: ReviewStopReason | null;
   iteration: number;
@@ -757,9 +762,10 @@ export const api = {
   /**
    * `/pair-review [agent]` : prépare une review ; le reviewer `reviewerId` est lancé ensuite.
    * `agent` : reviewer spécialisé, refusé (`review.unknownAgent`) s'il n'est pas utilisable.
+   * `queue` : review de la file du Chantier (voir `Review.queue`).
    */
-  reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string, agent: string | null) =>
-    invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey, agent }),
+  reviewStart: (authorId: string, reviewerId: string, cwd: string, projectKey: string, agent: string | null, queue = false) =>
+    invoke<{ review: Review; config: Config }>("review_start", { authorId, reviewerId, cwd, projectKey, agent, queue }),
   /** Premier message au reviewer ; lance d'abord la commande de vérification du projet, s'il en a une. */
   reviewFirstMessage: (authorId: string) => invoke<string>("review_first_message", { authorId }),
   /** Arrête la vérification en cours (« Interrompre »). */
@@ -802,8 +808,8 @@ export const api = {
   /** Commit sans push de tout le travail du dossier (git) ; hash court, null s'il n'y avait rien à commiter. */
   vcsCommit: (path: string, message: string) => invoke<string | null>("vcs_commit", { path, message }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
-  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = []) =>
-    invoke<VcsFileDiff[]>("vcs_files", { path, change, ignoreWs, full }),
+  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = [], uncommitted = false) =>
+    invoke<VcsFileDiff[]>("vcs_files", { path, change, uncommitted, ignoreWs, full }),
   vcsPendingChangelists: (path: string) => invoke<VcsChangelist[]>("vcs_pending_changelists", { path }),
   vcsOutOfChangelist: (path: string) => invoke<VcsLooseFile[]>("vcs_out_of_changelist", { path }),
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */

@@ -157,6 +157,8 @@ export default {
   "review.window.description": "Changelist description",
   "review.window.askAuthor": "Ask the author",
   "review.window.authorWriting": "The author is writing…",
+  "review.window.queueNote": "Chantier queue review: only the ticket's uncommitted work is reviewed. The queue commits it; nothing is pushed.",
+  "review.window.queueNoteP4": "Chantier queue review: nothing is submitted from this window.",
   "review.window.openThreads": "{count, plural, =0 {no open threads} one {# open thread} other {# open threads}}",
   "review.window.loopRunning": "Reviewer ↔ author loop running…",
   "review.window.resume": "Send back to the reviewer",

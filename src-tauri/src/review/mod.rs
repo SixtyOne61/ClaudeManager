@@ -304,7 +304,7 @@ pub mod commands {
     /// le nombre de fichiers.
     fn write_diff(app: &AppHandle, r: &mut Review) -> Result<(String, usize), String> {
         let repo = vcs::commands::repo(app, &r.cwd);
-        let files = vcs::files(&repo, r.change.as_deref())?;
+        let files = vcs::files(&repo, r.change.as_deref(), r.queue)?;
         let dir = state::work_dir(&app_dir(app), &r.author_id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         r.snapshot += 1;
@@ -391,9 +391,18 @@ pub mod commands {
     /// `/pair-review` : prépare une review du travail de `author_id` (diff de la changelist
     /// cible, premier instantané), la conversation reviewer `reviewer_id` étant lancée ensuite
     /// par l'interface avec [`review_first_message`].
-    #[tauri::command(async)]
     /// `agent` : reviewer spécialisé (`/pair-review <nom>`), refusé s'il n'est pas utilisable.
-    pub fn review_start(app: AppHandle, author_id: String, reviewer_id: String, cwd: String, project_key: String, agent: Option<String>) -> Result<Started, String> {
+    /// `queue` : review de la file du Chantier (voir [`Review::queue`]).
+    #[tauri::command(async)]
+    pub fn review_start(
+        app: AppHandle,
+        author_id: String,
+        reviewer_id: String,
+        cwd: String,
+        project_key: String,
+        agent: Option<String>,
+        queue: Option<bool>,
+    ) -> Result<Started, String> {
         crate::actions::validate_session_id(&reviewer_id)?;
         let settings = settings(&app);
         if !settings.enabled {
@@ -415,6 +424,7 @@ pub mod commands {
             project_key: project_key.clone(),
             agent,
             change,
+            queue: queue.unwrap_or(false),
             phase: Phase::Loop,
             max_iterations: settings.max_iterations.max(1),
             started_at: now(),
@@ -750,6 +760,10 @@ pub mod commands {
         let mut r = load(&app, &author_id)?;
         if r.phase != Phase::Diff {
             return Err(ui_err("review.notInDiff", json!({})));
+        }
+        // Review de la file du Chantier : c'est la file qui commit, rien n'est poussé ni soumis.
+        if r.queue {
+            return Err(ui_err("review.queueNoApprove", json!({})));
         }
         let repo = vcs::commands::repo(&app, &r.cwd);
         let output = vcs::approve(&repo, r.change.as_deref(), &message)?;

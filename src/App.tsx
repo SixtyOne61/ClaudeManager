@@ -56,7 +56,7 @@ import { SettingsDialog, type SettingsTab } from "./components/Settings";
 import type { ReviewersFocus } from "./modules/review/ReviewSettings";
 import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
-import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
+import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, opensDiffWindow, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
 import { openReviewWindow } from "./modules/review/window";
 import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
@@ -421,8 +421,17 @@ export default function App() {
   }, [config]);
 
   // ---- Module Review ----------------------------------------------------------------------
-  // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre.
-  useEffect(() => onLoopFinished((authorId) => void openReviewWindow(authorId).catch(showError)), [showError]);
+  // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre. Review de la file du
+  // Chantier : pas de fenêtre ; approuvée, son reviewer (déjà arrêté par la boucle) perd son onglet.
+  const closeReviewerTabRef = useRef<(reviewerId: string) => void>(() => {});
+  useEffect(
+    () =>
+      onLoopFinished((authorId, reason, review) => {
+        if (opensDiffWindow(review)) return void openReviewWindow(authorId).catch(showError);
+        if (reason === "approved" && review) closeReviewerTabRef.current(review.reviewerId);
+      }),
+    [showError],
+  );
   // Boucles d'une session précédente, et « Repasser par le reviewer » demandé depuis une
   // fenêtre de diff (la boucle tourne dans la fenêtre principale, qui verrouille la saisie).
   useEffect(() => {
@@ -974,12 +983,16 @@ export default function App() {
     return { parent: link(parentOf(config, id)), successor: link(successorOf(config, id)) };
   };
 
+  // Review de la file approuvée : l'onglet du reviewer (arrêté par la boucle) est retiré.
+  closeReviewerTabRef.current = (reviewerId: string) => {
+    setTerminals((ts) => ts.filter((x) => x.sessionId !== reviewerId));
+    setActiveTerminal((a) => (a === reviewerId ? null : a));
+  };
   // Review approuvée : la conversation du reviewer est fermée et archivée (voir l'abonnement
   // plus haut, avant le premier rendu).
   archiveReviewerRef.current = async (reviewerId: string) => {
     await killTerminal(reviewerId).catch(() => {});
-    setTerminals((ts) => ts.filter((x) => x.sessionId !== reviewerId));
-    setActiveTerminal((a) => (a === reviewerId ? null : a));
+    closeReviewerTabRef.current(reviewerId);
     const found = findSession(reviewerId);
     if (found) setConfig(await api.archiveSession(found.s.projectKey, reviewerId, true));
     toast(t("review.approve.done"));

@@ -210,12 +210,15 @@ impl VcsCache {
 // ---------------------------------------------------------------------------
 
 /// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
-pub fn files(repo: &Repo, change: Option<&str>) -> Result<Vec<FileDiff>, String> {
-    files_with(repo, change, false)
+/// `uncommitted` : en git, seulement les changements non commités au lieu de tout le travail non
+/// poussé (review de la file du Chantier) ; sans effet en p4.
+pub fn files(repo: &Repo, change: Option<&str>, uncommitted: bool) -> Result<Vec<FileDiff>, String> {
+    files_with(repo, change, uncommitted, false)
 }
 
-fn files_with(repo: &Repo, change: Option<&str>, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+fn files_with(repo: &Repo, change: Option<&str>, uncommitted: bool, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     match repo.kind {
+        Kind::Git if uncommitted => git::uncommitted_files(&repo.root, ignore_ws),
         Kind::Git => git::files(&repo.root, ignore_ws),
         Kind::P4 => p4::files(repo, change.unwrap_or("default"), ignore_ws),
         Kind::None => Ok(Vec::new()),
@@ -224,12 +227,12 @@ fn files_with(repo: &Repo, change: Option<&str>, ignore_ws: bool) -> Result<Vec<
 
 /// Comme [`files`], avec en plus le diff à afficher (`view`) : blancs ignorés et/ou fichiers de
 /// `full` étendus à tout leur contenu. Le diff brut (`diff`) n'est jamais modifié.
-pub fn files_view(repo: &Repo, change: Option<&str>, ignore_ws: bool, full: &[String]) -> Result<Vec<FileDiff>, String> {
-    let mut raw = files(repo, change)?;
+pub fn files_view(repo: &Repo, change: Option<&str>, uncommitted: bool, ignore_ws: bool, full: &[String]) -> Result<Vec<FileDiff>, String> {
+    let mut raw = files(repo, change, uncommitted)?;
     if !ignore_ws && full.is_empty() {
         return Ok(raw);
     }
-    let filtered = if ignore_ws { Some(files_with(repo, change, true)?) } else { None };
+    let filtered = if ignore_ws { Some(files_with(repo, change, uncommitted, true)?) } else { None };
     for f in raw.iter_mut().filter(|f| !f.binary) {
         let mut view = match &filtered {
             Some(list) => list.iter().find(|g| g.path == f.path).and_then(|g| g.diff.clone()).unwrap_or_default(),
@@ -398,16 +401,18 @@ pub mod commands {
         commit(&repo(&app, &path), &message)
     }
 
-    /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul).
+    /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul). `uncommitted` : voir
+    /// [`files`] (absent : tout le travail non poussé).
     #[tauri::command(async)]
     pub fn vcs_files(
         app: AppHandle,
         path: String,
         change: Option<String>,
+        uncommitted: Option<bool>,
         ignore_ws: Option<bool>,
         full: Option<Vec<String>>,
     ) -> Result<Vec<FileDiff>, String> {
-        let mut list = files_view(&repo(&app, &path), change.as_deref(), ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
+        let mut list = files_view(&repo(&app, &path), change.as_deref(), uncommitted.unwrap_or(false), ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
         let tools = diff_tools(&app, &path);
         for f in list.iter_mut() {
             f.external_diff = f.status == Status::Modified && crate::config::tool_for(&tools, &f.path).is_some();

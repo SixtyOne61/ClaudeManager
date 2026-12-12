@@ -1,7 +1,8 @@
 //! git : la changelist cible est tout le travail non poussé de la branche, comparé à la
 //! **base** (point commun avec la branche distante suivie, ou à défaut `origin/HEAD`, ou à
 //! défaut `HEAD`) : commits en avance, modifications non commitées et fichiers non suivis non
-//! ignorés.
+//! ignorés. La review de la file du Chantier relit seulement le travail du ticket : les
+//! modifications non commitées et les fichiers non suivis, comparés à `HEAD` ([`uncommitted_files`]).
 
 use super::{base_name, diff, failed, run, write_base, FileDiff, Output, Repo, Kind, Status};
 use crate::ui_error::ui_err;
@@ -45,8 +46,8 @@ fn verify(root: &Path, rev: &str) -> Result<bool, String> {
     Ok(git(root, &["rev-parse", "-q", "--verify", rev])?.ok)
 }
 
-/// Base de comparaison (voir l'en-tête du module).
-pub fn base(root: &Path) -> Result<String, String> {
+/// `HEAD`, ou l'arbre vide dans un dépôt sans commit. Erreur si git refuse le dossier.
+fn head(root: &Path) -> Result<String, String> {
     // Un `.git` présent ne suffit pas : git peut refuser le dossier (propriétaire différent,
     // `safe.directory`, worktree cassé). Sans ce contrôle, `HEAD` paraîtrait absent et `git diff`
     // tournerait hors dépôt (aide de `--no-index` au lieu de la vraie erreur).
@@ -54,8 +55,14 @@ pub fn base(root: &Path) -> Result<String, String> {
     if !repo.ok {
         return Err(failed(&repo));
     }
-    if !verify(root, "HEAD")? {
-        return Ok(EMPTY_TREE.to_string());
+    Ok(if verify(root, "HEAD")? { "HEAD".to_string() } else { EMPTY_TREE.to_string() })
+}
+
+/// Base de comparaison (voir l'en-tête du module).
+pub fn base(root: &Path) -> Result<String, String> {
+    let head = head(root)?;
+    if head == EMPTY_TREE {
+        return Ok(head);
     }
     for remote in ["@{u}", "refs/remotes/origin/HEAD"] {
         if verify(root, remote)? {
@@ -72,7 +79,18 @@ pub fn base(root: &Path) -> Result<String, String> {
 /// `ignore_ws` : le diff ignore les changements de blancs (espaces, tabs, fins de ligne) et les
 /// lignes vides ajoutées ou supprimées.
 pub fn files(root: &Path, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
-    let base = base(root)?;
+    files_since(root, &base(root)?, ignore_ws)
+}
+
+/// Comme [`files`], mais seulement les changements non commités (modifiés, supprimés, non suivis
+/// non ignorés) : le travail d'un ticket de la file du Chantier, les tickets précédents étant
+/// déjà commités.
+pub fn uncommitted_files(root: &Path, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+    files_since(root, &head(root)?, ignore_ws)
+}
+
+fn files_since(root: &Path, base: &str, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+    let base = base.to_string();
     let statuses = git_ok(root, &["diff", "--no-renames", "--name-status", "-z", &base])?;
     let numstat = git_ok(root, &["diff", "--no-renames", "--numstat", "-z", &base])?;
     let mut text_args = vec!["diff", "--no-renames", "--no-color", "--no-ext-diff"];
@@ -330,6 +348,41 @@ mod tests {
         assert!(img.binary && img.diff.is_none());
         assert!(get("ignored.log").is_none());
         assert!(get(".gitignore").is_some());
+    }
+
+    #[test]
+    fn uncommitted_only_skips_ahead_commits() {
+        let (_tmp, work) = repo_with_remote();
+        // Ticket précédent : commité, pas poussé.
+        fs::write(work.join("ahead.txt"), "avance\n").unwrap();
+        fs::write(work.join("a.txt"), "un\nDEUX\n").unwrap();
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "ticket 1"]);
+        // Rien de non commité : rien à relire.
+        assert!(uncommitted_files(&work, false).unwrap().is_empty());
+        // Ticket en cours : modification, suppression, fichier non suivi.
+        fs::write(work.join("a.txt"), "un\nDEUX\ntrois\n").unwrap();
+        fs::remove_file(work.join("old.txt")).unwrap();
+        fs::write(work.join("new.txt"), "neuf\n").unwrap();
+
+        let files = uncommitted_files(&work, false).unwrap();
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt", "new.txt", "old.txt"]);
+        let a = files.iter().find(|f| f.path == "a.txt").unwrap().diff.clone().unwrap();
+        assert!(a.contains("+trois") && !a.contains("+DEUX"), "{a}");
+        assert_eq!(files.iter().find(|f| f.path == "old.txt").unwrap().status, Status::Deleted);
+        // Tout le travail non poussé, lui, contient le ticket précédent.
+        assert!(super::files(&work, false).unwrap().iter().any(|f| f.path == "ahead.txt"));
+    }
+
+    #[test]
+    fn uncommitted_without_any_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        sh(tmp.path(), &["init", "-q"]);
+        fs::write(tmp.path().join("x.txt"), "x\n").unwrap();
+        let files = uncommitted_files(tmp.path(), false).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].status, Status::Added);
     }
 
     #[test]

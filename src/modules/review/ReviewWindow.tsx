@@ -96,7 +96,7 @@ function ReviewScreen({ review }: { review: Review }) {
   const reload = useCallback(() => {
     setLoading(true);
     api
-      .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[])
+      .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[], review.queue ?? false)
       .then((f) => {
         setFiles(f);
         setError(null);
@@ -105,7 +105,7 @@ function ReviewScreen({ review }: { review: Review }) {
       })
       .catch((e) => setError(errorMessage(e)))
       .finally(() => setLoading(false));
-  }, [cwd, review.change, authorId, ignoreWs, fullFiles]);
+  }, [cwd, review.change, review.queue, authorId, ignoreWs, fullFiles]);
   useEffect(reload, [reload]);
 
   const toggleIgnoreWs = () => {
@@ -328,7 +328,8 @@ function ReviewScreen({ review }: { review: Review }) {
         </main>
       </div>
       <footer className="review-footer">
-        <CommitMessage review={review} />
+        {/* Review de la file du Chantier : la file commit elle-même, rien n'est poussé ni soumis. */}
+        {review.queue ? <p className="review-queue-note">{t(isP4 ? "review.window.queueNoteP4" : "review.window.queueNote")}</p> : <CommitMessage review={review} />}
       </footer>
     </div>
   );
