@@ -36,3 +36,13 @@ export function moveGroup<T extends { group?: TabGroup }>(tabs: T[], from: strin
   groups.splice(j, 0, moved);
   return groups.flatMap((g) => g.tabs);
 }
+
+/**
+ * Onglets sans `id`, dans l'ordre affiché par la barre : regroupés, les onglets sont d'abord
+ * rangés par groupe. Sans ça, fermer le premier onglet d'un groupe dont un autre onglet est
+ * plus loin dans la liste ferait passer ce groupe derrière ses voisins.
+ */
+export function removeTab<T extends { group?: TabGroup }>(tabs: T[], isRemoved: (t: T) => boolean): T[] {
+  const ordered = tabs.length > 0 && tabs.every((t) => t.group) ? groupTabs(tabs).flatMap((g) => g.tabs) : tabs;
+  return ordered.filter((t) => !isRemoved(t));
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupTabs, moveGroup, type TabGroup } from "../tabGroups";
+import { groupTabs, moveGroup, removeTab, type TabGroup } from "../tabGroups";
 
 const g = (key: string): TabGroup => ({ key, kind: "project", name: key, color: null });
 const tab = (id: string, key: string) => ({ id, group: g(key) });
@@ -29,5 +29,17 @@ describe("moveGroup", () => {
   it("laisse les onglets inchangés pour une clé inconnue ou identique", () => {
     expect(moveGroup(tabs, "a", "a")).toBe(tabs);
     expect(moveGroup(tabs, "x", "a")).toBe(tabs);
+  });
+});
+
+describe("removeTab", () => {
+  it("garde l'ordre des groupes quand on ferme le premier onglet d'un groupe", () => {
+    const tabs = [tab("1", "a"), tab("2", "b"), tab("3", "a")];
+    expect(ids(removeTab(tabs, (t) => t.id === "1"))).toEqual(["3", "2"]);
+  });
+
+  it("garde l'ordre de la liste quand les onglets ne sont pas regroupés", () => {
+    const tabs: { id: string; group?: TabGroup }[] = [{ id: "1" }, { id: "2" }, { id: "3" }];
+    expect(ids(removeTab(tabs, (t) => t.id === "2"))).toEqual(["1", "3"]);
   });
 });

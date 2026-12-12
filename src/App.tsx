@@ -30,7 +30,7 @@ import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { modKey, newId, projectName, relativeDate, worktreePath } from "./util";
 import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
-import { moveGroup } from "./tabGroups";
+import { moveGroup, removeTab } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
@@ -788,6 +788,16 @@ export default function App() {
     updateConfigRef.current((c) => unlinkConversation(putConversationInSection(c, "", null, id), id));
   };
 
+  /**
+   * Retire un onglet de la barre en figeant l'ordre affiché : regroupés, les groupes suivent leur
+   * premier onglet dans la liste, et fermer cet onglet pourrait sinon les faire changer de place.
+   */
+  const dropTab = (sessionId: string) => {
+    const order = removeTab(tabs, (t) => t.sessionId === sessionId).map((t) => t.sessionId);
+    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+    setTerminals((ts) => ts.filter((x) => x.sessionId !== sessionId).sort((a, b) => rank(a.sessionId) - rank(b.sessionId)));
+  };
+
   const closeTerminal = async (tab: OpenTerminal) => {
     // On ne prévient que si fermer interromprait quelque chose : l'agent travaille, ou une
     // action attend ta permission. Une conversation qui attend simplement ton message se ferme
@@ -804,7 +814,7 @@ export default function App() {
     }
     await killTerminal(tab.sessionId).catch(() => {});
     releasedAt.current.set(tab.sessionId, Date.now());
-    setTerminals((ts) => ts.filter((x) => x.sessionId !== tab.sessionId));
+    dropTab(tab.sessionId);
     setActiveTerminal((a) => (a === tab.sessionId ? null : a));
     if (tab.isNew) await dropIfEmpty(tab.sessionId);
   };
@@ -824,7 +834,7 @@ export default function App() {
       toast(blocked, true);
       return;
     }
-    setTerminals((ts) => ts.filter((x) => x.sessionId !== tab.sessionId));
+    dropTab(tab.sessionId);
     setActiveTerminal((a) => (a === tab.sessionId ? null : a));
     runAnalysis(tab.sessionId, tab.cwd).then(() => releasedAt.current.set(tab.sessionId, Date.now()));
   };
