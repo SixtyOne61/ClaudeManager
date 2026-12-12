@@ -122,6 +122,10 @@ _Éviter_ : développeur, agent principal, conversation d'origine
 La conversation lancée par `/pair-review` pour relire le travail de l'auteur, en lecture seule, avec le pitch du module et l'ajout du projet. Elle est rangée comme enfant de l'auteur.
 _Éviter_ : relecteur, agent de review, critique
 
+**Reviewer spécialisé** :
+Un agent de Claude Code (`.claude/agents/<nom>.md` du projet, ou `~/.claude/agents/<nom>.md` personnel) choisi par `/pair-review <nom>` : son prompt, et son modèle s'il en déclare un, remplacent le pitch de base du reviewer. L'app impose toujours la lecture seule. On le crée et le modifie dans l'onglet Review des réglages. Voir ADR 0010.
+_Éviter_ : profil de reviewer, persona, agent (seul)
+
 **Fil de commentaire** :
 Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer ou par l'utilisateur. Chaque message porte la couleur de son émetteur (reviewer, auteur ou humain). Il est *ouvert*, *résolu* (seul l'utilisateur résout) ou *obsolète* (son code n'existe plus).
 _Éviter_ : remarque (seul), thread, annotation
