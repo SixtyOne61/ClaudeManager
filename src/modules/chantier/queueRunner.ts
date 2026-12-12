@@ -1,0 +1,442 @@
+// Exécution des files de tickets du Chantier (voir queue.ts pour les décisions, et ADR 0009 :
+// une fois la file démarrée, l'app lance le ticket suivant, commit, et relance après la limite
+// d'utilisation ; jamais de réponse à une permission ni à une question).
+//
+// Tourne au niveau de l'app, vue Chantier ouverte ou non :
+// - une file *En marche* sans ticket en cours relit le chantier et avance (`drive`) ;
+// - l'état de la conversation du ticket en cours est suivi (`onActivity`) : fin de tour → le
+//   ticket est relu (réussi : commit puis suivant ; sinon la file s'arrête), permission ou
+//   question → pause, retour au travail → reprise, limite d'utilisation → attente, fermée →
+//   arrêt ;
+// - à l'heure de reprise après la limite, le menu de la limite est fermé (reconnu à l'écran,
+//   jamais à l'aveugle) et le message de reprise est tapé ;
+// - l'ordinateur reste éveillé tant qu'une file est en marche ;
+// - une notification système prévient quand une file s'arrête, se termine ou attend la limite.
+//
+// - startQueueRunner(host)        démarre le suivi ; renvoie l'arrêt
+// - startQueue / pauseQueue / stopQueue / keepQueueGoing(key)   boutons du bloc File
+// - registerScreen(id, read)      lignes visibles du terminal d'une conversation (TerminalView)
+
+import { activityDisplay, getActivity, onActivityChange, type Activity } from "../../activity";
+import { api, errorMessage, type Config, type PendingPrompt } from "../../api";
+import { isHandoffRunning } from "../../handoff";
+import { sendMessage } from "../../conversation";
+import { notifySystem } from "../../notify";
+import { isTerminalRunning, writeToTerminal } from "../../pty";
+import { answerKeys, CANCEL_KEYS, parseConfirmPrompt } from "../../terminalPrompt";
+import { t } from "../../i18n";
+import { ticketPrompt } from "./launch";
+import { ticketConversations } from "./links";
+import { chantierTemplate } from "./settings";
+import {
+  commitMessage,
+  isQueueActive,
+  limitResumeAt,
+  LIMIT_MARGIN_MS,
+  LIMIT_RETRY_MS,
+  NO_COMMIT_NOTE,
+  nextStep,
+  reduce,
+  RESUME_MESSAGE,
+  runningItem,
+  type QueueEvent,
+  type QueueItem,
+  type QueueReason,
+  type QueueStatus,
+  type TicketQueue,
+} from "./queue";
+import { allQueues, getQueue, loadQueues, subscribeQueues, updateQueue } from "./queueStore";
+
+/** Ce que l'app fournit au suivi des files. */
+export interface QueueHost {
+  config: () => Config | null;
+  /** Dossier du projet (null : inconnu). */
+  projectPath: (key: string) => string | null;
+  projectName: (key: string) => string;
+  /**
+   * Lance la conversation d'un ticket dans le dossier du projet, sans fenêtre de worktree.
+   * `started` reçoit son identifiant dès sa création ; la promesse renvoie null une fois le
+   * premier message envoyé, ou le texte de l'erreur.
+   */
+  launch: (key: string, path: string, prompt: PendingPrompt, started: (sessionId: string) => void) => Promise<string | null>;
+}
+
+/** Après la fin d'un tour, délai avant de relire le ticket (écriture du fichier). */
+const TURN_SETTLE_MS = 2_500;
+/** Relectures du ticket avant de conclure qu'il n'est pas passé à `done`. */
+const TURN_READS = 3;
+/** Conversation fermée : délai avant de conclure (la suite d'un hand off peut la remplacer). */
+const CLOSED_SETTLE_MS = 4_000;
+/** Après avoir fermé le menu de la limite, délai avant de relire l'écran. */
+const MENU_SETTLE_MS = 1_500;
+
+let host: QueueHost | null = null;
+const screens = new Map<string, () => string[]>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Lignes visibles du terminal d'une conversation, pour reconnaître le menu de la limite. Renvoie le retrait. */
+export function registerScreen(sessionId: string, read: () => string[]): () => void {
+  screens.set(sessionId, read);
+  return () => {
+    if (screens.get(sessionId) === read) screens.delete(sessionId);
+  };
+}
+
+// ---- Transitions et annonces ---------------------------------------------------------------
+
+function dispatch(key: string, ev: QueueEvent) {
+  const prev = getQueue(key);
+  if (!prev) return;
+  updateQueue(key, (q) => (q ? reduce(q, ev) : q));
+  const next = getQueue(key);
+  if (next && next !== prev) announce(key, prev.status, next.status);
+}
+
+/** Texte d'une raison de pause ou d'arrêt (clés écrites en entier, pour la vérification du catalogue). */
+export function reasonText(r: QueueReason): string {
+  const n = (x: number) => String(x).padStart(2, "0");
+  switch (r.code) {
+    case "user":
+      return t("chantier.queue.reason.user");
+    case "restarted":
+      return t("chantier.queue.reason.restarted");
+    case "limit":
+      return t("chantier.queue.reason.limit");
+    case "blocked":
+      return t("chantier.queue.reason.blocked", { ticket: n(r.ticket), by: r.by.map(n).join(", ") });
+    case "missing":
+      return t("chantier.queue.reason.missing", { ticket: n(r.ticket) });
+    case "notDone":
+      return t("chantier.queue.reason.notDone", { ticket: n(r.ticket) });
+    case "waitingUser":
+      return t("chantier.queue.reason.waitingUser", { ticket: n(r.ticket) });
+    case "turnError":
+      return t("chantier.queue.reason.turnError", { ticket: n(r.ticket) });
+    case "closed":
+      return t("chantier.queue.reason.closed", { ticket: n(r.ticket) });
+    case "limitMenu":
+      return t("chantier.queue.reason.limitMenu", { ticket: n(r.ticket) });
+    case "launchFailed":
+      return t("chantier.queue.reason.launchFailed", { ticket: n(r.ticket), error: r.error });
+    case "commitFailed":
+      return t("chantier.queue.reason.commitFailed", { ticket: n(r.ticket), error: r.error });
+  }
+}
+
+/** Notification quand la file s'arrête (hors arrêt demandé), se termine ou attend la limite. */
+function announce(key: string, before: QueueStatus, after: QueueStatus) {
+  if (!host || before.kind === after.kind) return;
+  let body: string | null = null;
+  if (after.kind === "finished") body = t("chantier.queue.notify.finished");
+  else if (after.kind === "stopped" && after.reason.code !== "user") body = t("chantier.queue.notify.stopped", { reason: reasonText(after.reason) });
+  else if (after.kind === "waitingLimit") body = t("chantier.queue.notify.waitingLimit", { time: new Date(after.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
+  else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
+  if (body) notifySystem(host.config(), t("chantier.queue.notify.title", { project: host.projectName(key) }), body);
+}
+
+// ---- Avancer -------------------------------------------------------------------------------
+
+const driving = new Set<string>();
+const driveAgain = new Set<string>();
+
+function scheduleDrive(key: string) {
+  if (driving.has(key)) {
+    driveAgain.add(key);
+    return;
+  }
+  setTimeout(() => void drive(key), 0);
+}
+
+/** La file est-elle en git (option « un commit par ticket ») ? */
+async function isGit(path: string): Promise<boolean> {
+  return (await api.vcsDetect(path).catch(() => null))?.kind === "git";
+}
+
+async function drive(key: string) {
+  if (!host || driving.has(key)) return;
+  driving.add(key);
+  try {
+    for (let guard = 0; guard < 1000; guard++) {
+      const q = getQueue(key);
+      if (!q || q.status.kind !== "running" || runningItem(q)) return;
+      const path = host.projectPath(key);
+      if (!path) {
+        const it = q.items.find((x) => x.state === "waiting");
+        dispatch(key, it ? { type: "launchFailed", ticket: it.ticket, error: t("pendingPrompts.error.noFolder") } : { type: "finish" });
+        return;
+      }
+      const lots = await api.chantierRead(path).catch(() => null);
+      const fresh = getQueue(key);
+      if (!lots || !fresh || fresh.status.kind !== "running" || runningItem(fresh)) return;
+      const step = nextStep(fresh, lots);
+      switch (step.kind) {
+        case "wait":
+          return;
+        case "finish":
+          dispatch(key, { type: "finish" });
+          return;
+        case "stop":
+          dispatch(key, { type: "halt", reason: step.reason });
+          return;
+        case "skip":
+          dispatch(key, { type: "skip", ticket: fresh.items[step.index].ticket, as: step.as });
+          continue;
+        case "doneByHand":
+          await completeTicket(key, fresh.items[step.index]);
+          continue;
+        case "launch": {
+          const it = fresh.items[step.index];
+          const prompt = ticketPrompt(chantierTemplate(host.config()), step.lot, step.ticket);
+          if (fresh.options.commit && (await isGit(path))) prompt.text += `\n\n${NO_COMMIT_NOTE}`;
+          const error = await host.launch(key, path, prompt, (sessionId) => dispatch(key, { type: "launched", ticket: it.ticket, sessionId }));
+          if (error !== null) dispatch(key, { type: "launchFailed", ticket: it.ticket, error });
+          return;
+        }
+      }
+    }
+  } finally {
+    driving.delete(key);
+    if (driveAgain.delete(key)) scheduleDrive(key);
+  }
+}
+
+/** Ticket réussi : commit si l'option est active (git), puis le ticket est marqué fait. */
+async function completeTicket(key: string, it: QueueItem) {
+  const q = getQueue(key);
+  const path = host?.projectPath(key);
+  if (!q || !path) return;
+  if (q.options.commit && (await isGit(path))) {
+    try {
+      const commit = await api.vcsCommit(path, commitMessage(it));
+      dispatch(key, { type: "ticketDone", ticket: it.ticket, commit });
+    } catch (e) {
+      dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "commitFailed", ticket: it.number, error: errorMessage(e) } });
+    }
+  } else {
+    dispatch(key, { type: "ticketDone", ticket: it.ticket });
+  }
+}
+
+// ---- Suivi de la conversation du ticket en cours ----------------------------------------------
+
+/** File et ticket en cours dont `sessionId` est la conversation (lancée par la file, ou sa suite après un hand off). */
+function itemOf(sessionId: string): { key: string; item: QueueItem } | null {
+  const cfg = host?.config() ?? null;
+  for (const [key, q] of allQueues()) {
+    const it = runningItem(q);
+    if (!it) continue;
+    if (it.sessionId === sessionId) return { key, item: it };
+    const links = ticketConversations(cfg, key, it.ticket);
+    if (links[links.length - 1] === sessionId) {
+      dispatch(key, { type: "conversation", ticket: it.ticket, sessionId });
+      return { key, item: { ...it, sessionId } };
+    }
+  }
+  return null;
+}
+
+const stillRunning = (key: string, ticket: string, sessionId: string) => {
+  const it = runningItem(getQueue(key));
+  return it?.ticket === ticket && it.sessionId === sessionId;
+};
+
+const turnChecks = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Fin de tour : le ticket est relu ; `done` → réussi, sinon échec (après quelques relectures). */
+function scheduleTurnCheck(key: string, it: QueueItem, sessionId: string) {
+  clearTimeout(turnChecks.get(sessionId));
+  turnChecks.set(
+    sessionId,
+    setTimeout(() => {
+      turnChecks.delete(sessionId);
+      void checkTurn(key, it, sessionId);
+    }, TURN_SETTLE_MS),
+  );
+}
+
+async function checkTurn(key: string, it: QueueItem, sessionId: string) {
+  const path = host?.projectPath(key);
+  if (!path) return;
+  for (let i = 0; i < TURN_READS; i++) {
+    if (i > 0) await sleep(TURN_SETTLE_MS);
+    const a = getActivity(sessionId);
+    // La conversation retravaille, ou s'est fermée (traité ailleurs) : rien à conclure.
+    if (!a || a.state !== "waiting" || a.kind !== "turn" || !stillRunning(key, it.ticket, sessionId)) return;
+    const lots = await api.chantierRead(path).catch(() => []);
+    const tk = lots.find((l) => l.dir === it.lot)?.tickets.find((x) => x.path === it.ticket);
+    if (tk?.group === "done") {
+      if (stillRunning(key, it.ticket, sessionId)) await completeTicket(key, it);
+      return;
+    }
+  }
+  if (stillRunning(key, it.ticket, sessionId)) dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "notDone", ticket: it.number } });
+}
+
+async function rateLimited(key: string, it: QueueItem) {
+  const limits = await api.usageLimits().catch(() => null);
+  const now = Date.now();
+  dispatch(key, { type: "rateLimited", ticket: it.ticket, until: limitResumeAt(limits, now), now });
+}
+
+/** Réagit à l'état de la conversation `sessionId` si c'est celle du ticket en cours d'une file. */
+function onActivity(sessionId: string, next: Activity | null) {
+  const found = itemOf(sessionId);
+  if (!found) return;
+  const { key, item } = found;
+  if (!next) {
+    clearTimeout(turnChecks.get(sessionId));
+    if (isHandoffRunning(sessionId)) return; // la suite va la remplacer
+    setTimeout(() => {
+      if (!getActivity(sessionId) && stillRunning(key, item.ticket, sessionId) && !isTerminalRunning(sessionId)) {
+        dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason: { code: "closed", ticket: item.number } });
+      }
+    }, CLOSED_SETTLE_MS);
+    return;
+  }
+  if (next.state === "running") {
+    clearTimeout(turnChecks.get(sessionId));
+    dispatch(key, { type: "working", ticket: item.ticket });
+    return;
+  }
+  if (next.state !== "waiting") return;
+  if (next.kind === "turn") scheduleTurnCheck(key, item, sessionId);
+  else if (next.kind === "error" && next.detail === "rate_limit") void rateLimited(key, item);
+  else if (next.kind === "error") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "turnError", ticket: item.number } });
+  else if (activityDisplay(next) === "action") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "waitingUser", ticket: item.number } });
+}
+
+// ---- Limite d'utilisation ------------------------------------------------------------------
+
+const limitTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
+
+/** Heure de reprise atteinte : fermer le menu de la limite s'il est ouvert, puis taper le message de reprise. */
+async function resumeAfterLimit(key: string) {
+  const q = getQueue(key);
+  if (q?.status.kind !== "waitingLimit") return;
+  const it = runningItem(q);
+  if (!it?.sessionId) {
+    dispatch(key, { type: "working", ticket: "" });
+    return;
+  }
+  const id = it.sessionId;
+  if (!isTerminalRunning(id)) {
+    dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "closed", ticket: it.number } });
+    return;
+  }
+  // Remise à zéro repoussée (fenêtre hebdomadaire pleine, relevé plus récent) : nouvelle attente.
+  const now = Date.now();
+  const later = limitResumeAt(await api.usageLimits().catch(() => null), now);
+  if (later !== null && later + LIMIT_MARGIN_MS > now + 5_000) {
+    dispatch(key, { type: "limitRetry", until: later + LIMIT_MARGIN_MS });
+    return;
+  }
+  const read = screens.get(id);
+  const box = read ? parseConfirmPrompt(read()) : null;
+  if (box) {
+    const wait = box.options.findIndex((o) => /wait/i.test(o));
+    const aboutLimit = /limit/i.test([box.title, ...box.details, ...box.options].join(" "));
+    if (wait >= 0 && aboutLimit) await writeToTerminal(id, answerKeys(box, wait)).catch(() => {});
+    else if (aboutLimit) await writeToTerminal(id, CANCEL_KEYS).catch(() => {});
+    else return menuUnknown(key, it, box.title);
+    await sleep(MENU_SETTLE_MS);
+    const still = read ? parseConfirmPrompt(read()) : null;
+    if (still) return menuUnknown(key, it, still.title);
+  }
+  if (getQueue(key)?.status.kind !== "waitingLimit") return;
+  try {
+    await sendMessage(id, RESUME_MESSAGE);
+    dispatch(key, { type: "working", ticket: it.ticket });
+  } catch {
+    dispatch(key, { type: "limitRetry", until: Date.now() + LIMIT_RETRY_MS });
+  }
+}
+
+/** Boîte non reconnue au moment de reprendre : pause plutôt que de taper à l'aveugle. */
+function menuUnknown(key: string, it: QueueItem, title: string) {
+  console.warn(`[ClaudeManager] File du Chantier : boîte non reconnue au moment de reprendre (« ${title} »).`);
+  dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "limitMenu", ticket: it.number } });
+}
+
+// ---- Réconciliation après chaque changement -----------------------------------------------
+
+let awake = false;
+
+function onQueuesChanged() {
+  const queues = allQueues();
+  // Ordinateur éveillé tant qu'une file est en marche.
+  const active = [...queues.values()].some(isQueueActive);
+  if (active !== awake) {
+    awake = active;
+    api.keepAwake(active).catch(() => {});
+  }
+  // Minuteries de reprise après la limite.
+  for (const [key, timer] of limitTimers) {
+    const s = queues.get(key)?.status;
+    if (s?.kind !== "waitingLimit" || s.until !== timer.until) {
+      clearTimeout(timer.timer);
+      limitTimers.delete(key);
+    }
+  }
+  for (const [key, q] of queues) {
+    if (q.status.kind === "waitingLimit" && !limitTimers.has(key)) {
+      const until = q.status.until;
+      limitTimers.set(key, { until, timer: setTimeout(() => void resumeAfterLimit(key), Math.max(0, until - Date.now())) });
+    }
+    if (q.status.kind === "running" && !runningItem(q)) scheduleDrive(key);
+  }
+}
+
+// ---- Boutons du bloc File -------------------------------------------------------------------
+
+/**
+ * Démarrer / Reprendre. Un ticket resté en cours (app redémarrée, pause) est rattrapé : sa
+ * conversation fermée → il sera relancé ; sinon son état actuel est pris en compte.
+ */
+export function startQueue(key: string) {
+  const q = getQueue(key);
+  if (!q) return;
+  const it = runningItem(q);
+  const id = it?.sessionId;
+  if (it && (!id || !getActivity(id))) dispatch(key, { type: "requeue", ticket: it.ticket });
+  dispatch(key, { type: "start" });
+  if (it && id && getActivity(id)) onActivity(id, getActivity(id));
+}
+
+export function pauseQueue(key: string) {
+  dispatch(key, { type: "pause" });
+}
+
+export function stopQueue(key: string) {
+  dispatch(key, { type: "stop" });
+}
+
+/** Annule la Pause ou l'Arrêter demandés pendant un ticket. */
+export function keepQueueGoing(key: string) {
+  dispatch(key, { type: "keepGoing" });
+}
+
+/** Change la file d'un projet depuis le bloc File (composer, options). */
+export function editQueue(key: string, change: (q: TicketQueue | undefined) => TicketQueue | undefined) {
+  updateQueue(key, change);
+}
+
+/** Démarre le suivi des files ; renvoie l'arrêt. */
+export function startQueueRunner(h: QueueHost): () => void {
+  host = h;
+  const offStore = subscribeQueues(onQueuesChanged);
+  const offActivity = onActivityChange((sessionId, _prev, next) => onActivity(sessionId, next));
+  void loadQueues().then(onQueuesChanged);
+  return () => {
+    offStore();
+    offActivity();
+    for (const { timer } of limitTimers.values()) clearTimeout(timer);
+    limitTimers.clear();
+    for (const timer of turnChecks.values()) clearTimeout(timer);
+    turnChecks.clear();
+    if (awake) {
+      awake = false;
+      api.keepAwake(false).catch(() => {});
+    }
+    host = null;
+  };
+}

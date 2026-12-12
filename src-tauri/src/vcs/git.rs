@@ -187,26 +187,43 @@ fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// « Approuver » : tout ajouter, commiter si besoin, puis pousser. Refuse une HEAD détachée ;
-/// jamais de force-push.
-pub fn approve(root: &Path, message: &str) -> Result<String, String> {
+/// Tout ajouter et commiter si besoin, sans pousser. Refuse une HEAD détachée. Renvoie le nom
+/// de la branche, la sortie de `git commit` et le hash court du commit (None : rien à commiter).
+fn add_and_commit(root: &Path, message: &str) -> Result<(String, String, Option<String>), String> {
     let branch = git(root, &["symbolic-ref", "-q", "--short", "HEAD"])?;
     if !branch.ok {
         return Err(ui_err("vcs.detachedHead", json!({})));
     }
     let branch = branch.stdout.trim().to_string();
-    let mut log = String::new();
     git_ok(root, &["add", "-A"])?;
     let staged = !git(root, &["diff", "--cached", "--quiet"])?.ok;
-    if staged {
-        if message.trim().is_empty() {
-            return Err(ui_err("vcs.emptyMessage", json!({})));
-        }
-        let out = run("git", &["-c", "core.quotepath=false", "commit", "-F", "-"], root, Some(message))?;
-        if !out.ok {
-            return Err(failed(&out));
-        }
-        log.push_str(&out.raw());
+    if !staged {
+        return Ok((branch, String::new(), None));
+    }
+    if message.trim().is_empty() {
+        return Err(ui_err("vcs.emptyMessage", json!({})));
+    }
+    let out = run("git", &["-c", "core.quotepath=false", "commit", "-F", "-"], root, Some(message))?;
+    if !out.ok {
+        return Err(failed(&out));
+    }
+    let hash = git_ok(root, &["rev-parse", "--short", "HEAD"])?.trim().to_string();
+    Ok((branch, out.raw(), Some(hash)))
+}
+
+/// File du Chantier, « un commit par ticket » : tout ajouter et commiter, sans pousser.
+/// Renvoie le hash court du commit, ou None s'il n'y avait rien à commiter.
+pub fn commit(root: &Path, message: &str) -> Result<Option<String>, String> {
+    add_and_commit(root, message).map(|(_, _, hash)| hash)
+}
+
+/// « Approuver » : tout ajouter, commiter si besoin, puis pousser. Refuse une HEAD détachée ;
+/// jamais de force-push.
+pub fn approve(root: &Path, message: &str) -> Result<String, String> {
+    let (branch, commit_log, _) = add_and_commit(root, message)?;
+    let mut log = String::new();
+    if !commit_log.is_empty() {
+        log.push_str(&commit_log);
         log.push('\n');
     }
     let out = if verify(root, "@{u}")? {
@@ -250,6 +267,29 @@ mod tests {
         sh(&work, &["commit", "-q", "-m", "init"]);
         sh(&work, &["push", "-q", "-u", "origin", "main"]);
         (tmp, work)
+    }
+
+    #[test]
+    fn commit_without_push() {
+        let (_tmp, work) = repo_with_remote();
+        // Rien à commiter.
+        assert_eq!(commit(&work, "rien").unwrap(), None);
+        // Fichier modifié et fichier non suivi : un commit, rien de poussé.
+        fs::write(work.join("a.txt"), "un\ntrois\n").unwrap();
+        fs::write(work.join("new.txt"), "neuf\n").unwrap();
+        let hash = commit(&work, "04 Ticket\n\nChantier : .scratch/x/issues/04-t.md").unwrap().unwrap();
+        assert!(!hash.is_empty());
+        let head = git_ok(&work, &["rev-parse", "--short", "HEAD"]).unwrap();
+        assert_eq!(head.trim(), hash);
+        let msg = git_ok(&work, &["log", "-1", "--format=%B"]).unwrap();
+        assert!(msg.starts_with("04 Ticket\n\nChantier : "));
+        let ahead = git_ok(&work, &["rev-list", "--count", "@{u}..HEAD"]).unwrap();
+        assert_eq!(ahead.trim(), "1");
+        assert!(git_ok(&work, &["status", "--porcelain"]).unwrap().trim().is_empty());
+        // HEAD détachée : refusé.
+        sh(&work, &["checkout", "-q", "--detach"]);
+        fs::write(work.join("a.txt"), "autre\n").unwrap();
+        assert!(commit(&work, "x").is_err());
     }
 
     #[test]

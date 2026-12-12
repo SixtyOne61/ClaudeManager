@@ -27,6 +27,22 @@ pub struct ChantierSettings {
     /// absent : modèle par défaut de l'interface, dans sa langue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    /// Options par défaut d'une nouvelle file de tickets (absentes : défauts de l'interface,
+    /// voir src/modules/chantier/queue.ts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<QueueOptions>,
+}
+
+/// Options d'une file de tickets ; une option absente prend la valeur par défaut de l'interface.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueueOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip_human: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_after_limit: Option<bool>,
 }
 
 /// Données du Chantier propres à un projet (`ProjectPrefs::chantier`), écrites par l'interface.

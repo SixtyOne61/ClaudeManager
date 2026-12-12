@@ -68,6 +68,7 @@ export default {
   "error.vcs.detachedHead": "HEAD détachée : placez-vous sur une branche avant de pousser.",
   "error.vcs.emptyMessage": "Le message de commit (ou la description de la changelist) est vide.",
   "error.vcs.noVcs": "Aucun gestionnaire de versions pour ce projet.",
+  "error.vcs.notGit": "Le commit par ticket ne marche que dans un dépôt git.",
   "error.vcs.noBaseFile": "Pas de version de base pour {path} (fichier ajouté, supprimé ou non suivi).",
   "error.vcs.writeFailed": "Impossible d'écrire le fichier de base : {detail}",
   "error.vcs.noDiffTool": "Aucun outil de diff externe ne correspond à {path} (réglages du projet).",

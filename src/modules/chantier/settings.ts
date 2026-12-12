@@ -1,8 +1,9 @@
 // Réglages du module Chantier (voir src-tauri/src/chantier.rs et .scratch/chantier/spec.md) :
 // lecture avec valeurs par défaut et modifications de la configuration (activation, modèle
-// du premier message d'un ticket lancé).
+// du premier message d'un ticket lancé, options par défaut d'une file de tickets).
 
-import type { ChantierSettings, Config } from "../../api";
+import type { ChantierSettings, Config, QueueOptions } from "../../api";
+import { DEFAULT_QUEUE_OPTIONS } from "./queue";
 
 const DEFAULTS: ChantierSettings = { enabled: false };
 
@@ -37,4 +38,14 @@ export function setChantierTemplate(cfg: Config, text: string | null): Config {
   const trimmed = text?.trim();
   const template = trimmed && trimmed !== DEFAULT_TEMPLATE ? trimmed : null;
   return { ...cfg, modules: { ...cfg.modules, chantier: { ...chantierSettings(cfg), template } } };
+}
+
+/** Options par défaut d'une nouvelle file de tickets (réglages du module, sinon défauts de queue.ts). */
+export function queueDefaults(cfg: Config | null): QueueOptions {
+  return { ...DEFAULT_QUEUE_OPTIONS, ...chantierSettings(cfg).queue };
+}
+
+export function setQueueDefaults(cfg: Config, patch: Partial<QueueOptions>): Config {
+  const settings = chantierSettings(cfg);
+  return { ...cfg, modules: { ...cfg.modules, chantier: { ...settings, queue: { ...settings.queue, ...patch } } } };
 }

@@ -10,6 +10,7 @@ mod activity;
 mod actions;
 mod attachments;
 mod chantier;
+mod chantier_queue;
 mod chantier_watch;
 mod commands_list;
 mod config;
@@ -786,6 +787,24 @@ fn chantier_unwatch(watches: State<chantier_watch::BoardWatches>, project: Strin
     watches.unwatch(&project);
 }
 
+/// Files de tickets du Chantier enregistrées (voir chantier_queue.rs) ; null : aucune.
+#[tauri::command(async)]
+fn chantier_queues_load(state: State<AppState>) -> serde_json::Value {
+    chantier_queue::load(&state.paths.app_dir)
+}
+
+/// Enregistre les files de tickets du Chantier.
+#[tauri::command(async)]
+fn chantier_queues_save(state: State<AppState>, queues: serde_json::Value) -> Result<(), String> {
+    chantier_queue::save(&state.paths.app_dir, &queues)
+}
+
+/// Tient l'ordinateur éveillé tant qu'une file de tickets tourne (`on`), ou le relâche.
+#[tauri::command]
+fn keep_awake(awake: State<chantier_queue::KeepAwake>, on: bool) {
+    awake.set(on);
+}
+
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
 fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
     let cwd_path = Some(Path::new(cwd)).filter(|p| p.is_dir());
@@ -1216,6 +1235,7 @@ pub fn run() {
         .manage(skills::SkillStore::load(&app_dir))
         // Gestionnaires de versions détectés, par dossier (voir vcs/mod.rs).
         .manage(vcs::VcsCache::default())
+        .manage(chantier_queue::KeepAwake::default())
         // Réponses déjà lues pour le tableau de bord d'usage (voir usage.rs).
         .manage(usage::UsageCache::default())
         .on_window_event(pty::on_window_event)
@@ -1316,6 +1336,10 @@ pub fn run() {
             mcp::commands::mcp_servers,
             worktrees::commands::worktree_offer,
             vcs::commands::vcs_detect,
+            vcs::commands::vcs_commit,
+            chantier_queues_load,
+            chantier_queues_save,
+            keep_awake,
             vcs::commands::vcs_files,
             vcs::commands::vcs_pending_changelists,
             vcs::commands::vcs_out_of_changelist,

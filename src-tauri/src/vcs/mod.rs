@@ -280,6 +280,15 @@ pub fn approve(repo: &Repo, change: Option<&str>, message: &str) -> Result<Strin
     }
 }
 
+/// File du Chantier, « un commit par ticket » : tout ajouter et commiter, sans pousser (git
+/// seulement). Renvoie le hash court, ou None s'il n'y avait rien à commiter.
+pub fn commit(repo: &Repo, message: &str) -> Result<Option<String>, String> {
+    match repo.kind {
+        Kind::Git => git::commit(&repo.root, message),
+        _ => Err(ui_err("vcs.notGit", json!({}))),
+    }
+}
+
 /// Version de base d'un fichier **modifié** de la changelist cible (`rel_path` : relatif à la
 /// racine, séparateurs `/`), pour un outil de diff externe (ADR 0006) : p4 `#have`, git la base du
 /// diff de la review. Écrite dans `dest_dir` (créé au besoin) sous `<nom>#<rev>.<ext>`, réécrite
@@ -381,6 +390,12 @@ pub mod commands {
             app.state::<VcsCache>().clear();
         }
         repo(&app, &path)
+    }
+
+    /// File du Chantier : commit sans push de tout le travail du dossier `path` (voir [`commit`]).
+    #[tauri::command(async)]
+    pub fn vcs_commit(app: AppHandle, path: String, message: String) -> Result<Option<String>, String> {
+        commit(&repo(&app, &path), &message)
     }
 
     /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul).

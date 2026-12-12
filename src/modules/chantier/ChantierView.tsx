@@ -18,11 +18,15 @@
 //
 // Tant que la vue est ouverte, le backend surveille `.scratch/` (voir chantier_watch.rs) et
 // l'évènement `chantier-changed` fait relire le chantier, sans replier ni déplier les lots.
+//
+// File de tickets (voir QueuePanel.tsx et .scratch/file-chantier/spec.md) : « Ajouter à la
+// file » (menu ▾ d'un ticket) et « Mettre le lot en file » (ligne d'un lot) ; le bloc File
+// s'affiche en haut dès qu'elle contient un ticket.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Ban, FolderX, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListPlus, MessageSquare, Play } from "lucide-react";
+import { ArrowLeft, Ban, FolderX, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListOrdered, ListPlus, MessageSquare, Play } from "lucide-react";
 import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
@@ -35,7 +39,11 @@ import { ActivityDot } from "../../components/Activity";
 import { groupOpenByDefault, lotProgress, lotState, sortLots, ticketGroups, ticketNumber, type GroupKey } from "./board";
 import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
-import { chantierTemplate } from "./settings";
+import { chantierTemplate, queueDefaults } from "./settings";
+import { addLot, addTicket, canAdd, lotCandidates, newQueue, type TicketQueue } from "./queue";
+import { isQueueConversation, useQueue } from "./queueStore";
+import { editQueue } from "./queueRunner";
+import { QueuePanel } from "./QueuePanel";
 
 /** Évènement du backend : le `.scratch/` d'un projet surveillé a changé (dossier du projet). */
 const EVT_CHANGED = "chantier-changed";
@@ -60,8 +68,8 @@ interface Props {
   onError: (e: unknown) => void;
 }
 
-/** Action demandée sur un ticket. */
-type LaunchMode = "now" | "worktree" | "queue";
+/** Action demandée sur un ticket : lancer, dans un worktree, en futur prompt, ou l'ajouter à la file. */
+type LaunchMode = "now" | "worktree" | "prompt" | "addToQueue";
 
 export function ChantierView({ project, name, color, config, promptRuns, onLaunch, onQueue, onOpenConversation, titleOf, onBack, onError }: Props) {
   // null : lecture en cours.
@@ -173,9 +181,20 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   };
 
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
+
+  // File de tickets du projet.
+  const queue = useQueue(project.key);
+  const queueOptions = queue?.options ?? newQueue(queueDefaults(config)).options;
+  const queueLot = (lot: Lot) => editQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
+  const otherLiveConversations = () =>
+    project.sessions.filter((s) => !s.worktree && activities.has(s.id) && !isQueueConversation(s.id)).length;
   const launch = async (lot: Lot, ticket: Ticket, mode: LaunchMode) => {
-    if (mode === "queue") {
+    if (mode === "prompt") {
       onQueue(ticketPrompt(chantierTemplate(config), lot, ticket));
+      return;
+    }
+    if (mode === "addToQueue") {
+      editQueue(project.key, (q) => addTicket(q ?? newQueue(queueDefaults(config)), lot, ticket));
       return;
     }
     if (isBlocked(ticket)) {
@@ -214,6 +233,18 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         </div>
       </header>
       <div className="session-list chantier-body">
+        {queue && queue.items.length > 0 && (
+          <QueuePanel
+            projectKey={project.key}
+            path={path}
+            queue={queue}
+            lots={lots}
+            activities={activities}
+            otherLiveConversations={otherLiveConversations}
+            onOpenFile={openFile}
+            onOpenConversation={onOpenConversation}
+          />
+        )}
         {shown === null ? (
           <p className="muted">{t("chantier.view.loading")}</p>
         ) : shown.length === 0 && strays.length === 0 ? (
@@ -233,6 +264,9 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
                 onOpenFile={openFile}
                 canLaunch={!!path}
                 runOf={runOf}
+                queue={queue}
+                queueCount={lotCandidates(queue, lot, queueOptions).length}
+                onQueueLot={() => queueLot(lot)}
                 onLaunch={(ticket, mode) => void launch(lot, ticket, mode)}
                 conversationsOf={conversationsOf}
                 activities={activities}
@@ -267,6 +301,8 @@ const isBlocked = (tk: Ticket) => tk.blocked && tk.group !== "done" && tk.group 
 interface TicketActions {
   onOpenFile: (rel: string) => void;
   canLaunch: boolean;
+  /** File de tickets du projet (undefined : aucune). */
+  queue: TicketQueue | undefined;
   runOf: (ticket: Ticket) => PromptRun | undefined;
   onLaunch: (ticket: Ticket, mode: LaunchMode) => void;
   conversationsOf: (ticketPath: string) => string[];
@@ -277,6 +313,9 @@ interface TicketActions {
 
 interface LotProps {
   lot: Lot;
+  /** Tickets que « Mettre le lot en file » ajouterait. */
+  queueCount: number;
+  onQueueLot: () => void;
   open: boolean;
   onToggle: () => void;
   isGroupOpen: (g: GroupKey) => boolean;
@@ -317,7 +356,7 @@ function SpecBlock({ lot, onOpenFile }: { lot: Lot; onOpenFile: (rel: string) =>
   );
 }
 
-function LotBlock({ lot, open, onToggle, isGroupOpen, onToggleGroup, ...actions }: LotProps & TicketActions) {
+function LotBlock({ lot, queueCount, onQueueLot, open, onToggle, isGroupOpen, onToggleGroup, ...actions }: LotProps & TicketActions) {
   const progress = lotProgress(lot);
   const state = lotState(lot);
   const percent = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
@@ -339,6 +378,19 @@ function LotBlock({ lot, open, onToggle, isGroupOpen, onToggleGroup, ...actions 
           </span>
           <span className="chantier-progress-text">{t("chantier.lot.progress", { done: progress.done, total: progress.total })}</span>
         </span>
+        {queueCount > 0 && actions.canLaunch && (
+          <button
+            className="icon-btn bare chantier-spec chantier-queue-lot-btn"
+            title={t("chantier.queue.addLotHint", { count: queueCount })}
+            aria-label={t("chantier.queue.addLot")}
+            onClick={(e) => {
+              e.stopPropagation();
+              onQueueLot();
+            }}
+          >
+            <ListOrdered size={14} />
+          </button>
+        )}
         {lot.spec && (
           <button
             className="icon-btn bare chantier-spec"
@@ -398,10 +450,11 @@ function TicketIcon({ ticket: tk }: { ticket: Ticket }) {
   return <Circle size={14} className="chantier-ticket-icon todo" />;
 }
 
-function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv }: { ticket: Ticket } & TicketActions) {
+function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, queue, ...conv }: { ticket: Ticket } & TicketActions) {
   const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
   const run = runOf(tk);
   const launching = run?.status === "launching";
+  const inQueue = queue?.items.some((it) => it.ticket === tk.path && (it.state === "waiting" || it.state === "running"));
   const pick = (mode: LaunchMode) => {
     setMenuAt(null);
     onLaunch(tk, mode);
@@ -415,6 +468,11 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv
       </button>
       {tk.unknownStatus && tk.status && <span className="chantier-status">{tk.status}</span>}
       {tk.group === "wontfix" && <span className="chantier-status">wontfix</span>}
+      {inQueue && (
+        <span className="chantier-status chantier-in-queue" title={t("chantier.queue.inQueueHint")}>
+          <ListOrdered size={11} /> {t("chantier.queue.inQueue")}
+        </span>
+      )}
       {isBlocked(tk) && <span className="chantier-blocked">{t("chantier.ticket.blockedBy", { numbers: tk.blockedBy.map(ticketNumber).join(", ") })}</span>}
       <TicketConversations ids={conv.conversationsOf(tk.path)} {...conv} />
       {run?.status === "error" && (
@@ -449,9 +507,14 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, ...conv
           <button className="menu-item" onClick={() => pick("worktree")}>
             <GitBranchPlus size={13} /> {t("chantier.launch.inWorktree")}
           </button>
-          <button className="menu-item" onClick={() => pick("queue")}>
+          <button className="menu-item" onClick={() => pick("prompt")}>
             <ListPlus size={13} /> {t("chantier.launch.queue")}
           </button>
+          {canAdd(queue, tk) && (
+            <button className="menu-item" onClick={() => pick("addToQueue")}>
+              <ListOrdered size={13} /> {t("chantier.queue.addTicket")}
+            </button>
+          )}
         </ContextMenu>
       )}
     </div>

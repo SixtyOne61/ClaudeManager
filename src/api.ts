@@ -393,6 +393,18 @@ export interface ChantierSettings {
   enabled: boolean;
   /** Modèle du premier message d'un ticket lancé (null ou absent : modèle par défaut, voir launch.ts). */
   template?: string | null;
+  /** Options par défaut d'une nouvelle file de tickets (voir queue.ts). */
+  queue?: Partial<QueueOptions> | null;
+}
+
+/** Options d'une file de tickets du Chantier (voir src/modules/chantier/queue.ts). */
+export interface QueueOptions {
+  /** Un commit par ticket réussi (git). */
+  commit: boolean;
+  /** Ne pas lancer les tickets `ready-for-human`. */
+  skipHuman: boolean;
+  /** Reprendre la conversation quand la limite d'utilisation est remise à zéro. */
+  resumeAfterLimit: boolean;
 }
 
 /** Données du Chantier propres à un projet (`ProjectPrefs.chantier`). */
@@ -703,6 +715,8 @@ export const api = {
   reviewApprove: (authorId: string, message: string) => invoke<{ review: Review; output: string }>("review_approve", { authorId, message }),
   reviewPushErrorPrompt: (authorId: string, output: string) => invoke<string>("review_push_error_prompt", { authorId, output }),
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
+  /** Commit sans push de tout le travail du dossier (git) ; hash court, null s'il n'y avait rien à commiter. */
+  vcsCommit: (path: string, message: string) => invoke<string | null>("vcs_commit", { path, message }),
   /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
   vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = []) =>
     invoke<VcsFileDiff[]>("vcs_files", { path, change, ignoreWs, full }),
@@ -776,6 +790,11 @@ export const api = {
   chantierWatch: (project: string) => invoke<void>("chantier_watch", { project }),
   /** La vue se ferme : surveillance arrêtée quand plus aucune vue ne la demande. */
   chantierUnwatch: (project: string) => invoke<void>("chantier_unwatch", { project }),
+  /** Files de tickets enregistrées (`queues.json`, voir src/modules/chantier/queueStore.ts) ; null : aucune. */
+  chantierQueuesLoad: () => invoke<unknown>("chantier_queues_load"),
+  chantierQueuesSave: (queues: unknown) => invoke<void>("chantier_queues_save", { queues }),
+  /** Tient l'ordinateur éveillé tant qu'une file de tickets tourne, ou le relâche. */
+  keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),

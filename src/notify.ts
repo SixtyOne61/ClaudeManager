@@ -9,6 +9,7 @@
 // d'actif sans geste »).
 //
 // - startNotifications(target)   suit les changements d'état ; renvoie l'arrêt
+// - notifySystem(config, …)      notification hors changement d'état (file de tickets)
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
@@ -17,6 +18,7 @@ import type { Config } from "./api";
 import { isHandoffRunning } from "./handoff";
 import { isAnalysing } from "./modules/skills/analysis";
 import { isInReviewLoop } from "./modules/review/loop";
+import { isQueueConversation } from "./modules/chantier/queueStore";
 import { notificationBodyKey, notificationFor, notificationSettings } from "./notifications";
 import { t } from "./i18n";
 
@@ -44,6 +46,22 @@ function allowed(): Promise<boolean> {
   return permission;
 }
 
+/**
+ * Notification qui ne vient pas d'un changement d'état (file de tickets du Chantier : arrêtée,
+ * terminée, en attente de la limite). Même réglage général que les autres.
+ */
+export function notifySystem(config: Config | null, title: string, body: string) {
+  if (!notificationSettings(config).enabled) return;
+  void allowed().then((ok) => {
+    if (!ok) return;
+    try {
+      sendNotification({ title, body });
+    } catch {
+      // notification refusée par le système : rien d'autre à faire
+    }
+  });
+}
+
 /** Suit les changements d'état des conversations et envoie les notifications. */
 export function startNotifications(target: () => NotifyTarget | null): () => void {
   let focused = typeof document === "undefined" || document.hasFocus();
@@ -69,7 +87,7 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
     const kind = notificationFor(prev, next, {
       settings: notificationSettings(tg.config),
       watched: focused && tg.activeTab === sessionId,
-      appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId),
+      appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId),
       silent: isAnalysing(sessionId),
     });
     if (!kind) return;

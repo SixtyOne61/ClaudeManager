@@ -104,6 +104,10 @@ _Éviter_ : epic, milestone, jalon
 Un fichier `.scratch/<lot>/issues/NN-<slug>.md`, avec sa ligne `Status:` et éventuellement `Blocked by:`. Rangé par le Chantier dans *À faire*, *En cours* ou *Fait*.
 _Éviter_ : issue, tâche (une tâche est un élément de la liste de tâches d'une conversation), slice
 
+**File** :
+Une liste ordonnée de tickets d'un projet (anglais : *Queue*), préparée dans la vue Chantier, que l'app lance l'un après l'autre une fois démarrée : le suivant part quand la conversation du précédent l'a passé à `done`. Options : un commit par ticket, ignorer les tickets `ready-for-human`, reprendre après la limite d'utilisation. Elle se met en pause sur une permission ou une question, et s'arrête sur un échec. Voir ADR 0009.
+_Éviter_ : file d'attente, planification, batch, pipeline, « À lancer » (la liste des futurs prompts)
+
 ## Review
 
 **Review** :

@@ -68,6 +68,7 @@ export default {
   "error.vcs.detachedHead": "Detached HEAD: switch to a branch before pushing.",
   "error.vcs.emptyMessage": "The commit message (or changelist description) is empty.",
   "error.vcs.noVcs": "No version control system for this project.",
+  "error.vcs.notGit": "One commit per ticket only works in a git repository.",
   "error.vcs.noBaseFile": "No base version for {path} (file added, deleted or untracked).",
   "error.vcs.writeFailed": "Couldn't write the base file: {detail}",
   "error.vcs.noDiffTool": "No external diff tool matches {path} (project settings).",

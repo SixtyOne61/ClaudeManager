@@ -1407,6 +1407,10 @@ export function installDevMock() {
     if (cmd.startsWith("hub_") && cmd !== "hub_messages") emitSuggestions();
     if (cmd === "activity_list") return [...activities.values()];
     if (cmd === "usage_limits") return usageLimits;
+    // File de tickets du Chantier : rien d'enregistré entre deux rechargements.
+    if (cmd === "chantier_queues_load") return null;
+    if (cmd === "chantier_queues_save" || cmd === "keep_awake") return null;
+    if (cmd === "vcs_commit") return "abc1234";
     if (cmd === "usage_report") return fakeUsageReport(a);
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);

@@ -1353,3 +1353,28 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-conv-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding: 2px 4px !important; color: var(--text-muted); }
 .chantier-conv-item { display: flex; align-items: center; gap: 6px; max-width: 320px; }
 .chantier-conv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* File de tickets (voir src/modules/chantier/QueuePanel.tsx) */
+.chantier-queue { border: 1px solid var(--border); border-left: 3px solid var(--text-muted); border-radius: var(--radius); margin-bottom: 14px; background: var(--bg-elev); padding: 8px 12px 10px; }
+.chantier-queue.running, .chantier-queue.waitingLimit { border-left-color: var(--accent); }
+.chantier-queue.stopped { border-left-color: var(--danger); }
+.chantier-queue.finished { border-left-color: var(--activity-running); }
+.chantier-queue-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.chantier-queue-title { font-weight: 600; font-size: 14px; }
+.chantier-queue-head .count { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--bg-hover); color: var(--text-muted); }
+.chantier-queue-status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chantier-queue.stopped .chantier-queue-status { color: var(--danger); }
+.chantier-queue-actions { margin-left: auto; display: inline-flex; gap: 6px; flex: none; }
+.chantier-queue-actions .btn.small { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; }
+.chantier-queue-options { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 4px; font-size: 12px; color: var(--text-muted); }
+.chantier-queue-options label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.chantier-queue-items { display: flex; flex-direction: column; }
+.chantier-queue-lot { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chantier-queue-state { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chantier-queue-state.running { color: var(--accent); }
+.chantier-queue-state.failed { color: var(--danger); }
+.chantier-queue-commit { display: inline-flex; align-items: center; gap: 3px; font-family: "Cascadia Code", Consolas, monospace; }
+.chantier-queue-item.done .chantier-ticket-title, .chantier-queue-item.alreadyDone .chantier-ticket-title, .chantier-queue-item.skipped .chantier-ticket-title { color: var(--text-muted); }
+.chantier-ticket-icon.failed { color: var(--danger); }
+.chantier-queue-row-actions { margin-left: auto; flex: none; display: inline-flex; gap: 2px; opacity: 0; }
+.chantier-queue-item:hover .chantier-queue-row-actions, .chantier-queue-row-actions:focus-within { opacity: 1; }
+.chantier-in-queue { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }

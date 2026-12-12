@@ -88,6 +88,7 @@ import { tSplit } from "../i18n/rich";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
+import { registerScreen } from "../modules/chantier/queueRunner";
 
 
 interface Props {
@@ -367,6 +368,9 @@ export function TerminalView({
    * suivant (texte collé ignoré, Entrée qui valide la boîte) : elle est donc reprise dans la
    * conversation (ConfirmCard), à la place de la zone de saisie, tant qu'elle est à l'écran.
    */
+  // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
+  // à l'écran (voir src/modules/chantier/queueRunner.ts).
+  useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
   const [confirm, setConfirm] = useState<ConfirmPrompt | null>(null);
   const confirmWatch = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => () => clearInterval(confirmWatch.current), []);

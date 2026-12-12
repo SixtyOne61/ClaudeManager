@@ -41,7 +41,8 @@ ignore = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 # Sous-commande `statusline` : sortie standard non héritée par la ligne d'état de l'utilisateur.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+# `Win32_System_Power` : ordinateur tenu éveillé pendant une file de tickets (chantier_queue.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

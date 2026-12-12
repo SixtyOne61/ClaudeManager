@@ -77,6 +77,8 @@ import { chantierEnabled } from "./modules/chantier/settings";
 import { ChantierView } from "./modules/chantier/ChantierView";
 import { lotSection } from "./modules/chantier/launch";
 import { linkConversation, unlinkConversation } from "./modules/chantier/links";
+import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner";
+import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
 import { setScan, useScan } from "./scanStore";
@@ -249,6 +251,9 @@ export default function App() {
   // Pour les rappels asynchrones (terminal démarré, fermé) : toujours la configuration à jour.
   const updateConfigRef = useRef(updateConfig);
   updateConfigRef.current = updateConfig;
+  // Pour le suivi des files du Chantier : toujours la configuration à jour.
+  const configRef = useRef(config);
+  configRef.current = config;
 
   /** Prompts en attente en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
   const [promptRuns, setPromptRuns] = useState<Record<string, PromptRun>>({});
@@ -436,6 +441,22 @@ export default function App() {
   // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
   const notifyTarget = useRef<NotifyTarget | null>(null);
   useEffect(() => startNotifications(() => notifyTarget.current), []);
+
+  // Files de tickets du Chantier (voir src/modules/chantier/queueRunner.ts) : suivies au niveau
+  // de l'app, vue Chantier ouverte ou non. `useQueues` fait redessiner l'app quand une file
+  // change (la conversation du ticket en cours n'est jamais mise en veille).
+  useQueues();
+  const queueHost = useRef<QueueHost | null>(null);
+  useEffect(
+    () =>
+      startQueueRunner({
+        config: () => configRef.current,
+        projectPath: (key) => queueHost.current?.projectPath(key) ?? null,
+        projectName: (key) => queueHost.current?.projectName(key) ?? key,
+        launch: (key, path, prompt, started) => queueHost.current?.launch(key, path, prompt, started) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
+      }),
+    [],
+  );
 
   // Fonctions stables passées à la barre latérale et à la vue projet (mémorisées) : elles
   // appellent toujours la version du dernier rendu (voir src/useStable.ts).
@@ -681,6 +702,40 @@ export default function App() {
       sectionId = placed.sectionId;
     }
     newConversation(projectKey, path, sectionId, worktree, prompt);
+  };
+
+  /**
+   * Ticket lancé par une file du Chantier : comme « Lancer » (nom, section du lot, lien
+   * ticket ↔ conversation), mais sans fenêtre de worktree (la file tourne sans surveillance)
+   * et sans passer par les futurs prompts. Renvoie null une fois le premier message envoyé,
+   * sinon le texte de l'erreur.
+   */
+  const launchQueuedTicket = async (projectKey: string, path: string, prompt: PendingPrompt, started: (sessionId: string) => void): Promise<string | null> => {
+    let sectionId: string | null = null;
+    const cfg = configRef.current;
+    if (prompt.chantier && cfg) {
+      const placed = lotSection(cfg, projectKey, prompt.chantier.lot, prompt.chantier.lotTitle);
+      if (placed.config !== cfg) {
+        configRef.current = placed.config;
+        updateConfigRef.current(() => placed.config);
+      }
+      sectionId = placed.sectionId;
+    }
+    const id = startNewConversation(projectKey, path, sectionId, undefined, prompt.name ? { name: prompt.name } : undefined);
+    if (!id) return t("pendingPrompts.error.noFolder");
+    const place = placeIn.current.get(id);
+    if (place && prompt.chantier) place.ticket = prompt.chantier.ticket;
+    started(id);
+    return (await sendWhenReady(id, prompt.text)) ? null : t("pendingPrompts.error.notStarted");
+  };
+  queueHost.current = {
+    config: () => configRef.current,
+    projectPath: (key) => projects.get(key)?.path ?? null,
+    projectName: (key) => {
+      const p = projects.get(key);
+      return p && config ? projectName(p, config) : key;
+    },
+    launch: launchQueuedTicket,
   };
 
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
@@ -1553,7 +1608,7 @@ export default function App() {
           updateConfig((c) => dismissSuggestion(c, s));
         }}
         onTyping={(id, cold) => noteTyping(id, config, cold)}
-        sleepAfterMs={(id) => sleepDelayFor(config, id)}
+        sleepAfterMs={(id) => (isQueueConversation(id) ? null : sleepDelayFor(config, id))}
         cacheAlertPercent={(id) => cacheAlertThreshold(config, id)}
         onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
         permissionCards={config?.permissionCards !== false}
