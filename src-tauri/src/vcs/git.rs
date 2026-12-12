@@ -93,7 +93,9 @@ fn files_since(root: &Path, base: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
     let base = base.to_string();
     let statuses = git_ok(root, &["diff", "--no-renames", "--name-status", "-z", &base])?;
     let numstat = git_ok(root, &["diff", "--no-renames", "--numstat", "-z", &base])?;
-    let mut text_args = vec!["diff", "--no-renames", "--no-color", "--no-ext-diff"];
+    // Préfixes forcés : `diff.mnemonicPrefix` / `diff.noprefix` de l'utilisateur changeraient les
+    // en-têtes `diff --git a/… b/…` que [`split_diff`] reconnaît.
+    let mut text_args = vec!["diff", "--no-renames", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
     if ignore_ws {
         text_args.extend_from_slice(&["-w", "--ignore-blank-lines"]);
     }
@@ -348,6 +350,18 @@ mod tests {
         assert!(img.binary && img.diff.is_none());
         assert!(get("ignored.log").is_none());
         assert!(get(".gitignore").is_some());
+    }
+
+    #[test]
+    fn diff_ignores_user_prefix_settings() {
+        for (key, value) in [("diff.mnemonicPrefix", "true"), ("diff.noprefix", "true")] {
+            let (_tmp, work) = repo_with_remote();
+            sh(&work, &["config", key, value]);
+            fs::write(work.join("a.txt"), "un\nDEUX\n").unwrap();
+            let files = uncommitted_files(&work, false).unwrap();
+            let a = files.iter().find(|f| f.path == "a.txt").unwrap().diff.clone().unwrap();
+            assert!(a.contains("@@") && a.contains("+DEUX"), "{key} : {a}");
+        }
     }
 
     #[test]

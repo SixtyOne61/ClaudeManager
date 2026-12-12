@@ -1,6 +1,6 @@
 # Diffs vides envoyés au reviewer si git est configuré avec mnemonicPrefix / noprefix
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 
