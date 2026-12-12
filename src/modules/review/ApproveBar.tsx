@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CheckCircle2, Loader2, Send, TriangleAlert } from "lucide-react";
-import { getActivity, subscribeActivity } from "../../activity";
+import { getActivity, isAgentBusy, subscribeActivity } from "../../activity";
 import { api, errorMessage, type Review } from "../../api";
 import { t } from "../../i18n";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
@@ -16,8 +16,8 @@ import { enqueueAuthor, useAuthorQueue } from "./turns";
 export const EVT_REVIEW_APPROVED = "review-approved";
 
 function useAuthorBusy(authorId: string): boolean {
-  const [busy, setBusy] = useState(getActivity(authorId)?.state === "running");
-  useEffect(() => subscribeActivity(authorId, (a) => setBusy(a?.state === "running")), [authorId]);
+  const [busy, setBusy] = useState(isAgentBusy(getActivity(authorId)));
+  useEffect(() => subscribeActivity(authorId, (a) => setBusy(isAgentBusy(a))), [authorId]);
   return busy;
 }
 

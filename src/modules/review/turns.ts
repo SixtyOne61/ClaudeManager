@@ -10,7 +10,7 @@
 // - useAuthorQueue(authorId)         échange en cours et nombre en attente (affichage)
 
 import { useSyncExternalStore } from "react";
-import { getActivity, subscribeActivity } from "../../activity";
+import { getActivity, isAgentBusy, subscribeActivity } from "../../activity";
 import { sendMessage } from "../../conversation";
 import { sendWhenReady, sleep, waitForTurnEnd } from "../../handoff";
 import { ptyApi, resumeInTerminal } from "../../pty";
@@ -34,12 +34,15 @@ async function isRunning(sessionId: string): Promise<boolean> {
   return list.some((p) => p.key === sessionId && p.running);
 }
 
-/** Attend que la conversation ne travaille plus (fin du tour en cours, s'il y en a un). */
+/**
+ * Attend que la conversation ne travaille plus : fin du tour en cours, et réponse de
+ * l'utilisateur à une permission / question en attente (l'app n'y répond jamais : l'Entrée du
+ * message validerait l'option surlignée).
+ */
 function waitIdle(sessionId: string): Promise<void> {
   return new Promise((resolve) => {
     const check = () => {
-      const a = getActivity(sessionId);
-      if (a?.state !== "running") {
+      if (!isAgentBusy(getActivity(sessionId))) {
         unsubscribe();
         resolve();
       }

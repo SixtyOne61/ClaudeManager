@@ -1,6 +1,6 @@
 # Un message envoyé à l'auteur peut valider une permission en attente
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: haute — CONFIRMÉ (chemin de code vérifié)
 Lignes supprimables: 0
 

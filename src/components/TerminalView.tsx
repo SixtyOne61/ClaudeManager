@@ -47,7 +47,7 @@ import "@xterm/xterm/css/xterm.css";
 import { ArrowLeft, ArrowRight, ClipboardList, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { api, errorMessage } from "../api";
 import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
-import { activityDisplay, awaitsBackground, getActivity, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
+import { activityDisplay, awaitsBackground, getActivity, isAgentBusy, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
 import { setAsleep } from "../sleep";
 import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
@@ -225,11 +225,6 @@ function upReason(up: TerminalUp): string | null {
   }
 }
 
-/** L'agent travaille encore sur le dernier message : en cours, ou permission / question en attente. */
-function isBusy(a: Activity | null): boolean {
-  return a?.state === "running" || isAwaitingPermission(a);
-}
-
 export function TerminalView({
   sessionId,
   cwd,
@@ -324,7 +319,7 @@ export function TerminalView({
 
   // ---- Modification du dernier message (tant que Claude n'a pas commencé à répondre) ----
   /** L'agent travaille sur le dernier message (ou attend une permission pendant ce tour). */
-  const [agentBusy, setAgentBusy] = useState(() => isBusy(getActivity(sessionId)));
+  const [agentBusy, setAgentBusy] = useState(() => isAgentBusy(getActivity(sessionId)));
   /** État actuel de la conversation (mise en veille). */
   const [activity, setActivity] = useState<Activity | null>(() => getActivity(sessionId));
   /** Message en cours de modification : l'agent a été interrompu, la zone de saisie le contient. */
@@ -426,7 +421,7 @@ export function TerminalView({
     let trustWatch: ReturnType<typeof setInterval> | undefined;
     const onActivity = (a: Activity | null) => {
       clearInterval(trustWatch);
-      setAgentBusy(isBusy(a));
+      setAgentBusy(isAgentBusy(a));
       setActivity(a);
       // Relancé ailleurs pendant la veille (boucle de review) : la conversation se réveille.
       if (a && stateRef.current.kind === "asleep") {

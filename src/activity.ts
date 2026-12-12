@@ -186,6 +186,14 @@ export function isAwaitingPermission(a: Activity | null | undefined): boolean {
   return a?.state === "waiting" && (a.kind === "permission" || a.kind === "question");
 }
 
+/**
+ * L'agent travaille encore sur le dernier message : en cours, ou permission / question en
+ * attente. Taper un message dans ce cas validerait l'option surlignée de la boîte (Entrée).
+ */
+export function isAgentBusy(a: Activity | null | undefined): boolean {
+  return a?.state === "running" || isAwaitingPermission(a);
+}
+
 /** Libellé de l'état, pour les info-bulles. */
 export function activityLabel(a: Activity | null | undefined): string {
   const d = activityDisplay(a);
