@@ -16,13 +16,15 @@
 // - onLoopFinished(f)         appelé à la fin de chaque boucle (ouverture de la fenêtre de diff,
 //                             si `opensDiffWindow`)
 // - subscribeReviewRun(id, f) suivi hors rendu de la boucle d'un auteur (itération de la file)
+// - reviewLimit(id)           mode file : conversation arrêtée par la limite d'utilisation, que
+//                             la boucle attend (la file la relance à la remise à zéro)
 
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, isUiError, type Config, type Review, type ReviewStopReason } from "../../api";
 import { killTerminal, ptyApi, startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
-import { readWithRetry, talk } from "./turns";
+import { readWithRetry, talkOutcome, waitTurn } from "./turns";
 import { t } from "../../i18n";
 
 // ---- Reviews connues ----------------------------------------------------------------------
@@ -104,7 +106,20 @@ export interface LoopRun {
   queue: boolean;
   /** « Interrompre » demandé : arrêt après le tour en cours. */
   interrupting: boolean;
+  /** Mode file : conversation arrêtée par la limite d'utilisation, que la boucle attend. */
+  limited?: LoopLimit | null;
 }
+
+/** Conversation d'une review de file arrêtée par la limite d'utilisation. */
+export interface LoopLimit {
+  role: "reviewer" | "author";
+  sessionId: string;
+  /** Message dont le tour a été arrêté (au reviewer : la demande de relecture à renvoyer). */
+  prompt: string;
+}
+
+/** Attentes de la limite en cours (par auteur), abandonnées par « Interrompre ». */
+const limitWaits = new Map<string, AbortController>();
 
 let runs: ReadonlyMap<string, LoopRun> = new Map();
 const runListeners = new Set<() => void>();
@@ -146,6 +161,15 @@ export function subscribeReviewRun(authorId: string, f: (run: LoopRun | null) =>
   });
 }
 
+/**
+ * Review de file arrêtée par la limite d'utilisation : la conversation que la boucle attend, ou
+ * null. La boucle reprend dès que cette conversation retravaille (au reviewer, renvoyer
+ * `prompt` ; à l'auteur, le message de reprise) et attend la fin de ce tour.
+ */
+export function reviewLimit(authorId: string): LoopLimit | null {
+  return runs.get(authorId)?.limited ?? null;
+}
+
 export function isReviewRunning(authorId: string): boolean {
   return runs.has(authorId);
 }
@@ -175,6 +199,7 @@ export function onLoopFinished(f: FinishedListener): () => void {
 /** « Interrompre » : la boucle s'arrête après le tour en cours ; une vérification en cours est arrêtée. */
 export function interruptReview(authorId: string) {
   patchRun(authorId, { interrupting: true });
+  limitWaits.get(authorId)?.abort();
   void api.reviewCancelCheck(authorId).catch(() => {});
 }
 
@@ -309,11 +334,39 @@ export async function resumeReview(authorId: string): Promise<void> {
   runLoop(review, async () => prompt).catch(() => finish(authorId, "failed"));
 }
 
+/**
+ * Lecture de la réponse au dernier message de l'utilisateur (voir `handoff::last_reply` : un
+ * texte vide ne reprend aucune consigne).
+ */
+const LAST_USER_MESSAGE = "";
+
 /** `first` : premier message au reviewer (vérification comprise, d'où l'étape « checking »). */
 async function runLoop(review: Review, first: () => Promise<string>): Promise<void> {
   const { authorId, reviewerId, cwd } = review;
   const interrupted = () => runs.get(authorId)?.interrupting ?? false;
-  const exchange = (id: string, prompt: string, first = false) => talk(id, cwd, prompt, first);
+  /**
+   * Message auquel lire la réponse après un échange. Après un arrêt sur la limite, la réponse
+   * suit le message qui a relancé la conversation (reprise tapée par la file, ou message de
+   * l'utilisateur) : la lecture prend alors la réponse au dernier message de l'utilisateur.
+   */
+  let anchor = "";
+  /** Fin d'un échange en échec : « Interrompre » pendant l'attente de la limite compte comme tel. */
+  const fail = (reason: ReviewStopReason) => finish(authorId, interrupted() ? "interrupted" : reason);
+  const exchange = async (id: string, prompt: string, first = false) => {
+    anchor = prompt;
+    let outcome = await talkOutcome(id, cwd, prompt, first);
+    // Mode file : la limite d'utilisation n'arrête pas la boucle, elle attend la reprise.
+    while (outcome === "limit" && runs.get(authorId)?.queue && !interrupted()) {
+      anchor = LAST_USER_MESSAGE;
+      patchRun(authorId, { limited: { role: id === reviewerId ? "reviewer" : "author", sessionId: id, prompt } });
+      const abort = new AbortController();
+      limitWaits.set(authorId, abort);
+      outcome = await waitTurn(id, abort.signal);
+      limitWaits.delete(authorId);
+    }
+    patchRun(authorId, { limited: null });
+    return outcome === "done";
+  };
   patchRun(authorId, { step: "checking" });
   let prompt = await first();
   if (interrupted()) return finish(authorId, "interrupted");
@@ -322,16 +375,17 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
   const reviewerUp = (await ptyApi.list().catch(() => [])).some((p) => p.key === reviewerId && p.running);
   if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId, reviewerTitle(review) ?? undefined);
 
-  if (!(await exchange(reviewerId, prompt, !reviewerUp))) return finish(authorId, reviewerUp ? "failed" : "reviewerStart");
+  if (!(await exchange(reviewerId, prompt, !reviewerUp))) return fail(reviewerUp ? "failed" : "reviewerStart");
   let reformatted = false;
   for (;;) {
-    const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, prompt), (t) => t.kind !== "noReply");
+    const read = anchor;
+    const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, read), (t) => t.kind !== "noReply");
     if (turn.kind !== "verdict") {
       // Conclusion illisible : on la redemande une fois.
       if (reformatted) return finish(authorId, "invalidVerdict");
       reformatted = true;
       prompt = await api.reviewReformatMessage();
-      if (!(await exchange(reviewerId, prompt))) return finish(authorId, "failed");
+      if (!(await exchange(reviewerId, prompt))) return fail("failed");
       continue;
     }
     reformatted = false;
@@ -339,7 +393,8 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
     const authorTurn = async (toAuthor: string) => {
       patchRun(authorId, { step: "author" });
       if (!(await exchange(authorId, toAuthor))) return false;
-      await readWithRetry(() => api.reviewAuthorTurn(authorId, toAuthor), (ok) => ok);
+      const read = anchor;
+      await readWithRetry(() => api.reviewAuthorTurn(authorId, read), (ok) => ok);
       return true;
     };
     if (turn.approved) {
@@ -347,7 +402,7 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
       // sans repasser par le reviewer (rien de bloquant) ; l'utilisateur juge dans le diff, où
       // les fichiers modifiés après l'approbation sont signalés.
       const toAuthor = interrupted() ? null : await api.reviewAuthorMessage(authorId);
-      if (toAuthor && !(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
+      if (toAuthor && !(await authorTurn(toAuthor))) return fail("authorTurn");
       return finish(authorId, "approved");
     }
     if (turn.review.iteration >= turn.review.maxIterations) return finish(authorId, "maxIterations");
@@ -356,13 +411,13 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
     // « Changements demandés » sans rien à transmettre : la boucle ne peut pas avancer.
     if (!toAuthor) return finish(authorId, turn.open > 0 ? "maxIterations" : "approved");
 
-    if (!(await authorTurn(toAuthor))) return finish(authorId, "authorTurn");
+    if (!(await authorTurn(toAuthor))) return fail("authorTurn");
     if (interrupted()) return finish(authorId, "interrupted");
 
     patchRun(authorId, { step: "checking", iteration: turn.review.iteration + 1 });
     prompt = await api.reviewReviewerFollowup(authorId);
     if (interrupted()) return finish(authorId, "interrupted");
     patchRun(authorId, { step: "reviewer" });
-    if (!(await exchange(reviewerId, prompt))) return finish(authorId, "failed");
+    if (!(await exchange(reviewerId, prompt))) return fail("failed");
   }
 }

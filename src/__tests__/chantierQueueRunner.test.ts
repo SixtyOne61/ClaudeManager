@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Activity } from "../activity";
 import type { Config, Lot, Ticket } from "../api";
-import type { QueueReviewOutcome, QueueReviewStarted } from "../modules/review/loop";
+import type { LoopLimit, QueueReviewOutcome, QueueReviewStarted } from "../modules/review/loop";
 
 const api = vi.hoisted(() => ({
   chantierQueuesLoad: vi.fn(),
@@ -18,7 +18,9 @@ const activity = vi.hoisted(() => ({
   current: new Map<string, Activity>(),
   listener: null as null | ((id: string, prev: Activity | null, next: Activity | null) => void),
 }));
-const review = vi.hoisted(() => ({ startQueueReview: vi.fn(), running: new Set<string>() }));
+const review = vi.hoisted(() => ({ startQueueReview: vi.fn(), running: new Set<string>(), limits: new Map<string, LoopLimit>() }));
+const sendMessage = vi.hoisted(() => vi.fn());
+const writeToTerminal = vi.hoisted(() => vi.fn());
 const notifySystem = vi.hoisted(() => vi.fn());
 const terminals = vi.hoisted(() => new Set<string>());
 
@@ -34,18 +36,19 @@ vi.mock("../activity", async (importOriginal) => ({
   },
 }));
 vi.mock("../handoff", () => ({ isHandoffRunning: () => false }));
-vi.mock("../conversation", () => ({ sendMessage: vi.fn() }));
+vi.mock("../conversation", () => ({ sendMessage }));
 vi.mock("../notify", () => ({ notifySystem }));
-vi.mock("../pty", () => ({ isTerminalRunning: (id: string) => terminals.has(id), writeToTerminal: vi.fn() }));
+vi.mock("../pty", () => ({ isTerminalRunning: (id: string) => terminals.has(id), writeToTerminal }));
 vi.mock("../modules/review/loop", () => ({
   startQueueReview: review.startQueueReview,
   isReviewRunning: (id: string) => review.running.has(id),
   subscribeReviewRun: () => () => {},
+  reviewLimit: (id: string) => review.limits.get(id) ?? null,
 }));
 
 import { getQueue, loadQueues, updateQueue } from "../modules/chantier/queueStore";
-import { reduce, addLot, newQueue, type TicketQueue } from "../modules/chantier/queue";
-import { startQueue, startQueueRunner } from "../modules/chantier/queueRunner";
+import { reduce, addLot, newQueue, RESUME_MESSAGE, type TicketQueue } from "../modules/chantier/queue";
+import { registerScreen, startQueue, startQueueRunner } from "../modules/chantier/queueRunner";
 
 const P = (n: number) => `.scratch/lot/issues/0${n}-t.md`;
 const tk = (n: number, status: string): Ticket => ({
@@ -79,8 +82,8 @@ function pendingReview(reviewerId = "r1") {
 }
 
 /** File de deux tickets, en marche, ticket 1 lancé dans `s1`, avec la review choisie. */
-function runningQueue(agent: string | null = null) {
-  let q: TicketQueue = reduce(addLot(newQueue({ review: { agent } }), lot("ready-for-agent")), { type: "start" });
+function runningQueue(agent: string | null = null, resumeAfterLimit = true) {
+  let q: TicketQueue = reduce(addLot(newQueue({ review: { agent }, resumeAfterLimit }), lot("ready-for-agent")), { type: "start" });
   q = reduce(q, { type: "launched", ticket: P(1), sessionId: "s1" });
   updateQueue(key, () => q);
 }
@@ -104,6 +107,10 @@ beforeEach(() => {
   key = `p${++seq}`;
   activity.current.clear();
   review.running.clear();
+  review.limits.clear();
+  sendMessage.mockResolvedValue(undefined);
+  writeToTerminal.mockResolvedValue(undefined);
+  api.usageLimits.mockResolvedValue(null);
   terminals.clear();
   terminals.add("s1");
   terminals.add("r1");
@@ -225,5 +232,109 @@ describe("review avant le commit", () => {
     await ticketTurnEnds();
     expect(review.startQueueReview).not.toHaveBeenCalled();
     expect(api.vcsCommit).toHaveBeenCalledWith("C:/p", "01 Ticket 1\n\nChantier : .scratch/lot/issues/01-t.md");
+  });
+});
+
+describe("limite d'utilisation pendant la review", () => {
+  const limited = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "error", event: "StopFailure", detail: "rate_limit", at: 0 });
+  const working = (id: string): Activity => ({ sessionId: id, state: "running", kind: "prompt", event: "UserPromptSubmit", at: 0 });
+
+  /** Review lancée pour le ticket 1 (auteur s1, reviewer r1), boucle en cours. */
+  async function reviewing(resumeAfterLimit = true) {
+    runningQueue(null, resumeAfterLimit);
+    pendingReview();
+    await ticketTurnEnds();
+    review.running.add("s1");
+    sendMessage.mockClear();
+  }
+
+  /** La conversation `id` (rôle `role`) s'arrête sur la limite ; la boucle l'attend. */
+  async function hitLimit(id: string, role: LoopLimit["role"], prompt = "demande de relecture") {
+    review.limits.set("s1", { role, sessionId: id, prompt });
+    activity.current.set(id, limited(id));
+    activity.listener?.(id, null, limited(id));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it("reviewer, option active : attente jusqu'à la remise à zéro + 1 min, puis la demande de relecture lui est renvoyée", async () => {
+    await reviewing();
+    const reset = Date.now() + 30 * 60_000;
+    api.usageLimits.mockResolvedValue({ fiveHour: { usedPercentage: 100, resetsAt: reset / 1000 }, sevenDay: null, at: Date.now() });
+    await hitLimit("r1", "reviewer", "relis le diff du ticket");
+
+    expect(getQueue(key)!.status).toEqual({ kind: "waitingLimit", until: reset + 60_000, known: true });
+    expect(api.keepAwake).toHaveBeenLastCalledWith(true);
+    expect(notifySystem).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(31 * 60_000 - 1_000);
+    expect(sendMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith("r1", "relis le diff du ticket");
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+    expect(getQueue(key)!.items[0].state).toBe("reviewing");
+  });
+
+  it("auteur, option active, remise à zéro inconnue : nouvel essai dans 15 min avec le message de reprise ; encore limité → nouvelle attente", async () => {
+    await reviewing();
+    await hitLimit("s1", "author");
+    const status = getQueue(key)!.status;
+    expect(status).toMatchObject({ kind: "waitingLimit", known: false });
+
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith("s1", RESUME_MESSAGE);
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+
+    // La reprise retombe sur la limite : nouvelle attente.
+    activity.listener?.("s1", limited("s1"), working("s1"));
+    await hitLimit("s1", "author");
+    expect(getQueue(key)!.status).toMatchObject({ kind: "waitingLimit", known: false });
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("option inactive : pause « limite atteinte », levée quand l'utilisateur relance la conversation", async () => {
+    await reviewing(false);
+    await hitLimit("r1", "reviewer");
+    expect(getQueue(key)!.status).toEqual({ kind: "paused", reason: { code: "limit" } });
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    activity.listener?.("r1", limited("r1"), working("r1"));
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+  });
+
+  it("menu de la limite fermé avant de relancer le reviewer", async () => {
+    await reviewing();
+    let lines = ["You've hit your limit · resets 3pm", "❯ 1. Stop and wait for limit to reset", "  2. Upgrade your plan", "Enter to confirm · Esc to cancel"];
+    const off = registerScreen("r1", () => lines);
+    writeToTerminal.mockImplementation(async () => {
+      lines = [];
+    });
+    await hitLimit("r1", "reviewer");
+    await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000);
+    off();
+    expect(writeToTerminal).toHaveBeenCalledTimes(1);
+    expect(writeToTerminal.mock.calls[0][0]).toBe("r1");
+    expect(sendMessage).toHaveBeenCalledWith("r1", "demande de relecture");
+  });
+
+  it("menu non reconnu au moment de reprendre : pause, rien n'est tapé", async () => {
+    await reviewing();
+    const off = registerScreen("s1", () => ["Do you want to proceed?", "❯ 1. Yes", "  2. No", "Enter to confirm · Esc to cancel"]);
+    await hitLimit("s1", "author");
+    await vi.advanceTimersByTimeAsync(15 * 60_000 + 2_000);
+    off();
+    expect(getQueue(key)!.status).toEqual({ kind: "paused", reason: { code: "limitMenu", ticket: 1 } });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(writeToTerminal).not.toHaveBeenCalled();
+  });
+
+  it("seule la conversation arrêtée est relancée", async () => {
+    await reviewing();
+    await hitLimit("r1", "reviewer");
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(sendMessage.mock.calls.map((c) => c[0])).toEqual(["r1"]);
   });
 });

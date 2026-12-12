@@ -11,9 +11,11 @@
 // - option « Review avant le commit » : un ticket réussi est d'abord relu en arrière-plan
 //   (`startQueueReview`, mode file) ; approuvée → commit puis suivant, non approuvée → pause
 //   (« Reprendre » commit tel quel), permission ou question chez l'auteur ou le reviewer →
-//   pause levée quand la boucle repart, l'une des deux conversations fermée → arrêt ;
+//   pause levée quand la boucle repart, l'une des deux conversations fermée → arrêt, limite
+//   d'utilisation chez l'une des deux → même attente que pour un ticket ;
 // - à l'heure de reprise après la limite, le menu de la limite est fermé (reconnu à l'écran,
-//   jamais à l'aveugle) et le message de reprise est tapé ;
+//   jamais à l'aveugle), puis seule la conversation arrêtée est relancée : celle du ticket ou
+//   l'auteur de sa review reçoivent le message de reprise, le reviewer sa demande de relecture ;
 // - l'ordinateur reste éveillé tant qu'une file est en marche ;
 // - une notification système prévient quand une file s'arrête, se termine ou attend la limite.
 //
@@ -30,7 +32,7 @@ import { isTerminalRunning, writeToTerminal } from "../../pty";
 import { answerKeys, CANCEL_KEYS, parseConfirmPrompt } from "../../terminalPrompt";
 import { t } from "../../i18n";
 import { loadReviewerAgents } from "../review/command";
-import { isReviewRunning, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
+import { isReviewRunning, reviewLimit, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
 import { reviewEnabled } from "../review/settings";
 import { ticketPrompt } from "./launch";
 import { ticketConversations } from "./links";
@@ -450,9 +452,9 @@ function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: s
     return;
   }
   if (next.state !== "waiting" || next.kind === "turn") return;
-  // Limite d'utilisation pendant la review : reprise automatique au ticket 09 ; en attendant, la
-  // file attend que l'utilisateur relance la conversation.
-  if (next.kind === "error" && next.detail === "rate_limit") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "limit" } });
+  // Limite d'utilisation : la boucle attend que la conversation arrêtée retravaille ; la file
+  // la relance à la remise à zéro (option active) ou attend que l'utilisateur le fasse.
+  if (next.kind === "error" && next.detail === "rate_limit") void rateLimited(key, item);
   else if (next.kind === "error" || activityDisplay(next) === "action") {
     dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "reviewWaitingUser", ticket: item.number } });
   }
@@ -462,7 +464,32 @@ function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: s
 
 const limitTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
 
-/** Heure de reprise atteinte : fermer le menu de la limite s'il est ouvert, puis taper le message de reprise. */
+/** Conversation à relancer après la limite, et ce qu'il faut y taper. */
+interface LimitTarget {
+  id: string;
+  message: string;
+  /** Raison de l'arrêt si elle a été fermée entre-temps. */
+  closed: QueueReason;
+}
+
+/**
+ * Conversation arrêtée par la limite : celle du ticket, ou pendant sa review celle que la boucle
+ * attend (reviewer : sa demande de relecture en cours ; auteur : le message de reprise). null :
+ * la boucle de review n'attend plus aucune conversation (rien à taper).
+ */
+function limitTarget(it: QueueItem & { sessionId: string }): LimitTarget | null {
+  const closed: QueueReason = { code: "closed", ticket: it.number };
+  if (it.state !== "reviewing") return { id: it.sessionId, message: RESUME_MESSAGE, closed };
+  const limit = reviewLimit(it.sessionId);
+  if (!limit) return null;
+  if (limit.role === "author") return { id: limit.sessionId, message: RESUME_MESSAGE, closed };
+  return { id: limit.sessionId, message: limit.prompt, closed: { code: "reviewClosed", ticket: it.number } };
+}
+
+/**
+ * Heure de reprise atteinte : fermer le menu de la limite s'il est ouvert, puis relancer la
+ * conversation arrêtée (et elle seule).
+ */
 async function resumeAfterLimit(key: string) {
   const q = getQueue(key);
   if (q?.status.kind !== "waitingLimit") return;
@@ -471,9 +498,14 @@ async function resumeAfterLimit(key: string) {
     dispatch(key, { type: "working", ticket: "" });
     return;
   }
-  const id = it.sessionId;
+  const target = limitTarget({ ...it, sessionId: it.sessionId });
+  if (!target) {
+    dispatch(key, { type: "working", ticket: it.ticket });
+    return;
+  }
+  const id = target.id;
   if (!isTerminalRunning(id)) {
-    dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "closed", ticket: it.number } });
+    dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: target.closed });
     return;
   }
   // Remise à zéro repoussée (fenêtre hebdomadaire pleine, relevé plus récent) : nouvelle attente.
@@ -497,7 +529,7 @@ async function resumeAfterLimit(key: string) {
   }
   if (getQueue(key)?.status.kind !== "waitingLimit") return;
   try {
-    await sendMessage(id, RESUME_MESSAGE);
+    await sendMessage(id, target.message);
     dispatch(key, { type: "working", ticket: it.ticket });
   } catch {
     dispatch(key, { type: "limitRetry", until: Date.now() + LIMIT_RETRY_MS });

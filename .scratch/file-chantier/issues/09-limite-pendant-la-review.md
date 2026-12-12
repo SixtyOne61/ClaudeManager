@@ -1,6 +1,6 @@
 # Reprise après la limite pendant la review
 
-Status: ready-for-agent
+Status: done
 Blocked by: 08, 05
 
 Spec : [../spec.md](../spec.md), sections « Review avant le commit » et « Limite d'utilisation »

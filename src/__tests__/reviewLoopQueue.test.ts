@@ -20,14 +20,15 @@ const pty = vi.hoisted(() => ({
   startReviewerTerminal: vi.fn(),
   list: vi.fn(),
 }));
-const talk = vi.hoisted(() => vi.fn());
+const talkOutcome = vi.hoisted(() => vi.fn());
+const waitTurn = vi.hoisted(() => vi.fn());
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
 vi.mock("../pty", () => ({ killTerminal: pty.killTerminal, startReviewerTerminal: pty.startReviewerTerminal, ptyApi: { list: pty.list } }));
-vi.mock("../modules/review/turns", () => ({ talk, readWithRetry: (read: () => Promise<unknown>) => read() }));
+vi.mock("../modules/review/turns", () => ({ talkOutcome, waitTurn, readWithRetry: (read: () => Promise<unknown>) => read() }));
 
-import { onLoopFinished, opensDiffWindow, startQueueReview, startReview, subscribeReviewRun, type LoopRun } from "../modules/review/loop";
+import { interruptReview, onLoopFinished, opensDiffWindow, reviewLimit, startQueueReview, startReview, subscribeReviewRun, type LoopRun } from "../modules/review/loop";
 
 const AUTHOR = "author-1";
 let authorSeq = 0;
@@ -80,7 +81,7 @@ beforeEach(() => {
   pty.list.mockResolvedValue([]);
   pty.startReviewerTerminal.mockResolvedValue({});
   pty.killTerminal.mockResolvedValue(undefined);
-  talk.mockResolvedValue(true);
+  talkOutcome.mockResolvedValue("done");
 });
 
 describe("review en mode file", () => {
@@ -154,5 +155,93 @@ describe("/pair-review tapé", () => {
     expect(api.reviewStart.mock.calls[0][5]).toBe(false);
     expect(opensDiffWindow(await done)).toBe(true);
     expect(pty.killTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("limite d'utilisation pendant une review de file", () => {
+  /** `waitTurn` en attente : résolue par le test (relance de la conversation, fin du tour). */
+  function pendingWait() {
+    let resolve!: (o: string) => void;
+    let signal!: AbortSignal;
+    waitTurn.mockImplementationOnce((_id: string, s: AbortSignal) => {
+      signal = s;
+      return new Promise((r) => {
+        resolve = r;
+        s.addEventListener("abort", () => r("failed"));
+      });
+    });
+    return { resolve: (o: string) => resolve(o), signal: () => signal };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("reviewer limité : la boucle attend sa relance, puis lit la réponse au dernier message", async () => {
+    const req = request();
+    talkOutcome.mockResolvedValueOnce("limit");
+    const wait = pendingWait();
+    api.reviewReviewerTurn.mockImplementation(async (authorId: string) => verdict(true, review({ authorId })));
+    api.reviewStopLoop.mockImplementation(async (authorId: string) => review({ authorId, phase: "diff" }));
+
+    const started = await startQueueReview(req);
+    await flush();
+    expect(reviewLimit(req.authorId)).toEqual({ role: "reviewer", sessionId: started.reviewerId, prompt: "premier message" });
+    expect(api.reviewReviewerTurn).not.toHaveBeenCalled();
+    expect(api.reviewStopLoop).not.toHaveBeenCalled();
+
+    wait.resolve("done");
+    await expect(started.outcome).resolves.toEqual({ kind: "approved", iterations: 1 });
+    expect(api.reviewReviewerTurn).toHaveBeenCalledWith(req.authorId, "");
+    expect(reviewLimit(req.authorId)).toBeNull();
+  });
+
+  it("auteur limité : la boucle attend sa relance (encore limité → attend encore), puis lit sa réponse", async () => {
+    const req = request();
+    api.reviewReviewerTurn.mockImplementation(async (authorId: string) => verdict(true, review({ authorId })));
+    api.reviewAuthorMessage.mockResolvedValue("[Review] remarque non bloquante");
+    api.reviewStopLoop.mockImplementation(async (authorId: string, reason: string) => review({ authorId, phase: "diff", stopReason: reason as Review["stopReason"] }));
+    talkOutcome.mockImplementation(async (id: string) => (id === req.authorId ? "limit" : "done"));
+    const first = pendingWait();
+    const second = pendingWait();
+
+    const started = await startQueueReview(req);
+    await flush();
+    expect(reviewLimit(req.authorId)).toMatchObject({ role: "author", sessionId: req.authorId });
+    first.resolve("limit");
+    await flush();
+    expect(reviewLimit(req.authorId)).toMatchObject({ role: "author" });
+    expect(api.reviewAuthorTurn).not.toHaveBeenCalled();
+    second.resolve("done");
+
+    await expect(started.outcome).resolves.toEqual({ kind: "approved", iterations: 1 });
+    expect(api.reviewAuthorTurn).toHaveBeenCalledWith(req.authorId, "");
+    expect(waitTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("« Interrompre » pendant l'attente : la boucle s'arrête, interrompue", async () => {
+    const req = request();
+    talkOutcome.mockResolvedValueOnce("limit");
+    const wait = pendingWait();
+    api.reviewStopLoop.mockImplementation(async (authorId: string, reason: string) => review({ authorId, phase: "diff", stopReason: reason as Review["stopReason"] }));
+
+    const started = await startQueueReview(req);
+    await flush();
+    interruptReview(req.authorId);
+    await expect(started.outcome).resolves.toMatchObject({ kind: "notApproved", reason: "interrupted" });
+    expect(wait.signal().aborted).toBe(true);
+  });
+
+  it("/pair-review tapé : la limite arrête la boucle comme avant", async () => {
+    const req = request();
+    talkOutcome.mockResolvedValueOnce("limit");
+    api.reviewStopLoop.mockImplementation(async (authorId: string) => review({ authorId, queue: false, phase: "diff" }));
+    const reason = new Promise<string>((resolve) => {
+      const off = onLoopFinished((_id, r) => {
+        off();
+        resolve(r);
+      });
+    });
+    await startReview(req);
+    // Reviewer tout juste lancé : l'échec du premier échange est « reviewerStart ».
+    expect(await reason).toBe("reviewerStart");
+    expect(waitTurn).not.toHaveBeenCalled();
   });
 });

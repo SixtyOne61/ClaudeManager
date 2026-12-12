@@ -3,6 +3,8 @@
 // commentaire ») : l'auteur traite un message à la fois, les suivants attendent.
 //
 // - talk(id, cwd, prompt)            tape `prompt` (relance le terminal au besoin) et attend la fin du tour
+// - talkOutcome(id, cwd, prompt)     pareil, en distinguant un arrêt sur la limite d'utilisation
+// - waitTurn(id, signal)             attend que la conversation retravaille, puis la fin de ce tour
 // - readWithRetry(read, ready)       relit le `.jsonl` jusqu'à trouver la réponse
 // - enqueueAuthor(authorId, job)     ajoute un échange à la file de l'auteur
 // - useAuthorQueue(authorId)         échange en cours et nombre en attente (affichage)
@@ -53,6 +55,27 @@ function waitIdle(sessionId: string): Promise<void> {
  * `firstMessage` : terminal tout juste lancé par l'appelant.
  */
 export async function talk(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<boolean> {
+  return (await talkOutcome(sessionId, cwd, prompt, firstMessage)) === "done";
+}
+
+/** Issue d'un tour : fini, arrêté sur la limite d'utilisation (`rate_limit`), ou en échec. */
+export type TalkOutcome = "done" | "limit" | "failed";
+
+function outcomeOf(sessionId: string, end: Awaited<ReturnType<typeof waitForTurnEnd>>): TalkOutcome {
+  if (end === "done") return "done";
+  return end === "error" && getActivity(sessionId)?.detail === "rate_limit" ? "limit" : "failed";
+}
+
+/**
+ * Attend que la conversation retravaille (message de reprise tapé par l'app, ou relance par
+ * l'utilisateur), puis la fin de ce tour. `signal` : abandon (issue « failed »).
+ */
+export async function waitTurn(sessionId: string, signal: AbortSignal): Promise<TalkOutcome> {
+  return outcomeOf(sessionId, await waitForTurnEnd(sessionId, signal));
+}
+
+/** Comme `talk`, en distinguant un tour arrêté sur la limite d'utilisation. */
+export async function talkOutcome(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<TalkOutcome> {
   let starting = firstMessage;
   if (!starting && !(await isRunning(sessionId))) {
     // Sans terminal affiché (fenêtre de diff) : l'app répond elle-même à la console.
@@ -66,9 +89,9 @@ export async function talk(sessionId: string, cwd: string, prompt: string, first
   const sent = starting ? await sendWhenReady(sessionId, prompt) : await sendMessage(sessionId, prompt).then(() => true, () => false);
   if (!sent) {
     abort.abort();
-    return false;
+    return "failed";
   }
-  return (await turn) === "done";
+  return outcomeOf(sessionId, await turn);
 }
 
 // ---- File d'attente de l'auteur -----------------------------------------------------------
