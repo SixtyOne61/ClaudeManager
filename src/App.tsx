@@ -578,7 +578,7 @@ export default function App() {
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean },
   ): string | null => {
     if (!path) return null;
     const id = newId();
@@ -621,7 +621,8 @@ export default function App() {
     placeIn.current.set(id, { projectKey, sectionId, after: source?.id });
     setPending((ps) => [...ps, session]);
     setTerminals((ts) => [...ts, { sessionId: id, cwd: path, title, isNew: true }]);
-    setActiveTerminal(id);
+    // En arrière-plan (ticket lancé par la file du Chantier) : l'onglet s'ouvre sans prendre le focus.
+    if (!opts?.background) setActiveTerminal(id);
     return id;
   };
 
@@ -722,7 +723,7 @@ export default function App() {
       }
       sectionId = placed.sectionId;
     }
-    const id = startNewConversation(projectKey, path, sectionId, undefined, prompt.name ? { name: prompt.name } : undefined);
+    const id = startNewConversation(projectKey, path, sectionId, undefined, { name: prompt.name || undefined, background: true });
     if (!id) return t("pendingPrompts.error.noFolder");
     const place = placeIn.current.get(id);
     if (place && prompt.chantier) place.ticket = prompt.chantier.ticket;
