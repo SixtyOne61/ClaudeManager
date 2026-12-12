@@ -1,5 +1,5 @@
 // Onglet « Review » des réglages, visible quand le module est activé : pitch de base du
-// reviewer, nombre maximum d'itérations, modèle, puis la liste des projets ayant des réglages propres
+// reviewer, reviewers spécialisés (ReviewerAgentsEditor), nombre maximum d'itérations, modèle, puis la liste des projets ayant des réglages propres
 // (ajout au pitch, modèle, gestionnaire de versions, outils de diff), avec un bouton pour en ajouter un.
 
 import { ask } from "@tauri-apps/plugin-dialog";
@@ -9,6 +9,7 @@ import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind
 import { NumberSetting } from "../../components/Settings";
 import { t } from "../../i18n";
 import { projectName } from "../../util";
+import { ReviewerAgentsEditor } from "./ReviewerAgentsEditor";
 import {
   REVIEW_MAX_ITERATIONS_MAX,
   REVIEW_MAX_ITERATIONS_MIN,
@@ -27,7 +28,14 @@ import {
 
 type OnChange = (change: (c: Config) => Config) => void;
 
-export function ReviewSettingsPanel(props: { config: Config; projects: ProjectInfo[]; onChange: OnChange }) {
+/** Ouverture depuis le menu de `/pair-review ` : section des reviewers, sur le projet de la conversation. */
+export interface ReviewersFocus {
+  projectKey: string | null;
+  /** « Créer un reviewer… » : formulaire de création ouvert d'emblée. */
+  create: boolean;
+}
+
+export function ReviewSettingsPanel(props: { config: Config; projects: ProjectInfo[]; onChange: OnChange; reviewers?: ReviewersFocus }) {
   const { config, onChange } = props;
   const settings = reviewSettings(config);
 
@@ -64,6 +72,12 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
     [props.projects, config],
   );
   const [projectKey, setProjectKey] = useState<string>("");
+
+  // Ouvert depuis le menu des reviewers : la section est amenée à l'écran.
+  const agentsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (props.reviewers) agentsRef.current?.scrollIntoView({ block: "start" });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const project = projects.find((p) => p.key === projectKey) ?? null;
   const configured = projects.filter((p) => hasProjectReviewConfig(config, p.key));
   // Le projet en cours d'ajout figure dans la liste tant qu'il est édité, même sans réglage encore.
@@ -122,6 +136,16 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
             {t("review.settings.resetPitch")}
           </button>
         </div>
+      </div>
+
+      <div ref={agentsRef}>
+        <ReviewerAgentsEditor
+          projects={projects}
+          initialProjectKey={props.reviewers?.projectKey}
+          initialCreate={props.reviewers?.create}
+          basePitch={settings.basePitch ?? null}
+          defaultPitch={defaultPitch}
+        />
       </div>
 
       <div className="settings-rule">

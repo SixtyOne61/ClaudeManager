@@ -560,8 +560,8 @@ interface InputProps {
   /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
   appCommands?: SlashEntry[];
   /** Module Review activé : menu des reviewers après `/pair-review `, dont la dernière ligne
-   *  ouvre l'onglet Review des réglages (absent : pas de menu). */
-  onManageReviewers?: () => void;
+   *  ouvre l'onglet Review des réglages (`create` : « Créer un reviewer… ») (absent : pas de menu). */
+  onManageReviewers?: (create: boolean) => void;
   /** Alerte avant envoi quand le cache a probablement expiré (voir src/cacheWarning.ts). */
   cacheGuard?: CacheGuard;
   /** Chaque changement de valeur met la zone au point (refus d'une permission : la consigne

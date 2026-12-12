@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Config, ProjectInfo } from "../api";
 import { MODULES } from "../modules";
-import { ReviewSettingsPanel } from "../modules/review/ReviewSettings";
+import { ReviewSettingsPanel, type ReviewersFocus } from "../modules/review/ReviewSettings";
 import { reviewEnabled } from "../modules/review/settings";
 import { SkillsSettingsPanel } from "../modules/skills/SkillsSettings";
 import { skillsEnabled } from "../modules/skills/settings";
@@ -74,6 +74,8 @@ export function SettingsDialog(props: {
   onClose: () => void;
   /** Onglet ouvert d'abord (ex. Review depuis le menu des reviewers) ; sinon le dernier consulté. */
   initialTab?: SettingsTab;
+  /** Ouvert depuis le menu de `/pair-review ` : section des reviewers spécialisés. */
+  reviewers?: ReviewersFocus;
 }) {
   const { config, onChange } = props;
   const saved = suggestionSettings(config).contextThreshold;
@@ -160,7 +162,7 @@ export function SettingsDialog(props: {
         ))}
       </>
     ),
-    review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} />,
+    review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} reviewers={props.reviewers} />,
     skills: <SkillsSettingsPanel config={config} onChange={onChange} />,
     chantier: <ChantierSettingsPanel config={config} onChange={onChange} />,
     language: <LanguageSettings config={config} onChange={onChange} />,

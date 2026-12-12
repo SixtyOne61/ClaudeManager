@@ -15,8 +15,9 @@ interface Options {
   setText: (t: string) => void;
   cwd: string | null;
   inputRef: RefObject<HTMLTextAreaElement | null>;
-  /** Module Review activé : ouvre l'onglet Review des réglages. Absent : pas de menu. */
-  onManage?: () => void;
+  /** Module Review activé : ouvre l'onglet Review des réglages (`create` : « Créer un
+   *  reviewer… », formulaire de création ouvert). Absent : pas de menu. */
+  onManage?: (create: boolean) => void;
   /** « Par défaut » choisi : le texte redevient `/pair-review`, que le menu `/` ne doit pas rouvrir. */
   onPickDefault?: () => void;
 }
@@ -71,7 +72,7 @@ export function useReviewerMenu({ text, setText, cwd, inputRef, onManage, onPick
   const pick = (item: ReviewerMenuItem) => {
     if (item.kind === "manage") {
       setDismissed(true);
-      onManage?.();
+      onManage?.(item.create);
       return;
     }
     const at = Math.min(caret ?? text.length, text.length);

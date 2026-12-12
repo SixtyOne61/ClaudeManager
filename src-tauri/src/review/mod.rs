@@ -248,6 +248,21 @@ pub mod commands {
         super::agents::delete(&path, &claude_dir(&app), &fingerprint, p4.as_ref().map(|p| p as &dyn super::agents::P4))
     }
 
+    /// « Ouvrir le fichier » de l'éditeur des reviewers : l'application par défaut du système,
+    /// seulement pour un fichier d'agent (dossier d'agents personnel ou `.claude/agents`).
+    #[tauri::command]
+    pub fn open_reviewer_agent(app: AppHandle, path: String) -> Result<(), String> {
+        use tauri_plugin_opener::OpenerExt;
+        let p = std::path::Path::new(&path);
+        if super::agents::writable_location(p, &claude_dir(&app)).is_none() {
+            return Err(ui_err("review.agentOutside", json!({ "path": path })));
+        }
+        if !p.is_file() {
+            return Err(ui_err("review.agentReadFailed", json!({ "path": path, "detail": "not found" })));
+        }
+        app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
+    }
+
     /// Reviewer spécialisé utilisable de ce nom (ni masqué, ni en erreur), comparé tel quel.
     fn usable_agent(app: &AppHandle, cwd: &str, name: &str) -> Result<super::agents::ReviewerAgent, String> {
         let usable: Vec<_> = reviewer_agents(app, cwd).into_iter().filter(super::agents::ReviewerAgent::usable).collect();

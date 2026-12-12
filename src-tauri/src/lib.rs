@@ -1352,6 +1352,7 @@ pub fn run() {
             review::commands::read_reviewer_agent,
             review::commands::save_reviewer_agent,
             review::commands::delete_reviewer_agent,
+            review::commands::open_reviewer_agent,
             review::commands::review_first_message,
             review::commands::review_cancel_check,
             review::commands::review_changed_since_approval,

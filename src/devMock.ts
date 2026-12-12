@@ -1432,6 +1432,16 @@ export function installDevMock() {
         { name: "unreal", description: "Spécialiste Unreal Engine", model: "sonnet", location: "project", path: ".claude/agents/unreal.md", masked: false, error: null },
         { name: "casse", description: "", model: null, location: "project", path: ".claude/agents/casse.md", masked: false, error: "invalidHeader" },
       ];
+    if (cmd === "read_reviewer_agent") {
+      const name = String(a.path).replace(/^.*[\\/]/, "").replace(/\.md$/, "");
+      return { path: String(a.path), fields: { name, description: `Reviewer ${name}`, model: null, prompt: "Tu relis le travail de l'auteur." }, fingerprint: "mock" };
+    }
+    if (cmd === "save_reviewer_agent") {
+      const f = a.fields as { name: string };
+      return { path: `${a.location === "personal" ? "~/.claude" : ".claude"}/agents/${f.name}.md`, fingerprint: "mock", vcs: { actions: [{ verb: "add", path: `.claude/agents/${f.name}.md` }], error: null } };
+    }
+    if (cmd === "delete_reviewer_agent") return { actions: [], error: null };
+    if (cmd === "open_reviewer_agent") return null;
     if (cmd === "list_files") return fakeFiles();
     if (cmd === "run_integrated") return fakeRun(a);
     if (cmd === "plugin:opener|open_url") return void window.open(String(a.url), "_blank");

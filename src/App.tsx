@@ -53,6 +53,7 @@ import {
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog, type SettingsTab } from "./components/Settings";
+import type { ReviewersFocus } from "./modules/review/ReviewSettings";
 import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
@@ -106,7 +107,7 @@ type DialogState =
   | { kind: "renameCategory"; category: Category }
   | { kind: "renameProject"; project: ProjectInfo }
   | { kind: "newProject" }
-  | { kind: "settings"; tab?: SettingsTab }
+  | { kind: "settings"; tab?: SettingsTab; reviewers?: ReviewersFocus }
   | { kind: "skills" }
   | { kind: "newHub" }
   | { kind: "renameHub"; hub: Hub }
@@ -1623,7 +1624,9 @@ export default function App() {
         lineageOf={lineageOf}
         onOpenConversation={openConversationById}
         onReview={reviewEnabled(config) ? runReview : undefined}
-        onManageReviewers={() => setDialog({ kind: "settings", tab: "review" })}
+        onManageReviewers={(term, create) =>
+          setDialog({ kind: "settings", tab: "review", reviewers: { projectKey: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key ?? null, create } })
+        }
         onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
         onOpenReviewer={openReviewer}
         onAddPrompt={(id) => {
@@ -1889,7 +1892,7 @@ export default function App() {
         />
       )}
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
       <div className="toasts">
         {toasts.map((t) => (

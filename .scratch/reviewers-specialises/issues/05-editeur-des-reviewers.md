@@ -1,6 +1,6 @@
 # Éditeur des reviewers dans l'onglet Review
 
-Status: ready-for-agent
+Status: done
 Blocked by: 04
 
 Spec : [../spec.md](../spec.md) · Décision : [ADR 0010](../../../docs/adr/0010-l-app-ecrit-les-agents-de-claude-code.md)

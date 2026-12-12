@@ -125,8 +125,8 @@ interface Props {
    *  de saisie et le texte y reste. */
   onReview?: (agent: string | null) => Promise<void>;
   /** Module Review activé : « Gérer les reviewers… » du menu après `/pair-review ` (onglet
-   *  Review des réglages). */
-  onManageReviewers?: () => void;
+   *  Review des réglages) ; `create` : « Créer un reviewer… ». */
+  onManageReviewers?: (create: boolean) => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */

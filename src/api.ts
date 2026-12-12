@@ -738,6 +738,8 @@ export const api = {
   ) =>
     invoke<{ path: string; fingerprint: string; vcs: ReviewerAgentVcs }>("save_reviewer_agent", { location, cwd, originalPath, fields, fingerprint }),
   deleteReviewerAgent: (path: string, fingerprint: string) => invoke<ReviewerAgentVcs>("delete_reviewer_agent", { path, fingerprint }),
+  /** Ouvre un fichier d'agent dans l'application par défaut du système. */
+  openReviewerAgent: (path: string) => invoke<void>("open_reviewer_agent", { path }),
   /**
    * `/pair-review [agent]` : prépare une review ; le reviewer `reviewerId` est lancé ensuite.
    * `agent` : reviewer spécialisé, refusé (`review.unknownAgent`) s'il n'est pas utilisable.
