@@ -47,6 +47,9 @@ pub enum PtyMessage {
 
 /// Canal de sortie actuel d'un terminal, remplacé à chaque rattachement.
 type OutputSlot = Arc<Mutex<Option<Channel<PtyMessage>>>>;
+/// Entrée d'un terminal, avec son propre verrou : une écriture bloquée (entrée pleine) ne
+/// bloque pas les autres terminaux. `None` une fois `claude` terminé.
+type SharedWriter = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
 
 /// État d'un terminal, renvoyé à l'interface.
 #[derive(Clone, Serialize, Debug, PartialEq)]
@@ -345,7 +348,7 @@ struct PtySession {
     cwd: String,
     /// `None` une fois `claude` terminé (le pseudo-terminal est alors fermé).
     master: Option<Box<dyn MasterPty + Send>>,
-    writer: Option<Box<dyn Write + Send>>,
+    writer: SharedWriter,
     killer: Box<dyn ChildKiller + Send + Sync>,
     /// Aucun terminal affiché (xterm) ne lit ce terminal : voir [`LaunchSpec::headless`].
     headless: Arc<AtomicBool>,
@@ -363,6 +366,9 @@ impl PtySession {
 #[derive(Default)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+    /// Sérialise les lancements et arrêts, longs (recherche de `claude`, création du
+    /// processus), sans tenir `sessions` pendant ce temps.
+    launching: Mutex<()>,
     next_gen: AtomicU64,
 }
 
@@ -374,8 +380,8 @@ impl PtyManager {
         if !Path::new(&cwd).is_dir() {
             return Err(folder_missing(&cwd));
         }
-        let mut sessions = self.sessions.lock().unwrap();
-        if let Some(s) = sessions.get(&spec.key).filter(|s| s.running()) {
+        let _launching = self.launching.lock().unwrap();
+        if let Some(s) = self.sessions.lock().unwrap().get(&spec.key).filter(|s| s.running()) {
             // Un terminal affiché reprend un terminal lancé sans affichage : xterm répond désormais.
             if !spec.headless {
                 s.headless.store(false, Ordering::Relaxed);
@@ -430,25 +436,24 @@ impl PtyManager {
         drop(pair.slave);
 
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let writer: SharedWriter = Arc::new(Mutex::new(Some(pair.master.take_writer().map_err(|e| e.to_string())?)));
         let generation = self.next_gen.fetch_add(1, Ordering::Relaxed);
         let exit_code: Arc<Mutex<Option<u32>>> = Arc::default();
         let headless = Arc::new(AtomicBool::new(spec.headless));
         let output: OutputSlot = Arc::new(Mutex::new(spec.output));
 
-        sessions.insert(
+        self.sessions.lock().unwrap().insert(
             spec.key.clone(),
             PtySession {
                 generation,
                 cwd: cwd.clone(),
                 master: Some(pair.master),
-                writer: Some(writer),
+                writer: writer.clone(),
                 killer: child.clone_killer(),
                 headless: headless.clone(),
                 output: output.clone(),
             },
         );
-        drop(sessions);
         if is_claude {
             crate::activity::on_launched(&spec.key);
         }
@@ -457,7 +462,8 @@ impl PtyManager {
         // fin de `claude`.
         {
             let (app, key, exit_code) = (app.clone(), spec.key.clone(), exit_code.clone());
-            std::thread::spawn(move || read_loop(app, key, reader, exit_code, is_claude, headless, output));
+            let writer = writer.clone();
+            std::thread::spawn(move || read_loop(app, key, reader, writer, exit_code, is_claude, headless, output));
         }
         // Attente de la fin du processus, puis fermeture du pseudo-terminal (ConPTY ne
         // termine le flux de sortie qu'à ce moment-là).
@@ -466,11 +472,15 @@ impl PtyManager {
             std::thread::spawn(move || {
                 let code = child.wait().ok().map(|s| s.exit_code());
                 *exit_code.lock().unwrap() = code;
-                let closed = {
+                let master = {
                     let mut map = sessions.lock().unwrap();
-                    map.get_mut(&key).filter(|s| s.generation == generation).map(|s| (s.writer.take(), s.master.take()))
+                    map.get_mut(&key).filter(|s| s.generation == generation).map(|s| s.master.take())
                 };
-                drop(closed); // ClosePseudoConsole, hors du verrou.
+                // Hors du verrou : attendre une écriture en cours, puis ClosePseudoConsole.
+                if master.is_some() {
+                    drop(writer.lock().unwrap().take());
+                }
+                drop(master);
             });
         }
         Ok(PtyInfo { key: spec.key, cwd, running: true })
@@ -478,8 +488,10 @@ impl PtyManager {
 
     /// Envoie du texte (frappes, collage, message) au terminal.
     pub fn write(&self, key: &str, data: &str) -> Result<(), String> {
-        let mut map = self.sessions.lock().unwrap();
-        let w = map.get_mut(key).and_then(|s| s.writer.as_mut()).ok_or_else(|| ui_err("pty.notOpen", json!({})))?;
+        let not_open = || ui_err("pty.notOpen", json!({}));
+        let writer = self.sessions.lock().unwrap().get(key).map(|s| s.writer.clone()).ok_or_else(not_open)?;
+        let mut guard = writer.lock().unwrap();
+        let w = guard.as_mut().ok_or_else(not_open)?;
         w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(|e| e.to_string())
     }
 
@@ -494,6 +506,7 @@ impl PtyManager {
 
     /// Arrête `claude` dans ce terminal et l'oublie.
     pub fn kill(&self, key: &str) {
+        let _launching = self.launching.lock().unwrap();
         let removed = self.sessions.lock().unwrap().remove(key);
         if let Some(mut s) = removed {
             let _ = s.killer.kill();
@@ -502,6 +515,7 @@ impl PtyManager {
 
     /// Arrête tous les terminaux (fermeture de l'app).
     pub fn kill_all(&self) {
+        let _launching = self.launching.lock().unwrap();
         let all: Vec<PtySession> = self.sessions.lock().unwrap().drain().map(|(_, s)| s).collect();
         for mut s in all {
             let _ = s.killer.kill();
@@ -534,6 +548,7 @@ fn read_loop(
     app: AppHandle,
     key: String,
     mut reader: Box<dyn Read + Send>,
+    writer: SharedWriter,
     exit_code: Arc<Mutex<Option<u32>>>,
     is_claude: bool,
     headless: Arc<AtomicBool>,
@@ -552,11 +567,17 @@ fn read_loop(
             Ok(0) | Err(_) => break,
             Ok(n) => {
                 let data = utf8.push(&buf[..n]);
-                // Sans terminal affiché, personne ne répondrait : l'app répond.
-                if headless.load(Ordering::Relaxed) {
-                    for _ in 0..data.matches(CURSOR_QUERY).count() {
-                        let _ = app.state::<PtyManager>().write(&key, CURSOR_REPLY);
-                    }
+                // Sans terminal affiché, personne ne répondrait : l'app répond, depuis un autre
+                // fil, pour ne jamais cesser de lire la sortie (une écriture peut attendre que
+                // le programme lise son entrée, et lui que sa sortie soit lue).
+                let queries = data.matches(CURSOR_QUERY).count();
+                if queries > 0 && headless.load(Ordering::Relaxed) {
+                    let writer = writer.clone();
+                    std::thread::spawn(move || {
+                        if let Some(w) = writer.lock().unwrap().as_mut() {
+                            let _ = w.write_all(CURSOR_REPLY.repeat(queries).as_bytes()).and_then(|_| w.flush());
+                        }
+                    });
                 }
                 if !data.is_empty() {
                     send(PtyMessage::Data { data });

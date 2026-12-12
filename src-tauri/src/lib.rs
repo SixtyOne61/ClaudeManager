@@ -60,6 +60,9 @@ struct AppState {
     paths: AppPaths,
     scanner: Scanner,
     config: Mutex<Config>,
+    /// Sérialise les déplacements de fichiers des archives (archivage, restauration,
+    /// Corbeille), faits hors du verrou de `config` pour ne pas figer l'interface.
+    archive_io: Mutex<()>,
     terminal: Terminal,
 }
 
@@ -67,6 +70,18 @@ impl AppState {
     fn save_config(&self, cfg: &Config) -> Result<(), String> {
         config::save(&self.paths.config_file, cfg).map_err(|e| ui_err("config.saveFailed", json!({ "detail": e.to_string() })))
     }
+
+    fn archived_entry(&self, session_id: &str) -> Option<ArchiveEntry> {
+        self.config.lock().unwrap().archives.iter().find(|a| a.session_id == session_id).cloned()
+    }
+}
+
+/// Une conversation sort des archives (restaurée, ou mise à la Corbeille) : elle quitte aussi
+/// la liste de son projet ou hub archivé, qui revient avec elle si elle est `restored`.
+fn leave_archives(cfg: &mut Config, session_id: &str, restored: bool) {
+    cfg.archives.retain(|a| a.session_id != session_id);
+    config::detach_from_archived_project(cfg, session_id, restored);
+    hubs::detach_from_archived_hub(cfg, session_id, restored);
 }
 
 /// Erreur d'une conversation restée dans les archives à la restauration d'un projet ou d'un
@@ -507,6 +522,7 @@ fn archive_session(state: State<AppState>, project_key: String, session_id: Stri
 /// Archive une conversation et l'enregistre dans la configuration (voir [`archive_session`]).
 fn archive_one(state: &AppState, project_key: &str, session_id: &str, force: bool) -> Result<(), String> {
     let (project_key, session_id) = (project_key.to_string(), session_id.to_string());
+    let _io = state.archive_io.lock().unwrap();
     let files = SessionFiles::locate(state.scanner.root(), &project_key, &session_id)?;
     if !force {
         files.check_not_active()?;
@@ -543,18 +559,11 @@ fn archive_one(state: &AppState, project_key: &str, session_id: &str, force: boo
 
 #[tauri::command(async)]
 fn restore_archive(state: State<AppState>, session_id: String) -> Result<Config, String> {
-    let mut cfg = state.config.lock().unwrap();
-    let entry = cfg
-        .archives
-        .iter()
-        .find(|a| a.session_id == session_id)
-        .cloned()
-        .ok_or_else(|| ui_err("archives.notFound", json!({})))?;
+    let _io = state.archive_io.lock().unwrap();
+    let entry = state.archived_entry(&session_id).ok_or_else(|| ui_err("archives.notFound", json!({})))?;
     actions::restore(&entry)?;
-    cfg.archives.retain(|a| a.session_id != session_id);
-    // Conversation d'un projet ou d'un hub archivé, restaurée seule : il revient avec elle.
-    config::detach_from_archived_project(&mut cfg, &session_id, true);
-    hubs::detach_from_archived_hub(&mut cfg, &session_id, true);
+    let mut cfg = state.config.lock().unwrap();
+    leave_archives(&mut cfg, &session_id, true);
     state.save_config(&cfg)?;
     Ok(cfg.clone())
 }
@@ -592,14 +601,18 @@ fn restore_project(app: AppHandle, project_key: String) -> Result<RestoreProject
 }
 
 fn restore_project_inner(state: &AppState, project_key: &str) -> Result<RestoreProjectResult, String> {
-    let mut cfg = state.config.lock().unwrap();
-    let ids = cfg
+    let _io = state.archive_io.lock().unwrap();
+    let ids = state
+        .config
+        .lock()
+        .unwrap()
         .projects
         .get(project_key)
         .and_then(|p| p.archived.as_ref())
         .map(|a| a.session_ids.clone())
         .ok_or_else(|| ui_err("archives.projectNotArchived", json!({})))?;
-    let (restored, errors) = restore_ids(&mut cfg, &ids);
+    let (restored, errors) = restore_ids(state, &ids);
+    let mut cfg = state.config.lock().unwrap();
     if let Some(p) = cfg.projects.get_mut(project_key) {
         p.archived = None;
     }
@@ -610,15 +623,14 @@ fn restore_project_inner(state: &AppState, project_key: &str) -> Result<RestoreP
 /// Remet en place les conversations archivées `ids` (celles absentes des archives sont
 /// ignorées). Chaque conversation restaurée sort des archives et fait revenir le projet et le
 /// hub archivés avec elle. Renvoie le nombre de restaurées et les erreurs des autres.
-fn restore_ids(cfg: &mut Config, ids: &[String]) -> (u32, Vec<String>) {
+/// L'appelant tient `archive_io` ; la config n'est verrouillée qu'entre deux déplacements.
+fn restore_ids(state: &AppState, ids: &[String]) -> (u32, Vec<String>) {
     let (mut restored, mut errors) = (0, Vec::new());
     for id in ids {
-        let Some(entry) = cfg.archives.iter().find(|a| &a.session_id == id).cloned() else { continue };
+        let Some(entry) = state.archived_entry(id) else { continue };
         match actions::restore(&entry) {
             Ok(()) => {
-                cfg.archives.retain(|a| &a.session_id != id);
-                config::detach_from_archived_project(cfg, id, true);
-                hubs::detach_from_archived_hub(cfg, id, true);
+                leave_archives(&mut state.config.lock().unwrap(), id, true);
                 restored += 1;
             }
             Err(e) => errors.push(restore_item_error(&entry.title, &e)),
@@ -644,13 +656,12 @@ fn trash_session(state: State<AppState>, project_key: String, session_id: String
 /// Envoie une conversation archivée dans la Corbeille et la retire de la liste des archives.
 #[tauri::command(async)]
 fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, String> {
-    let mut cfg = state.config.lock().unwrap();
-    if let Some(entry) = cfg.archives.iter().find(|a| a.session_id == session_id).cloned() {
+    let _io = state.archive_io.lock().unwrap();
+    if let Some(entry) = state.archived_entry(&session_id) {
         actions::trash_archive(&entry)?;
     }
-    cfg.archives.retain(|a| a.session_id != session_id);
-    config::detach_from_archived_project(&mut cfg, &session_id, false);
-    hubs::detach_from_archived_hub(&mut cfg, &session_id, false);
+    let mut cfg = state.config.lock().unwrap();
+    leave_archives(&mut cfg, &session_id, false);
     state.save_config(&cfg)?;
     Ok(cfg.clone())
 }
@@ -673,20 +684,21 @@ struct PurgeResult {
 /// archives (voir archive_purge.rs). Appelée par l'interface quand le réglage est activé.
 #[tauri::command(async)]
 fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResult, String> {
-    let mut cfg = state.config.lock().unwrap();
+    let _io = state.archive_io.lock().unwrap();
     let cutoff = archive_purge::cutoff(actions::now_ms(), days);
+    let expired = archive_purge::expired_conversations(&state.config.lock().unwrap(), cutoff);
     let (mut trashed, mut errors) = (0, Vec::new());
-    for entry in archive_purge::expired_conversations(&cfg, cutoff) {
+    // La Corbeille est lente : la config n'est verrouillée qu'entre deux conversations.
+    for entry in expired {
         match actions::trash_archive(&entry) {
             Ok(()) => {
-                cfg.archives.retain(|a| a.session_id != entry.session_id);
-                config::detach_from_archived_project(&mut cfg, &entry.session_id, false);
-                hubs::detach_from_archived_hub(&mut cfg, &entry.session_id, false);
+                leave_archives(&mut state.config.lock().unwrap(), &entry.session_id, false);
                 trashed += 1;
             }
             Err(e) => errors.push(restore_item_error(&entry.title, &e)),
         }
     }
+    let mut cfg = state.config.lock().unwrap();
     let forgotten = archive_purge::forget_expired_containers(&mut cfg, cutoff);
     let config = if trashed + forgotten > 0 {
         state.save_config(&cfg)?;
@@ -1035,11 +1047,14 @@ fn hub_restore(app: AppHandle, hub_id: String) -> Result<RestoreProjectResult, S
 }
 
 fn hub_restore_inner(state: &AppState, hub_id: &str) -> Result<RestoreProjectResult, String> {
+    let _io = state.archive_io.lock().unwrap();
+    let ids = hubs::archived_ids(&state.config.lock().unwrap(), hub_id)?;
+    let (restored, errors) = restore_ids(state, &ids);
     let mut cfg = state.config.lock().unwrap();
-    let ids = hubs::archived_ids(&cfg, hub_id)?;
-    let (restored, errors) = restore_ids(&mut cfg, &ids);
-    hubs::unarchive(&mut cfg, hub_id)?;
+    // Hub supprimé pendant la restauration : les conversations restaurées sont enregistrées quand même.
+    let unarchived = hubs::unarchive(&mut cfg, hub_id);
     state.save_config(&cfg)?;
+    unarchived?;
     Ok(RestoreProjectResult { config: cfg.clone(), restored, errors })
 }
 
@@ -1268,6 +1283,7 @@ pub fn run() {
     let state = AppState {
         scanner: Scanner::new(paths.claude_projects.clone(), paths.cache_file.clone()),
         config: Mutex::new(config::load(&paths.config_file)),
+        archive_io: Mutex::new(()),
         terminal: actions::detect_terminal(),
         paths,
     };

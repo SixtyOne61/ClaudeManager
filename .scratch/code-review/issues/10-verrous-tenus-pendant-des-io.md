@@ -1,6 +1,6 @@
 # Verrous globaux tenus pendant des opérations de fichiers ou d'écriture terminal
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (config), PLAUSIBLE (pty)
 Lignes supprimables: 0
 
