@@ -702,6 +702,10 @@ export const api = {
   saveConfig: (cfg: Config) => invoke<Config>("save_config", { cfg }),
   /** `language` : langue des réponses de Claude dans ce projet (null = inchangée). */
   addProject: (path: string, language: string | null) => invoke<string>("add_project", { path, language }),
+  /** Langue des réponses de Claude dans le projet (`.claude/settings.local.json`) ; null : non réglée. */
+  projectLanguage: (path: string) => invoke<string | null>("project_language", { path }),
+  /** Fixe la langue des réponses de Claude dans le projet ; null : la retire. */
+  setProjectLanguage: (path: string, language: string | null) => invoke<void>("set_project_language", { path, language }),
   launchClaude: (path: string, sessionId?: string) =>
     invoke<void>("launch_claude", { path, sessionId: sessionId ?? null }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),

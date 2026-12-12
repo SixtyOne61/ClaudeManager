@@ -77,7 +77,7 @@ import { t } from "../i18n";
 import { ColorPicker } from "./ColorPicker";
 import { ProjectMenu } from "./ProjectMenu";
 import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
-import { TextPrompt, WorktreePrompt } from "./Dialogs";
+import { ProjectLanguageDialog, TextPrompt, WorktreePrompt } from "./Dialogs";
 import { worktreeNameError } from "../pty";
 import { ActivityDot } from "./Activity";
 import { useActivities, type Activity } from "../activity";
@@ -199,6 +199,7 @@ function ProjectViewImpl(props: Props) {
   const categoryName = category?.name;
   const color = config.projects[p.key]?.color;
   const canLaunch = p.exists && !!p.path;
+  const [languageOpen, setLanguageOpen] = useState(false);
 
   /** Une conversation de worktree se reprend dans le dossier du worktree. */
   const resumePath = (s: SessionInfo) => (s.worktree && s.projectKey !== p.key ? s.worktree.path : undefined);
@@ -592,6 +593,7 @@ function ProjectViewImpl(props: Props) {
             canForget={p.sessions.length === 0}
             onColor={props.onColor}
             onMove={props.onMove}
+            onLanguage={canLaunch ? () => setLanguageOpen(true) : undefined}
             onArchive={props.onArchiveProject}
             onForget={props.onForget}
           />
@@ -743,6 +745,9 @@ function ProjectViewImpl(props: Props) {
             setSectionDialog(null);
           }}
         />
+      )}
+      {languageOpen && p.path && (
+        <ProjectLanguageDialog path={p.path} onError={(e) => props.onError(errorMessage(e))} onClose={() => setLanguageOpen(false)} />
       )}
     </main>
   );

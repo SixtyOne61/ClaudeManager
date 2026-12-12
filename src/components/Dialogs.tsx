@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen } from "lucide-react";
-import type { Category } from "../api";
+import { api, type Category } from "../api";
 import { t } from "../i18n";
 
 export function Modal({ title, children, onClose, className }: { title: string; children: React.ReactNode; onClose: () => void; className?: string }) {
@@ -167,6 +167,80 @@ const LANGUAGES: [string, string][] = [
   ["korean", "한국어"],
 ];
 
+/** Choix de la langue des réponses de Claude ("" : non réglée). Une valeur hors liste reste proposée. */
+function LanguageSelect(props: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
+  const known = props.value === "" || LANGUAGES.some(([v]) => v === props.value);
+  return (
+    <select value={props.value} disabled={props.disabled} onChange={(e) => props.onChange(e.target.value)}>
+      <option value="">{t("app.newProject.languageDefault")}</option>
+      {!known && <option value={props.value}>{props.value}</option>}
+      {LANGUAGES.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * Langue des réponses de Claude dans un projet existant (réglage `language` de
+ * `.claude/settings.local.json`). Sans réglage, Claude suit la langue de ce qu'il lit :
+ * une conversation lancée par la file du Chantier sur des tickets en anglais répond en anglais.
+ */
+export function ProjectLanguageDialog(props: { path: string; onError: (e: unknown) => void; onClose: () => void }) {
+  const [language, setLanguage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .projectLanguage(props.path)
+      .then((l) => !cancelled && setLanguage(l ?? ""))
+      .catch((e) => {
+        if (cancelled) return;
+        props.onError(e);
+        props.onClose();
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.path]);
+
+  return (
+    <Modal title={t("project.language.title")} onClose={props.onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (language === null) return;
+          setSaving(true);
+          try {
+            await api.setProjectLanguage(props.path, language || null);
+            props.onClose();
+          } catch (err) {
+            setSaving(false);
+            props.onError(err);
+          }
+        }}
+      >
+        <label className="field">
+          <span>{t("app.newProject.language")}</span>
+          <LanguageSelect value={language ?? ""} onChange={setLanguage} disabled={language === null || saving} />
+          <small>{t("project.language.hint")}</small>
+        </label>
+        <div className="modal-actions">
+          <button type="button" className="btn ghost" onClick={props.onClose}>
+            {t("common.cancel")}
+          </button>
+          <button type="submit" className="btn primary" disabled={language === null || saving}>
+            {t("app.dialog.submit")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /**
  * Nouveau projet : choix (ou création, via le bouton « Nouveau dossier » de la
  * boîte de dialogue Windows) d'un dossier, puis d'une catégorie.
@@ -223,14 +297,7 @@ export function NewProjectDialog(props: {
         </label>
         <label className="field">
           <span>{t("app.newProject.language")}</span>
-          <select value={language} onChange={(e) => setLanguage(e.target.value)}>
-            <option value="">{t("app.newProject.languageDefault")}</option>
-            {LANGUAGES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          <LanguageSelect value={language} onChange={setLanguage} />
           <small>{t("app.newProject.languageHint")}</small>
         </label>
         <label className="checkbox">

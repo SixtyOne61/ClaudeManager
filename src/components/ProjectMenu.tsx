@@ -1,8 +1,8 @@
-// Menu « ⋯ » de l'en-tête d'un projet : réglages rares (couleur, catégorie) et actions peu fréquentes
+// Menu « ⋯ » de l'en-tête d'un projet : réglages rares (couleur, catégorie, langue de Claude) et actions peu fréquentes
 // ou destructives (retirer, archiver), pour garder la ligne d'actions aux seules actions courantes.
 
 import { useEffect, useRef, useState } from "react";
-import { Archive, Check, Ellipsis, X } from "lucide-react";
+import { Archive, Check, Ellipsis, Languages, X } from "lucide-react";
 import type { Config } from "../api";
 import { t } from "../i18n";
 import { ColorChoices } from "./ColorPicker";
@@ -15,6 +15,8 @@ interface Props {
   canForget: boolean;
   onColor: (color: string | null) => void;
   onMove: (categoryId: string | null) => void;
+  /** Ouvre le choix de la langue des réponses de Claude (absent : dossier du projet inconnu). */
+  onLanguage?: () => void;
   onArchive: () => void;
   onForget: () => void;
 }
@@ -69,6 +71,14 @@ export function ProjectMenu(props: Props) {
             ))}
           </div>
           <div className="menu-separator" />
+          {props.onLanguage && (
+            <>
+              <button className="menu-item" title={t("project.language.hint")} onClick={() => pick(props.onLanguage!)}>
+                <Languages size={13} /> {t("project.header.language")}
+              </button>
+              <div className="menu-separator" />
+            </>
+          )}
           {props.canForget && (
             <button className="menu-item" title={t("project.header.forgetHint")} onClick={() => pick(props.onForget)}>
               <X size={13} /> {t("project.header.forget")}

@@ -444,6 +444,27 @@ fn add_project(state: State<AppState>, path: String, language: Option<String>) -
     Ok(key)
 }
 
+/// Dossier de projet existant, sinon erreur `projects.folderMissing`.
+fn project_dir(path: &str) -> Result<&Path, String> {
+    let p = Path::new(path);
+    if !p.is_absolute() || !p.is_dir() {
+        return Err(ui_err("projects.folderMissing", json!({ "path": path })));
+    }
+    Ok(p)
+}
+
+/// Langue dans laquelle Claude répond dans ce projet (null : non réglée).
+#[tauri::command]
+fn project_language(path: String) -> Result<Option<String>, String> {
+    project_settings::language(project_dir(&path)?)
+}
+
+/// Fixe la langue dans laquelle Claude répond dans ce projet (null : la retire).
+#[tauri::command]
+fn set_project_language(path: String, language: Option<String>) -> Result<(), String> {
+    project_settings::update_language(project_dir(&path)?, language.as_deref())
+}
+
 // ---------------------------------------------------------------------------
 // Lancement
 // ---------------------------------------------------------------------------
@@ -1275,6 +1296,8 @@ pub fn run() {
             get_config,
             save_config,
             add_project,
+            project_language,
+            set_project_language,
             launch_claude,
             open_folder,
             archive_session,
