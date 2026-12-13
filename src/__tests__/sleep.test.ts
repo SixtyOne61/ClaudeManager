@@ -3,7 +3,7 @@ import type { Config } from "../api";
 import { awaitsBackground, type Activity } from "../activity";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "../sleep";
 
-const base = { conversations: {}, sleepIdleMinutes: 30 } as unknown as Config;
+const base = { conversations: {}, hubs: [], sleepIdleTabs: true, sleepIdleMinutes: 30 } as unknown as Config;
 
 describe("Garder éveillé", () => {
   it("une conversation ordinaire s'endort après le délai réglé", () => {

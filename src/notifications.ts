@@ -9,7 +9,7 @@
 // review) ; *action requise* est toujours signalée, sauf pendant l'analyse de fin de
 // conversation (la conversation est déjà fermée pour l'utilisateur).
 //
-// - notificationSettings(cfg)        réglages (activés par défaut)
+// - notificationSettings(cfg)        réglages (tout coupé tant que la configuration n'est pas lue)
 // - notificationFor(prev, next, ctx) notification à envoyer pour ce changement d'état, ou null
 // - notificationBodyKey(a)           texte de la notification selon la raison de l'état
 
@@ -28,9 +28,9 @@ export interface NotificationSettings {
 
 export function notificationSettings(cfg: Config | null | undefined): NotificationSettings {
   return {
-    enabled: cfg?.notificationsEnabled !== false,
-    turnEnd: cfg?.notifyTurnEnd !== false,
-    actionRequired: cfg?.notifyActionRequired !== false,
+    enabled: !!cfg?.notificationsEnabled,
+    turnEnd: !!cfg?.notifyTurnEnd,
+    actionRequired: !!cfg?.notifyActionRequired,
   };
 }
 

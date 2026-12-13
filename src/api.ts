@@ -253,8 +253,8 @@ export interface SuggestionSettings {
   disabled: string[];
   /** Seuil de la règle « Contexte rempli », en pourcentage. */
   contextThreshold: number;
-  /** Règle « Cache expiré » : remplissage du contexte (%) au-delà duquel une conversation au cache expiré propose un hand off (absent : 30). */
-  cacheAlertPercent?: number;
+  /** Règle « Cache expiré » : remplissage du contexte (%) au-delà duquel une conversation au cache expiré propose un hand off. */
+  cacheAlertPercent: number;
 }
 
 /** Lien d'un hand off, rangé sous l'identifiant de la parente (voir src/handoff.ts). */
@@ -343,38 +343,37 @@ export interface Config {
   conversations: Record<string, ConversationPrefs>;
   archives: ArchiveEntry[];
   showTempProjects: boolean;
-  /** Onglets des conversations ouvertes regroupés par hub ou par projet (absent : oui). */
-  groupTabs?: boolean;
-  /** Onglets inactifs mis en veille (`claude` arrêté, relancé au retour) ; absent : oui. */
-  sleepIdleTabs?: boolean;
-  /** Minutes d'inactivité avant la mise en veille (absent : 30). */
-  sleepIdleMinutes?: number;
-  /** Archives anciennes mises à la Corbeille automatiquement (voir src/archivePurge.ts) ; absent : oui. */
-  archiveAutoTrash?: boolean;
-  /** Jours dans les archives avant la Corbeille (absent : 15). */
-  archiveTrashDays?: number;
-  /** Notifications système (voir src/notifications.ts) ; absent : oui. */
-  notificationsEnabled?: boolean;
-  /** Notification à la fin d'un tour ; absent : oui. */
-  notifyTurnEnd?: boolean;
-  /** Notification quand une action est requise ; absent : oui. */
-  notifyActionRequired?: boolean;
-  /** Raisonnement de Claude affiché (replié) dans la conversation ; absent : oui. */
-  showThinking?: boolean;
-  /** Demandes de permission en carte dans la conversation (ADR 0008) ; absent : oui. */
-  permissionCards?: boolean;
-  /** Réglages des suggestions (absent dans un vieux fichier). */
-  suggestions?: SuggestionSettings;
+  /** Onglets des conversations ouvertes regroupés par hub ou par projet. */
+  groupTabs: boolean;
+  /** Onglets inactifs mis en veille (`claude` arrêté, relancé au retour). */
+  sleepIdleTabs: boolean;
+  /** Minutes d'inactivité avant la mise en veille. */
+  sleepIdleMinutes: number;
+  /** Archives anciennes mises à la Corbeille automatiquement (voir src/archivePurge.ts). */
+  archiveAutoTrash: boolean;
+  /** Jours dans les archives avant la Corbeille. */
+  archiveTrashDays: number;
+  /** Notifications système (voir src/notifications.ts). */
+  notificationsEnabled: boolean;
+  /** Notification à la fin d'un tour. */
+  notifyTurnEnd: boolean;
+  /** Notification quand une action est requise. */
+  notifyActionRequired: boolean;
+  /** Raisonnement de Claude affiché (replié) dans la conversation. */
+  showThinking: boolean;
+  /** Demandes de permission en carte dans la conversation (ADR 0008). */
+  permissionCards: boolean;
+  suggestions: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */
-  handoffLinks?: Record<string, HandoffLink>;
-  /** Consigne du résumé de passation choisie dans les réglages (absente : texte par défaut). */
-  handoffPrompt?: string | null;
-  /** Hubs, dans l'ordre d'affichage (absent dans un vieux fichier). Gérés par le backend : commandes `hub*`. */
-  hubs?: Hub[];
-  /** Langue de l'interface (code BCP 47) ; absente ou null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */
-  language?: string | null;
-  /** Modules et leurs réglages (absent dans un vieux fichier). */
-  modules?: Modules;
+  handoffLinks: Record<string, HandoffLink>;
+  /** Consigne du résumé de passation choisie dans les réglages (null : texte par défaut). */
+  handoffPrompt: string | null;
+  /** Hubs, dans l'ordre d'affichage. Gérés par le backend : commandes `hub*`. */
+  hubs: Hub[];
+  /** Langue de l'interface (code BCP 47) ; null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */
+  language: string | null;
+  /** Modules et leurs réglages. */
+  modules: Modules;
 }
 
 /** Réglages du module Review propres à un projet (voir src-tauri/src/review/mod.rs). */
@@ -397,9 +396,9 @@ export interface ReviewSettings {
 }
 
 export interface Modules {
-  review?: ReviewSettings;
-  skills?: SkillSettings;
-  chantier?: ChantierSettings;
+  review: ReviewSettings;
+  skills: SkillSettings;
+  chantier: ChantierSettings;
 }
 
 /** Réglages du module Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/). */

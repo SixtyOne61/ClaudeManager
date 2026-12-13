@@ -1,6 +1,6 @@
 # Valeurs par défaut TS qui doublent le serde(default) du Rust
 
-Status: needs-triage
+Status: done
 Catégorie: code-mort / redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~30
 

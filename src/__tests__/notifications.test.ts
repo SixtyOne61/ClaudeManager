@@ -20,9 +20,8 @@ const ctx = (patch: Partial<NotifyContext> = {}): NotifyContext => ({
 });
 
 describe("notificationSettings", () => {
-  it("active tout par défaut (vieux fichier sans les champs)", () => {
-    expect(notificationSettings({} as Config)).toEqual({ enabled: true, turnEnd: true, actionRequired: true });
-    expect(notificationSettings(null)).toEqual({ enabled: true, turnEnd: true, actionRequired: true });
+  it("coupe tout tant que la configuration n'est pas lue", () => {
+    expect(notificationSettings(null)).toEqual({ enabled: false, turnEnd: false, actionRequired: false });
   });
   it("lit les réglages coupés", () => {
     const cfg = { notificationsEnabled: false, notifyTurnEnd: false, notifyActionRequired: true } as Config;

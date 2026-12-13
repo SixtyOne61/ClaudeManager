@@ -5,7 +5,6 @@
 
 import type { Config } from "./api";
 
-export const ARCHIVE_TRASH_DAYS_DEFAULT = 15;
 export const ARCHIVE_TRASH_DAYS_MIN = 1;
 export const ARCHIVE_TRASH_DAYS_MAX = 3650;
 
@@ -14,8 +13,8 @@ export const ARCHIVE_PURGE_INTERVAL_MS = 60 * 60_000;
 
 /** Nombre de jours avant la mise à la Corbeille, borné ; `null` : réglage coupé. */
 export function archiveTrashDays(config: Config | null): number | null {
-  if (!config || config.archiveAutoTrash === false) return null;
-  return clampArchiveTrashDays(config.archiveTrashDays ?? ARCHIVE_TRASH_DAYS_DEFAULT);
+  if (!config?.archiveAutoTrash) return null;
+  return clampArchiveTrashDays(config.archiveTrashDays);
 }
 
 export function clampArchiveTrashDays(n: number): number {

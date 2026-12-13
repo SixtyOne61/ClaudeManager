@@ -1,20 +1,17 @@
 // Réglages du module Chantier (voir src-tauri/src/chantier.rs et .scratch/chantier/spec.md) :
-// lecture avec valeurs par défaut et modifications de la configuration (activation, modèle
+// lecture et modifications de la configuration (activation, modèle
 // du premier message d'un ticket lancé, options par défaut d'une file de tickets).
 
 import type { ChantierSettings, Config, QueueOptions } from "../../api";
 import { DEFAULT_QUEUE_OPTIONS } from "./queue";
 
-const DEFAULTS: ChantierSettings = { enabled: false };
-
-/** Réglages du module Chantier (valeurs par défaut pour un vieux fichier). Désactivé par défaut. */
-export function chantierSettings(cfg: Config | null): ChantierSettings {
-  return { ...DEFAULTS, ...cfg?.modules?.chantier };
+function chantierSettings(cfg: Config): ChantierSettings {
+  return cfg.modules.chantier;
 }
 
 /** Le module Chantier est-il activé ? */
 export function chantierEnabled(cfg: Config | null): boolean {
-  return chantierSettings(cfg).enabled;
+  return !!cfg?.modules.chantier.enabled;
 }
 
 export function setChantierEnabled(cfg: Config, enabled: boolean): Config {
@@ -30,7 +27,7 @@ export const DEFAULT_TEMPLATE =
 
 /** Modèle du premier message d'un ticket lancé : celui des réglages, sinon le modèle par défaut. */
 export function chantierTemplate(cfg: Config | null): string {
-  return chantierSettings(cfg).template?.trim() || DEFAULT_TEMPLATE;
+  return cfg?.modules.chantier.template?.trim() || DEFAULT_TEMPLATE;
 }
 
 /** Change le modèle (null, vide ou modèle par défaut : retour au modèle par défaut). */
@@ -42,7 +39,7 @@ export function setChantierTemplate(cfg: Config, text: string | null): Config {
 
 /** Options par défaut d'une nouvelle file de tickets (réglages du module, sinon défauts de queue.ts). */
 export function queueDefaults(cfg: Config | null): QueueOptions {
-  return { ...DEFAULT_QUEUE_OPTIONS, ...chantierSettings(cfg).queue };
+  return { ...DEFAULT_QUEUE_OPTIONS, ...cfg?.modules.chantier.queue };
 }
 
 export function setQueueDefaults(cfg: Config, patch: Partial<QueueOptions>): Config {

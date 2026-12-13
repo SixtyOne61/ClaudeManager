@@ -7,7 +7,7 @@ import { addPendingPrompt, removePendingPrompt } from "../pendingPrompts";
 
 const P = "proj";
 const sec = (id: string, patch: Partial<Section> = {}): Section => ({ id, name: id, color: null, conversationIds: [], collapsed: false, ...patch });
-const cfgWith = (sections: Section[]): Config => ({ projects: { [P]: { sections } }, conversations: {}, modules: {} }) as unknown as Config;
+const cfgWith = (sections: Section[]): Config => ({ projects: { [P]: { sections } }, conversations: {}, modules: { chantier: { enabled: false } } }) as unknown as Config;
 const find = (cfg: Config, id: string) => projectSections(cfg, P).find((s) => s.id === id);
 
 const ticket: Ticket = {
@@ -40,8 +40,8 @@ describe("modèle du premier message", () => {
     expect(chantierTemplate(cfg)).toBe(DEFAULT_TEMPLATE);
     const custom = setChantierTemplate(cfg, "  Fais {ticket}  ");
     expect(chantierTemplate(custom)).toBe("Fais {ticket}");
-    expect(setChantierTemplate(custom, DEFAULT_TEMPLATE).modules?.chantier?.template).toBeNull();
-    expect(setChantierTemplate(custom, "  ").modules?.chantier?.template).toBeNull();
+    expect(setChantierTemplate(custom, DEFAULT_TEMPLATE).modules.chantier.template).toBeNull();
+    expect(setChantierTemplate(custom, "  ").modules.chantier.template).toBeNull();
     expect(chantierTemplate(setChantierTemplate(custom, null))).toBe(DEFAULT_TEMPLATE);
   });
   it("prompt du ticket : texte, nom de la conversation, ticket d'origine", () => {

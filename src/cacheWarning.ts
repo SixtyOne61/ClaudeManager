@@ -16,9 +16,7 @@ import type { ConversationMeta } from "./conversation";
  *  `cache_ttl_ms` côté Rust, qui fournit sinon la valeur). */
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
 
-/** Seuil par défaut de l'alerte, en pourcentage du contexte (même valeur que
- *  `DEFAULT_CACHE_ALERT_PERCENT` dans config.rs), et bornes du réglage. */
-export const DEFAULT_CACHE_ALERT_PERCENT = 30;
+/** Bornes du seuil de l'alerte, en pourcentage du contexte. */
 export const CACHE_ALERT_PERCENT_MIN = 5;
 export const CACHE_ALERT_PERCENT_MAX = 95;
 /** Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que

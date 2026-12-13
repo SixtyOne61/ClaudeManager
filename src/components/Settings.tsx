@@ -26,12 +26,12 @@ import {
   suggestionSettings,
 } from "../suggestions";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "../cacheWarning";
-import { ARCHIVE_TRASH_DAYS_DEFAULT, ARCHIVE_TRASH_DAYS_MAX, ARCHIVE_TRASH_DAYS_MIN, clampArchiveTrashDays } from "../archivePurge";
+import { ARCHIVE_TRASH_DAYS_MAX, ARCHIVE_TRASH_DAYS_MIN, clampArchiveTrashDays } from "../archivePurge";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
 import { t } from "../i18n";
-import { SLEEP_MINUTES_DEFAULT, SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
+import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
 import { notificationSettings } from "../notifications";
 
 /** Onglets des réglages, dans l'ordre de la liste latérale. */
@@ -106,7 +106,7 @@ export function SettingsDialog(props: {
   };
 
   // Délai de mise en veille des onglets inactifs, enregistré quand le champ perd le focus.
-  const savedSleep = config.sleepIdleMinutes ?? SLEEP_MINUTES_DEFAULT;
+  const savedSleep = config.sleepIdleMinutes;
   const [sleepMinutes, setSleepMinutes] = useState(String(savedSleep));
   const sleepChange = (): Change => {
     const n = Number(sleepMinutes);
@@ -120,7 +120,7 @@ export function SettingsDialog(props: {
   };
 
   // Jours dans les archives avant la Corbeille, enregistrés quand le champ perd le focus.
-  const savedTrashDays = clampArchiveTrashDays(config.archiveTrashDays ?? ARCHIVE_TRASH_DAYS_DEFAULT);
+  const savedTrashDays = clampArchiveTrashDays(config.archiveTrashDays);
   const [trashDays, setTrashDays] = useState(String(savedTrashDays));
   const trashDaysChange = (): Change => {
     const n = Number(trashDays);
@@ -198,7 +198,7 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
-              checked={config.groupTabs !== false}
+              checked={config.groupTabs}
               onChange={(e) => onChange((c) => ({ ...c, groupTabs: e.target.checked }))}
             />
             {t("settings.display.groupTabs")}
@@ -209,7 +209,7 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
-              checked={config.sleepIdleTabs !== false}
+              checked={config.sleepIdleTabs}
               onChange={(e) => onChange((c) => ({ ...c, sleepIdleTabs: e.target.checked }))}
             />
             {t("settings.display.sleepIdleTabs")}
@@ -223,7 +223,7 @@ export function SettingsDialog(props: {
               max={SLEEP_MINUTES_MAX}
               step={5}
               value={sleepMinutes}
-              disabled={config.sleepIdleTabs === false}
+              disabled={!config.sleepIdleTabs}
               onChange={(e) => setSleepMinutes(e.target.value)}
               onBlur={commitSleep}
             />
@@ -234,7 +234,7 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
-              checked={config.archiveAutoTrash !== false}
+              checked={config.archiveAutoTrash}
               onChange={(e) => onChange((c) => ({ ...c, archiveAutoTrash: e.target.checked }))}
             />
             {t("settings.display.archiveAutoTrash")}
@@ -248,7 +248,7 @@ export function SettingsDialog(props: {
               max={ARCHIVE_TRASH_DAYS_MAX}
               step={1}
               value={trashDays}
-              disabled={config.archiveAutoTrash === false}
+              disabled={!config.archiveAutoTrash}
               onChange={(e) => setTrashDays(e.target.value)}
               onBlur={commitTrashDays}
             />
@@ -288,7 +288,7 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
-              checked={config.showThinking !== false}
+              checked={config.showThinking}
               onChange={(e) => onChange((c) => ({ ...c, showThinking: e.target.checked }))}
             />
             {t("settings.display.showThinking")}
@@ -299,7 +299,7 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
-              checked={config.permissionCards !== false}
+              checked={config.permissionCards}
               onChange={(e) => onChange((c) => ({ ...c, permissionCards: e.target.checked }))}
             />
             {t("settings.display.permissionCards")}

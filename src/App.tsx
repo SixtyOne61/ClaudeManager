@@ -281,8 +281,8 @@ export default function App() {
   const refreshSkills = useCallback(() => {
     api.skillsList().then(setSkillListing).catch(() => {});
   }, []);
-  const skillWindow = config?.modules?.skills?.windowDays;
-  const skillThreshold = config?.modules?.skills?.threshold;
+  const skillWindow = config?.modules.skills.windowDays;
+  const skillThreshold = config?.modules.skills.threshold;
   useEffect(() => {
     refreshSkills();
   }, [refreshSkills, skillWindow, skillThreshold]);
@@ -415,7 +415,7 @@ export default function App() {
     if (!key) return;
     setSelection((sel) => {
       if ((sel?.kind === "project" || sel?.kind === "chantier") && sel.key === key) return sel;
-      if (sel?.kind === "hub" && config?.hubs?.some((h) => h.id === sel.id && h.members.some((m) => m.conversationId === activeTerminal))) return sel;
+      if (sel?.kind === "hub" && config?.hubs.some((h) => h.id === sel.id && h.members.some((m) => m.conversationId === activeTerminal))) return sel;
       return { kind: "project", key };
     });
   }, [activeTerminal, projects, config]);
@@ -864,7 +864,7 @@ export default function App() {
     const p = [...projects.values()].find((x) => x.sessions.some((s) => s.id === t.sessionId));
     const title = p?.sessions.find((s) => s.id === t.sessionId)?.title;
     const tab: TabInfo = title && title !== t.title ? { ...t, title } : t;
-    if (config?.groupTabs === false) return tab;
+    if (!config?.groupTabs) return tab;
     const hub = config ? hubOf(config, t.sessionId)?.hub : undefined;
     if (hub && !hub.archived) return { ...tab, group: { key: `hub:${hub.id}`, kind: "hub", name: hub.name, color: hub.color } };
     if (p) return { ...tab, group: { key: `project:${p.key}`, kind: "project", name: projectName(p, config), color: projectColor(p.key) } };
@@ -1289,7 +1289,7 @@ export default function App() {
 
   /** Conversation déposée sur un hub : exécutant s'il a un coordinateur, sinon pair. */
   const dropOnHub = (hubId: string, sessionId: string) => {
-    const hub = config.hubs?.find((h) => h.id === hubId);
+    const hub = config.hubs.find((h) => h.id === hubId);
     if (!hub || hub.members.some((m) => m.conversationId === sessionId)) return;
     hubCall(() => api.hubSetMember(hubId, sessionId, defaultRole(hub)));
   };
@@ -1368,7 +1368,7 @@ export default function App() {
       setDialog({ kind: "hubFromExchange", from: d.from, to: d.to });
       return;
     }
-    const hub = config.hubs?.find((h) => h.id === d.hubId);
+    const hub = config.hubs.find((h) => h.id === d.hubId);
     if (!hub || !d.joiner) return;
     try {
       setConfig(await api.hubSetMember(hub.id, d.joiner, defaultRole(hub)));
@@ -1410,7 +1410,7 @@ export default function App() {
    * comme l'utilisateur l'aurait fait).
    */
   const startExecutor = async (hubId: string, r: ExecutorRequest) => {
-    const hub = config.hubs?.find((h) => h.id === hubId);
+    const hub = config.hubs.find((h) => h.id === hubId);
     const coordinator = hub ? coordinatorOf(hub) : null;
     const p = projects.get(r.projectKey);
     if (!hub || !coordinator || !p?.path) return;
@@ -1593,7 +1593,7 @@ export default function App() {
 
   return (
     <ConversationLinksContext.Provider value={conversationLinks}>
-    <ShowThinkingContext.Provider value={config.showThinking !== false}>
+    <ShowThinkingContext.Provider value={config.showThinking}>
     <div className="app">
       <Sidebar
         config={config}
@@ -1648,7 +1648,7 @@ export default function App() {
         sleepAfterMs={(id) => (isQueueConversation(id) ? null : sleepDelayFor(config, id))}
         cacheAlertPercent={(id) => cacheAlertThreshold(config, id)}
         onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
-        permissionCards={config?.permissionCards !== false}
+        permissionCards={config.permissionCards}
         suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
         onHandoff={startHandoff}
         onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}
@@ -1876,7 +1876,7 @@ export default function App() {
       )}
       {dialog?.kind === "addExecutor" &&
         (() => {
-          const hub = config.hubs?.find((h) => h.id === dialog.hubId);
+          const hub = config.hubs.find((h) => h.id === dialog.hubId);
           const coordinator = hub ? coordinatorOf(hub) : null;
           if (!hub || !coordinator) return null;
           return (

@@ -5,8 +5,8 @@ import { archiveTrashDays, clampArchiveTrashDays } from "../archivePurge";
 const cfg = (c: Partial<Config>) => c as Config;
 
 describe("archiveTrashDays", () => {
-  it("vaut 15 jours par défaut", () => {
-    expect(archiveTrashDays(cfg({}))).toBe(15);
+  it("lit le nombre de jours réglé", () => {
+    expect(archiveTrashDays(cfg({ archiveAutoTrash: true, archiveTrashDays: 15 }))).toBe(15);
   });
 
   it("est coupé par le réglage ou sans configuration", () => {
@@ -15,7 +15,7 @@ describe("archiveTrashDays", () => {
   });
 
   it("borne le nombre de jours", () => {
-    expect(archiveTrashDays(cfg({ archiveTrashDays: 0 }))).toBe(1);
+    expect(archiveTrashDays(cfg({ archiveAutoTrash: true, archiveTrashDays: 0 }))).toBe(1);
     expect(clampArchiveTrashDays(99999)).toBe(3650);
     expect(clampArchiveTrashDays(7.4)).toBe(7);
   });

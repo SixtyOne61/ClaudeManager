@@ -1,29 +1,21 @@
 // Réglages du module Review (voir src-tauri/src/review/mod.rs et .scratch/review/spec.md) :
-// lecture avec valeurs par défaut et modifications de la configuration.
+// lecture et modifications de la configuration.
 
 import type { Config, ExternalDiffTool, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
 
 export const REVIEW_MAX_ITERATIONS_MIN = 1;
 export const REVIEW_MAX_ITERATIONS_MAX = 10;
-export const REVIEW_DEFAULT_MAX_ITERATIONS = 3;
 
 /** Alias de modèle proposés pour le reviewer (`claude --model`). */
 export const REVIEW_MODEL_ALIASES = ["opus", "sonnet", "haiku"];
 
-export function reviewSettings(cfg: Config | null): ReviewSettings {
-  const s = cfg?.modules?.review;
-  return {
-    enabled: s?.enabled ?? false,
-    basePitch: s?.basePitch ?? null,
-    maxIterations: s?.maxIterations ?? REVIEW_DEFAULT_MAX_ITERATIONS,
-    model: s?.model ?? null,
-    projects: s?.projects ?? {},
-  };
+export function reviewSettings(cfg: Config): ReviewSettings {
+  return cfg.modules.review;
 }
 
 /** Le module Review est-il activé ? */
 export function reviewEnabled(cfg: Config | null): boolean {
-  return reviewSettings(cfg).enabled;
+  return !!cfg?.modules.review.enabled;
 }
 
 function withReview(cfg: Config, change: (s: ReviewSettings) => ReviewSettings): Config {
@@ -48,7 +40,7 @@ export function setReviewModel(cfg: Config, model: string): Config {
   return withReview(cfg, (s) => ({ ...s, model: model.trim() || null }));
 }
 
-export function reviewProject(cfg: Config | null, projectKey: string): ReviewProjectSettings {
+export function reviewProject(cfg: Config, projectKey: string): ReviewProjectSettings {
   return reviewSettings(cfg).projects[projectKey] ?? {};
 }
 

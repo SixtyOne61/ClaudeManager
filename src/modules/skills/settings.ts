@@ -1,5 +1,5 @@
-// Réglages du module Skills (voir src-tauri/src/config.rs, `SkillSettings`) : lecture avec
-// valeurs par défaut et modifications bornées de la configuration.
+// Réglages du module Skills (voir src-tauri/src/config.rs, `SkillSettings`) : lecture et
+// modifications bornées de la configuration.
 
 import type { Config, SkillSettings } from "../../api";
 
@@ -11,16 +11,13 @@ export const SKILL_THRESHOLD_MAX = 20;
 /** Commande de Claude Manager qui termine une conversation (voir GLOSSARY.md, « Terminer »). */
 export const CHECK_SKILL_COMMAND = "kill-and-check-skill";
 
-const DEFAULTS: SkillSettings = { enabled: true, windowDays: 7, threshold: 3 };
-
-/** Réglages du module Skills (valeurs par défaut pour un vieux fichier). Activé par défaut. */
-export function skillSettings(cfg: Config | null): SkillSettings {
-  return { ...DEFAULTS, ...cfg?.modules?.skills };
+export function skillSettings(cfg: Config): SkillSettings {
+  return cfg.modules.skills;
 }
 
 /** Le module Skills est-il activé ? */
 export function skillsEnabled(cfg: Config | null): boolean {
-  return skillSettings(cfg).enabled;
+  return !!cfg?.modules.skills.enabled;
 }
 
 const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));

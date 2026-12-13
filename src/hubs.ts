@@ -42,17 +42,17 @@ export function roleHint(role: HubRole): string {
 
 /** Hubs affichés dans la barre latérale, dans l'ordre enregistré. */
 export function activeHubs(cfg: Config): Hub[] {
-  return (cfg.hubs ?? []).filter((h) => !h.archived);
+  return cfg.hubs.filter((h) => !h.archived);
 }
 
 /** Hubs archivés, du plus récent au plus ancien. */
 export function archivedHubs(cfg: Config): Hub[] {
-  return (cfg.hubs ?? []).filter((h) => h.archived).sort((a, b) => b.archived!.archivedAt - a.archived!.archivedAt);
+  return cfg.hubs.filter((h) => h.archived).sort((a, b) => b.archived!.archivedAt - a.archived!.archivedAt);
 }
 
 /** Hub d'une conversation et son rôle (une conversation est dans un hub au plus). */
 export function hubOf(cfg: Config, conversationId: string): { hub: Hub; role: HubRole } | null {
-  for (const hub of cfg.hubs ?? []) {
+  for (const hub of cfg.hubs) {
     const m = hub.members.find((x) => x.conversationId === conversationId);
     if (m) return { hub, role: m.role };
   }

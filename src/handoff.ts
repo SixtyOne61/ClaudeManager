@@ -45,7 +45,7 @@ export function setHandoffPrompt(cfg: Config, text: string | null): Config {
 
 /** Suite d'une conversation, si elle a passé le relais. */
 export function successorOf(cfg: Config, parentId: string): string | null {
-  return cfg.handoffLinks?.[parentId]?.successorId ?? null;
+  return cfg.handoffLinks[parentId]?.successorId ?? null;
 }
 
 /** Parente et suite d'une conversation, avec leur titre, pour les liens de l'interface. */
@@ -56,7 +56,7 @@ export interface HandoffLineage {
 
 /** Parente d'une conversation, si elle est la suite d'un hand off. */
 export function parentOf(cfg: Config, successorId: string): string | null {
-  for (const [parent, link] of Object.entries(cfg.handoffLinks ?? {})) if (link.successorId === successorId) return parent;
+  for (const [parent, link] of Object.entries(cfg.handoffLinks)) if (link.successorId === successorId) return parent;
   return null;
 }
 

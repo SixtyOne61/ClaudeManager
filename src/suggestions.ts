@@ -15,7 +15,7 @@
 // - dismissLocal                      bandeau de frappe retiré (hand off, Ignorer, fermeture)
 // - noteReply(id, at)                 nouvelle réponse : le bandeau de frappe n'a plus lieu d'être
 // - cacheBannerSeen(id, replyAt)      bandeau « cache expiré » déjà vu pour cette pause
-// - suggestionSettings(cfg)           réglages, avec leurs valeurs par défaut
+// - suggestionSettings(cfg)           réglages
 // - setRuleEnabled / setContextThreshold   modification des réglages
 // - cacheAlertThreshold(cfg, id)      règle « cache expiré » : seuil (%) de l'alerte avant envoi, ou null
 // - muteCacheAlert(cfg, id)           « Ne plus prévenir pour cette conversation »
@@ -29,7 +29,7 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Config, SuggestionSettings } from "./api";
-import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN, DEFAULT_CACHE_ALERT_PERCENT } from "./cacheWarning";
+import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning";
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
@@ -263,18 +263,12 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
 
 // ---- Réglages et « Ignorer » (fonctions pures sur la configuration) ------------------------
 
-/** Seuil par défaut de la règle « Contexte rempli » (même valeur que config.rs). */
-export const DEFAULT_CONTEXT_THRESHOLD = 60;
 /** Bornes du seuil (mêmes que suggestions.rs). */
 export const CONTEXT_THRESHOLD_MIN = 10;
 export const CONTEXT_THRESHOLD_MAX = 95;
 
-export function suggestionSettings(cfg: Config): Required<SuggestionSettings> {
-  return {
-    disabled: cfg.suggestions?.disabled ?? [],
-    contextThreshold: cfg.suggestions?.contextThreshold ?? DEFAULT_CONTEXT_THRESHOLD,
-    cacheAlertPercent: cfg.suggestions?.cacheAlertPercent ?? DEFAULT_CACHE_ALERT_PERCENT,
-  };
+export function suggestionSettings(cfg: Config): SuggestionSettings {
+  return cfg.suggestions;
 }
 
 const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));

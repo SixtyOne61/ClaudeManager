@@ -113,6 +113,16 @@ let config: Config = {
   notifyTurnEnd: true,
   notifyActionRequired: true,
   showThinking: true,
+  permissionCards: true,
+  suggestions: { disabled: [], contextThreshold: 60, cacheAlertPercent: 30 },
+  handoffLinks: {},
+  handoffPrompt: null,
+  language: null,
+  modules: {
+    review: { enabled: false, basePitch: null, maxIterations: 3, model: null, projects: {} },
+    skills: { enabled: true, windowDays: 7, threshold: 3 },
+    chantier: { enabled: false },
+  },
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
     {
@@ -132,7 +142,7 @@ let config: Config = {
 
 /** Modifie un hub (mêmes règles que hubs.rs) ; erreur s'il n'existe plus. */
 function changeHub(id: string, f: (h: Hub) => Hub): Config {
-  if (!config.hubs?.some((h) => h.id === id)) throw "Ce hub n'existe plus.";
+  if (!config.hubs.some((h) => h.id === id)) throw "Ce hub n'existe plus.";
   config = { ...config, hubs: config.hubs.map((h) => (h.id === id ? f(h) : h)) };
   return config;
 }
@@ -142,7 +152,7 @@ function setHubMember(hubId: string, conversationId: string, role: HubRole): Con
   changeHub(hubId, (h) => h);
   config = {
     ...config,
-    hubs: (config.hubs ?? []).map((h) => {
+    hubs: config.hubs.map((h) => {
       if (h.id !== hubId) return { ...h, members: h.members.filter((m) => m.conversationId !== conversationId) };
       const members = h.members.map((m) => (role === "coordinateur" && m.role === "coordinateur" ? { ...m, role: "executant" as HubRole } : m));
       const i = members.findIndex((m) => m.conversationId === conversationId);
@@ -156,7 +166,7 @@ function setHubMember(hubId: string, conversationId: string, role: HubRole): Con
 
 /** Une conversation supprimée quitte son hub. */
 function dropFromHubs(id: string) {
-  config = { ...config, hubs: (config.hubs ?? []).map((h) => ({ ...h, members: h.members.filter((m) => m.conversationId !== id) })) };
+  config = { ...config, hubs: config.hubs.map((h) => ({ ...h, members: h.members.filter((m) => m.conversationId !== id) })) };
 }
 
 /** Recherche globale fictive : chaque conversation « contient » la requête dans un message. */
@@ -384,7 +394,7 @@ function demoMessages(id: string): ConversationEntry[] {
 
 /** Fil du hub fictif (même résultat que `messages::hub_thread`). */
 function fakeHubMessages(hubId: string): HubMessage[] {
-  const hub = config.hubs?.find((h) => h.id === hubId);
+  const hub = config.hubs.find((h) => h.id === hubId);
   const members = new Set(hub?.members.map((m) => m.conversationId) ?? []);
   const peer = (id: string, name: string) => ({ conversationId: members.has(id) ? id : null, name });
   const list: HubMessage[] = [];
@@ -768,8 +778,8 @@ const contexts = new Map<string, ContextInfo>([
 /** Même règle que suggestions.rs (seuil réglable, paliers 80 et 90, « Ignorer » jusqu'au palier suivant). */
 function fakeSuggestions() {
   const archivedIds = new Set(config.archives.map((a) => a.sessionId));
-  const threshold = Math.min(95, Math.max(10, config.suggestions?.contextThreshold ?? 60));
-  const enabled = !(config.suggestions?.disabled ?? []).includes("context");
+  const threshold = Math.min(95, Math.max(10, config.suggestions.contextThreshold));
+  const enabled = !config.suggestions.disabled.includes("context");
   const suggestions: Suggestion[] = [];
   for (const c of enabled ? contexts.values() : []) {
     const level = [threshold, ...[80, 90].filter((t) => t > threshold)].filter((t) => c.usedPercentage >= t).pop();
@@ -798,8 +808,8 @@ function noteFakeResume(id: string) {
 /** Même règle que `detect_cold_resume` (suggestions.rs) : cache de 5 minutes expiré à la reprise,
  *  contexte au-dessus du seuil, aucune réponse depuis, « Ignorer » jusqu'à une nouvelle réponse. */
 function fakeColdResumeSuggestions(archivedIds: Set<string>): Suggestion[] {
-  if ((config.suggestions?.disabled ?? []).includes("cache")) return [];
-  const percent = config.suggestions?.cacheAlertPercent ?? 30;
+  if (config.suggestions.disabled.includes("cache")) return [];
+  const percent = config.suggestions.cacheAlertPercent;
   const out: Suggestion[] = [];
   for (const [id, r] of fakeResumes) {
     const threshold = ((contexts.get(id)?.contextWindowSize ?? 200_000) * percent) / 100;
@@ -823,8 +833,8 @@ const fakeExchanges = [
 
 /** Même règle que `detect_hub` (suggestions.rs). */
 function fakeHubSuggestions(archivedIds: Set<string>): Suggestion[] {
-  if ((config.suggestions?.disabled ?? []).includes("hub")) return [];
-  const hubOfId = (id: string) => config.hubs?.find((h) => !h.archived && h.members.some((m) => m.conversationId === id)) ?? null;
+  if (config.suggestions.disabled.includes("hub")) return [];
+  const hubOfId = (id: string) => config.hubs.find((h) => !h.archived && h.members.some((m) => m.conversationId === id)) ?? null;
   const out: Suggestion[] = [];
   for (const e of fakeExchanges) {
     const [hf, ht] = [hubOfId(e.from), hubOfId(e.to)];
@@ -1613,7 +1623,7 @@ export function installDevMock() {
           conversations: color ? { ...config.conversations, [successor]: { ...config.conversations[successor], color } } : config.conversations,
           handoffLinks: { ...config.handoffLinks, [parent]: { successorId: successor, at: Date.now() } },
           // La suite prend la place et le rôle de la parente dans son hub.
-          hubs: (config.hubs ?? []).map((h) =>
+          hubs: config.hubs.map((h) =>
             h.members.some((m) => m.conversationId === parent)
               ? { ...h, members: h.members.filter((m) => m.conversationId !== successor).map((m) => (m.conversationId === parent ? { ...m, conversationId: successor } : m)) }
               : h,
@@ -1633,14 +1643,14 @@ export function installDevMock() {
         const name = String(a.name ?? "").trim();
         if (!name) throw "Le nom du hub est vide.";
         const hub: Hub = { id: `hub-${Date.now().toString(16)}`, name, color: (a.color as string | null) ?? null, members: [], createdAt: Date.now(), archived: null };
-        config = { ...config, hubs: [...(config.hubs ?? []), hub] };
+        config = { ...config, hubs: [...config.hubs, hub] };
         return { config, hubId: hub.id };
       }
       case "hub_update":
         return changeHub(String(a.hubId), (h) => ({ ...h, name: String(a.name).trim() || h.name, color: (a.color as string | null) ?? null }));
       case "hub_delete":
         changeHub(String(a.hubId), (h) => h);
-        config = { ...config, hubs: (config.hubs ?? []).filter((h) => h.id !== a.hubId) };
+        config = { ...config, hubs: config.hubs.filter((h) => h.id !== a.hubId) };
         return config;
       case "hub_set_member":
         return setHubMember(String(a.hubId), String(a.conversationId), a.role as HubRole);
@@ -1650,7 +1660,7 @@ export function installDevMock() {
         return changeHub(String(a.hubId), (h) => ({ ...h, archived: { archivedAt: Date.now(), sessionIds: a.sessionIds as string[] } }));
       case "hub_restore": {
         // Même règle que lib.rs : les conversations archivées avec le hub reviennent, puis le hub.
-        const hub = config.hubs?.find((h) => h.id === a.hubId);
+        const hub = config.hubs.find((h) => h.id === a.hubId);
         const ids = hub?.archived?.sessionIds ?? [];
         let restored = 0;
         for (const id of ids) {
@@ -1694,7 +1704,7 @@ export function installDevMock() {
         scan = { ...scan };
         config = {
           ...config,
-          hubs: config.hubs?.map((h) => (h.archived?.sessionIds.some((id) => back.includes(id)) ? { ...h, archived: null } : h)),
+          hubs: config.hubs.map((h) => (h.archived?.sessionIds.some((id) => back.includes(id)) ? { ...h, archived: null } : h)),
           archives: config.archives.filter((x) => !ids.includes(x.sessionId)),
           projects: { ...config.projects, [key]: { ...config.projects[key], archived: null } },
         };
