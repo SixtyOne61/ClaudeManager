@@ -25,34 +25,23 @@ import {
 import { subscribeActivity } from "../../activity";
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
+import { baseName } from "../../format";
 import { parseUnified, toSplit, type DiffRow } from "./diff";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentComposer, ThreadView, sendThreadToAuthor } from "./ThreadView";
 import { ApproveBar } from "./ApproveBar";
+import { loadPref, readPref, savePref } from "../../prefs";
 
 type Mode = "unified" | "split";
 const MODE_PREF = "claudeManager.reviewDiffMode";
-
-function loadMode(): Mode {
-  try {
-    return localStorage.getItem(MODE_PREF) === "split" ? "split" : "unified";
-  } catch {
-    return "unified";
-  }
-}
+const loadMode = () => loadPref<Mode>(MODE_PREF, ["split"], "unified");
 
 const WS_PREF = "claudeManager.reviewIgnoreWhitespace";
 
 /** Blancs ignorés par défaut. */
-function loadIgnoreWs(): boolean {
-  try {
-    return localStorage.getItem(WS_PREF) !== "0";
-  } catch {
-    return true;
-  }
-}
+const loadIgnoreWs = () => readPref(WS_PREF) !== "0";
 
 export function ReviewWindow({ authorId }: { authorId: string }) {
   // Langue de l'interface, comme la fenêtre principale.
@@ -119,11 +108,7 @@ function ReviewScreen({ review }: { review: Review }) {
   const toggleIgnoreWs = () => {
     const next = !ignoreWs;
     setIgnoreWs(next);
-    try {
-      localStorage.setItem(WS_PREF, next ? "1" : "0");
-    } catch {
-      /* préférence non mémorisée */
-    }
+    savePref(WS_PREF, next ? "1" : "0");
   };
   const toggleFull = (path: string) =>
     setFullFiles((l) => (l.includes(path) ? l.filter((p) => p !== path) : [...l, path]));
@@ -179,11 +164,7 @@ function ReviewScreen({ review }: { review: Review }) {
 
   const chooseMode = (m: Mode) => {
     setMode(m);
-    try {
-      localStorage.setItem(MODE_PREF, m);
-    } catch {
-      /* préférence non mémorisée */
-    }
+    savePref(MODE_PREF, m);
   };
 
   const fileRefs = useRef(new Map<string, HTMLElement>());
@@ -222,7 +203,7 @@ function ReviewScreen({ review }: { review: Review }) {
     <div className="review-window">
       <header className="review-header">
         <FileDiffIcon size={16} />
-        <strong className="review-header-title">{t("review.window.heading", { folder: folderName(cwd) })}</strong>
+        <strong className="review-header-title">{t("review.window.heading", { folder: baseName(cwd) })}</strong>
         {isP4 && <ChangelistPicker review={review} />}
         <span className="review-tag">{t("review.window.openThreads", { count: unresolved })}</span>
         <ReviewCostLabel review={review} />
@@ -349,11 +330,6 @@ function StatusIcon({ status }: { status: VcsStatus }) {
   if (status === "added") return <FilePlus size={13} className="review-status added" />;
   if (status === "deleted") return <FileMinus size={13} className="review-status deleted" />;
   return <FileDiffIcon size={13} className="review-status modified" />;
-}
-
-function folderName(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
 }
 
 // ---- Diff d'un fichier, avec ses fils -----------------------------------------------------

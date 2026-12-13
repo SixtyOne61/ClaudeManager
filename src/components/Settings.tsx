@@ -29,6 +29,7 @@ import { LanguageSettings } from "./LanguageSettings";
 import { t, type MessageKey } from "../i18n";
 import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
 import { notificationSettings } from "../notifications";
+import { readPref, savePref } from "../prefs";
 
 /** Onglets des réglages, dans l'ordre de la liste latérale, suivis de ceux des modules. */
 const BASE_TABS = [
@@ -43,13 +44,8 @@ export type SettingsTab = (typeof BASE_TABS)[number]["id"] | ModuleId;
 /** Dernier onglet consulté (préférence locale, comme celles de la barre latérale). */
 const TAB_PREF = "claudeManager.settingsTab";
 function loadTab(): SettingsTab {
-  try {
-    const v = localStorage.getItem(TAB_PREF);
-    if (BASE_TABS.some((tb) => tb.id === v) || MODULES.some((m) => m.id === v)) return v as SettingsTab;
-  } catch {
-    /* stockage indisponible */
-  }
-  return "display";
+  const v = readPref(TAB_PREF);
+  return BASE_TABS.some((tb) => tb.id === v) || MODULES.some((m) => m.id === v) ? (v as SettingsTab) : "display";
 }
 
 /** Onglets affichés : ceux des modules désactivés sont masqués. */
@@ -86,11 +82,7 @@ export function SettingsDialog(props: {
   const [tab, setTab] = useState<SettingsTab>(() => props.initialTab ?? loadTab());
   const chooseTab = (id: SettingsTab) => {
     setTab(id);
-    try {
-      localStorage.setItem(TAB_PREF, id);
-    } catch {
-      /* préférence non mémorisée */
-    }
+    savePref(TAB_PREF, id);
   };
 
   const notify = notificationSettings(config);

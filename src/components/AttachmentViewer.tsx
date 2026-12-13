@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { ExternalLink, X } from "lucide-react";
-import { baseName } from "../attachments";
+import { baseName } from "../format";
 import { renderMarkdown } from "../markdown";
 import { t } from "../i18n";
 import { errorMessage } from "../api";

@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { api, type Review, type ReviewCost as Cost } from "../../api";
-import { formatTokens, tokensTitle } from "../../components/UsageView";
+import { formatTokens, tokensTitle } from "../../format";
 import { t } from "../../i18n";
 import { totalOf } from "../../usage";
 

@@ -18,16 +18,14 @@ import { useSyncExternalStore } from "react";
 import { api } from "../../api";
 import { getActivity, setActivityHidden } from "../../activity";
 import { sendInterrupt, sendMessage } from "../../conversation";
-import { sleep, waitForTurnEnd } from "../../handoff";
+import { waitForTurnEnd } from "../../handoff";
+import { readWithRetry } from "../../async";
 import { killTerminal } from "../../pty";
 
 // ---- Analyses en cours ------------------------------------------------------------------
 
 /** Au-delà, l'analyse est abandonnée (permission demandée malgré la consigne, agent bloqué…). */
 const ANALYSIS_TIMEOUT_MS = 3 * 60_000;
-/** Relectures du `.jsonl` après la fin du tour (la dernière ligne peut arriver juste après). */
-const READ_ATTEMPTS = 5;
-const READ_RETRY_MS = 400;
 
 interface Running {
   abort: AbortController;
@@ -115,10 +113,7 @@ async function analyse(sessionId: string, cwd: string, abort: AbortController): 
     const turn = waitForTurnEnd(sessionId, signal);
     await sendMessage(sessionId, prompt);
     if ((await turn) !== "done") return;
-    for (let i = 0; i < READ_ATTEMPTS && !signal.aborted; i++) {
-      if (await api.skillsRecord(sessionId, cwd, prompt)) return;
-      await sleep(READ_RETRY_MS);
-    }
+    await readWithRetry(() => api.skillsRecord(sessionId, cwd, prompt), Boolean, signal);
   } finally {
     clearTimeout(timer);
   }

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { ARCHIVE_PURGE_INTERVAL_MS, archiveTrashDays } from "./archivePurge";
 import {
@@ -29,9 +28,10 @@ import { ArchivesView } from "./components/ArchivesView";
 import { UsageView } from "./components/UsageView";
 import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
-import { modKey, newId, projectName, relativeDate, worktreePath } from "./util";
+import { modKey, newId, projectShown, worktreePath } from "./util";
+import { baseName, projectName, relativeDate } from "./format";
 import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
-import { moveGroup, removeTab } from "./tabGroups";
+import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
@@ -83,6 +83,7 @@ import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
+import { confirmWarning } from "./confirm";
 import { invalidateScans, rescan, useScan } from "./scanStore";
 import { getConfig, setConfig, updateConfig as saveConfigChange, useConfig } from "./configStore";
 import { useStable } from "./useStable";
@@ -279,12 +280,7 @@ export default function App() {
         ptyApi.quit();
         return;
       }
-      const ok = await ask(t("app.quit.busy", { count: busy }), {
-        title: t("app.quit.title"),
-        kind: "warning",
-        okLabel: t("app.quit.ok"),
-        cancelLabel: t("common.cancel"),
-      });
+      const ok = await confirmWarning(t("app.quit.busy", { count: busy }), t("app.quit.title"), t("app.quit.ok"));
       if (ok) ptyApi.quit();
     });
     return () => {
@@ -367,6 +363,15 @@ export default function App() {
   }, [scan, pending, knownIds, copies]);
   projectsRef.current = projects;
 
+  /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
+  const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
+    for (const p of projects.values()) {
+      const s = p.sessions.find((x) => x.id === id);
+      if (s) return { s, p };
+    }
+    return null;
+  };
+
   // ---- Module Chantier ----------------------------------------------------------------------
   // Projets qui ont un chantier (`.scratch/` avec un lot) : icône dans la barre latérale, entrée
   // du menu du projet et de la palette. Relu à chaque scan ; rien quand le module est désactivé.
@@ -429,7 +434,7 @@ export default function App() {
   // « Projets » y ramène.
   useEffect(() => {
     if (activeTerminal === null) return;
-    const key = [...projects.values()].find((p) => p.sessions.some((s) => s.id === activeTerminal))?.key;
+    const key = findSession(activeTerminal)?.p.key;
     if (!key) return;
     setSelection((sel) => {
       if ((sel?.kind === "project" || sel?.kind === "chantier") && sel.key === key) return sel;
@@ -521,12 +526,7 @@ export default function App() {
     }));
 
   const deleteCategory = async (cat: Category) => {
-    const ok = await ask(t("app.category.deleteConfirm", { name: cat.name, count: cat.projectKeys.length }), {
-      title: t("app.category.deleteTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("app.category.deleteConfirm", { name: cat.name, count: cat.projectKeys.length }), t("app.category.deleteTitle"), t("common.delete"));
     if (ok) updateConfig((c) => ({ ...c, categories: c.categories.filter((x) => x.id !== cat.id) }));
   };
 
@@ -580,12 +580,7 @@ export default function App() {
       const msg = errorMessage(e);
       // Autre erreur (fichier introuvable…) : le terminal l'affichera au lancement.
       if (isUiError(e, ERR_ACTIVE)) {
-        const ok = await ask(t("app.openElsewhere.confirm", { message: msg }), {
-          title: t("app.maybeActive.title"),
-          kind: "warning",
-          okLabel: t("app.maybeActive.continue"),
-          cancelLabel: t("common.cancel"),
-        });
+        const ok = await confirmWarning(t("app.openElsewhere.confirm", { message: msg }), t("app.maybeActive.title"), t("app.maybeActive.continue"));
         if (!ok) {
           opening.current.delete(s.id);
           return;
@@ -825,8 +820,7 @@ export default function App() {
    */
   const dropTab = (sessionId: string) => {
     const order = removeTab(tabs, (t) => t.sessionId === sessionId).map((t) => t.sessionId);
-    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-    setTerminals((ts) => ts.filter((x) => x.sessionId !== sessionId).sort((a, b) => rank(a.sessionId) - rank(b.sessionId)));
+    setTerminals((ts) => sortBySessionOrder(ts.filter((x) => x.sessionId !== sessionId), order));
   };
 
   const closeTerminal = async (tab: OpenTerminal) => {
@@ -835,12 +829,7 @@ export default function App() {
     // sans question : elle reste enregistrée et se reprend plus tard.
     const warning = isTerminalRunning(tab.sessionId) ? interruptionWarning(getActivity(tab.sessionId)) : null;
     if (warning) {
-      const ok = await ask(t("app.closeConversation.confirm", { warning, title: tab.title }), {
-        title: t("app.closeConversation.title"),
-        kind: "warning",
-        okLabel: t("common.close"),
-        cancelLabel: t("common.cancel"),
-      });
+      const ok = await confirmWarning(t("app.closeConversation.confirm", { warning, title: tab.title }), t("app.closeConversation.title"), t("common.close"));
       if (!ok) return;
     }
     await killTerminal(tab.sessionId).catch(() => {});
@@ -879,21 +868,19 @@ export default function App() {
    * (couleur du projet, sinon de sa catégorie).
    */
   const tabs: TabInfo[] = terminals.map((t) => {
-    const p = [...projects.values()].find((x) => x.sessions.some((s) => s.id === t.sessionId));
-    const title = p?.sessions.find((s) => s.id === t.sessionId)?.title;
+    const found = findSession(t.sessionId);
+    const p = found?.p;
+    const title = found?.s.title;
     const tab: TabInfo = title && title !== t.title ? { ...t, title } : t;
     if (!config?.groupTabs) return tab;
     const hub = config ? hubOf(config, t.sessionId)?.hub : undefined;
     if (hub && !hub.archived) return { ...tab, group: { key: `hub:${hub.id}`, kind: "hub", name: hub.name, color: hub.color } };
     if (p) return { ...tab, group: { key: `project:${p.key}`, kind: "project", name: projectName(p, config), color: projectColor(p.key) } };
-    const folder = t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
-    return { ...tab, group: { key: `cwd:${t.cwd}`, kind: "project", name: folder, color: null } };
+    return { ...tab, group: { key: `cwd:${t.cwd}`, kind: "project", name: baseName(t.cwd), color: null } };
   });
   /** Glisser-déposer d'un groupe d'onglets : ses conversations passent à la place du groupe visé. */
   const moveTabGroup = (from: string, to: string) => {
-    const order = moveGroup(tabs, from, to).map((t) => t.sessionId);
-    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
-    setTerminals((ts) => [...ts].sort((a, b) => rank(a.sessionId) - rank(b.sessionId)));
+    setTerminals((ts) => sortBySessionOrder(ts, moveGroup(tabs, from, to).map((t) => t.sessionId)));
   };
   /** Glisser-déposer d'un onglet seul (onglets non regroupés) : il prend la place de l'onglet visé. */
   const moveTab = (from: string, to: string) =>
@@ -935,14 +922,6 @@ export default function App() {
     }
   };
 
-  /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
-  const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
-    for (const p of projects.values()) {
-      const s = p.sessions.find((x) => x.id === id);
-      if (s) return { s, p };
-    }
-    return null;
-  };
 
   /**
    * Hand off de la conversation (clic sur le bouton) : résumé de passation demandé à la
@@ -1081,12 +1060,7 @@ export default function App() {
     } catch (e) {
       const msg = errorMessage(e);
       if (!isUiError(e, ERR_ACTIVE)) throw e;
-      const ok = await ask(t("app.maybeActive.confirm", { message: msg }), {
-        title: t("app.maybeActive.title"),
-        kind: "warning",
-        okLabel: t("app.maybeActive.continue"),
-        cancelLabel: t("common.cancel"),
-      });
+      const ok = await confirmWarning(t("app.maybeActive.confirm", { message: msg }), t("app.maybeActive.title"), t("app.maybeActive.continue"));
       if (!ok) return false;
       await run(true);
       return true;
@@ -1104,12 +1078,7 @@ export default function App() {
   };
 
   const trashSession = async (s: SessionInfo) => {
-    const ok = await ask(t("app.conversation.trashConfirm", { title: s.title }), {
-      title: t("app.conversation.trashTitle"),
-      kind: "warning",
-      okLabel: t("app.moveToTrash"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("app.conversation.trashConfirm", { title: s.title }), t("app.conversation.trashTitle"), t("app.moveToTrash"));
     if (!ok) return;
     try {
       const done = await withActiveCheck((force) => api.trashSession(s.projectKey, s.id, force));
@@ -1137,12 +1106,7 @@ export default function App() {
     const trash = kind === "trash";
     const ok =
       confirmed ||
-      (await ask(t(trash ? "app.bulk.trashConfirm" : "app.bulk.archiveConfirm", { count: list.length, titles: titleList(list) }), {
-        title: trash ? t("app.bulk.trashTitle") : t("app.bulk.archiveTitle"),
-        kind: "warning",
-        okLabel: trash ? t("app.moveToTrash") : t("common.archive"),
-        cancelLabel: t("common.cancel"),
-      }));
+      (await confirmWarning(t(trash ? "app.bulk.trashConfirm" : "app.bulk.archiveConfirm", { count: list.length, titles: titleList(list) }), trash ? t("app.bulk.trashTitle") : t("app.bulk.archiveTitle"), trash ? t("app.moveToTrash") : t("common.archive")));
     if (!ok) return null;
 
     const run = async (s: SessionInfo, force: boolean) => {
@@ -1166,12 +1130,7 @@ export default function App() {
 
     let skipped = 0;
     if (active.length > 0) {
-      const go = await ask(t("app.bulk.activeConfirm", { count: active.length, titles: titleList(active) }), {
-        title: t("app.bulk.activeTitle"),
-        kind: "warning",
-        okLabel: trash ? t("app.bulk.trashToo") : t("app.bulk.archiveToo"),
-        cancelLabel: t("app.bulk.ignore"),
-      });
+      const go = await confirmWarning(t("app.bulk.activeConfirm", { count: active.length, titles: titleList(active) }), t("app.bulk.activeTitle"), trash ? t("app.bulk.trashToo") : t("app.bulk.archiveToo"), t("app.bulk.ignore"));
       if (go) for (const s of active) await attempt(s, true);
       else skipped = active.length;
     }
@@ -1206,12 +1165,7 @@ export default function App() {
     }
     const sessions = all.filter((s) => !s.provisional);
     const n = sessions.length;
-    const ok = await ask(t(texts.archiveConfirm, { name, count: n }), {
-      title: t(texts.archiveTitle),
-      kind: "warning",
-      okLabel: t(texts.archiveTitle),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t(texts.archiveConfirm, { name, count: n }), t(texts.archiveTitle), t(texts.archiveTitle));
     if (!ok) return false;
     let ids: string[] = [];
     if (n > 0) {
@@ -1269,12 +1223,7 @@ export default function App() {
   };
 
   const trashArchive = async (a: ArchiveEntry) => {
-    const ok = await ask(t("app.archive.trashConfirm", { title: a.title }), {
-      title: t("app.archive.trashTitle"),
-      kind: "warning",
-      okLabel: t("app.moveToTrash"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("app.archive.trashConfirm", { title: a.title }), t("app.archive.trashTitle"), t("app.moveToTrash"));
     if (!ok) return;
     try {
       setConfig(await api.trashArchive(a.sessionId));
@@ -1341,12 +1290,7 @@ export default function App() {
   const restoreHub = (hub: Hub) => restoreGroup(hub.name, "app.hub.restored", () => api.hubRestore(hub.id));
 
   const deleteHub = async (hub: Hub) => {
-    const ok = await ask(t("app.hub.deleteConfirm", { name: hub.name }), {
-      title: t("app.hub.deleteTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("app.hub.deleteConfirm", { name: hub.name }), t("app.hub.deleteTitle"), t("common.delete"));
     if (ok) hubCall(() => api.hubDelete(hub.id));
   };
 
@@ -1387,7 +1331,7 @@ export default function App() {
   /** Projets proposés pour un exécutant : connus, non archivés, avec un dossier existant. */
   const executorProjects = () =>
     [...projects.values()]
-      .filter((p) => p.path && p.exists && !config.projects[p.key]?.archived && (!p.isTemp || config.showTempProjects))
+      .filter((p) => p.path && p.exists && projectShown(p, config))
       .map((p) => ({ key: p.key, name: projectName(p, config), path: p.path! }))
       .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -1522,7 +1466,7 @@ export default function App() {
    * appelle une action existante.
    */
   const paletteCommands = (): Command[] => {
-    const visible = [...projects.values()].filter((p) => !config.projects[p.key]?.archived && (!p.isTemp || config.showTempProjects));
+    const visible = [...projects.values()].filter((p) => projectShown(p, config));
     const nameOf = new Map(visible.map((p) => [p.key, projectName(p, config)]));
     const conversation = (s: SessionInfo, p: ProjectInfo, open: boolean): Command => ({
       id: `conversation:${s.id}`,
@@ -1576,7 +1520,7 @@ export default function App() {
 
   // Projet courant de la barre latérale : celui de la conversation affichée, sinon le projet sélectionné.
   const activeProject =
-    activeTerminal !== null ? [...projects.values()].find((p) => p.sessions.some((s) => s.id === activeTerminal)) : undefined;
+    activeTerminal !== null ? findSession(activeTerminal)?.p : undefined;
   const currentProject = activeProject ?? selectedProject ?? boardProject;
 
   const shownHub = selection?.kind === "hub" ? (activeHubs(config).find((h) => h.id === selection.id) ?? null) : null;
@@ -1699,7 +1643,7 @@ export default function App() {
             toast(t("chantier.launch.queued"));
           })}
           onOpenConversation={openConversationById}
-          titleOf={stable.fn("cv.titleOf", (id: string) => findSession(id)?.s.title ?? config.archives.find((a) => a.sessionId === id)?.title ?? null)}
+          titleOf={stable.fn("cv.titleOf", conversationTitle)}
           onBack={stable.fn("cv.back", () => selectView({ kind: "project", key: boardProject.key }))}
           onError={showError}
         />

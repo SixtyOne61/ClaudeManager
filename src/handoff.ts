@@ -23,6 +23,7 @@ import { api, errorMessage, type Config, type HandoffSummary } from "./api";
 import { activityDisplay, getActivity, subscribeActivity, useActivities, type Activity } from "./activity";
 import { sendInterrupt, sendMessage } from "./conversation";
 import { t } from "./i18n";
+import { readWithRetry, sleep } from "./async";
 
 /** Consigne par défaut du résumé de passation (modifiable dans les réglages). Envoyée à la
  *  conversation : non traduite. */
@@ -133,12 +134,6 @@ export function useHandoffBlocker(sessionId: string): string | null {
 
 type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };
 
-/** Relectures du `.jsonl` après la fin du tour (la dernière ligne peut arriver juste après). */
-const READ_ATTEMPTS = 5;
-const READ_RETRY_MS = 400;
-
-export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /**
  * Attend la fin du tour lancé par la consigne : l'agent passe « en cours », puis « à toi ».
  * Une permission ou une question en cours de route se règle dans le terminal, comme d'habitude.
@@ -193,23 +188,19 @@ export async function requestSummary(sessionId: string, cwd: string | null, prom
   }
   if (outcome === "closed") return fail(t("handoff.failed.terminalClosed"));
   if (outcome === "error") return fail(t("handoff.failed.turnError"));
-  for (let i = 0; i < READ_ATTEMPTS; i++) {
-    if (abort.signal.aborted) {
-      endHandoff(sessionId);
-      return { kind: "cancelled" };
-    }
-    try {
-      const summary = await api.handoffSummary(sessionId, cwd, prompt, parentTitle);
-      if (summary) {
-        markHandoffCreating(sessionId);
-        return { kind: "ok", summary };
-      }
-    } catch (e) {
-      return fail(t("handoff.failed.impossible", { error: errorMessage(e) }));
-    }
-    await sleep(READ_RETRY_MS);
+  let summary: HandoffSummary | null;
+  try {
+    summary = await readWithRetry(() => api.handoffSummary(sessionId, cwd, prompt, parentTitle), Boolean, abort.signal);
+  } catch (e) {
+    return fail(t("handoff.failed.impossible", { error: errorMessage(e) }));
   }
-  return fail(t("handoff.failed.emptySummary"));
+  if (abort.signal.aborted) {
+    endHandoff(sessionId);
+    return { kind: "cancelled" };
+  }
+  if (!summary) return fail(t("handoff.failed.emptySummary"));
+  markHandoffCreating(sessionId);
+  return { kind: "ok", summary };
 }
 
 /** Délai maximal de démarrage de Claude Code dans la suite. */

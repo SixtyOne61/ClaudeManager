@@ -24,6 +24,7 @@ import { watchPtyOutput, writeToTerminal } from "../pty";
 import { modelIdFromName, modelLabel, contextWindow } from "../models";
 import { modeFromOutput } from "../permissionMode";
 import { locale, t } from "../i18n";
+import { formatTokens } from "../format";
 import { useSuggestions } from "../suggestions";
 import { contextFill } from "../contextFill";
 import { usePopover } from "../usePopover";
@@ -97,13 +98,6 @@ const CYCLE_WINDOW_MS = 2500;
 
 // ---- Contexte --------------------------------------------------------------------------
 
-const nbsp = " ";
-/** « 180 k », « 1,2 M » : nombre de jetons abrégé (aussi pour l'alerte avant envoi). */
-export function tokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toLocaleString(locale(), { maximumFractionDigits: 1 })}${nbsp}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}${nbsp}k`;
-  return String(n);
-}
 const exact = (n: number) => n.toLocaleString(locale());
 
 // ---- Cache de prompt -------------------------------------------------------------------
@@ -282,10 +276,10 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
             </span>
           )}
           {ratio == null
-            ? t("conversation.footer.tokens", { used: tokens(used) })
+            ? t("conversation.footer.tokens", { used: formatTokens(used) })
             : fill?.autoCompactWindow
-              ? t("conversation.footer.tokensPercent", { used: tokens(used), percent: Math.round(ratio * 100) })
-              : t("conversation.footer.tokensOfWindow", { used: tokens(used), window: tokens(ctxWindow!), percent: Math.round(ratio * 100) })}
+              ? t("conversation.footer.tokensPercent", { used: formatTokens(used), percent: Math.round(ratio * 100) })
+              : t("conversation.footer.tokensOfWindow", { used: formatTokens(used), window: formatTokens(ctxWindow!), percent: Math.round(ratio * 100) })}
         </span>
       )}
     </div>

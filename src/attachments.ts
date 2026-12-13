@@ -48,8 +48,5 @@ export function splitAttachments(message: string): { text: string; paths: string
   return paths.length ? { text: kept.join("\n").trim(), paths } : { text: message, paths };
 }
 
-/** Nom du fichier d'un chemin. */
-export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-
 /** Extension d'image reconnue (icône dans la bulle). */
 export const isImagePath = (path: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(path);

@@ -5,9 +5,11 @@ import { ArchiveRestore, ArrowLeft, ArrowRight, FolderArchive, Trash2 } from "lu
 import type { ArchiveEntry, Config, Hub } from "../api";
 import { archivedHubs } from "../hubs";
 import { archiveTrashDays } from "../archivePurge";
-import { colorStyle, formatDate } from "../util";
+import { colorStyle } from "../util";
+import { formatDate, projectLabel } from "../format";
 import { conversationColor } from "../sections";
-import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
+import type { SearchFocus } from "./GlobalSearch";
+import { useScrollToFocus } from "../scrollFocus";
 import type { HandoffLineage } from "../handoff";
 import { t } from "../i18n";
 import { tRich } from "../i18n/rich";
@@ -28,13 +30,10 @@ interface Props {
   onOpenConversation?: (sessionId: string) => void;
 }
 
-const lastSegment = (path: string | null | undefined) => path?.split(/[\\/]/).filter(Boolean).pop();
-
 export function ArchivesView({ config, onRestore, onTrash, onRestoreProject, onRestoreHub, focus, lineageOf, onOpenConversation }: Props) {
   useScrollToFocus(focus);
   const archives = [...config.archives].sort((a, b) => b.archivedAt - a.archivedAt);
-  const projectLabel = (a: ArchiveEntry) =>
-    config.projects[a.projectKey]?.displayName || lastSegment(a.projectPath) || a.projectKey;
+  const projectLabelOf = (a: ArchiveEntry) => projectLabel(a.projectKey, a.projectPath, config);
 
   // Projets archivés, du plus récent au plus ancien, avec leurs conversations encore dans les archives.
   const archivedIds = new Set(config.archives.map((a) => a.sessionId));
@@ -43,7 +42,7 @@ export function ArchivesView({ config, onRestore, onTrash, onRestoreProject, onR
     .sort((a, b) => b.archived.archivedAt - a.archived.archivedAt)
     .map((x) => ({
       ...x,
-      name: x.prefs.displayName || lastSegment(x.prefs.path) || x.key,
+      name: projectLabel(x.key, x.prefs.path, config),
       count: x.archived.sessionIds.filter((id) => archivedIds.has(id)).length,
     }));
   const hubs = archivedHubs(config);
@@ -131,7 +130,7 @@ export function ArchivesView({ config, onRestore, onTrash, onRestoreProject, onR
               <div className="session-main">
                 <div className="session-title">{a.title}</div>
                 <div className="session-meta">
-                  <span className="tag">{projectLabel(a)}</span>
+                  <span className="tag">{projectLabelOf(a)}</span>
                   <span>{t("app.archives.archivedOnFem", { date: formatDate(new Date(a.archivedAt).toISOString()) })}</span>
                   <span className="dot">·</span>
                   <span>{t("app.archives.lastActivity", { date: formatDate(a.updatedAt) })}</span>

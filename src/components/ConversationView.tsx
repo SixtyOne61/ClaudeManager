@@ -11,7 +11,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
-import { baseName, composeMessage, isImagePath, splitAttachments } from "../attachments";
+import { composeMessage, isImagePath, splitAttachments } from "../attachments";
 import { Brain, ChevronDown, ChevronRight, CircleDot, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
 import {
   latestTodos,
@@ -43,7 +43,7 @@ import { CodeRunnerPortal, type RunnableBlock } from "./CodeRunner";
 import { isRunnableLang } from "../runner";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
-import { tokens as formatTokens } from "./ConversationFooter";
+import { baseName, formatTokens } from "../format";
 import { markerPosition, useNewMarker, useWindowFocused } from "../newMarker";
 
 

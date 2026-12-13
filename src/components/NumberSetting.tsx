@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { clampInt } from "../util";
 
 /**
  * Champ numérique d'un réglage, enregistré quand il perd le focus, sur Entrée, ou quand il
@@ -26,7 +27,7 @@ export function NumberSetting(props: {
       setText(String(p.value));
       return;
     }
-    const clamped = Math.round(Math.min(p.max, Math.max(p.min, n)));
+    const clamped = clampInt(n, p.min, p.max);
     setText(String(clamped));
     if (clamped !== p.value) p.onCommit(clamped);
   };

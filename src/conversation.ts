@@ -15,6 +15,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ptyApi } from "./pty";
 import { getActivity, subscribeActivity } from "./activity";
+import { sleep } from "./async";
+import { ENTER, ESC } from "./screen";
 
 export interface DiffLine {
   /** " " inchangée, "-" retirée, "+" ajoutée, "~" séparation entre deux modifications. */
@@ -94,22 +96,6 @@ interface Usage {
   outputTokens: number;
 }
 
-/** Modèle, mode et consommation relevés dans une partie lue (voir `conversation::Meta`). */
-export interface ChunkMeta {
-  model: string | null;
-  modelIdentity: { id: string; name: string | null } | null;
-  modelLine: number | null;
-  modelSwitch: { name: string; line: number } | null;
-  permissionMode: string | null;
-  permissionModeLine: number | null;
-  usage: Usage | null;
-  /** Horodatage de la dernière réponse (ms), hors sous-agent. */
-  usageAt: number | null;
-  /** Durée de vie du cache (ms), si la partie lue a écrit en cache. */
-  cacheTtlMs: number | null;
-  outputs: { id: string; tokens: number }[];
-}
-
 interface Chunk {
   exists: boolean;
   reset: boolean;
@@ -143,6 +129,10 @@ export interface ConversationMeta {
   /** Somme des jetons produits par les réponses lues. */
   outputTotal: number;
 }
+
+/** Modèle, mode et consommation relevés dans une partie lue (voir `conversation::Meta`) : les
+ *  réponses lues à la place de leur somme. */
+export type ChunkMeta = Omit<ConversationMeta, "outputTotal"> & { outputs: { id: string; tokens: number }[] };
 
 const EMPTY_META: ConversationMeta = { model: null, modelIdentity: null, modelLine: null, modelSwitch: null, permissionMode: null, permissionModeLine: null, usage: null, usageAt: null, cacheTtlMs: null, outputTotal: 0 };
 
@@ -650,8 +640,8 @@ const ENTER_DELAY_MS = 60;
 export async function sendMessage(key: string, text: string): Promise<void> {
   const isCommand = text.startsWith("/");
   await ptyApi.write(key, isCommand ? text : `\x1b[200~${text.replace(/\r\n?/g, "\n")}\x1b[201~`);
-  await new Promise((r) => setTimeout(r, ENTER_DELAY_MS));
-  await ptyApi.write(key, "\r");
+  await sleep(ENTER_DELAY_MS);
+  await ptyApi.write(key, ENTER);
 }
 
 /**
@@ -665,11 +655,11 @@ export async function sendMessage(key: string, text: string): Promise<void> {
 export async function sendEditedMessage(key: string, text: string, original: string): Promise<void> {
   const lines = original.split(/\r\n?|\n/).length;
   await ptyApi.write(key, "\x15".repeat(lines * 2 + 4));
-  await new Promise((r) => setTimeout(r, ENTER_DELAY_MS));
+  await sleep(ENTER_DELAY_MS);
   await sendMessage(key, text);
 }
 
 /** Échap : interrompt l'agent (comme la touche Échap dans Claude Code). */
 export function sendInterrupt(key: string): Promise<void> {
-  return ptyApi.write(key, "\x1b");
+  return ptyApi.write(key, ESC);
 }

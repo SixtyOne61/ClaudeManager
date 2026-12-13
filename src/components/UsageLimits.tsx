@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, EVT_USAGE_LIMITS, type LimitWindow, type UsageLimits as Limits } from "../api";
 import { locale, t } from "../i18n";
+import { relativeDate } from "../format";
 
 /** « 14:30 » le jour même, « lun. 11:00 » sinon (heure locale, langue de l'interface). */
 function formatReset(epochS: number, now = new Date()): string {
@@ -15,15 +16,6 @@ function formatReset(epochS: number, now = new Date()): string {
   if (d.toDateString() === now.toDateString()) return time;
   const day = d.toLocaleDateString(locale(), { weekday: "short" });
   return `${day} ${time}`;
-}
-
-/** « à l'instant », « il y a 5 min », « il y a 2 h », « il y a 3 j ». */
-function formatAge(atMs: number, nowMs = Date.now()): string {
-  const s = Math.max(0, (nowMs - atMs) / 1000);
-  if (s < 60) return t("common.justNow");
-  if (s < 3600) return t("app.limits.minutesAgo", { count: Math.floor(s / 60) });
-  if (s < 86400) return t("app.limits.hoursAgo", { count: Math.floor(s / 3600) });
-  return t("app.limits.daysAgo", { count: Math.floor(s / 86400) });
 }
 
 /** Couleur de la barre : vert sous 70 %, orange de 70 à 90 %, rouge à partir de 90 %. */
@@ -111,7 +103,7 @@ export function UsageLimits() {
         <>
           {limits.fiveHour && <LimitBar label={t("app.limits.fiveHours")} w={limits.fiveHour} nowMs={nowMs} />}
           {limits.sevenDay && <LimitBar label={t("app.limits.week")} w={limits.sevenDay} nowMs={nowMs} compare />}
-          <div className="limit-age">{t("app.limits.updated", { age: formatAge(limits.at, nowMs) })}</div>
+          <div className="limit-age">{t("app.limits.updated", { age: relativeDate(limits.at, nowMs) })}</div>
         </>
       ) : (
         <div className="limit-empty">{t("app.limits.empty")}</div>

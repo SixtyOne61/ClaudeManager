@@ -62,7 +62,9 @@ import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
 import { cacheAlertTokens, cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
-import { answerKeys, CANCEL_KEYS, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
+import { answerKeys, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
+import { ESC } from "../screen";
+import { sleep } from "../async";
 import { ConfirmCard } from "./ConfirmCard";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
@@ -531,7 +533,7 @@ export function TerminalView({
     const next: PermissionWatch = { phase: "answered", prompt: w.prompt, at: Date.now(), negative, misses: 0 };
     permRef.current = next; // un double clic n'envoie pas deux fois les touches
     setPerm(next);
-    ptyApi.write(sessionId, index === null ? CANCEL_KEYS : answerKeys(asConfirm(w.prompt), index)).catch(() => {});
+    ptyApi.write(sessionId, index === null ? ESC : answerKeys(asConfirm(w.prompt), index)).catch(() => {});
     // Refus : Claude Code attend la consigne, écrite dans la zone de saisie.
     if (negative) setInputFocus((n) => n + 1);
   };
@@ -588,7 +590,7 @@ export function TerminalView({
       {
         read: () => parseQuestionScreen(screenLines(), qs),
         write: (keys) => ptyApi.write(sessionId, keys),
-        sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+        sleep,
         cancelled: () => askRun.current !== run,
       },
       qs,
@@ -608,7 +610,7 @@ export function TerminalView({
     const next: QuestionWatch = { phase: "sent", other: w.other, at: Date.now(), declined: true };
     askRef.current = next;
     setAsk(next);
-    ptyApi.write(sessionId, CANCEL_KEYS).catch(() => {});
+    ptyApi.write(sessionId, ESC).catch(() => {});
     setInputFocus((n) => n + 1);
   };
 

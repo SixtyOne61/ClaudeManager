@@ -26,7 +26,8 @@ const waitTurn = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
 vi.mock("../pty", () => ({ killTerminal: pty.killTerminal, startReviewerTerminal: pty.startReviewerTerminal, ptyApi: { list: pty.list } }));
-vi.mock("../modules/review/turns", () => ({ talkOutcome, waitTurn, readWithRetry: (read: () => Promise<unknown>) => read() }));
+vi.mock("../modules/review/turns", () => ({ talkOutcome, waitTurn }));
+vi.mock("../async", async (importOriginal) => ({ ...(await importOriginal<typeof import("../async")>()), readWithRetry: (read: () => Promise<unknown>) => read() }));
 
 import { interruptReview, onLoopFinished, opensDiffWindow, reviewLimit, startQueueReview, startReview, subscribeReviewRun, type LoopRun } from "../modules/review/loop";
 

@@ -18,7 +18,7 @@
 // - formatAnswers(série, …)    message envoyé à Claude : une ligne « Q1 — Titre : réponse »
 // - getDraft / setDraft        réponses commencées, gardées tant que l'app est ouverte
 
-import type { ConversationEntry } from "./conversation";
+import { messageKey, type ConversationEntry } from "./conversation";
 
 interface GrillQuestion {
   /** Numéro donné par Claude (Q3 → "3", Q1b → "1b"). */
@@ -140,7 +140,7 @@ export function pendingRound(entries: ConversationEntry[]): PendingRound | null 
     if (e.kind === "user") break;
     if (e.kind !== "assistant") continue;
     const round = parseGrill(e.text);
-    if (round) parts.unshift({ key: e.uuid ?? `l${e.line}`, round });
+    if (round) parts.unshift({ key: messageKey(e), round });
   }
   if (parts.length === 0) return null;
   if (parts.length === 1) return parts[0];

@@ -11,6 +11,7 @@ import type { SkillListing, SkillProposal } from "../../api";
 import { useAnalysing } from "./analysis";
 import { Modal } from "../../components/Dialogs";
 import { locale, t } from "../../i18n";
+import { baseName } from "../../format";
 
 export function AnalysingBadge({ sessionId }: { sessionId: string }) {
   if (!useAnalysing(sessionId)) return null;
@@ -28,9 +29,6 @@ export function SkillsReminder({ onOpen }: { onOpen: () => void }) {
     </button>
   );
 }
-
-/** Nom court d'un dossier (dernier élément du chemin). */
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export function SkillsDialog(props: {
   listing: SkillListing;
@@ -92,7 +90,7 @@ function ProposalItem(props: {
         {[...p.occurrences].sort((a, b) => b.at - a.at).map((o) => (
           <li key={o.sessionId + o.at}>
             <span className="skill-proposal-meta">
-              {date(o.at)} · {props.projectName(o.project) || folderName(o.project)}
+              {date(o.at)} · {props.projectName(o.project) || baseName(o.project)}
             </span>{" "}
             {o.summary || t("skills.dialog.noSummary")}
           </li>
@@ -103,7 +101,7 @@ function ProposalItem(props: {
           <label className="settings-inline">
             {t("skills.dialog.scope")}
             <select value={projectScope ? "project" : "user"} onChange={(e) => setProjectScope(e.target.value === "project")}>
-              <option value="project">{t("skills.dialog.scopeProject", { name: props.projectName(project) || folderName(project) })}</option>
+              <option value="project">{t("skills.dialog.scopeProject", { name: props.projectName(project) || baseName(project) })}</option>
               <option value="user">{t("skills.dialog.scopeUser")}</option>
             </select>
           </label>

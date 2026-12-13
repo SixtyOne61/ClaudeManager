@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, MessageSquareText, PenLine, SendHorizontal, Square, X } from "lucide-react";
 import { modKey } from "../util";
+import { scrollAndFlash } from "../scrollFocus";
 import { t, type MessageKey } from "../i18n";
 import { renderMarkdown, renderMarkdownInline } from "../markdown";
 import { ANSWER_LINE, formatAnswers, getDraft, isAnswered, parseGrill, setDraft, type Answer, type Choice, type Draft, type PendingRound } from "../grill";
@@ -36,12 +37,7 @@ function scrollToQuestion(from: HTMLElement, n: string) {
   const cards = [...root.querySelectorAll<HTMLElement>(`.grill-card[data-grill-n="${n}"]`)];
   const before = cards.filter((c) => c.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING);
   const card = before[before.length - 1] ?? cards[cards.length - 1];
-  if (!card) return;
-  card.scrollIntoView({ block: "center", behavior: "smooth" });
-  card.classList.remove("search-focused");
-  void card.offsetWidth; // relance l'animation si elle était en cours
-  card.classList.add("search-focused");
-  setTimeout(() => card.classList.remove("search-focused"), 2000);
+  if (card) scrollAndFlash(card);
 }
 
 /** Lignes « Q1 — Titre : réponse » d'un message, ou null s'il ne commence pas par l'une d'elles. */
@@ -172,7 +168,6 @@ export function GrillForm({ sessionId, pending, enabled, onSend, onStop, onFreeT
       await onSend(formatAnswers(round, draft));
       // Envoyé : le formulaire laisse la place à la zone de saisie jusqu'à la suite de
       // Claude, et les réponses restent si on revient aux questions.
-      update({ ...draft, freeText: true });
       onFreeText();
     } catch {
       /* terminal fermé entre-temps : les réponses restent */

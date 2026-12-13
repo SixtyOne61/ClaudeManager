@@ -188,7 +188,7 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .session-list { flex: 1; overflow-y: auto; padding: 8px 24px 24px; }
 .session-row {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius);
-  border: 1px solid transparent;
+  border: 1px solid transparent; touch-action: none; cursor: pointer;
 }
 .session-row:hover { background: var(--bg-elev); border-color: var(--border); }
 .session-main { flex: 1; min-width: 0; }
@@ -199,11 +199,10 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .session-id { font-family: "Cascadia Code", Consolas, monospace; opacity: .5; margin-left: auto; user-select: text; }
 .session-actions { display: flex; align-items: center; gap: 4px; opacity: .55; }
 .session-row:hover .session-actions { opacity: 1; }
-.session-row { touch-action: none; }
 .session-row.colored .session-meta { color: var(--fg-muted); }
 .session-row.colored:hover { filter: brightness(1.08); border-color: transparent; }
 .session-row.colored .btn:not(.primary) { background: rgba(0,0,0,.18); border-color: rgba(0,0,0,.2); }
-.session-row.overlay { background: var(--bg-hover); box-shadow: 0 8px 24px rgba(0,0,0,.5); cursor: grabbing; }
+.session-row.overlay { gap: 10px; background: var(--bg-hover); box-shadow: 0 8px 24px rgba(0,0,0,.5); cursor: grabbing; }
 /* Pastille d'activité, à gauche du titre (vide quand la conversation est fermée). */
 .session-activity { flex: none; width: 10px; height: 10px; }
 /* Couleurs propres, avec un liseré sombre pour rester lisibles sur une conversation colorée. */
@@ -255,7 +254,6 @@ span.session-check { visibility: hidden !important; }
 .session-row.selected { background: rgba(217,119,87,.12); border-color: var(--accent); }
 .session-row.selected:hover { background: rgba(217,119,87,.18); border-color: var(--accent); }
 .session-row.colored.selected, .session-row.colored.selected:hover { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.session-row.overlay { display: flex; gap: 10px; }
 .badge.drag-count { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: var(--accent); color: #fff; }
 .selection-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 24px;
@@ -364,7 +362,6 @@ span.session-check { visibility: hidden !important; }
 /* ---------- Terminal intégré ---------- */
 .main-column { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .main-column > .main { min-height: 0; }
-.session-row { cursor: pointer; }
 .terminal-tabs {
   display: flex; gap: 2px; padding: 6px 8px 0; overflow-x: auto; flex: none;
   background: var(--bg-elev); border-bottom: 1px solid var(--border);
@@ -417,7 +414,7 @@ span.session-check { visibility: hidden !important; }
 .conversation-inner > .conv-claude { contain-intrinsic-block-size: auto 220px; padding: 8px; margin: -8px; }
 .conversation-inner > .conv-user { padding: 8px; margin: -8px; }
 /* Message de l'utilisateur : bulle à droite, simple encadré gris (comme Claude Desktop). */
-.conv-user { display: flex; justify-content: flex-end; }
+.conv-user { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 .conv-bubble {
   max-width: 80%; padding: 8px 12px; border-radius: 12px;
   background: var(--bg-elev-2); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere;
@@ -599,19 +596,19 @@ span.session-check { visibility: hidden !important; }
 .fold-btn.standalone { margin: 0 4px 6px; }
 .tool-truncated { padding: 0 10px 6px; color: var(--text-muted); font-size: 11.5px; }
 
+/* `position` : menus de saisie au-dessus ; `wrap` : pièces jointes et erreur sur leur ligne. */
 .conv-input {
-  display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; flex: none;
+  position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 10px 12px; flex: none;
   border-top: 1px solid var(--border); background: var(--bg-elev);
 }
 .conv-input textarea {
-  flex: 1; resize: none; min-height: 34px; max-height: 220px; padding: 7px 10px; line-height: 1.4;
+  flex: 1 1 0; min-width: 0; resize: none; min-height: 34px; max-height: 220px; padding: 7px 10px; line-height: 1.4;
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg); outline: none;
 }
 .conv-input textarea:focus { border-color: var(--accent); }
 .conv-input .btn { height: 34px; }
 
 /* Pièces jointes en attente, au-dessus de la zone de saisie. */
-.conv-input { flex-wrap: wrap; }
 .conv-attachments { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .conv-attachment {
   display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 4px 3px 6px;
@@ -621,7 +618,6 @@ span.session-check { visibility: hidden !important; }
 .conv-attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-attachment button { display: inline-flex; padding: 2px; border: 0; background: none; cursor: pointer; opacity: .7; }
 .conv-attachment button:hover { opacity: 1; }
-.conv-input textarea { flex: 1 1 0; min-width: 0; }
 /* Envoi refusé (ex. reviewer inconnu après `/pair-review`), sous la zone de saisie. */
 .conv-input-error { flex: 0 0 100%; display: flex; align-items: center; gap: 6px; color: var(--danger); font-size: 12.5px; }
 /* Pièces jointes d'un message envoyé, au-dessus de sa bulle. */
@@ -650,7 +646,6 @@ pre.viewer-text { font-family: "Cascadia Mono", Consolas, monospace; }
 .viewer-message { margin: auto; text-align: center; max-width: 520px; }
 
 /* Menu des commandes `/…` (SlashMenu), au-dessus de la zone de saisie. */
-.conv-input { position: relative; }
 .slash-menu {
   position: absolute; left: 12px; right: 12px; bottom: calc(100% + 4px); z-index: 20;
   display: flex; flex-direction: column; max-height: min(340px, 60vh);
@@ -777,7 +772,6 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .limit-empty { font-style: italic; }
 
 /* Modification d'un message auquel Claude n'a pas encore répondu (bouton ✏️ au survol). */
-.conv-user { align-items: center; gap: 6px; }
 .conv-user-col { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 80%; min-width: 0; }
 .conv-user-col > .conv-bubble { max-width: 100%; }
 .conv-edit-btn {

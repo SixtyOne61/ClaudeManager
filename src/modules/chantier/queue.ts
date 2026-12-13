@@ -15,6 +15,7 @@
 // échec), mais la file ne lance pas le suivant. Voir queueRunner.ts pour l'exécution.
 
 import { reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type Ticket, type UsageLimits, type VcsKind } from "../../api";
+import { ticketNumber } from "./board";
 
 /** Où en est un ticket de la file. */
 type ItemState =
@@ -458,7 +459,7 @@ const BASE_REVIEWER_NAME = "reviewer de base";
  * la review avant le commit s'il y en a eu une.
  */
 export function commitMessage(it: QueueItem): string {
-  const lines = [`${String(it.number).padStart(2, "0")} ${it.title}`, "", `Chantier : ${it.ticket}`];
+  const lines = [`${ticketNumber(it.number)} ${it.title}`, "", `Chantier : ${it.ticket}`];
   const r = it.review;
   if (r?.outcome === "approved") lines.push(`Review : approuvée (${r.agent ?? BASE_REVIEWER_NAME}, ${r.iteration} ${r.iteration > 1 ? "itérations" : "itération"})`);
   else if (r?.outcome === "notApproved") lines.push("Review : non approuvée, reprise à la main");

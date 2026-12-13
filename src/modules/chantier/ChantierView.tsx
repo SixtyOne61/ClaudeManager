@@ -25,11 +25,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { ArrowLeft, Ban, FolderX, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListOrdered, ListPlus, MessageSquare, Play } from "lucide-react";
 import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
+import { confirmWarning } from "../../confirm";
 import { worktreeNameError } from "../../pty";
 import type { PromptRun } from "../../pendingPrompts";
 import { ContextMenu, type MenuPosition } from "../../components/ContextMenu";
@@ -165,12 +165,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
     if (!path) return;
     const shownFiles = stray.files.slice(0, 10).join("\n");
     const more = stray.files.length > 10 ? "\n" + t("chantier.stray.moreFiles", { count: stray.files.length - 10 }) : "";
-    const ok = await ask(t("chantier.stray.confirm", { dir: stray.dir, count: stray.files.length }) + (shownFiles ? "\n\n" + shownFiles + more : ""), {
-      title: t("chantier.stray.confirmTitle"),
-      kind: "warning",
-      okLabel: t("chantier.stray.trash"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("chantier.stray.confirm", { dir: stray.dir, count: stray.files.length }) + (shownFiles ? "\n\n" + shownFiles + more : ""), t("chantier.stray.confirmTitle"), t("chantier.stray.trash"));
     if (!ok) return;
     try {
       await api.chantierTrashStray(path, stray.dir);
@@ -198,12 +193,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       return;
     }
     if (isBlocked(ticket)) {
-      const ok = await ask(t("chantier.launch.blockedConfirm", { numbers: ticket.blockedBy.map(ticketNumber).join(", ") }), {
-        title: t("chantier.launch.blockedTitle"),
-        kind: "warning",
-        okLabel: t("chantier.launch.launchAnyway"),
-        cancelLabel: t("common.cancel"),
-      });
+      const ok = await confirmWarning(t("chantier.launch.blockedConfirm", { numbers: ticket.blockedBy.map(ticketNumber).join(", ") }), t("chantier.launch.blockedTitle"), t("chantier.launch.launchAnyway"));
       if (!ok) return;
     }
     if (mode === "worktree") setWorktreeFor({ lot, ticket });

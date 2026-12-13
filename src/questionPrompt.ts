@@ -30,6 +30,7 @@
 // le curseur est dessus : on y tape la réponse.
 
 import type { PermissionRequest } from "./permissionPrompt";
+import { BOX_TOP, ENTER, moveKeys, SPACE, TAB, unframe } from "./screen";
 
 // ---- Questions transmises par le hook ----------------------------------------------------
 
@@ -129,8 +130,6 @@ const ROW = /^(\s*)([❯›>]\s*)?(\d{1,2})[.)](?:\s+(.*?))?\s*$/;
 /** Case en tête de libellé : « [ ] », « [x] », « [✔] », « ☐ », « ☒ »… */
 const BOX = /^(?:\[([^\]]?)\]|([☐☑☒◻◼□■]))\s*(.*)$/;
 const CHECKED_SYMBOL = /[☑☒◼■]/;
-/** Trait d'ouverture de la boîte. */
-const RULE = /^\s*[╭┌]?[─━]{8,}[╮┐]?\s*$/;
 /** Barre d'onglets : « ←  ☐ Cadre  ✔ Submit  → ». */
 const TABS = /[←→]|[☐☒☑✔]\s*\S.*[☐☒☑✔]/;
 /** Ligne qui valide une question à choix multiple. */
@@ -148,13 +147,6 @@ const MAX_BETWEEN = 8;
 const MAX_FOOTER = 4;
 /** Lignes au plus pour le texte de la question. */
 const MAX_QUESTION_LINES = 6;
-
-function unframe(line: string): string {
-  let s = line.replace(/\s+$/, "");
-  const m = /^(\s*)│(.*?)(│)?$/.exec(s);
-  if (m) s = m[2].replace(/\s+$/, "");
-  return s;
-}
 
 /** Texte comparable : blancs réduits, casse ignorée. */
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -202,8 +194,8 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
   const lastRow = row(lines[last])!;
   // Sous la dernière ligne : sa description (indentée), puis le pied.
   let j = last + 1;
-  for (; j < lines.length && lines[j].trim() && !RULE.test(lines[j]) && lines[j].length - lines[j].trimStart().length >= lastRow.col; j++);
-  const footer = lines.slice(j).filter((l) => l.trim() && !RULE.test(l));
+  for (; j < lines.length && lines[j].trim() && !BOX_TOP.test(lines[j]) && lines[j].length - lines[j].trimStart().length >= lastRow.col; j++);
+  const footer = lines.slice(j).filter((l) => l.trim() && !BOX_TOP.test(l));
   if (footer.length > MAX_FOOTER) return null;
   // Au-dessus : les autres lignes numérotées, descriptions et séparateurs admis entre elles.
   const found = [lastRow];
@@ -213,7 +205,7 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
     const l = lines[i];
     const r = row(l);
     if (!r) {
-      if (l.trim() && !RULE.test(l) && ++between > MAX_BETWEEN) return null;
+      if (l.trim() && !BOX_TOP.test(l) && ++between > MAX_BETWEEN) return null;
       continue;
     }
     if (r.num !== found[0].num - 1) return null;
@@ -226,7 +218,7 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
   let q = first - 1;
   while (q >= 0 && !lines[q].trim()) q--;
   const text: string[] = [];
-  for (; q >= 0 && lines[q].trim() && !RULE.test(lines[q]) && !TABS.test(lines[q]) && text.length < MAX_QUESTION_LINES; q--) text.unshift(lines[q].trim());
+  for (; q >= 0 && lines[q].trim() && !BOX_TOP.test(lines[q]) && !TABS.test(lines[q]) && text.length < MAX_QUESTION_LINES; q--) text.unshift(lines[q].trim());
   const rows: ScreenRow[] = found.map(({ num, label, checked, cursor }) => ({ num, label, checked, cursor }));
   const selected = rows.findIndex((r) => r.cursor);
   // Écran final de validation : « Submit answers » sous « Review your answers » (ou une phrase
@@ -257,12 +249,6 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
 }
 
 // ---- Suite de touches ----------------------------------------------------------------------
-
-const UP = "\x1b[A";
-const DOWN = "\x1b[B";
-export const ENTER = "\r";
-export const SPACE = " ";
-export const TAB = "\t";
 
 /** Ce que l'écran doit montrer après l'envoi (`index` -1 : écran de validation). */
 type Expect =
@@ -296,18 +282,13 @@ function showsText(label: string, text: string): boolean {
   return want.length > 0 && norm(label).includes(want);
 }
 
-function move(from: number, to: number): string {
-  const d = to - from;
-  return d > 0 ? DOWN.repeat(d) : UP.repeat(-d);
-}
-
 /**
  * Prochaine étape d'après l'écran lu. `committed[i]` : la question i est déjà validée
  * (l'écran l'a quittée après notre Entrée).
  */
 export function planStep(screen: QuestionScreen, questions: AskQuestion[], answers: QuestionAnswer[], committed: boolean[]): Step {
   const cursorTo = (index: number, row: number): Step =>
-    screen.selected < 0 ? { fail: "curseur introuvable" } : { keys: move(screen.selected, row), expect: { type: "cursor", index, row } };
+    screen.selected < 0 ? { fail: "curseur introuvable" } : { keys: moveKeys(screen.selected, row), expect: { type: "cursor", index, row } };
 
   if (screen.kind === "review") {
     if (!committed.every(Boolean)) return { fail: "validation avant la fin des réponses" };

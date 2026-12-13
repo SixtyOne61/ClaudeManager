@@ -5,6 +5,7 @@
 
 import type { Config } from "./api";
 import rules from "./sharedRules.json";
+import { clampInt } from "./util";
 
 export const ARCHIVE_TRASH_DAYS_MIN = rules.archiveTrashDays.min;
 export const ARCHIVE_TRASH_DAYS_MAX = rules.archiveTrashDays.max;
@@ -19,5 +20,5 @@ export function archiveTrashDays(config: Config | null): number | null {
 }
 
 export function clampArchiveTrashDays(n: number): number {
-  return Math.round(Math.min(ARCHIVE_TRASH_DAYS_MAX, Math.max(ARCHIVE_TRASH_DAYS_MIN, n)));
+  return clampInt(n, ARCHIVE_TRASH_DAYS_MIN, ARCHIVE_TRASH_DAYS_MAX);
 }

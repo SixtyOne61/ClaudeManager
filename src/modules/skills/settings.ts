@@ -3,6 +3,7 @@
 
 import type { Config, SkillSettings } from "../../api";
 import rules from "../../sharedRules.json";
+import { clampInt } from "../../util";
 
 export const SKILL_WINDOW_MIN = rules.skillWindowDays.min;
 export const SKILL_WINDOW_MAX = rules.skillWindowDays.max;
@@ -21,7 +22,6 @@ export function skillsEnabled(cfg: Config | null): boolean {
   return !!cfg?.modules.skills.enabled;
 }
 
-const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));
 
 function withSkills(cfg: Config, change: (s: SkillSettings) => SkillSettings): Config {
   return { ...cfg, modules: { ...cfg.modules, skills: change(skillSettings(cfg)) } };
@@ -32,9 +32,9 @@ export function setSkillsEnabled(cfg: Config, enabled: boolean): Config {
 }
 
 export function setSkillWindowDays(cfg: Config, n: number): Config {
-  return withSkills(cfg, (s) => ({ ...s, windowDays: clamp(n, SKILL_WINDOW_MIN, SKILL_WINDOW_MAX) }));
+  return withSkills(cfg, (s) => ({ ...s, windowDays: clampInt(n, SKILL_WINDOW_MIN, SKILL_WINDOW_MAX) }));
 }
 
 export function setSkillThreshold(cfg: Config, n: number): Config {
-  return withSkills(cfg, (s) => ({ ...s, threshold: clamp(n, SKILL_THRESHOLD_MIN, SKILL_THRESHOLD_MAX) }));
+  return withSkills(cfg, (s) => ({ ...s, threshold: clampInt(n, SKILL_THRESHOLD_MIN, SKILL_THRESHOLD_MAX) }));
 }

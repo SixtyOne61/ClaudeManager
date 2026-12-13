@@ -5,28 +5,15 @@
 // - talk(id, cwd, prompt)            tape `prompt` (relance le terminal au besoin) et attend la fin du tour
 // - talkOutcome(id, cwd, prompt)     pareil, en distinguant un arrêt sur la limite d'utilisation
 // - waitTurn(id, signal)             attend que la conversation retravaille, puis la fin de ce tour
-// - readWithRetry(read, ready)       relit le `.jsonl` jusqu'à trouver la réponse
 // - enqueueAuthor(authorId, job)     ajoute un échange à la file de l'auteur
 // - useAuthorQueue(authorId)         échange en cours et nombre en attente (affichage)
 
 import { useSyncExternalStore } from "react";
 import { getActivity, isAgentBusy, subscribeActivity } from "../../activity";
 import { sendMessage } from "../../conversation";
-import { sendWhenReady, sleep, waitForTurnEnd } from "../../handoff";
+import { sendWhenReady, waitForTurnEnd } from "../../handoff";
 import { ptyApi, resumeInTerminal } from "../../pty";
-
-/** Relectures du `.jsonl` après la fin d'un tour (la dernière ligne peut arriver juste après). */
-const READ_ATTEMPTS = 6;
-const READ_RETRY_MS = 400;
-
-export async function readWithRetry<T>(read: () => Promise<T>, ready: (t: T) => boolean): Promise<T> {
-  let last = await read();
-  for (let i = 1; i < READ_ATTEMPTS && !ready(last); i++) {
-    await sleep(READ_RETRY_MS);
-    last = await read();
-  }
-  return last;
-}
+import { readWithRetry } from "../../async";
 
 /** Le terminal de la conversation tourne-t-il (dans n'importe quelle fenêtre) ? */
 async function isRunning(sessionId: string): Promise<boolean> {

@@ -2,6 +2,7 @@
 // lecture et modifications de la configuration.
 
 import type { Config, ExternalDiffTool, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
+import { clampInt } from "../../util";
 
 export const REVIEW_MAX_ITERATIONS_MIN = 1;
 export const REVIEW_MAX_ITERATIONS_MAX = 10;
@@ -32,7 +33,7 @@ export function setReviewBasePitch(cfg: Config, pitch: string | null): Config {
 }
 
 export function setReviewMaxIterations(cfg: Config, n: number): Config {
-  const v = Math.round(Math.min(REVIEW_MAX_ITERATIONS_MAX, Math.max(REVIEW_MAX_ITERATIONS_MIN, n)));
+  const v = clampInt(n, REVIEW_MAX_ITERATIONS_MIN, REVIEW_MAX_ITERATIONS_MAX);
   return withReview(cfg, (s) => ({ ...s, maxIterations: v }));
 }
 

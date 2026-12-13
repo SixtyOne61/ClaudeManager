@@ -32,6 +32,8 @@ import type { Config, SuggestionSettings } from "./api";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning";
 import rules from "./sharedRules.json";
 import { t } from "./i18n";
+import { formatDuration } from "./format";
+import { clampInt } from "./util";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
 const EVT_SUGGESTIONS = "suggestions";
@@ -165,15 +167,6 @@ function hubText(s: Suggestion, ctx: SuggestionTextContext): string {
   return t(d.leaves ? "suggestions.hub.textAddLeaving" : "suggestions.hub.textAdd", vars);
 }
 
-/** « 3 h », « 45 min », « 2 j » : ancienneté d'une conversation. */
-function formatAge(ms: number): string {
-  const min = Math.max(1, Math.round(ms / 60_000));
-  if (min < 60) return t("suggestions.age.minutes", { n: min });
-  const h = Math.round(min / 60);
-  if (h < 48) return t("suggestions.age.hours", { n: h });
-  return t("suggestions.age.days", { n: Math.round(h / 24) });
-}
-
 /** Contexte en milliers de jetons (donnée `tokens` de la règle « reprise sans cache »). */
 const kTokens = (s: Suggestion) => Math.round(Number(s.data.tokens ?? 0) / 1000);
 
@@ -244,7 +237,7 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
     get description() {
       return t("suggestions.coldResume.description");
     },
-    text: (s) => t("suggestions.coldResume.text", { age: formatAge(Number(s.data.idleMs ?? 0)), tokens: kTokens(s) }),
+    text: (s) => t("suggestions.coldResume.text", { age: formatDuration(Number(s.data.idleMs ?? 0)), tokens: kTokens(s) }),
     hint: (s) => t("suggestions.coldResume.hint", { tokens: kTokens(s) }),
     action: { id: ACTION_HAND_OFF, label: () => t("suggestions.action.handOff") },
     get dismissHint() {
@@ -272,10 +265,8 @@ export function suggestionSettings(cfg: Config): SuggestionSettings {
   return cfg.suggestions;
 }
 
-const clamp = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));
-
 export function setCacheAlertPercent(cfg: Config, pct: number): Config {
-  return { ...cfg, suggestions: { ...suggestionSettings(cfg), cacheAlertPercent: clamp(pct, CACHE_ALERT_PERCENT_MIN, CACHE_ALERT_PERCENT_MAX) } };
+  return { ...cfg, suggestions: { ...suggestionSettings(cfg), cacheAlertPercent: clampInt(pct, CACHE_ALERT_PERCENT_MIN, CACHE_ALERT_PERCENT_MAX) } };
 }
 
 /** Seuil (% du contexte) de l'alerte « cache expiré » pour une conversation ; null si la règle est
@@ -303,8 +294,7 @@ export function setRuleEnabled(cfg: Config, rule: string, enabled: boolean): Con
 }
 
 export function setContextThreshold(cfg: Config, pct: number): Config {
-  const clamped = Math.round(Math.min(CONTEXT_THRESHOLD_MAX, Math.max(CONTEXT_THRESHOLD_MIN, pct)));
-  return { ...cfg, suggestions: { ...suggestionSettings(cfg), contextThreshold: clamped } };
+  return { ...cfg, suggestions: { ...suggestionSettings(cfg), contextThreshold: clampInt(pct, CONTEXT_THRESHOLD_MIN, CONTEXT_THRESHOLD_MAX) } };
 }
 
 /**

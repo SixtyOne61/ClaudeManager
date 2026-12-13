@@ -24,7 +24,8 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isUiError, type Config, type Review, type ReviewStopReason } from "../../api";
 import { killTerminal, ptyApi, startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
-import { readWithRetry, talkOutcome, waitTurn } from "./turns";
+import { talkOutcome, waitTurn } from "./turns";
+import { readWithRetry } from "../../async";
 import { t } from "../../i18n";
 
 // ---- Reviews connues ----------------------------------------------------------------------

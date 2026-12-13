@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from "react";
 import type { HLJSApi } from "highlight.js";
 import type { DiffLine } from "./conversation";
+import { baseName } from "./format";
 
 let engine: HLJSApi | null = null;
 let loading: Promise<void> | null = null;
@@ -72,7 +73,7 @@ export function keptClasses(nodeName: string, value: string): string {
 /** Langage highlight.js d'un fichier, d'après son extension ; `null` si non pris en charge. */
 export function langFromPath(path: string | null | undefined): string | null {
   if (!path) return null;
-  const name = path.split(/[\\/]/).pop()!.toLowerCase();
+  const name = baseName(path).toLowerCase();
   if (name === "dockerfile" || name === "makefile") return null;
   const dot = name.lastIndexOf(".");
   if (dot < 0) return null;

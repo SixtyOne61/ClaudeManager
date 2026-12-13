@@ -710,16 +710,19 @@ export const EVT_USAGE_LIMITS = "usage-limits";
 /** Code de l'erreur renvoyée quand une session a été modifiée il y a peu (peut-être ouverte). */
 export const ERR_ACTIVE = "actions.sessionActive";
 
-/** L'erreur est l'erreur codée `code` du backend (voir `uiErrorText`). */
-export function isUiError(e: unknown, code: string): boolean {
+/** Erreur codée par le backend (`{"uiError":"pty.notFound","params":{…}}`), ou null. */
+function parseUiError(e: unknown): { uiError: string; params?: Vars } | null {
   const raw = typeof e === "string" ? e : e instanceof Error ? e.message : "";
-  if (!raw.startsWith('{"uiError"')) return false;
+  if (!raw.startsWith('{"uiError"')) return null;
   try {
-    return (JSON.parse(raw) as { uiError?: string }).uiError === code;
+    return JSON.parse(raw) as { uiError: string; params?: Vars };
   } catch {
-    return false;
+    return null;
   }
 }
+
+/** L'erreur est l'erreur codée `code` du backend. */
+export const isUiError = (e: unknown, code: string) => parseUiError(e)?.uiError === code;
 
 export const api = {
   scan: () => invoke<ScanResult>("scan").then(localizeScan),
@@ -935,22 +938,13 @@ export const api = {
  * (sortie de git, erreurs système brutes) sont affichées telles quelles.
  */
 export function errorMessage(e: unknown): string {
-  const raw = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-  return uiErrorText(raw) ?? raw;
-}
-
-/** Texte d'une erreur codée par le backend, ou null si `raw` n'en est pas une. */
-function uiErrorText(raw: string): string | null {
-  if (!raw.startsWith('{"uiError"')) return null;
-  try {
-    const { uiError, params } = JSON.parse(raw) as { uiError: string; params?: Vars };
-    const key = "error." + uiError;
-    if (hasKey(key)) return t(key, params ?? {});
-    const detail = params ? Object.values(params).filter((v) => v !== null && v !== undefined).join(" · ") : "";
-    return detail ? `${uiError} : ${detail}` : uiError;
-  } catch {
-    return null;
-  }
+  const coded = parseUiError(e);
+  if (!coded) return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  const { uiError, params } = coded;
+  const key = "error." + uiError;
+  if (hasKey(key)) return t(key, params ?? {});
+  const detail = params ? Object.values(params).filter((v) => v !== null && v !== undefined).join(" · ") : "";
+  return detail ? `${uiError} : ${detail}` : uiError;
 }
 
 /**

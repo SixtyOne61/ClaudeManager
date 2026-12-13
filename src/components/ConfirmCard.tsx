@@ -4,7 +4,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CircleHelp } from "lucide-react";
-import { answerKeys, CANCEL_KEYS, type ConfirmPrompt } from "../terminalPrompt";
+import { answerKeys, type ConfirmPrompt } from "../terminalPrompt";
+import { ESC } from "../screen";
 import { t } from "../i18n";
 
 interface Props {
@@ -40,7 +41,7 @@ export function ConfirmCard({ prompt, onAnswer, autoFocus }: Props) {
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          answer(CANCEL_KEYS);
+          answer(ESC);
         }
       }}
     >
@@ -65,7 +66,7 @@ export function ConfirmCard({ prompt, onAnswer, autoFocus }: Props) {
             {o}
           </button>
         ))}
-        <button className="btn small ghost" disabled={answered} onClick={() => answer(CANCEL_KEYS)} title={t("conversation.confirm.cancelTitle")}>
+        <button className="btn small ghost" disabled={answered} onClick={() => answer(ESC)} title={t("conversation.confirm.cancelTitle")}>
           {t("common.cancel")}
         </button>
       </div>

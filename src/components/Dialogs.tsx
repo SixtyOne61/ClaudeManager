@@ -61,6 +61,17 @@ export function TextPrompt(props: {
   );
 }
 
+/** Nom facultatif d'un nouveau worktree (vide = nom choisi par Claude Code). */
+function WorktreeNameField({ value, error, onChange }: { value: string; error: string | null; onChange: (v: string) => void }) {
+  return (
+    <label className="field">
+      <span>{t("app.worktree.nameLabel")}</span>
+      <input value={value} placeholder={t("app.worktree.namePlaceholder")} onChange={(e) => onChange(e.target.value)} autoFocus spellCheck={false} />
+      <small>{error ?? t("app.worktree.nameHint")}</small>
+    </label>
+  );
+}
+
 /**
  * Nouvelle conversation dans un nouveau worktree : nom facultatif (vide = nom choisi par
  * Claude Code), vérifié avec `validate` avant de valider.
@@ -80,11 +91,7 @@ export function WorktreePrompt(props: {
           if (!error) props.onSubmit(value.trim());
         }}
       >
-        <label className="field">
-          <span>{t("app.worktree.nameLabel")}</span>
-          <input value={value} placeholder={t("app.worktree.namePlaceholder")} onChange={(e) => setValue(e.target.value)} autoFocus spellCheck={false} />
-          <small>{error ?? t("app.worktree.nameHint")}</small>
-        </label>
+        <WorktreeNameField value={value} error={error} onChange={setValue} />
         <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={props.onClose}>
             {t("common.cancel")}
@@ -122,11 +129,7 @@ export function WorktreeOfferDialog(props: {
         }}
       >
         <p className="modal-text">{t("app.worktree.offerText", { count: props.count })}</p>
-        <label className="field">
-          <span>{t("app.worktree.nameLabel")}</span>
-          <input value={value} placeholder={t("app.worktree.namePlaceholder")} onChange={(e) => setValue(e.target.value)} autoFocus spellCheck={false} />
-          <small>{error ?? t("app.worktree.nameHint")}</small>
-        </label>
+        <WorktreeNameField value={value} error={error} onChange={setValue} />
         <label className="checkbox">
           <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />
           {t("app.worktree.dontAskAgain")}

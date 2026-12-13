@@ -27,6 +27,7 @@ import {
 import { useSubagent, useToolResultText, type Action, type ConversationEntry, type DiffLine, type SubagentThread, type Todo, type ToolResultEntry } from "../conversation";
 import { renderMarkdown } from "../markdown";
 import { t } from "../i18n";
+import { baseName } from "../format";
 import { highlightDiff, langFromPath, loadHighlighter, useHighlighter } from "../highlight";
 
 /** Lignes affichées d'un résultat ou d'une différence replié. */
@@ -42,12 +43,6 @@ interface ToolDisplay {
   summary: string;
   /** Paramètres complets, montrés seulement dans les détails (JSON d'un outil MCP…). */
   input: string | null;
-}
-
-/** Nom de fichier seul, d'un chemin Windows ou Unix. */
-function baseName(path: string): string {
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] ?? path;
 }
 
 /** Outil MCP (`mcp__serveur__outil`) : « serveur · outil ». */

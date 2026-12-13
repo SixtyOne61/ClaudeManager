@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import { api, errorMessage, type Config, type McpServer, type PendingPrompt, type ProjectInfo, type SessionInfo } from "../api";
 import type { PromptRun } from "../pendingPrompts";
-import { colorStyle, formatDate, isMac, modKey, projectName, relativeDate } from "../util";
+import { colorStyle, isMac, modKey } from "../util";
+import { formatDate, projectName, relativeDate } from "../format";
 import {
   DEFAULT_SECTION_ID,
   addSection,
@@ -49,7 +50,8 @@ import { t } from "../i18n";
 import { ColorPicker } from "./ColorPicker";
 import { ProjectMenu } from "./ProjectMenu";
 import { SectionTree, type SectionSelection } from "./SectionTree";
-import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
+import type { SearchFocus } from "./GlobalSearch";
+import { useScrollToFocus } from "../scrollFocus";
 import { ProjectLanguageDialog, TextPrompt, WorktreePrompt } from "./Dialogs";
 import { worktreeNameError } from "../pty";
 import { ActivityDot } from "./Activity";

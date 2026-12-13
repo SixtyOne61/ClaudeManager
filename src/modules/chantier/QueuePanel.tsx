@@ -5,16 +5,18 @@
 // sont dans queue.ts, l'exécution dans queueRunner.ts.
 
 import { useEffect, useState } from "react";
-import { ask, message } from "@tauri-apps/plugin-dialog";
+import { message } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, Ban, CircleCheck, CircleDot, Circle, CircleX, GitCommitHorizontal, Hourglass, ListOrdered, Pause, Play, Square, Trash2, Undo2, X } from "lucide-react";
 import { api, reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type VcsKind } from "../../api";
 import { t } from "../../i18n";
+import { confirmWarning } from "../../confirm";
 import { ActivityDot } from "../../components/Activity";
 import type { Activity } from "../../activity";
 import { cachedReviewerAgents, loadReviewerAgents } from "../review/command";
 import { activeReview, blockWarning, missingReviewer, reviewOffered, waitsForUser, canClear, clearQueue, isQueueActive, moveItem, removeItem, runningItem, setQueueOptions, type QueueItem, type TicketQueue } from "./queue";
 import { keepQueueGoing, pauseQueue, reasonText, startQueue, stopQueue } from "./queueRunner";
 import { updateQueue } from "./queueStore";
+import { ticketNumber } from "./board";
 
 interface Props {
   projectKey: string;
@@ -31,7 +33,6 @@ interface Props {
   onOpenConversation: (sessionId: string) => void;
 }
 
-const num = (n: number) => String(n).padStart(2, "0");
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEnabled, otherLiveConversations, onOpenFile, onOpenConversation }: Props) {
@@ -70,12 +71,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
     }
     const others = otherLiveConversations();
     if (others > 0 && queue.options.commit && git) {
-      const ok = await ask(t("chantier.queue.othersConfirm", { count: others }), {
-        title: t("chantier.queue.title"),
-        kind: "warning",
-        okLabel: t("chantier.queue.startAnyway"),
-        cancelLabel: t("common.cancel"),
-      });
+      const ok = await confirmWarning(t("chantier.queue.othersConfirm", { count: others }), t("chantier.queue.title"), t("chantier.queue.startAnyway"));
       if (!ok) return;
     }
     startQueue(projectKey);
@@ -86,7 +82,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
       case "ready":
         return t("chantier.queue.status.ready");
       case "running":
-        return current ? t("chantier.queue.status.runningTicket", { ticket: num(current.number) }) : t("chantier.queue.status.running");
+        return current ? t("chantier.queue.status.runningTicket", { ticket: ticketNumber(current.number) }) : t("chantier.queue.status.running");
       case "waitingLimit":
         return status.known ? t("chantier.queue.status.waitingLimit", { time: time(status.until) }) : t("chantier.queue.status.retryLimit", { time: time(status.until) });
       case "paused":
@@ -107,7 +103,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
         <span className="chantier-queue-status" title={statusLine}>
           {status.kind === "waitingLimit" && <Hourglass size={12} />} {statusLine}
           {queue.then && current && (
-            <span className="muted"> · {t(queue.then === "stop" ? "chantier.queue.status.stopAfter" : "chantier.queue.status.pauseAfter", { ticket: num(current.number) })}</span>
+            <span className="muted"> · {t(queue.then === "stop" ? "chantier.queue.status.stopAfter" : "chantier.queue.status.pauseAfter", { ticket: ticketNumber(current.number) })}</span>
           )}
         </span>
         <span className="chantier-queue-actions">
@@ -287,7 +283,7 @@ function QueueRow({
   return (
     <div className={"chantier-ticket chantier-queue-item " + it.state}>
       <ItemIcon item={it} />
-      <span className="chantier-ticket-number">{num(it.number)}</span>
+      <span className="chantier-ticket-number">{ticketNumber(it.number)}</span>
       <button className="link-btn chantier-ticket-title" title={it.ticket} onClick={() => onOpenFile(it.ticket)}>
         {it.title}
       </button>
@@ -300,7 +296,7 @@ function QueueRow({
           <GitCommitHorizontal size={11} /> {it.commit}
         </span>
       )}
-      {blockedBy.length > 0 && <span className="chantier-blocked">{t("chantier.queue.item.blockedOutside", { numbers: blockedBy.map(num).join(", ") })}</span>}
+      {blockedBy.length > 0 && <span className="chantier-blocked">{t("chantier.queue.item.blockedOutside", { numbers: blockedBy.map(ticketNumber).join(", ") })}</span>}
       {it.sessionId && (
         <span className="chantier-conv">
           <button className="btn small chantier-conv-main" title={t("chantier.queue.item.openConversation")} onClick={() => onOpenConversation(it.sessionId!)}>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { baseName, composeMessage, isImagePath, mention, splitAttachments } from "../attachments";
+import { composeMessage, isImagePath, mention, splitAttachments } from "../attachments";
+import { baseName } from "../format";
 
 describe("composeMessage", () => {
   it("mentions entre guillemets sur la première ligne, texte après", () => {

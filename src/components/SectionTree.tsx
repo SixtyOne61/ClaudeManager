@@ -18,7 +18,6 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ChevronRight, GitBranchPlus, GripVertical, ListPlus, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Config, Section, SessionInfo } from "../api";
 import { colorStyle } from "../util";
@@ -41,6 +40,7 @@ import {
   type SectionNode,
 } from "../sections";
 import { t } from "../i18n";
+import { confirmWarning } from "../confirm";
 import { useDragExpand } from "../useDragExpand";
 import { ColorPicker } from "./ColorPicker";
 import { TextPrompt } from "./Dialogs";
@@ -181,12 +181,7 @@ export function SectionTree(props: {
         : n
           ? t("sidebar.section.deleteConfirmMove", { name, defaultName: target })
           : t("sidebar.section.deleteConfirm", { name });
-    const ok = await ask(message, {
-      title: t("sidebar.section.deleteTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(message, t("sidebar.section.deleteTitle"), t("common.delete"));
     if (ok) change((c) => deleteSection(c, key, section.id));
   };
 

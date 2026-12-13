@@ -37,6 +37,12 @@ export function moveGroup<T extends { group?: TabGroup }>(tabs: T[], from: strin
   return groups.flatMap((g) => g.tabs);
 }
 
+/** `list` rangée dans l'ordre des identifiants `order` (ceux qui n'y sont pas à la fin). */
+export function sortBySessionOrder<T extends { sessionId: string }>(list: T[], order: string[]): T[] {
+  const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  return [...list].sort((a, b) => rank(a.sessionId) - rank(b.sessionId));
+}
+
 /**
  * Onglets sans ceux que retient `isRemoved`, dans l'ordre affiché par la barre : regroupés, les onglets sont d'abord
  * rangés par groupe. Sans ça, fermer le premier onglet d'un groupe dont un autre onglet est

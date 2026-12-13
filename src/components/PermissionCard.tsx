@@ -9,11 +9,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Loader2, ShieldQuestion, SquareTerminal } from "lucide-react";
+import { Loader2, ShieldQuestion } from "lucide-react";
 import type { ConversationEntry, DiffLine } from "../conversation";
 import { DiffView, toolDisplay } from "./ConversationActions";
 import { hasDiff, isNegativeOption, permissionContent, type PermissionPrompt, type PermissionRequest } from "../permissionPrompt";
 import { t } from "../i18n";
+import { PromptCard } from "./PromptCard";
 
 interface Props {
   /** Boîte lue sur l'écran du terminal (null : pas encore reconnue). */
@@ -91,31 +92,25 @@ export function PermissionCard({ prompt, request, answered, onAnswer, onCancel, 
   const tool = request ? toolDisplay(request.toolName, "").label : prompt?.title || null;
   const disabled = answered || !prompt;
   return (
-    <div
+    <PromptCard
       className="permission-card"
       role="alertdialog"
-      aria-label={t("conversation.permission.label")}
-      // Focus possible (clic dans la carte) pour les raccourcis, jamais donné d'office.
-      tabIndex={-1}
-      onKeyDown={(e) => {
+      label={t("conversation.permission.label")}
+      icon={<ShieldQuestion size={14} />}
+      tool={tool}
+      disabled={disabled}
+      onCancel={onCancel}
+      onKey={(e) => {
         if (e.ctrlKey || e.altKey || e.metaKey) return;
-        if (e.key === "Escape" && !disabled) {
-          e.preventDefault();
-          onCancel();
-          return;
-        }
         const n = /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
         if (n >= 0 && prompt && n < prompt.options.length && !disabled) {
           e.preventDefault();
           onAnswer(n);
         }
       }}
+      status={answered ? t("conversation.permission.waiting") : null}
+      onOpenTerminal={onOpenTerminal}
     >
-      <div className="permission-head">
-        <ShieldQuestion size={14} />
-        <span className="permission-label">{t("conversation.permission.label")}</span>
-        {tool && <span className="permission-tool">{tool}</span>}
-      </div>
       <div className="permission-body">
         <Content request={request} prompt={prompt} />
         {request?.truncated && <div className="permission-detail">{t("conversation.permission.truncated")}</div>}
@@ -143,16 +138,6 @@ export function PermissionCard({ prompt, request, answered, onAnswer, onCancel, 
           <Loader2 size={13} className="spin" /> {t("conversation.permission.reading")}
         </div>
       )}
-      <div className="permission-foot">
-        {answered && (
-          <span className="permission-status">
-            <Loader2 size={13} className="spin" /> {t("conversation.permission.waiting")}
-          </span>
-        )}
-        <button className="btn small ghost" onClick={onOpenTerminal} title={t("conversation.permission.openTerminalTitle")}>
-          <SquareTerminal size={13} /> {t("conversation.permission.openTerminal")}
-        </button>
-      </div>
-    </div>
+    </PromptCard>
   );
 }

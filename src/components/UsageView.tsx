@@ -5,9 +5,10 @@
 
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, type Config, type ConversationUsage, type ProjectInfo, type Tokens, type UsageReport } from "../api";
+import { api, type Config, type ConversationUsage, type ProjectInfo, type UsageReport } from "../api";
 import { locale, t } from "../i18n";
-import { projectName } from "../util";
+import { formatTokens, formatUsd, projectLabel, tokensTitle } from "../format";
+import { readPref, savePref } from "../prefs";
 import {
   byModel, byProject, cacheRate, costOfModels, fillDays, periodBounds, periodTotals, PRICES_DATE, rereadOf, topConversations, totalOf,
   type KeyedDay, type UsageRow,
@@ -24,49 +25,10 @@ interface Props {
 const PERIODS = [7, 30] as const;
 type Period = (typeof PERIODS)[number];
 
-function loadPeriod(): Period {
-  try {
-    return localStorage.getItem("usagePeriod") === "30" ? 30 : 7;
-  } catch {
-    return 7;
-  }
-}
-function loadShowCost(): boolean {
-  try {
-    return localStorage.getItem("usageShowCost") !== "0";
-  } catch {
-    return true;
-  }
-}
-function savePref(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* stockage indisponible : on ignore */
-  }
-}
+const loadPeriod = (): Period => (readPref("usagePeriod") === "30" ? 30 : 7);
+const loadShowCost = () => readPref("usageShowCost") !== "0";
 
-/** « 38 k », « 1,2 M » (langue de l'interface). */
-export function formatTokens(n: number): string {
-  return new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
-}
-/** « 12,40 $ » / « $12.40 ». */
-function formatUsd(n: number): string {
-  return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: n < 10 ? 2 : 0 }).format(n);
-}
 const formatPct = (r: number) => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 0 }).format(r);
-
-/** Infobulle détaillée d'un ensemble de jetons. */
-export function tokensTitle(tk: Tokens, sub?: Tokens): string {
-  const lines = [
-    t("app.usage.detail.input", { tokens: formatTokens(tk.input) }),
-    t("app.usage.detail.cacheWrite", { tokens: formatTokens(tk.cacheWrite) }),
-    t("app.usage.detail.cacheRead", { tokens: formatTokens(tk.cacheRead) }),
-    t("app.usage.detail.output", { tokens: formatTokens(tk.output) }),
-  ];
-  if (sub && totalOf(sub) > 0) lines.push(t("app.usage.detail.subagents", { tokens: formatTokens(totalOf(sub)) }));
-  return lines.join("\n");
-}
 
 export function UsageView({ config, projects, onOpenConversation, onError }: Props) {
   const [period, setPeriod] = useState<Period>(loadPeriod);
@@ -99,11 +61,7 @@ export function UsageView({ config, projects, onOpenConversation, onError }: Pro
     });
   };
 
-  const projectLabel = (key: string, path: string | null) => {
-    const p = projects.get(key);
-    if (p) return projectName(p, config);
-    return config.projects[key]?.displayName?.trim() || path?.split(/[\\/]/).filter(Boolean).pop() || key;
-  };
+  const projectLabelOf = (key: string, path: string | null) => projectLabel(key, projects.get(key)?.path ?? path, config);
 
   const days = report ? fillDays(report.days, report.keys) : [];
   const totals = periodTotals(days);
@@ -169,7 +127,7 @@ export function UsageView({ config, projects, onOpenConversation, onError }: Pro
                   key={c.sessionId}
                   c={c}
                   cost={showCost ? c.cost : null}
-                  project={projectLabel(c.projectKey, c.projectPath)}
+                  project={projectLabelOf(c.projectKey, c.projectPath)}
                   onOpen={() => onOpenConversation(c.sessionId)}
                 />
               ))}
@@ -180,7 +138,7 @@ export function UsageView({ config, projects, onOpenConversation, onError }: Pro
                 <h3 className="archives-heading">{t("app.usage.byProject")}</h3>
                 <RowList
                   rows={byProject(conversations)}
-                  label={(r) => projectLabel(r.key, conversations.find((c) => c.projectKey === r.key)?.projectPath ?? null)}
+                  label={(r) => projectLabelOf(r.key, conversations.find((c) => c.projectKey === r.key)?.projectPath ?? null)}
                   showCost={showCost}
                 />
               </div>

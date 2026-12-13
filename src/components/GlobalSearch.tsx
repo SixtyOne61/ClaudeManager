@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { api, errorMessage, type Config, type ProjectInfo, type SearchHit, type SearchResult, type SessionHits } from "../api";
-import { formatDate, projectName } from "../util";
+import { formatDate, projectLabel } from "../format";
 import { t } from "../i18n";
 
 /** Longueur minimale d'une recherche (comme côté Rust). */
@@ -21,22 +21,6 @@ export interface SearchFocus {
   archived: boolean;
   line: number | null;
   uuid: string | null;
-}
-
-/** Fait défiler jusqu'à la ligne `[data-session-id]` repérée et la met en évidence un instant. */
-export function useScrollToFocus(focus: SearchFocus | null | undefined) {
-  useEffect(() => {
-    if (!focus) return;
-    // Après le rendu de la liste (le filtre de recherche du projet vient d'être vidé).
-    const t = setTimeout(() => {
-      const el = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(focus.sessionId)}"]`);
-      if (!el) return;
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
-      el.classList.add("search-focused");
-      setTimeout(() => el.classList.remove("search-focused"), 2500);
-    }, 50);
-    return () => clearTimeout(t);
-  }, [focus]);
 }
 
 interface Props {
@@ -82,11 +66,7 @@ export function GlobalSearch(props: Props) {
   }, [query]);
 
   /** Nom affiché d'un projet, y compris pour une archive dont le projet n'existe plus. */
-  const label = (s: SessionHits) => {
-    const p = projects.get(s.projectKey);
-    if (p) return projectName(p, config);
-    return config.projects[s.projectKey]?.displayName || s.projectPath?.split(/[\\/]/).filter(Boolean).pop() || s.projectKey;
-  };
+  const label = (s: SessionHits) => projectLabel(s.projectKey, projects.get(s.projectKey)?.path ?? s.projectPath, config);
 
   // Groupes par projet, dans l'ordre de la conversation la plus récente de chacun.
   const groups = useMemo(() => {

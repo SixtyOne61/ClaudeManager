@@ -9,7 +9,8 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, ChevronDown, ChevronRight } from "lucide-react";
 import type { Config, Hub, ProjectInfo } from "../api";
-import { colorStyle, projectName, formatDate, relativeDate } from "../util";
+import { colorStyle } from "../util";
+import { formatDate, projectName, relativeDate } from "../format";
 import { useActivities } from "../activity";
 import { roleLabel, sortedMembers } from "../hubs";
 import { messageHeadline, useHubThread, type HubMessage, type HubPeer } from "../messages";

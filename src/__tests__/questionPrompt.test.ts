@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   askQuestions,
   driveQuestionAnswers,
-  ENTER,
   expectMet,
   isQuestionAnswered,
   parseQuestionScreen,
@@ -11,15 +10,14 @@ import {
   QUESTION_RETRY_MS,
   questionCardVisible,
   setOtherText,
-  SPACE,
   stepQuestionWatch,
-  TAB,
   toggleChoice,
   typedText,
   type AskQuestion,
   type QuestionAnswer,
   type QuestionScreen,
 } from "../questionPrompt";
+import { ENTER, SPACE, TAB } from "../screen";
 
 const RULE = "─".repeat(100);
 const HISTORY = ["● Avant de commencer, deux questions.", "", "  Plan :", "  1. choisir le cadre", "  2. écrire les tests", ""];

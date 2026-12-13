@@ -13,6 +13,8 @@
 //
 // La réponse est envoyée comme au clavier : flèches jusqu'à l'option, puis Entrée ; Échap annule.
 
+import { BOX_TOP, ENTER, moveKeys } from "./screen";
+
 /** Boîte de confirmation affichée par Claude Code. */
 export interface ConfirmPrompt {
   /** Première ligne de la boîte (« Switch model? »). */
@@ -29,8 +31,6 @@ export interface ConfirmPrompt {
 const FOOTER = /Enter to confirm/i;
 /** Ligne d'option : « ❯ 1. Yes, switch… » ou « 2. No, go back ». */
 const OPTION = /^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$/;
-/** Trait horizontal qui ouvre la boîte. */
-const RULE = /^\s*[─━]{8,}\s*$/;
 
 /** Lit la boîte de confirmation dans les lignes visibles du terminal (null : aucune). */
 export function parseConfirmPrompt(lines: string[]): ConfirmPrompt | null {
@@ -56,7 +56,7 @@ export function parseConfirmPrompt(lines: string[]): ConfirmPrompt | null {
   const selected = Math.max(0, found.findIndex((o) => o.cursor));
   // Titre et explications : du trait d'ouverture jusqu'aux options.
   const text: string[] = [];
-  for (; i >= 0 && !RULE.test(lines[i]); i--) if (lines[i].trim()) text.unshift(lines[i].trim());
+  for (; i >= 0 && !BOX_TOP.test(lines[i]); i--) if (lines[i].trim()) text.unshift(lines[i].trim());
   if (text.length === 0) return null;
   return { title: text[0], details: text.slice(1), options, selected };
 }
@@ -68,12 +68,9 @@ export function samePrompt(a: ConfirmPrompt | null, b: ConfirmPrompt | null): bo
 
 /** Touches qui choisissent l'option `index` : flèches depuis le curseur, puis Entrée. */
 export function answerKeys(p: ConfirmPrompt, index: number): string {
-  const delta = index - p.selected;
-  return (delta > 0 ? "\x1b[B".repeat(delta) : "\x1b[A".repeat(-delta)) + "\r";
+  return moveKeys(p.selected, index) + ENTER;
 }
 
-/** Échap : ferme la boîte sans rien choisir. */
-export const CANCEL_KEYS = "\x1b";
 
 /**
  * Réponse de Claude Code à `/model` lue à l'écran quand aucune boîte de confirmation ne s'ouvre

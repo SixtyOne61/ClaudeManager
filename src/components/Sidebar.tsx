@@ -48,7 +48,8 @@ import {
   NotebookPen,
 } from "lucide-react";
 import type { Category, Config, ProjectInfo, SessionInfo } from "../api";
-import { colorStyle, modKey, projectName, relativeDate } from "../util";
+import { colorStyle, modKey, projectShown } from "../util";
+import { projectName, relativeDate } from "../format";
 import { pendingPromptsOf } from "../pendingPrompts";
 import { expandSection, groupBySection, putConversationInSection, storedSectionId } from "../sections";
 import { t } from "../i18n";
@@ -64,6 +65,7 @@ import { HubLinkIcon, HubsPanel, type HubActions } from "./Hubs";
 import { AnalysingBadge } from "../modules/skills/SkillProposals";
 import { usePopover } from "../usePopover";
 import { SectionTree, useSameIds } from "./SectionTree";
+import { loadPref, readPref, savePref } from "../prefs";
 
 /** Identifiants des conversations d'une liste de projets (pour les compteurs d'activité). */
 const sessionIds = (list: ProjectInfo[]) => list.flatMap((p) => p.sessions.map((s) => s.id));
@@ -126,37 +128,16 @@ interface Props {
 /** Vue de la barre latérale : projets, conversations du projet courant, ou hubs. */
 type SidebarView = "projects" | "conversations" | "hubs";
 
-// Vue et réduction mémorisées (confort local, sans importance si perdues).
-function loadPref<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-  try {
-    const v = localStorage.getItem(key);
-    return (allowed as readonly string[]).includes(v ?? "") ? (v as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-function savePref(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* stockage indisponible : on ignore */
-  }
-}
-
 // Mémorise les catégories repliées (confort local, sans importance si perdu).
 function loadCollapsed(): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem("collapsed") ?? "[]"));
+    return new Set(JSON.parse(readPref("collapsed") ?? "[]"));
   } catch {
     return new Set();
   }
 }
 function saveCollapsed(s: Set<string>) {
-  try {
-    localStorage.setItem("collapsed", JSON.stringify([...s]));
-  } catch {
-    /* stockage indisponible : on ignore */
-  }
+  savePref("collapsed", JSON.stringify([...s]));
 }
 
 /**
@@ -203,7 +184,7 @@ function SidebarImpl(props: Props) {
   const uncategorized = useMemo(() => {
     const assigned = new Set(config.categories.flatMap((c) => c.projectKeys));
     return [...projects.values()]
-      .filter((p) => !assigned.has(p.key) && !isArchived(p) && (config.showTempProjects || !p.isTemp))
+      .filter((p) => !assigned.has(p.key) && projectShown(p, config))
       .sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
   }, [projects, config]);
 

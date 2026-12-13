@@ -24,6 +24,7 @@
 // « Esc to cancel ») ; si rien n'est reconnu, l'app retombe sur le terminal.
 
 import type { ConfirmPrompt } from "./terminalPrompt";
+import { BOX_TOP, unframe } from "./screen";
 
 /** Boîte de permission lue sur l'écran du terminal. */
 export interface PermissionPrompt {
@@ -50,22 +51,12 @@ export interface PermissionRequest {
 
 /** Option : « ❯ 1. Yes », « > 2. No », « 3) No ». */
 const OPTION = /^(\s*)([❯›>]\s*)?(\d)[.)]\s+(\S.*?)\s*$/;
-/** Ouverture de boîte : trait plein, avec ou sans coins. */
-const TOP = /^\s*[╭┌]?[─━]{8,}[╮┐]?\s*$/;
 /** Fermeture d'un cadre. */
 const BOTTOM = /^\s*[╰└][─━]+[╯┘]?\s*$/;
 /** Lignes non vides permises sous les options (pied : « Esc to cancel · Tab to amend »). */
 const MAX_FOOTER = 4;
 /** Lignes remontées au plus pour trouver l'ouverture de la boîte. */
 const MAX_HEADER = 60;
-
-/** Ligne sans les bordures verticales d'un cadre ni les espaces de fin. */
-function unframe(line: string): string {
-  let s = line.replace(/\s+$/, "");
-  const m = /^(\s*)│(.*?)(│)?$/.exec(s);
-  if (m) s = m[2].replace(/\s+$/, "");
-  return s;
-}
 
 interface FoundOption {
   num: number;
@@ -100,7 +91,7 @@ export function parsePermissionPrompt(screen: string[]): PermissionPrompt | null
   // Sous la dernière option : suite de son libellé (collée et indentée), puis le pied.
   let j = last + 1;
   for (; j < lines.length && lines[j].trim() && !BOTTOM.test(lines[j]) && indentOf(lines[j]) >= found[0].col; j++) found[0].label += " " + lines[j].trim();
-  const footer = lines.slice(j).filter((l) => l.trim() && !BOTTOM.test(l) && !TOP.test(l));
+  const footer = lines.slice(j).filter((l) => l.trim() && !BOTTOM.test(l) && !BOX_TOP.test(l));
   if (footer.length > MAX_FOOTER) return null;
   // Au-dessus : les autres options, lignes vides admises, libellés sur plusieurs lignes.
   /** Ligne de la première option retenue. */
@@ -126,7 +117,7 @@ export function parsePermissionPrompt(screen: string[]): PermissionPrompt | null
   // Question : première ligne non vide au-dessus des options.
   let q = first - 1;
   while (q >= 0 && !lines[q].trim()) q--;
-  if (q < 0 || TOP.test(lines[q])) return null;
+  if (q < 0 || BOX_TOP.test(lines[q])) return null;
   const question = lines[q].trim();
   // Titre et contenu : jusqu'à l'ouverture de la boîte (les cadres intérieurs sont sautés).
   const body: string[] = [];
@@ -138,7 +129,7 @@ export function parsePermissionPrompt(screen: string[]): PermissionPrompt | null
       depth++;
       continue;
     }
-    if (TOP.test(l)) {
+    if (BOX_TOP.test(l)) {
       if (depth > 0 && /[╭┌]/.test(l)) {
         depth--;
         continue;

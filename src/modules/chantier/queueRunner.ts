@@ -29,13 +29,16 @@ import { api, errorMessage, isUiError, type Config, type PendingPrompt, type Que
 import { isHandoffRunning } from "../../handoff";
 import { sendMessage } from "../../conversation";
 import { notifySystem } from "../../notify";
+import { sleep } from "../../async";
 import { isTerminalRunning, writeToTerminal } from "../../pty";
-import { answerKeys, CANCEL_KEYS, parseConfirmPrompt } from "../../terminalPrompt";
+import { answerKeys, parseConfirmPrompt } from "../../terminalPrompt";
+import { ESC } from "../../screen";
 import { t } from "../../i18n";
 import { loadReviewerAgents } from "../review/command";
 import { isReviewRunning, reviewLimit, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
 import { reviewEnabled } from "../review/settings";
 import { ticketPrompt } from "./launch";
+import { ticketNumber } from "./board";
 import { ticketConversations } from "./links";
 import { chantierTemplate } from "./settings";
 import {
@@ -87,7 +90,6 @@ const MENU_SETTLE_MS = 1_500;
 
 let host: QueueHost | null = null;
 const screens = new Map<string, () => string[]>();
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Lignes visibles du terminal d'une conversation, pour reconnaître le menu de la limite. Renvoie le retrait. */
 export function registerScreen(sessionId: string, read: () => string[]): () => void {
@@ -109,7 +111,7 @@ function dispatch(key: string, ev: QueueEvent) {
 
 /** Texte d'une raison de pause ou d'arrêt (clés écrites en entier, pour la vérification du catalogue). */
 export function reasonText(r: QueueReason): string {
-  const n = (x: number) => String(x).padStart(2, "0");
+  const n = ticketNumber;
   switch (r.code) {
     case "user":
       return t("chantier.queue.reason.user");
@@ -527,7 +529,7 @@ async function resumeAfterLimit(key: string) {
     const wait = box.options.findIndex((o) => /wait/i.test(o));
     const aboutLimit = /limit/i.test([box.title, ...box.details, ...box.options].join(" "));
     if (wait >= 0 && aboutLimit) await writeToTerminal(id, answerKeys(box, wait)).catch(() => {});
-    else if (aboutLimit) await writeToTerminal(id, CANCEL_KEYS).catch(() => {});
+    else if (aboutLimit) await writeToTerminal(id, ESC).catch(() => {});
     else return menuUnknown(key, it, box.title);
     await sleep(MENU_SETTLE_MS);
     if (getQueue(key)?.status.kind !== "waitingLimit") return;

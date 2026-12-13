@@ -196,9 +196,6 @@ export default {
   // Limites d'utilisation
   "app.limits.tooltip":
     "Limites d'utilisation de ton forfait Claude (Pro, Max), telles que Claude Code les reçoit.\nLes chiffres ne se mettent à jour que pendant qu'une conversation tourne dans l'app.",
-  "app.limits.minutesAgo": "il y a {count} min",
-  "app.limits.hoursAgo": "il y a {count} h",
-  "app.limits.daysAgo": "il y a {count} j",
   "app.limits.label": "{label} :",
   "app.limits.percent": "{pct} %",
   "app.limits.reset": "remis à zéro",

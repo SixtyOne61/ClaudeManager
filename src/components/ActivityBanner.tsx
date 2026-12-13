@@ -15,7 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { watchPtyOutput } from "../pty";
 import { parseActivityLine, type ActivityLine } from "../activityLine";
-import { locale, t } from "../i18n";
+import { t } from "../i18n";
+import { formatTokens } from "../format";
 
 /** Intervalle entre deux mises à jour du bandeau (4 par seconde au plus). */
 const TICK_MS = 250;
@@ -31,12 +32,6 @@ function duration(s: number): string {
   if (s < 60) return t("conversation.activity.seconds", { seconds: s });
   const minutes = Math.floor(s / 60);
   return t("conversation.activity.minutes", { minutes, seconds: String(s % 60).padStart(2, "0") });
-}
-
-function tokenCount(n: number): string {
-  if (n < 1_000) return String(n);
-  if (n < 1_000_000) return `${(n / 1_000).toLocaleString(locale(), { maximumFractionDigits: n < 10_000 ? 1 : 0 })} k`;
-  return `${(n / 1_000_000).toLocaleString(locale(), { maximumFractionDigits: 1 })} M`;
 }
 
 export function ActivityBanner({ sessionId }: { sessionId: string }) {
@@ -80,7 +75,7 @@ export function ActivityBanner({ sessionId }: { sessionId: string }) {
   const parts = [duration(seconds)];
   if (line?.tokens) {
     const key = line.tokens.direction === "up" ? "conversation.activity.tokensUp" : "conversation.activity.tokensDown";
-    parts.push(t(key, { tokens: tokenCount(line.tokens.count) }));
+    parts.push(t(key, { tokens: formatTokens(line.tokens.count) }));
   }
   return (
     <div

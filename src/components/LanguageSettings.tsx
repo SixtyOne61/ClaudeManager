@@ -5,10 +5,10 @@
 // fermée ; la langue est choisie automatiquement quand elle se termine sans erreur.
 
 import { useEffect, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { Languages, Trash2, X } from "lucide-react";
 import { api, errorMessage, type Config, type LanguageInfo } from "../api";
 import { BUILT_IN, SOURCE_LANGUAGE, isBuiltIn, resolveLanguage, t } from "../i18n";
+import { confirmWarning } from "../confirm";
 import {
   cancelTranslation,
   clearTranslationJob,
@@ -68,12 +68,7 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
   };
 
   const remove = async (l: LanguageInfo) => {
-    const ok = await ask(t("settings.language.deleteConfirm", { name: l.name }), {
-      title: t("settings.language.deleteTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("settings.language.deleteConfirm", { name: l.name }), t("settings.language.deleteTitle"), t("common.delete"));
     if (!ok) return;
     try {
       await api.languageDelete(l.code);

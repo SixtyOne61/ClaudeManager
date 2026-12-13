@@ -1,6 +1,5 @@
-// Petites fonctions utilitaires : couleurs, dates, noms.
+// Petites fonctions utilitaires : plateforme, couleurs, chemins de worktree, identifiants.
 
-import { locale, t } from "./i18n";
 import type { Config, ProjectInfo } from "./api";
 
 /** Vrai sous macOS. */
@@ -56,36 +55,12 @@ export function colorStyle(color: string | null | undefined): React.CSSPropertie
   return { background: color, color: fg, ["--fg-muted" as string]: fg === "#ffffff" ? "rgba(255,255,255,.75)" : "rgba(17,24,39,.7)" };
 }
 
-/** Nom affiché d'un projet : nom personnalisé, sinon dernier dossier du chemin. */
-export function projectName(p: ProjectInfo, cfg: Config | null): string {
-  const custom = cfg?.projects[p.key]?.displayName?.trim();
-  if (custom) return custom;
-  if (p.path) {
-    const parts = p.path.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] ?? p.path;
-  }
-  return p.key;
-}
+/** `n` arrondi et ramené dans [min, max]. */
+export const clampInt = (n: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, n)));
 
-/** Date et heure dans la langue de l'interface. */
-export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return t("common.dateUnknown");
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }).format(d);
-}
-
-/** « à l'instant », « il y a 3 h », « hier », « il y a 5 j », puis la date (langue de l'interface). */
-export function relativeDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "—";
-  const diff = (Date.now() - d.getTime()) / 1000;
-  if (diff < 60) return t("common.justNow");
-  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: "auto", style: "short" });
-  if (diff < 3600) return rtf.format(-Math.floor(diff / 60), "minute");
-  if (diff < 86400) return rtf.format(-Math.floor(diff / 3600), "hour");
-  if (diff < 30 * 86400) return rtf.format(-Math.floor(diff / 86400), "day");
-  return new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(d);
+/** Projet listé : non archivé, et temporaire seulement si le réglage les montre. */
+export function projectShown(p: ProjectInfo, config: Config): boolean {
+  return !config.projects[p.key]?.archived && (!p.isTemp || config.showTempProjects);
 }
 
 export function newId(): string {

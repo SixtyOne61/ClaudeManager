@@ -17,6 +17,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { Config } from "./api";
+import { clampInt } from "./util";
 
 export const SLEEP_MINUTES_MIN = 5;
 export const SLEEP_MINUTES_MAX = 24 * 60;
@@ -24,7 +25,7 @@ export const SLEEP_MINUTES_MAX = 24 * 60;
 /** Délai avant la mise en veille d'un onglet inactif, ou null si le réglage est coupé. */
 function sleepDelayMs(config: Config | null | undefined): number | null {
   if (!config?.sleepIdleTabs) return null;
-  return Math.min(SLEEP_MINUTES_MAX, Math.max(SLEEP_MINUTES_MIN, config.sleepIdleMinutes)) * 60_000;
+  return clampInt(config.sleepIdleMinutes, SLEEP_MINUTES_MIN, SLEEP_MINUTES_MAX) * 60_000;
 }
 
 /** Membre d'un hub non archivé : les autres conversations lui écrivent, elle doit rester lancée. */

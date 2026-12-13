@@ -7,11 +7,11 @@
 // L'app n'écrit un fichier d'agent que sur Enregistrer ou Supprimer ; le backend conserve tout ce
 // que l'éditeur ne connaît pas (src-tauri/src/review/agents.rs).
 
-import { ask } from "@tauri-apps/plugin-dialog";
 import { ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, errorMessage, type ReviewerAgent, type ReviewerAgentVcs } from "../../api";
+import { api, errorMessage, isUiError, type ReviewerAgent, type ReviewerAgentVcs } from "../../api";
 import { t } from "../../i18n";
+import { confirmWarning } from "../../confirm";
 import {
   agentFormOf,
   formFields,
@@ -51,9 +51,7 @@ type Notice = { kind: "info" | "error"; text: string; conflict?: boolean };
 const MODEL_CHOICES: ModelChoice[] = ["inherit", "opus", "sonnet", "haiku", "other"];
 
 /** Erreur codée `review.agentChanged` du backend (fichier modifié ailleurs). */
-function isConflict(e: unknown): boolean {
-  return String(e).includes('"uiError":"review.agentChanged"');
-}
+const isConflict = (e: unknown) => isUiError(e, "review.agentChanged");
 
 /** Ce que l'app a fait dans Perforce (changelist par défaut), ou null hors p4. */
 function vcsNotice(vcs: ReviewerAgentVcs): Notice | null {
@@ -176,12 +174,7 @@ export function ReviewerAgentsEditor(props: {
       setNotice({ kind: "error", text: errorMessage(e) });
       return;
     }
-    const ok = await ask(t("review.agents.deleteConfirm", { name: a.name, path: a.path }), {
-      title: t("review.agents.deleteTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("review.agents.deleteConfirm", { name: a.name, path: a.path }), t("review.agents.deleteTitle"), t("common.delete"));
     if (!ok) return;
     try {
       const vcs = await api.deleteReviewerAgent(a.path, fingerprint);

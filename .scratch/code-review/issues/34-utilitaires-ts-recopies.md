@@ -1,6 +1,6 @@
 # Petits utilitaires TS recopiés et composants servant de bibliothèques
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: basse — CONFIRMÉ
 Lignes supprimables: ~150
 
@@ -23,3 +23,7 @@ Lignes supprimables: ~150
 
 ## Piste
 `format.ts` (jetons, âges, usd, noms), `async.ts` (sleep, readWithRetry), `screen.ts` (unframe, touches). Les composants n'exportent plus que des composants.
+
+## Fait
+- `format.ts` (jetons, usd, dates, durées, `baseName`, `projectLabel`/`projectName`), `async.ts` (`sleep`, `readWithRetry` avec abandon), `screen.ts` (`BOX_TOP`, `unframe`, touches, `moveKeys`), `prefs.ts` (`readPref`/`loadPref`/`savePref`), `confirm.ts` (`confirmWarning`, 19 appels), `scrollFocus.ts` (`scrollAndFlash`, `useScrollToFocus`), `components/PromptCard.tsx`, `clampInt` et `projectShown` (util.ts), `sortBySessionOrder` (tabGroups.ts).
+- Rendus unifiés : jetons au format compact Intl partout (bandeau d'activité et pied compris) ; ancienneté des limites via `relativeDate` (clés `app.limits.*Ago` supprimées) ; relectures du `.jsonl` : 6 essais partout (l'analyse en faisait 5).

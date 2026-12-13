@@ -9,10 +9,11 @@
 // toujours possible.
 
 import { useState } from "react";
-import { Check, Circle, CircleDot, Loader2, MessageCircleQuestion, PenLine, SendHorizontal, Square, SquareCheck, SquareTerminal } from "lucide-react";
+import { Check, Circle, CircleDot, MessageCircleQuestion, PenLine, SendHorizontal, Square, SquareCheck } from "lucide-react";
 import { isQuestionAnswered, setOtherText, toggleChoice, type AskQuestion, type QuestionAnswer } from "../questionPrompt";
 import { modKey } from "../util";
 import { t } from "../i18n";
+import { PromptCard } from "./PromptCard";
 
 interface Props {
   questions: AskQuestion[];
@@ -50,27 +51,36 @@ export function QuestionCard({ questions, other, phase, onSend, onCancel, onOpen
     if (!disabled && complete) onSend(answers);
   };
 
+  const status = phase === "reading" ? t("conversation.permission.reading") : phase === "sending" ? t("conversation.question.sending") : phase === "sent" ? t("conversation.permission.waiting") : null;
+
   return (
-    <div
+    <PromptCard
       className="permission-card question-card"
       role="dialog"
-      aria-label={t("conversation.question.label", { count: questions.length })}
-      tabIndex={-1}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !disabled) {
-          e.preventDefault();
-          onCancel();
-        } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+      label={t("conversation.question.label", { count: questions.length })}
+      icon={<MessageCircleQuestion size={14} />}
+      tool={questions.length > 1 ? t("conversation.question.progress", { answered, total: questions.length }) : null}
+      disabled={disabled}
+      onCancel={onCancel}
+      onKey={(e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
           e.preventDefault();
           send();
         }
       }}
+      status={status}
+      onOpenTerminal={onOpenTerminal}
+      actions={
+        <button
+          className="btn small primary"
+          onClick={send}
+          disabled={disabled || !complete}
+          title={complete ? t("conversation.question.sendTitle", { shortcut: modKey }) : t("conversation.question.sendIncomplete")}
+        >
+          <SendHorizontal size={13} /> {t("conversation.question.send", { count: questions.length })}
+        </button>
+      }
     >
-      <div className="permission-head">
-        <MessageCircleQuestion size={14} />
-        <span className="permission-label">{t("conversation.question.label", { count: questions.length })}</span>
-        {questions.length > 1 && <span className="permission-tool">{t("conversation.question.progress", { answered, total: questions.length })}</span>}
-      </div>
       <div className="question-list">
         {questions.map((q, i) => {
           const a = answers[i];
@@ -131,29 +141,6 @@ export function QuestionCard({ questions, other, phase, onSend, onCancel, onOpen
           );
         })}
       </div>
-      <div className="permission-foot">
-        {phase === "reading" && (
-          <span className="permission-status">
-            <Loader2 size={13} className="spin" /> {t("conversation.permission.reading")}
-          </span>
-        )}
-        {(phase === "sending" || phase === "sent") && (
-          <span className="permission-status">
-            <Loader2 size={13} className="spin" /> {t(phase === "sending" ? "conversation.question.sending" : "conversation.permission.waiting")}
-          </span>
-        )}
-        <button className="btn small ghost" onClick={onOpenTerminal} title={t("conversation.permission.openTerminalTitle")}>
-          <SquareTerminal size={13} /> {t("conversation.permission.openTerminal")}
-        </button>
-        <button
-          className="btn small primary"
-          onClick={send}
-          disabled={disabled || !complete}
-          title={complete ? t("conversation.question.sendTitle", { shortcut: modKey }) : t("conversation.question.sendIncomplete")}
-        >
-          <SendHorizontal size={13} /> {t("conversation.question.send", { count: questions.length })}
-        </button>
-      </div>
-    </div>
+    </PromptCard>
   );
 }

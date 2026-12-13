@@ -5,14 +5,15 @@
 // Les trois sous-onglets restent montés (les inactifs sont masqués) : un reviewer en cours de
 // création ou de modification, qui ne s'écrit que sur Enregistrer, survit à un changement d'onglet.
 
-import { ask } from "@tauri-apps/plugin-dialog";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/NumberSetting";
 import { t } from "../../i18n";
-import { projectName } from "../../util";
+import { confirmWarning } from "../../confirm";
+import { projectName } from "../../format";
 import { ReviewerAgentsEditor } from "./ReviewerAgentsEditor";
+import { loadPref, savePref } from "../../prefs";
 import {
   REVIEW_MAX_ITERATIONS_MAX,
   REVIEW_MAX_ITERATIONS_MIN,
@@ -37,16 +38,8 @@ const SECTIONS: Section[] = ["general", "reviewers", "projects"];
 const sectionLabel = (s: Section) =>
   s === "general" ? t("review.settings.section.general") : s === "reviewers" ? t("review.settings.section.reviewers") : t("review.settings.section.projects");
 const SECTION_PREF = "claudeManager.reviewSettingsSection";
+const loadSection = () => loadPref(SECTION_PREF, SECTIONS, "general");
 
-function loadSection(): Section {
-  try {
-    const v = localStorage.getItem(SECTION_PREF);
-    if (SECTIONS.includes(v as Section)) return v as Section;
-  } catch {
-    /* stockage indisponible */
-  }
-  return "general";
-}
 
 /** Ouverture depuis le menu de `/pair-review ` : section des reviewers, sur le projet de la conversation. */
 export interface ReviewersFocus {
@@ -97,11 +90,7 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
   const [section, setSection] = useState<Section>(() => (props.reviewers ? "reviewers" : loadSection()));
   const pickSection = (s: Section) => {
     setSection(s);
-    try {
-      localStorage.setItem(SECTION_PREF, s);
-    } catch {
-      /* stockage indisponible */
-    }
+    savePref(SECTION_PREF, s);
   };
   const project = projects.find((p) => p.key === projectKey) ?? null;
   const configured = projects.filter((p) => hasProjectReviewConfig(config, p.key));
@@ -122,12 +111,7 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
   }, [adding]);
 
   const clearProject = async (p: { key: string; name: string }) => {
-    const ok = await ask(t("review.settings.projectClearConfirm", { name: p.name }), {
-      title: t("review.settings.projectClearTitle"),
-      kind: "warning",
-      okLabel: t("common.delete"),
-      cancelLabel: t("common.cancel"),
-    });
+    const ok = await confirmWarning(t("review.settings.projectClearConfirm", { name: p.name }), t("review.settings.projectClearTitle"), t("common.delete"));
     if (!ok) return;
     onChange((c) => clearProjectReviewConfig(c, p.key));
     if (projectKey === p.key) setProjectKey("");

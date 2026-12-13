@@ -196,9 +196,6 @@ export default {
   // Usage limits
   "app.limits.tooltip":
     "Usage limits of your Claude plan (Pro, Max), as Claude Code receives them.\nThe figures only update while a conversation is running in the app.",
-  "app.limits.minutesAgo": "{count} min ago",
-  "app.limits.hoursAgo": "{count} h ago",
-  "app.limits.daysAgo": "{count} d ago",
   "app.limits.label": "{label}:",
   "app.limits.percent": "{pct}%",
   "app.limits.reset": "reset",
