@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// Gestionnaire de versions d'un projet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
@@ -181,21 +182,30 @@ pub fn detect(dir: &Path, forced: Option<Kind>) -> Repo {
     }
 }
 
+/// Durée de vie d'une détection « aucun gestionnaire » : elle peut venir d'un échec passager
+/// (`p4 info` sans réseau, serveur lent).
+const NONE_TTL: Duration = Duration::from_secs(60);
+
+type CacheKey = (String, Option<Kind>);
+
 /// Détections déjà faites, par dossier et choix forcé (`p4` interroge le serveur : on ne le
 /// refait pas à chaque appel).
 #[derive(Default)]
 pub struct VcsCache {
-    repos: Mutex<HashMap<(String, Option<Kind>), Repo>>,
+    /// Par (dossier, choix forcé) : détection et son heure.
+    repos: Mutex<HashMap<CacheKey, (Repo, Instant)>>,
 }
 
 impl VcsCache {
     pub fn get(&self, dir: &Path, forced: Option<Kind>) -> Repo {
         let key = (dir.to_string_lossy().to_lowercase(), forced);
-        if let Some(r) = self.repos.lock().unwrap().get(&key) {
+        if let Some((r, at)) = self.repos.lock().unwrap().get(&key)
+            && (r.kind != Kind::None || forced == Some(Kind::None) || at.elapsed() < NONE_TTL)
+        {
             return r.clone();
         }
         let repo = detect(dir, forced);
-        self.repos.lock().unwrap().insert(key, repo.clone());
+        self.repos.lock().unwrap().insert(key, (repo.clone(), Instant::now()));
         repo
     }
 

@@ -601,6 +601,8 @@ pub mod commands {
     pub fn review_cancel(app: AppHandle, author_id: String) -> Result<Review, String> {
         let mut r = load(&app, &author_id)?;
         r.phase = Phase::Cancelled;
+        // Fichiers « avant » du diff externe : comme à l'approbation.
+        let _ = vcs::external::clear_conversation(&author_id);
         save(&app, r)
     }
 

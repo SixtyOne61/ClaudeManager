@@ -4,7 +4,8 @@
 //! Deux rangements selon la version de Claude Code :
 //! - dossier compagnon `<conversation>/subagents/agent-<agentId>.jsonl` (versions récentes),
 //!   accompagné de `agent-<agentId>.meta.json` (`toolUseId` de l'appel, `agentType`,
-//!   `finished`) ; le résultat de l'appel porte aussi `toolUseResult.agentId` ;
+//!   `finished`, absent des anciennes versions) ; le résultat de l'appel porte aussi
+//!   `toolUseResult.agentId` ;
 //! - lignes `isSidechain: true` dans le `.jsonl` principal (anciennes versions) : le fil part
 //!   du message dont le texte est la consigne (`input.prompt`) de l'appel, puis suit
 //!   `parentUuid` (plusieurs sous-agents peuvent s'entremêler).
@@ -47,7 +48,8 @@ pub fn read(main: &Path, tool_use_id: &str) -> Subagent {
     }
     let dir = main.with_extension("").join("subagents");
     if let Some((file, meta)) = companion_by_meta(main, tool_use_id) {
-        let finished = meta.get("finished").and_then(Value::as_bool) == Some(true);
+        // Sans `finished` (anciennes versions) : fini si le `.jsonl` principal l'annonce.
+        let finished = meta.get("finished").and_then(Value::as_bool) == Some(true) || scan_main(main, tool_use_id).answered;
         let agent_type = meta.get("agentType").and_then(Value::as_str).map(str::to_string);
         return from_lines(read_lines(&file), agent_type, finished);
     }
@@ -107,7 +109,8 @@ struct MainInfo {
     agent_type: Option<String>,
     prompt: Option<String>,
     agent_id: Option<String>,
-    /// Le résultat de l'appel est écrit (sous-agent lancé au premier plan : fini).
+    /// Le sous-agent a fini : résultat de l'appel écrit (premier plan) ou `<task-notification>`
+    /// de fin reçue (arrière-plan).
     answered: bool,
     /// Lignes `isSidechain` du fichier principal (ancien format).
     sidechain: Vec<(u32, String, Value)>,
@@ -115,9 +118,16 @@ struct MainInfo {
 
 fn scan_main(main: &Path, tool_use_id: &str) -> MainInfo {
     let mut info = MainInfo::default();
+    let notification = format!("<tool-use-id>{tool_use_id}</tool-use-id>");
+    let mut notified = false;
     for (n, text) in read_lines(main) {
         let side = text.contains("\"isSidechain\":true") || text.contains("\"isSidechain\": true");
         if !side && !text.contains(tool_use_id) {
+            continue;
+        }
+        // Fin (ou échec, arrêt) d'un sous-agent lancé en arrière-plan.
+        if !side && text.contains("<task-notification>") && text.contains(&notification) {
+            notified = true;
             continue;
         }
         let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
@@ -145,6 +155,7 @@ fn scan_main(main: &Path, tool_use_id: &str) -> MainInfo {
             }
         }
     }
+    info.answered |= notified;
     info
 }
 
@@ -291,6 +302,22 @@ mod tests {
         assert!(s.found && !s.finished);
         assert_eq!(s.result, None);
         assert_eq!(kinds(&s)[1], "text:Je cherche.");
+    }
+
+    #[test]
+    fn background_agent_finished_by_notification() {
+        // `.meta.json` sans `finished` (ou absent) : la notification de fin du `.jsonl` principal compte.
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("s1.jsonl");
+        let note = r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>a1b2c3</task-id>\n<tool-use-id>toolu_A</tool-use-id>\n<status>completed</status>\n</task-notification>"},"uuid":"u3"}"#;
+        write(&main, &[MAIN_CALL, MAIN_ASYNC_RESULT, note]);
+        let subs = dir.path().join("s1").join("subagents");
+        write(&subs.join("agent-a1b2c3.jsonl"), &SUB[..3]);
+        assert!(read(&main, "toolu_A").finished);
+        std::fs::write(subs.join("agent-a1b2c3.meta.json"), r#"{"agentType":"Explore","toolUseId":"toolu_A"}"#).unwrap();
+        assert!(read(&main, "toolu_A").finished);
+        write(&main, &[MAIN_CALL, MAIN_ASYNC_RESULT]);
+        assert!(!read(&main, "toolu_A").finished);
     }
 
     #[test]

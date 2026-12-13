@@ -128,11 +128,13 @@ pub fn preview(path: &str, transcript: Option<&Path>) -> Preview {
 fn image_from_transcript(transcript: &Path, path: &str) -> Option<Preview> {
     let reader = BufReader::new(std::fs::File::open(transcript).ok()?);
     let mut found = None;
-    for line in reader.lines().map_while(Result::ok) {
+    for bytes in reader.split(b'\n').map_while(Result::ok) {
+        // UTF-8 invalide : ligne ignorée, la recherche continue.
+        let Ok(line) = std::str::from_utf8(&bytes) else { continue };
         if !line.contains("\"attachment\"") || !line.contains("\"base64\"") {
             continue;
         }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let a = &v["attachment"];
         if a["filename"].as_str() != Some(path) || a["content"]["type"].as_str() != Some("image") {
             continue;

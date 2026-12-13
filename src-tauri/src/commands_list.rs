@@ -343,13 +343,14 @@ fn read_json(path: &Path) -> Value {
 }
 
 /// `enabledPlugins` fusionné clé par clé : utilisateur, puis projet, puis local.
-pub fn enabled_plugins(claude_dir: &Path, cwd: &Path) -> BTreeMap<String, bool> {
+/// Sans dossier de conversation, seul le niveau utilisateur compte.
+pub fn enabled_plugins(claude_dir: &Path, cwd: Option<&Path>) -> BTreeMap<String, bool> {
     let mut map = BTreeMap::new();
-    let files = [
-        claude_dir.join("settings.json"),
-        cwd.join(".claude").join("settings.json"),
-        cwd.join(".claude").join("settings.local.json"),
-    ];
+    let mut files = vec![claude_dir.join("settings.json")];
+    if let Some(cwd) = cwd {
+        files.push(cwd.join(".claude").join("settings.json"));
+        files.push(cwd.join(".claude").join("settings.local.json"));
+    }
     for f in files {
         if let Some(obj) = read_json(&f).get("enabledPlugins").and_then(Value::as_object) {
             for (k, v) in obj {
@@ -368,7 +369,7 @@ fn same_path(a: &str, b: &Path) -> bool {
 }
 
 /// Dossiers des plugins installés et activés : `(identifiant, dossier)`.
-pub fn installed_enabled_plugins(claude_dir: &Path, cwd: &Path) -> Vec<(String, PathBuf)> {
+pub fn installed_enabled_plugins(claude_dir: &Path, cwd: Option<&Path>) -> Vec<(String, PathBuf)> {
     let enabled = enabled_plugins(claude_dir, cwd);
     let installed = read_json(&claude_dir.join("plugins").join("installed_plugins.json"));
     let Some(plugins) = installed.get("plugins").and_then(Value::as_object) else { return Vec::new() };
@@ -386,7 +387,7 @@ pub fn installed_enabled_plugins(claude_dir: &Path, cwd: &Path) -> Vec<(String, 
         // Installation de portée utilisateur, ou du projet de la conversation.
         let pick = list.iter().find(|i| {
             let scope = i.get("scope").and_then(Value::as_str).unwrap_or("user");
-            scope == "user" || i.get("projectPath").and_then(Value::as_str).is_some_and(|p| project_dirs(cwd).iter().any(|d| same_path(p, d)))
+            scope == "user" || i.get("projectPath").and_then(Value::as_str).is_some_and(|p| cwd.is_some_and(|c| project_dirs(c).iter().any(|d| same_path(p, d))))
         });
         if let Some(path) = pick.and_then(|i| i.get("installPath")).and_then(Value::as_str) {
             let p = PathBuf::from(path);
@@ -505,8 +506,8 @@ pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
         }
     }
     // Plugins.
-    let enabled = cwd.map(|c| enabled_plugins(claude_dir, c)).unwrap_or_else(|| enabled_plugins(claude_dir, Path::new("")));
-    let mut plugins = cwd.map(|c| installed_enabled_plugins(claude_dir, c)).unwrap_or_else(|| installed_enabled_plugins(claude_dir, Path::new("")));
+    let enabled = enabled_plugins(claude_dir, cwd);
+    let mut plugins = installed_enabled_plugins(claude_dir, cwd);
     for dir in skill_plugins {
         let manifest = read_json(&dir.join(".claude-plugin").join("plugin.json"));
         let name = manifest.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());

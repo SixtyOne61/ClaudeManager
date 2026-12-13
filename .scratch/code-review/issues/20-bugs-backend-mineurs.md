@@ -1,6 +1,6 @@
 # Petits bugs backend (cas limites)
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: basse
 Lignes supprimables: 0
 

@@ -154,8 +154,7 @@ impl Scanner {
     /// Construit un [`ProjectInfo`] (utilisé aussi pour les projets sans conversation).
     pub fn make_project(key: String, path: Option<String>, sessions: Vec<SessionInfo>) -> ProjectInfo {
         let exists = path.as_deref().is_some_and(|p| Path::new(p).is_dir());
-        let lower = path.as_deref().unwrap_or(&key).to_lowercase();
-        let is_temp = lower.contains(r"\appdata\local\temp") || lower.contains("-appdata-local-temp");
+        let is_temp = is_temp_project(path.as_deref(), &key, temp_roots());
         let last_activity = sessions.first().and_then(|s| s.updated_at.clone());
         ProjectInfo { key, path, exists, is_temp, last_activity, sessions }
     }
@@ -267,9 +266,55 @@ fn group_worktrees(by_key: HashMap<String, Vec<SessionInfo>>) -> HashMap<String,
     out
 }
 
+/// Dossiers temporaires du système : `temp_dir()`, `%LOCALAPPDATA%\\Temp` (si `TEMP` est en nom court),
+/// `/tmp`, et leur forme `/private/...` sur macOS.
+fn temp_roots() -> &'static [String] {
+    static ROOTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let mut roots = vec![std::env::temp_dir().to_string_lossy().into_owned()];
+        if cfg!(windows) {
+            roots.extend(dirs::data_local_dir().map(|d| d.join("Temp").to_string_lossy().into_owned()));
+        } else {
+            roots.push("/tmp".into());
+        }
+        let private: Vec<String> = roots.iter().filter(|r| r.starts_with("/var/") || r.starts_with("/tmp")).map(|r| format!("/private{r}")).collect();
+        roots.extend(private);
+        roots
+    })
+}
+
+/// Le projet est-il dans un dossier temporaire ? Compare le chemin réel s'il est connu,
+/// sinon le nom de dossier encodé, à chacun des `roots`.
+fn is_temp_project(path: Option<&str>, key: &str, roots: &[String]) -> bool {
+    let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    match path {
+        Some(p) => {
+            let p = norm(p);
+            roots.iter().map(|r| norm(r)).any(|r| !r.is_empty() && (p == r || p.starts_with(&format!("{r}/"))))
+        }
+        None => {
+            let k = key.to_lowercase();
+            roots.iter().map(|r| encode_project_path(&norm(r))).any(|r| !r.is_empty() && (k == r || k.starts_with(&format!("{r}-"))))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_temp_projects() {
+        let win = vec![r"C:\Users\a\AppData\Local\Temp\".to_string()];
+        assert!(is_temp_project(Some(r"c:\users\a\appdata\local\temp\x"), "k", &win));
+        assert!(is_temp_project(None, "C--Users-a-AppData-Local-Temp-x", &win));
+        assert!(!is_temp_project(Some(r"C:\Users\a\AppData\Local\Temporaire"), "k", &win));
+        let mac = vec!["/var/folders/ab/T/".to_string(), "/tmp".to_string(), "/private/var/folders/ab/T/".to_string()];
+        assert!(is_temp_project(Some("/private/var/folders/ab/T/proj"), "k", &mac));
+        assert!(is_temp_project(Some("/tmp/proj"), "k", &mac));
+        assert!(is_temp_project(None, "-private-var-folders-ab-T-proj", &mac));
+        assert!(!is_temp_project(Some("/home/u/proj"), "k", &mac));
+    }
 
     #[test]
     fn remembers_messaging_names_in_the_cache_file() {

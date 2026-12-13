@@ -279,7 +279,46 @@ pub fn on_hook(input: &str, now: u64) {
     let (Some(session_id), Some(event), Some(tool), Some(cwd)) = (h.session_id, h.hook_event_name, h.tool_name, h.cwd) else { return };
     let Some(act) = action(&event, &tool, &h.tool_input, |p| Path::new(p).is_file()) else { return };
     let app_dir = AppPaths::detect().app_dir;
+    // Hooks parallèles d'une même conversation (sous-agents) : un seul crée la changelist.
+    let _lock = SessionLock::acquire(&app_dir, &session_id);
     run(&app_dir, &session_id, &cwd, h.transcript_path.as_deref(), act, now, |cwd| super::detect(Path::new(cwd), forced_kind(cwd)));
+}
+
+/// Verrou de l'état d'une conversation entre processus de hook : fichier `<session>.lock`
+/// créé en exclusif, supprimé à la fin. Un verrou de plus de 30 s est abandonné (hook tué).
+struct SessionLock(PathBuf);
+
+impl SessionLock {
+    /// Attend le verrou au plus 15 s ; au-delà, le hook continue sans (mieux vaut un doublon
+    /// de changelist qu'un fichier non ouvert).
+    fn acquire(app_dir: &Path, session_id: &str) -> Option<Self> {
+        let path = file(app_dir, session_id)?.with_extension("lock");
+        let _ = std::fs::create_dir_all(dir(app_dir));
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(15) {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Some(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > std::time::Duration::from_secs(30)));
+                    if stale {
+                        let _ = std::fs::remove_file(&path);
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// Cœur de [`on_hook`], avec la détection injectée (tests).
