@@ -16,9 +16,10 @@ interface Props {
 
 export function ConfirmCard({ prompt, onAnswer, autoFocus }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
-  // Une réponse par boîte : un double clic n'envoie pas deux fois les touches.
+  // Une réponse par boîte : un double clic n'envoie pas deux fois les touches. Toute nouvelle
+  // lecture de l'écran (autre boîte, même titre ; curseur déplacé) rend la main.
   const [answered, setAnswered] = useState(false);
-  useEffect(() => setAnswered(false), [prompt.title]);
+  useEffect(() => setAnswered(false), [prompt]);
 
   useEffect(() => {
     if (autoFocus) rootRef.current?.querySelector<HTMLButtonElement>(".confirm-option")?.focus();

@@ -108,7 +108,15 @@ export async function launchRun(blockId: string, cols: number, rows: number) {
       },
       onExit: (code) => setState(blockId, runId, { kind: "exited", code }),
     });
+    const current = () => runs.get(blockId)?.runId === runId;
+    if (!current()) {
+      r.unsubscribe();
+      return;
+    }
     await invoke<PtyInfo>("run_integrated", { runId, lang: r.lang, code: r.code, cwd: r.cwd, cols, rows, onOutput: outputChannel(key) });
+    // Refermé ou arrêté pendant le lancement : `closeRun` / `stopRun` ont visé une clé pas encore
+    // enregistrée par le backend, le processus tournerait sans panneau.
+    if (!current() || r.state.kind !== "running") ptyApi.kill(key).catch(() => {});
   } catch (e) {
     r.unsubscribe?.();
     setState(blockId, runId, { kind: "error", message: errorMessage(e) });

@@ -101,6 +101,13 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
   const newLine = useNewMarker(sessionId, data.entries, data.exists !== null, active && !hidden, focused);
   const marker = useMemo(() => (newLine == null ? null : markerPosition(blocks, newLine)), [blocks, newLine]);
 
+  // Résultat de la recherche globale attendu (voir plus bas). Effet de mise en page, déclaré
+  // avant celui de la ligne « Nouveau » : celui-ci doit le voir dès le rendu qui l'apporte.
+  const pendingFocus = useRef<SearchFocus | null>(null);
+  useLayoutEffect(() => {
+    pendingFocus.current = focus ?? null;
+  }, [focus]);
+
   // Ligne posée en revenant : si elle est au-dessus de l'écran, on défile jusqu'à elle (lecture
   // reprise là où on l'avait laissée). Pas pendant qu'un résultat de recherche est attendu.
   useLayoutEffect(() => {
@@ -150,10 +157,6 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
   }, []);
 
   // Résultat de la recherche globale : défile jusqu'au message, dès qu'il est affiché.
-  const pendingFocus = useRef<SearchFocus | null>(null);
-  useEffect(() => {
-    pendingFocus.current = focus ?? null;
-  }, [focus]);
   useEffect(() => {
     const f = pendingFocus.current;
     const root = scrollRef.current;

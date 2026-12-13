@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-rea
 import { api, errorMessage, type Review, type ReviewSeverity, type ReviewSpeaker, type ReviewThread } from "../../api";
 import { t } from "../../i18n";
 import { renderMarkdown } from "../../markdown";
-import { enqueueAuthor, useAuthorQueue } from "./turns";
+import { enqueueAuthor, useAuthorQueue, type AuthorTask } from "./turns";
 
 const SPEAKER_KEY = {
   reviewer: "review.thread.reviewer",
@@ -24,7 +24,7 @@ const SEVERITY_LABEL = {
 /** Envoie le dernier message de l'utilisateur d'un fil à l'auteur (via sa file d'attente). */
 export function sendThreadToAuthor(review: Review, threadId: string): Promise<boolean> {
   return enqueueAuthor(review.authorId, review.cwd, {
-    threadId,
+    task: { kind: "thread", threadId },
     prompt: () => api.reviewThreadPrompt(review.authorId, threadId),
     record: (prompt) => api.reviewThreadReplyRead(review.authorId, threadId, prompt),
   });
@@ -35,8 +35,9 @@ export function ThreadView({ review, thread, onError }: { review: Review; thread
   const [open, setOpen] = useState(!resolved);
   const [text, setText] = useState("");
   const queue = useAuthorQueue(review.authorId);
-  const answering = queue.current === thread.id;
-  const waiting = queue.waiting.includes(thread.id);
+  const isThis = (x: AuthorTask | null) => x?.kind === "thread" && x.threadId === thread.id;
+  const answering = isThis(queue.current);
+  const waiting = queue.waiting.some(isThis);
   const locked = review.phase !== "diff";
 
   const send = async () => {

@@ -78,7 +78,7 @@ export function ApproveBar({ review, message, onBeforeApprove }: { review: Revie
 
   const askAuthor = (out: string) => {
     void enqueueAuthor(authorId, cwd, {
-      threadId: null,
+      task: { kind: "pushError" },
       prompt: () => api.reviewPushErrorPrompt(authorId, out),
       // La réponse se lit dans la conversation de l'auteur.
       record: async () => true,

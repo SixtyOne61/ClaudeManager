@@ -93,20 +93,28 @@ function ReviewScreen({ review }: { review: Review }) {
   const isP4 = review.change !== null;
   const locked = review.phase !== "diff";
 
+  // Seule la dernière lecture demandée s'applique (réglages changés, tour de l'auteur fini…).
+  const reloadGen = useRef(0);
   const reload = useCallback(() => {
+    const gen = ++reloadGen.current;
+    const latest = () => gen === reloadGen.current;
     setLoading(true);
     api
       .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[], review.queue ?? false)
       .then((f) => {
+        if (!latest()) return;
         setFiles(f);
         setError(null);
         // Le code a pu bouger : les fils suivent leurs lignes.
         return api.reviewReanchor(authorId, f.map((x) => x.path));
       })
-      .catch((e) => setError(errorMessage(e)))
-      .finally(() => setLoading(false));
+      .catch((e) => latest() && setError(errorMessage(e)))
+      .finally(() => latest() && setLoading(false));
   }, [cwd, review.change, review.queue, authorId, ignoreWs, fullFiles]);
   useEffect(reload, [reload]);
+  useEffect(() => () => void ++reloadGen.current, []);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
 
   const toggleIgnoreWs = () => {
     const next = !ignoreWs;
@@ -164,10 +172,10 @@ function ReviewScreen({ review }: { review: Review }) {
       if (a?.state === "running") wasRunning = true;
       else if (wasRunning) {
         wasRunning = false;
-        reload();
+        reloadRef.current();
       }
     });
-  }, [authorId, reload]);
+  }, [authorId]);
 
   const chooseMode = (m: Mode) => {
     setMode(m);
@@ -638,11 +646,11 @@ function CommitMessage({ review }: { review: Review }) {
   const [text, setText] = useState(saved);
   useEffect(() => setText(saved), [saved]);
   const queue = useAuthorQueue(authorId);
-  const asking = queue.current === "" || queue.waiting.includes(null);
+  const asking = queue.current?.kind === "commitMessage" || queue.waiting.some((x) => x.kind === "commitMessage");
 
   const ask = useCallback(() => {
     void enqueueAuthor(authorId, cwd, {
-      threadId: null,
+      task: { kind: "commitMessage" },
       prompt: () => api.reviewCommitRequest(authorId),
       record: async (prompt) => (await api.reviewCommitRead(authorId, prompt)) !== null,
     });

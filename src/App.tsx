@@ -963,7 +963,7 @@ export default function App() {
       // La parente : terminal arrêté et onglet fermé (son fichier va être déplacé), puis archivée.
       await killTerminal(sessionId).catch(() => {});
       releasedAt.current.set(sessionId, Date.now());
-      setTerminals((ts) => ts.filter((x) => x.sessionId !== sessionId));
+      dropTab(sessionId);
       setActiveTerminal((a) => (a === sessionId ? successorId : a));
       const done = await api.handoffFinish(parent.projectKey, sessionId, successorId);
       setConfig(done.config);
@@ -989,7 +989,7 @@ export default function App() {
 
   // Review de la file approuvée : l'onglet du reviewer (arrêté par la boucle) est retiré.
   closeReviewerTabRef.current = (reviewerId: string) => {
-    setTerminals((ts) => ts.filter((x) => x.sessionId !== reviewerId));
+    dropTab(reviewerId);
     setActiveTerminal((a) => (a === reviewerId ? null : a));
   };
   // Review approuvée : la conversation du reviewer est fermée et archivée (voir l'abonnement

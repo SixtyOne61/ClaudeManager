@@ -163,6 +163,7 @@ function ProjectViewImpl(props: Props) {
   useEffect(() => {
     if (!deep || query.trim().length < 2) {
       setDeepHits(null);
+      setSearching(false);
       return;
     }
     let cancelled = false;

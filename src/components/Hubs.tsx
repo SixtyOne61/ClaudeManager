@@ -297,8 +297,10 @@ export function HubDialog(props: {
   onClose: () => void;
 }) {
   const hubs = activeHubs(props.config);
-  const current = hubOf(props.config, props.sessionId);
-  const [hubId, setHubId] = useState<string>(current && !current.hub.archived ? current.hub.id : (hubs[0]?.id ?? NEW_HUB));
+  // Hub actuel ; un hub archivé ne compte pas (absent de la liste, rien à quitter ni à retirer).
+  const member = hubOf(props.config, props.sessionId);
+  const current = member && !member.hub.archived ? member : null;
+  const [hubId, setHubId] = useState<string>(current ? current.hub.id : (hubs[0]?.id ?? NEW_HUB));
   const [name, setName] = useState("");
   const target = hubs.find((h) => h.id === hubId) ?? null;
   const initialRole = (h: Hub | null): HubRole =>
@@ -356,7 +358,7 @@ export function HubDialog(props: {
             </label>
           ))}
           {demoted && <small>{t("hubs.dialog.demoted", { title: props.titleOf(demoted.conversationId) })}</small>}
-          {current && !current.hub.archived && target && current.hub.id !== target.id && <small>{t("hubs.dialog.willLeave", { name: current.hub.name })}</small>}
+          {current && target && current.hub.id !== target.id && <small>{t("hubs.dialog.willLeave", { name: current.hub.name })}</small>}
           {current && isNew && <small>{t("hubs.dialog.willLeave", { name: current.hub.name })}</small>}
         </div>
         <div className="modal-actions">

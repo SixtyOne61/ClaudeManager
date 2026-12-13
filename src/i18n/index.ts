@@ -88,6 +88,9 @@ function subscribe(f: () => void) {
   };
 }
 
+/** Appelle `f` à chaque changement de langue ; renvoie de quoi se désabonner. */
+export const onLanguageChange = subscribe;
+
 /** Langue courante ; le composant qui l'appelle se redessine quand elle change. */
 export function useLanguage(): string {
   return useSyncExternalStore(subscribe, () => language);

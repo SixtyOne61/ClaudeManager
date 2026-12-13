@@ -99,9 +99,12 @@ export async function talkOutcome(sessionId: string, cwd: string, prompt: string
 
 // ---- File d'attente de l'auteur -----------------------------------------------------------
 
+/** Ce que demande un échange : la réponse à un fil, le message de commit, la correction d'un push refusé. */
+export type AuthorTask = { kind: "thread"; threadId: string } | { kind: "commitMessage" } | { kind: "pushError" };
+
 export interface AuthorJob {
-  /** Fil concerné (affichage « l'auteur répond… » / « en attente »), ou null. */
-  threadId: string | null;
+  /** Affichage : « l'auteur répond… » / « en attente » sur le fil, « l'auteur rédige… »… */
+  task: AuthorTask;
   /** Message à taper. */
   prompt: () => Promise<string>;
   /** Fin du tour : lit et enregistre la réponse ; `true` quand elle a été trouvée. */
@@ -109,18 +112,18 @@ export interface AuthorJob {
 }
 
 interface QueueState {
-  current: string | null;
-  waiting: (string | null)[];
+  current: AuthorTask | null;
+  waiting: AuthorTask[];
 }
 
 const queues = new Map<string, { jobs: AuthorJob[]; busy: boolean; cwd: string }>();
 let states: ReadonlyMap<string, QueueState> = new Map();
 const listeners = new Set<() => void>();
 
-function publish(authorId: string, current: string | null) {
+function publish(authorId: string, current: AuthorTask | null) {
   const q = queues.get(authorId);
   const next = new Map(states);
-  next.set(authorId, { current, waiting: q?.jobs.map((j) => j.threadId) ?? [] });
+  next.set(authorId, { current, waiting: q?.jobs.map((j) => j.task) ?? [] });
   states = next;
   listeners.forEach((f) => f());
 }
@@ -160,7 +163,7 @@ async function drain(authorId: string) {
   q.busy = true;
   while (q.jobs.length) {
     const job = q.jobs.shift()!;
-    publish(authorId, job.threadId ?? "");
+    publish(authorId, job.task);
     let ok = false;
     try {
       const prompt = await job.prompt();

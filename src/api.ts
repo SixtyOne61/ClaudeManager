@@ -957,9 +957,12 @@ export function uiErrorText(raw: string): string | null {
   }
 }
 
-/** Titre de repli d'une conversation sans titre (« Session 1a2b3c4d », écrit par le backend) dans la langue de l'interface. */
-function localizeScan(r: ScanResult): ScanResult {
-  for (const p of r.projects)
-    for (const s of p.sessions) if (s.titleSource === "none") s.title = t("app.session.fallbackTitle", { id: s.id.slice(0, 8) });
-  return r;
+/**
+ * Titre de repli d'une conversation sans titre (« Session 1a2b3c4d », écrit par le backend) dans
+ * la langue de l'interface. Ne modifie pas `r` : rappelé par `scanStore` au changement de langue.
+ */
+export function localizeScan(r: ScanResult): ScanResult {
+  const localize = (s: SessionInfo): SessionInfo =>
+    s.titleSource === "none" && !s.provisional ? { ...s, title: t("app.session.fallbackTitle", { id: s.id.slice(0, 8) }) } : s;
+  return { ...r, projects: r.projects.map((p) => ({ ...p, sessions: p.sessions.map(localize) })) };
 }

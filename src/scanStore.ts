@@ -12,7 +12,8 @@
 // - mergeScan(prev, next)  partage des objets inchangés (pur, testé)
 
 import { useSyncExternalStore } from "react";
-import { api, type ProjectInfo, type ScanResult, type SessionInfo, type WorktreeInfo } from "./api";
+import { api, localizeScan, type ProjectInfo, type ScanResult, type SessionInfo, type WorktreeInfo } from "./api";
+import { onLanguageChange } from "./i18n";
 
 let current: ScanResult | null = null;
 const listeners = new Set<() => void>();
@@ -27,6 +28,11 @@ export function setScan(next: ScanResult) {
   current = merged;
   listeners.forEach((f) => f());
 }
+
+// Les titres de repli sont traduits à la lecture du scan : à retraduire quand la langue change.
+onLanguageChange(() => {
+  if (current) setScan(localizeScan(current));
+});
 
 /**
  * Relance le scan et applique sa réponse, sauf si un scan demandé après lui a déjà été
