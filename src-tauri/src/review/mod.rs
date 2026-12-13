@@ -46,11 +46,9 @@ pub struct ReviewSettings {
     pub enabled: bool,
     /// Pitch de base (`None` : [`DEFAULT_PITCH`]).
     pub base_pitch: Option<String>,
-    /// Nombre maximum d'itérations de la boucle automatique.
     pub max_iterations: u32,
     /// Modèle du reviewer (`--model`) ; `None` : [`DEFAULT_REVIEWER_MODEL`].
     pub model: Option<String>,
-    /// Réglages par clé de projet.
     pub projects: HashMap<String, ReviewProjectSettings>,
 }
 
@@ -83,7 +81,6 @@ impl ReviewSettings {
         }
     }
 
-    /// Ajout au pitch d'un projet, s'il en a un.
     fn addition_for(&self, project_key: &str) -> Option<&str> {
         self.projects.get(project_key).and_then(|p| p.pitch_addition.as_deref()).map(str::trim).filter(|s| !s.is_empty())
     }
@@ -98,7 +95,6 @@ impl ReviewSettings {
         self.addition_for(project_key).map(|extra| format!("{PROJECT_HEADING}\n{extra}")).unwrap_or_default()
     }
 
-    /// Commande de vérification d'un projet, s'il en a une.
     pub fn check_command_for(&self, project_key: &str) -> Option<String> {
         self.projects.get(project_key).and_then(|p| p.check_command.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
     }
@@ -520,7 +516,6 @@ pub mod commands {
         Ok(ReviewerTurn::Verdict { approved: v.approved(), open, review })
     }
 
-    /// Demande de reformatage au reviewer.
     #[tauri::command]
     pub fn review_reformat_message() -> &'static str {
         exchange::REFORMAT
@@ -692,7 +687,6 @@ pub mod commands {
         Ok(true)
     }
 
-    /// Résout ou rouvre un fil.
     #[tauri::command]
     pub fn review_set_resolved(app: AppHandle, author_id: String, thread_id: String, resolved: bool) -> Result<Review, String> {
         let mut r = load(&app, &author_id)?;

@@ -505,8 +505,6 @@ const CrossMessage = memo(function CrossMessage({ entry, result }: { entry: Mess
   );
 });
 
-// ---- Pièces jointes --------------------------------------------------------------------
-
 /** Pièce jointe en attente dans la zone de saisie. */
 interface Attachment {
   id: number;
@@ -534,8 +532,6 @@ async function savePastedImage(file: File): Promise<Attachment> {
   const path = await invoke<string>("save_pasted_image", new Uint8Array(await file.arrayBuffer()), { headers: { "x-ext": ext } });
   return { id: nextAttachmentId++, path, name: baseName(path), preview: await readDataUrl(file) };
 }
-
-// ---- Zone de saisie --------------------------------------------------------------------
 
 /**
  * Envoi refusé avec une explication pour l'utilisateur (ex. reviewer inconnu après

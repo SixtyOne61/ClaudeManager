@@ -162,10 +162,6 @@ fn list_files(root: &Path, archives: &[ArchiveEntry], from_ms: u64) -> Vec<Usage
     out
 }
 
-// ---------------------------------------------------------------------------
-// Rapport envoyé à l'interface
-// ---------------------------------------------------------------------------
-
 /// Jetons d'un jour : `tokens` comprend les sous-agents, `subagents` en est la part.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,10 +358,6 @@ impl UsageCache {
         report
     }
 }
-
-// ---------------------------------------------------------------------------
-// Coût d'une conversation depuis une date (coût d'une review)
-// ---------------------------------------------------------------------------
 
 /// Somme des réponses à partir de `from_ms` (comprise), une seule fois par `message.id`.
 fn sum_since<'a>(replies: impl IntoIterator<Item = &'a Reply>, from_ms: u64) -> Tokens {

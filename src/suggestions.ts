@@ -81,8 +81,6 @@ interface SuggestionsSnapshot {
   bySession: ReadonlyMap<string, readonly Suggestion[]>;
 }
 
-// ---- Règles : présentation ----------------------------------------------------------------
-
 /** Contexte rempli à N % (donnée `percent` de la règle « context »). */
 const percentOf = (s: Suggestion) => Math.round(Number(s.data.percent ?? s.level));
 
@@ -255,8 +253,6 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
   },
 };
 
-// ---- Réglages et « Ignorer » (fonctions pures sur la configuration) ------------------------
-
 /** Bornes du seuil (partagées avec suggestions.rs). */
 export const CONTEXT_THRESHOLD_MIN = rules.contextThreshold.min;
 export const CONTEXT_THRESHOLD_MAX = rules.contextThreshold.max;
@@ -316,8 +312,6 @@ export function dismissSuggestion(cfg: Config, s: Suggestion, at = Date.now()): 
   const other = s.rule === RULE_HUB ? hubSuggestionData(s).other : "";
   return other ? one(next, other, `${RULE_HUB}:${s.sessionId}`) : next;
 }
-
-// ---- Magasin -------------------------------------------------------------------------------
 
 const EMPTY: readonly Suggestion[] = [];
 let store: SuggestionsSnapshot = { contexts: new Map(), bySession: new Map() };
@@ -391,7 +385,6 @@ export function hasSuggestion(snap: SuggestionsSnapshot, ids: Iterable<string>):
   return false;
 }
 
-// ---- Bandeau « cache expiré » à la première frappe (côté interface) -------------------------
 // Le backend le montre à la reprise d'une conversation (`claude --resume`). Une conversation
 // restée ouverte n'est pas reprise : à la première frappe après l'expiration du cache, le même
 // bandeau (règle RULE_COLD_RESUME) est ajouté ici, s'il n'est pas déjà venu pour cette pause.

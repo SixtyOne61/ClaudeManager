@@ -137,10 +137,6 @@ pub fn record_from_statusline(app_dir: &Path, input: &Value) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Côté app
-// ---------------------------------------------------------------------------
-
 /// Dernier remplissage connu de chaque conversation, gardé en mémoire par l'app.
 #[derive(Default)]
 pub struct ContextStore(Mutex<HashMap<String, ContextInfo>>);

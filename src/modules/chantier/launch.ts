@@ -15,9 +15,7 @@ interface TemplateVars {
   ticket: string;
   /** Chemin relatif de la spec (dossier du lot s'il n'a pas de spec). */
   spec: string;
-  /** Titre du ticket. */
   title: string;
-  /** Titre du lot. */
   lot: string;
 }
 

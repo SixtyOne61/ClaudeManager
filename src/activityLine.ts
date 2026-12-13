@@ -40,7 +40,6 @@ const SECONDS_RE = /(?:^|[\s(·])(?:(\d+)\s*h\s*)?(?:(\d+)\s*m\s*)?(\d+)\s*s\b/;
 const TOKENS_RE = /([↑↓])\s*([\d][\d.,]*)\s*([kKmM])?\s*tokens?\b/;
 const INTERRUPT_RE = /esc to interrupt/i;
 
-/** Dernier indicateur d'activité de Claude Code dans `text`, ou null. */
 export function parseActivityLine(text: string): ActivityLine | null {
   let found: ActivityLine | null = null;
   for (const m of plainText(text).matchAll(LINE_RE)) {

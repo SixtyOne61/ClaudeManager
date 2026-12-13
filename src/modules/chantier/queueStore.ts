@@ -76,12 +76,10 @@ export function useQueues(): ReadonlyMap<string, TicketQueue> {
   return useSyncExternalStore(subscribeQueues, getAll);
 }
 
-/** File d'un projet (composants React). */
 export function useQueue(key: string): TicketQueue | undefined {
   return useQueues().get(key);
 }
 
-/** Conversation du ticket en cours d'une file, ou de son reviewer. */
 export function isQueueConversation(sessionId: string): boolean {
   for (const q of queues.values())
     if (q.items.some((it) => (it.state === "running" || it.state === "reviewing") && (it.sessionId === sessionId || it.review?.reviewerId === sessionId))) return true;

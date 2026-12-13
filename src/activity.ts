@@ -85,10 +85,6 @@ function set(sessionId: string, a: Activity | null) {
   changeListeners.forEach((f) => f(sessionId, prev, now));
 }
 
-/**
- * Appelé à chaque changement d'état de n'importe quelle conversation, masquée comprise, avec
- * l'état d'avant (notifications système, src/notifications.ts). Renvoie le désabonnement.
- */
 export function onActivityChange(f: (sessionId: string, prev: Activity | null, next: Activity | null) => void): () => void {
   ensureStarted();
   changeListeners.add(f);
@@ -101,7 +97,6 @@ function refreshVisible() {
   visible = hidden.size === 0 ? store : new Map([...store].filter(([id]) => !hidden.has(id)));
 }
 
-/** Affiche la conversation comme fermée (ou de nouveau selon son état), terminal ou pas. */
 export function setActivityHidden(sessionId: string, hide: boolean) {
   if (hidden.has(sessionId) === hide) return;
   const next = new Set(hidden);
@@ -130,18 +125,15 @@ function subscribeAll(f: () => void) {
   };
 }
 
-/** États de toutes les conversations actives ; le composant se redessine à chaque changement. */
 export function useActivities(): ReadonlyMap<string, Activity> {
   return useSyncExternalStore(subscribeAll, () => visible);
 }
 
-/** État actuel d'une conversation ; null : fermée (pas de terminal intégré qui tourne). */
 export function getActivity(sessionId: string): Activity | null {
   ensureStarted();
   return store.get(sessionId) ?? null;
 }
 
-/** Appelé à chaque changement d'état de la conversation. Renvoie la fonction de désabonnement. */
 export function subscribeActivity(sessionId: string, f: (a: Activity | null) => void): () => void {
   ensureStarted();
   let subs = perSession.get(sessionId);
@@ -181,7 +173,6 @@ export function activityDisplay(a: Activity | null | undefined): ActivityDisplay
   return "yours";
 }
 
-/** L'agent attend une permission ou la réponse à une question (pas une simple fin de tour). */
 export function isAwaitingPermission(a: Activity | null | undefined): boolean {
   return a?.state === "waiting" && (a.kind === "permission" || a.kind === "question");
 }

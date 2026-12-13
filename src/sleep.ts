@@ -38,7 +38,6 @@ export function keptAwake(config: Config | null | undefined, sessionId: string):
   return config?.conversations[sessionId]?.keepAwake === true;
 }
 
-/** Coche ou décoche « Garder éveillé » pour une conversation. */
 export function setKeepAwake(config: Config, sessionId: string, value: boolean): Config {
   const { keepAwake: _, ...rest } = config.conversations[sessionId] ?? {};
   const prefs = value ? { ...rest, keepAwake: true } : rest;

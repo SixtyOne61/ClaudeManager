@@ -63,7 +63,6 @@ interface Props {
   onOpenConversation: (sessionId: string) => void;
   /** Titre d'une conversation (null : inconnue), pour le menu des conversations d'un ticket. */
   titleOf: (sessionId: string) => string | null;
-  /** Revient à la vue du projet. */
   onBack: () => void;
   onError: (e: unknown) => void;
 }
@@ -177,7 +176,6 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
 
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
 
-  // File de tickets du projet.
   const queue = useQueue(project.key);
   const queueOptions = queue?.options ?? newQueue(queueDefaults(config)).options;
   const queueLot = (lot: Lot) => updateQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
@@ -433,7 +431,6 @@ function TicketGroup({
   );
 }
 
-/** Icône d'état d'un ticket. */
 function TicketIcon({ ticket: tk }: { ticket: Ticket }) {
   if (tk.group === "wontfix") return <Ban size={14} className="chantier-ticket-icon wontfix" />;
   if (tk.group === "done") return <CircleCheck size={14} className="chantier-ticket-icon done" />;

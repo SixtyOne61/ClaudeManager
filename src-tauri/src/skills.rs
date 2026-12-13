@@ -98,8 +98,6 @@ pub enum Verdict {
     New { name: String, description: String, summary: String, confidence: u8 },
 }
 
-// ---- Fichier ------------------------------------------------------------------------------
-
 /// Propositions gardées en mémoire, et leur fichier.
 pub struct SkillStore {
     path: PathBuf,
@@ -129,8 +127,6 @@ impl SkillStore {
         Ok(r)
     }
 }
-
-// ---- Règles -------------------------------------------------------------------------------
 
 /// Retire les occurrences de plus de `window_days` jours ; une proposition en attente qui
 /// n'en a plus disparaît (refusées et créées sont gardées).
@@ -243,8 +239,6 @@ pub fn proposed_scope(p: &Proposal) -> Option<String> {
 pub fn project_of(cwd: &str) -> String {
     crate::worktrees::detect(cwd).map(|(parent, _)| parent).unwrap_or_else(|| cwd.to_string())
 }
-
-// ---- Question et réponse ------------------------------------------------------------------
 
 /// Question tapée dans la conversation. `skills` : skills et commandes déjà disponibles
 /// (noms) ; `used` : skills que l'agent a lancés pendant la conversation ; les propositions
@@ -360,8 +354,6 @@ pub fn read_verdict(transcript: &Path, prompt: &str) -> Option<Verdict> {
     parse_verdict(&last_reply(&entries, prompt)?)
 }
 
-// ---- Analyser ou non ----------------------------------------------------------------------
-
 /// L'utilisateur a lui-même tapé une commande `/…` qui n'est pas une commande intégrée
 /// (`builtins` : leurs noms, sans `/`) : la tâche est déjà outillée. Les skills lancés par
 /// l'agent de lui-même ne comptent pas ici (souvent sans rapport avec la demande : TDD,
@@ -425,8 +417,6 @@ pub fn creation_message(p: &Proposal, project_scope: bool) -> String {
     out.push_str("\n\nRelis avec moi ce qui ne se devine pas (étapes, conventions, pièges) avant d'écrire le skill.");
     out
 }
-
-// ---- Liste pour l'interface ---------------------------------------------------------------
 
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]

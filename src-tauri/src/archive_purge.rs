@@ -15,12 +15,10 @@ pub(crate) const DAYS_MAX: u32 = 3650;
 
 use crate::fsutil::DAY_MS;
 
-/// Date avant laquelle une archive est expirée.
 pub fn cutoff(now: u64, days: u32) -> u64 {
     now.saturating_sub(u64::from(days.clamp(DAYS_MIN, DAYS_MAX)) * DAY_MS)
 }
 
-/// Conversations archivées avant `cutoff`, à mettre à la Corbeille.
 pub fn expired_conversations(cfg: &Config, cutoff: u64) -> Vec<ArchiveEntry> {
     cfg.archives.iter().filter(|a| a.archived_at < cutoff).cloned().collect()
 }

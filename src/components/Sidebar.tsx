@@ -107,13 +107,11 @@ interface Props {
   onConfigChange: (change: (c: Config) => Config) => void;
   /** Nouvelle conversation dans le terminal intégré, rangée dans la section (null = section par défaut). */
   onNewConversation: (project: ProjectInfo, sectionId: string | null) => void;
-  /** Ouvre les réglages. */
   onSettings?: () => void;
   /** Ouvre la fenêtre « Skills proposés ». */
   onSkills?: () => void;
   /** Projets (clés) qui ont un chantier, module Chantier actif : icône vers la vue Chantier. */
   boardProjects?: ReadonlySet<string>;
-  /** « + Hub » : crée un hub. */
   onAddHub: () => void;
   /** Actions sur les hubs (onglet Hubs). */
   hubActions: HubActions;

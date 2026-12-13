@@ -52,8 +52,6 @@ export function parseUnified(diff: string | undefined): DiffRow[] {
   return rows;
 }
 
-// ---- Surlignage des mots modifiés dans une ligne ------------------------------------------
-
 const TOKEN = /\s+|\w+|[^\w\s]/g;
 /** Au-delà, la comparaison coûterait trop cher : la ligne n'est pas surlignée. */
 const MAX_TOKENS = 300;

@@ -142,7 +142,6 @@ pub struct ThreadMessage {
     pub at: u64,
 }
 
-/// Un fil de commentaire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Thread {
@@ -184,7 +183,6 @@ impl Thread {
     }
 }
 
-/// Une review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Review {
@@ -265,7 +263,6 @@ pub fn save(app_dir: &Path, r: &Review) -> Result<(), String> {
     crate::fsutil::write_atomic(&path, &data).map_err(|e| e.to_string())
 }
 
-/// Toutes les reviews enregistrées.
 pub fn list(app_dir: &Path) -> Vec<Review> {
     let Ok(entries) = std::fs::read_dir(reviews_dir(app_dir)) else { return Vec::new() };
     entries

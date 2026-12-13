@@ -18,9 +18,7 @@ interface Props {
   config: Config;
   onRestore: (a: ArchiveEntry) => void;
   onTrash: (a: ArchiveEntry) => void;
-  /** Restaure un projet archivé et les conversations archivées avec lui. */
   onRestoreProject: (key: string, name: string) => void;
-  /** Restaure un hub archivé et les conversations archivées avec lui. */
   onRestoreHub: (hub: Hub) => void;
   /** Archive ouverte depuis la recherche globale : mise en évidence. */
   focus?: SearchFocus | null;

@@ -372,7 +372,6 @@ export default function App() {
     return null;
   };
 
-  // ---- Module Chantier ----------------------------------------------------------------------
   // Projets qui ont un chantier (`.scratch/` avec un lot) : icône dans la barre latérale, entrée
   // du menu du projet et de la palette. Relu à chaque scan ; rien quand le module est désactivé.
   const boardEnabled = chantierEnabled(config);
@@ -449,7 +448,6 @@ export default function App() {
     setSelection((sel) => (sel?.kind === "hub" && !activeHubs(config).some((h) => h.id === sel.id) ? null : sel));
   }, [config]);
 
-  // ---- Module Review ----------------------------------------------------------------------
   // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre. Review de la file du
   // Chantier : pas de fenêtre ; approuvée, son reviewer (déjà arrêté par la boucle) perd son onglet.
   const closeReviewerTabRef = useRef<(reviewerId: string) => void>(() => {});
@@ -510,8 +508,6 @@ export default function App() {
   const boardProject = selection?.kind === "chantier" && boardEnabled ? projects.get(selection.key) : undefined;
   dialogOpen.current = dialog !== null;
 
-  // ---- Actions sur les projets / catégories -------------------------------------------
-
   const setProjectPref = (key: string, patch: Partial<Config["projects"][string]>) =>
     updateConfig((c) => ({ ...c, projects: { ...c.projects, [key]: { ...c.projects[key], ...patch } } }));
 
@@ -551,8 +547,6 @@ export default function App() {
       .then(() => toast(sessionId ? t("app.launch.resume") : t("app.launch.new")))
       .catch(showError);
   };
-
-  // ---- Terminal intégré ----------------------------------------------------------------
 
   /**
    * Ouvre (ou affiche) la conversation dans un onglet du terminal intégré. Déjà ouverte
@@ -903,8 +897,6 @@ export default function App() {
     },
   };
 
-  // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
-
   /** Nom affiché d'un projet par sa clé (la clé elle-même si le projet n'est plus listé). */
   const projectLabel = (key: string): string => {
     const p = projects.get(key);
@@ -1046,8 +1038,6 @@ export default function App() {
     if (found) openInTerminal(found.s, found.p.path);
     else toast(t("app.conversationMissing"), true);
   };
-
-  // ---- Archives / Corbeille -------------------------------------------------------------
 
   /**
    * Exécute une action sur une session ; si le backend signale une session peut-être
@@ -1233,8 +1223,6 @@ export default function App() {
     }
   };
 
-  // ---- Hubs (voir src/hubs.ts) ------------------------------------------------------------
-
   /** Modification des hubs par le backend (règles garanties côté Rust). */
   const hubCall = async (run: () => Promise<Config>) => {
     try {
@@ -1386,8 +1374,6 @@ export default function App() {
     },
   });
 
-  // ---- Propositions de skills (module Skills, src/modules/skills/) -------------------------------------
-
   /** Fenêtre « Skills proposés » : son ouverture compte comme une revue (le rappel disparaît). */
   const openSkills = () => {
     setDialog({ kind: "skills" });
@@ -1427,8 +1413,6 @@ export default function App() {
     api.skillsSetStatus(proposal.id, "refused").catch(showError).finally(refreshSkills);
   };
 
-  // ---- Recherche globale ------------------------------------------------------------------
-
   /** Ouvre une conversation trouvée : son projet (ou les archives) avec la conversation repérée. */
   const openSearchResult = (s: SessionHits, hit: SearchHit | undefined) => {
     const archived = s.archived || !projects.has(s.projectKey);
@@ -1444,8 +1428,6 @@ export default function App() {
     setSearchOpen(false);
     setActiveTerminal(null);
   };
-
-  // ---- Navigation (barre latérale, palette de commandes) --------------------------------
 
   /** Affiche une vue de la zone principale (projet, hub, archives, usage). */
   const selectView = (s: Selection) => {
@@ -1515,8 +1497,6 @@ export default function App() {
       .map((p) => ({ id: `project:${p.key}`, kind: "project", label: nameOf.get(p.key)!, hint: p.path ?? undefined, run: () => selectView({ kind: "project", key: p.key }) }));
     return [...opened, ...actions, ...others, ...projectCommands];
   };
-
-  // ---- Rendu ----------------------------------------------------------------------------
 
   // Projet courant de la barre latérale : celui de la conversation affichée, sinon le projet sélectionné.
   const activeProject =

@@ -22,8 +22,6 @@ export function parsePairReview(text: string): PairReviewCommand | null {
   return { agent: agent || null };
 }
 
-// ---- Menu des reviewers (src/modules/review/ReviewerMenu.tsx) ------------------------------
-
 /**
  * Le texte saisi ouvre-t-il le menu des reviewers ? Oui si ce qui précède le curseur est
  * `/pair-review ` suivi d'un nom en cours de frappe (sans autre espace). Renvoie le nom tapé

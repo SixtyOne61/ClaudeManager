@@ -541,7 +541,6 @@ pub struct OpenedAgent {
     pub fingerprint: String,
 }
 
-/// Lit un fichier d'agent pour l'éditeur.
 pub fn open(path: &Path) -> Result<OpenedAgent, String> {
     let bytes = read_checked(path, None)?;
     let text = String::from_utf8(bytes.clone()).map_err(|e| ui_err("review.agentReadFailed", json!({ "path": path.to_string_lossy(), "detail": e.to_string() })))?;

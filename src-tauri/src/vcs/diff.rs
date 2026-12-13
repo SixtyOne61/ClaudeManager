@@ -46,7 +46,6 @@ pub fn with_header(path: &str, body: &str) -> String {
     format!("--- a/{path}\n+++ b/{path}\n{hunks}")
 }
 
-/// Le diff a-t-il au moins un bloc `@@` ?
 pub fn has_hunks(diff: &str) -> bool {
     diff.lines().any(|l| l.starts_with("@@"))
 }

@@ -33,10 +33,6 @@ const EXCERPT_AFTER: usize = 110;
 /// qu'une nouvelle commence (l'utilisateur tape encore).
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-// ---------------------------------------------------------------------------
-// Résultats envoyés à l'interface
-// ---------------------------------------------------------------------------
-
 /// Extrait de message découpé autour du mot trouvé, pour le mettre en évidence.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -88,7 +84,6 @@ pub struct SearchResult {
     pub elapsed_ms: u64,
 }
 
-/// Une conversation à parcourir.
 #[derive(Debug, Clone)]
 pub struct Target {
     pub project_key: String,
@@ -99,10 +94,6 @@ pub struct Target {
     pub archived: bool,
     pub file: PathBuf,
 }
-
-// ---------------------------------------------------------------------------
-// Repliement casse / accents
-// ---------------------------------------------------------------------------
 
 /// Lettre de base d'un caractère accentué (latin), ou `None` s'il n'a pas d'équivalent.
 /// Le caractère reçu est déjà en minuscule.
@@ -183,10 +174,6 @@ fn fold_with_map(text: &str) -> (String, Vec<(usize, usize)>) {
     (out, map)
 }
 
-// ---------------------------------------------------------------------------
-// Requête
-// ---------------------------------------------------------------------------
-
 /// Requête préparée : texte replié, et morceau utilisé pour filtrer les lignes brutes.
 #[derive(Debug, Clone)]
 pub struct Query {
@@ -211,10 +198,6 @@ impl Query {
         Some(Self { folded, raw_filter })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Extraction du texte cherchable
-// ---------------------------------------------------------------------------
 
 /// Texte cherchable d'une ligne `.jsonl` décodée : `(rôle, texte)`, ou `None` si la ligne
 /// n'est pas un message de l'utilisateur ou de l'agent.
@@ -244,10 +227,6 @@ pub fn searchable_text(v: &Value) -> Option<(&'static str, String)> {
         _ => None,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Extrait
-// ---------------------------------------------------------------------------
 
 /// Cherche la requête (déjà repliée) dans `text` et découpe un extrait autour de la
 /// première occurrence. `None` si le texte ne contient pas la requête.
@@ -281,7 +260,6 @@ pub fn excerpt(text: &str, folded_query: &str) -> Option<Excerpt> {
     })
 }
 
-/// Les `n` derniers caractères de `s`.
 fn tail_chars(s: &str, n: usize) -> &str {
     match s.char_indices().rev().nth(n.saturating_sub(1)) {
         Some((i, _)) if n > 0 => &s[i..],
@@ -290,17 +268,12 @@ fn tail_chars(s: &str, n: usize) -> &str {
     }
 }
 
-/// Les `n` premiers caractères de `s`.
 fn head_chars(s: &str, n: usize) -> &str {
     match s.char_indices().nth(n) {
         Some((i, _)) => &s[..i],
         None => s,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Lecture d'un fichier
-// ---------------------------------------------------------------------------
 
 /// Parcourt un `.jsonl` et renvoie `(nombre de messages trouvés, premiers extraits)`.
 /// S'arrête au premier message trouvé si `max_hits == 0` (simple test de présence),
@@ -339,10 +312,6 @@ fn scan_file(path: &Path, q: &Query, max_hits: usize, cancelled: &dyn Fn() -> bo
 pub fn file_matches(path: &Path, q: &Query) -> bool {
     scan_file(path, q, 0, &|| false).0 > 0
 }
-
-// ---------------------------------------------------------------------------
-// Recherche globale
-// ---------------------------------------------------------------------------
 
 /// Conversations à parcourir : celles des projets, puis les archives (signalées comme telles).
 pub fn targets(root: &Path, projects: &[ProjectInfo], archives: &[ArchiveEntry]) -> Vec<Target> {
@@ -417,10 +386,6 @@ pub fn search(targets: &[Target], query: &str) -> SearchResult {
     sessions.truncate(MAX_SESSIONS);
     SearchResult { sessions, truncated, cancelled: cancelled(), elapsed_ms: started.elapsed().as_millis() as u64 }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

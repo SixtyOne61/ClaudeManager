@@ -84,8 +84,6 @@ export async function talkOutcome(sessionId: string, cwd: string, prompt: string
   return outcomeOf(sessionId, await turn);
 }
 
-// ---- File d'attente de l'auteur -----------------------------------------------------------
-
 /** Ce que demande un échange : la réponse à un fil, le message de commit, la correction d'un push refusé. */
 export type AuthorTask = { kind: "thread"; threadId: string } | { kind: "commitMessage" } | { kind: "pushError" };
 

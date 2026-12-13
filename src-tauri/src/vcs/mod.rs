@@ -102,11 +102,6 @@ pub struct LooseFile {
     pub status: Status,
 }
 
-// ---------------------------------------------------------------------------
-// Lancement des commandes
-// ---------------------------------------------------------------------------
-
-/// Sortie d'une commande.
 #[derive(Debug, Clone, Default)]
 pub struct Output {
     pub ok: bool,
@@ -142,10 +137,6 @@ pub fn run(program: &str, args: &[&str], cwd: &Path, stdin: Option<&str>) -> Res
 pub fn failed(out: &Output) -> String {
     ui_err("vcs.commandFailed", json!({ "detail": out.raw() }))
 }
-
-// ---------------------------------------------------------------------------
-// Détection
-// ---------------------------------------------------------------------------
 
 /// Détecte le gestionnaire de versions de `dir`. `forced` : choix de l'utilisateur dans les
 /// préférences du projet (`None` : détection automatique).
@@ -194,10 +185,6 @@ impl VcsCache {
         self.repos.lock().unwrap().clear();
     }
 }
-
-// ---------------------------------------------------------------------------
-// Opérations, quel que soit le gestionnaire
-// ---------------------------------------------------------------------------
 
 /// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
 /// `uncommitted` : en git, seulement les changements non commités au lieu de tout le travail non
@@ -350,10 +337,6 @@ pub fn strip_dir_prefix<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     let head = path.get(..dir.len())?;
     head.eq_ignore_ascii_case(dir).then(|| path[dir.len()..].strip_prefix('/')).flatten()
 }
-
-// ---------------------------------------------------------------------------
-// Commandes Tauri
-// ---------------------------------------------------------------------------
 
 /// Préférence `get` du projet dont `path` est le dossier, sinon du projet parent d'un worktree.
 pub fn project_pref<T>(cfg: &crate::config::Config, path: &str, get: impl Fn(&crate::config::ProjectPrefs) -> Option<T>) -> Option<T> {

@@ -112,7 +112,6 @@ pub fn edited_files(transcript: &Path) -> Vec<String> {
     out
 }
 
-/// Changelist de conversation, si elle existe.
 pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
     load(app_dir, session_id).and_then(|s| s.change)
 }

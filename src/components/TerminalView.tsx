@@ -264,7 +264,6 @@ export function TerminalView({
   // Conversation fermée : le bandeau ajouté à la frappe disparaît.
   useEffect(() => () => dismissLocal(sessionId), [sessionId]);
 
-  // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
   /** Raison pour laquelle Hand off est grisé (null : disponible). */
   const handoffReason = useHandoffBlocker(sessionId);
   const handoffPhase = useHandoffState(sessionId);
@@ -293,9 +292,7 @@ export function TerminalView({
   /** `claude` est arrêté pour la mise en veille : sa fin n'est pas une sortie à signaler. */
   const sleepingRef = useRef(false);
 
-  // ---- Interface de conversation et terminal qui remonte --------------------------------
   const conversation = useConversation(sessionId, cwd);
-  // ---- Cache expiré (règle « cache », src/cacheWarning.ts) ---------------------------------
   /** Cache expiré sur un contexte au-dessus du seuil : jetons à relire et dernière réponse ;
    *  null sinon, règle coupée ou muette, et jamais pendant un hand off ou une boucle de review. */
   const coldInfo = (): ColdInfo | null => {
@@ -319,7 +316,6 @@ export function TerminalView({
   /** La commande `/…` envoyée a lancé un tour de l'agent (ce n'était pas un menu). */
   const commandTurn = useRef(false);
 
-  // ---- Modification du dernier message (tant que Claude n'a pas commencé à répondre) ----
   /** L'agent travaille sur le dernier message (ou attend une permission pendant ce tour). */
   const [agentBusy, setAgentBusy] = useState(() => isAgentBusy(getActivity(sessionId)));
   /** État actuel de la conversation (mise en veille). */
@@ -500,7 +496,6 @@ export function TerminalView({
     setEditing(m);
   };
 
-  // ---- Carte de permission (ADR 0008, voir src/permissionPrompt.ts) ---------------------
   /** Une permission attend et doit s'afficher en carte. */
   const awaitingPermission = permissionCards && state.kind === "running" && activity?.state === "waiting" && activity.kind === "permission";
   const [perm, setPerm] = useState<PermissionWatch | null>(null);
@@ -537,7 +532,6 @@ export function TerminalView({
     // Refus : Claude Code attend la consigne, écrite dans la zone de saisie.
     if (negative) setInputFocus((n) => n + 1);
   };
-  // ---- Carte de questions AskUserQuestion (ticket 13, voir src/questionPrompt.ts) ---------
   /** Questions de la demande en attente (null : pas une question AskUserQuestion lisible). */
   const askList = useMemo(() => (activity?.state === "waiting" && activity.kind === "question" ? askQuestions(activity.request) : null), [activity]);
   /** Identifie la demande : la notification qui suit le hook ne relance pas la carte. */
@@ -813,7 +807,6 @@ export function TerminalView({
     start();
   };
 
-  // ---- Mise en veille (src/sleep.ts) ----------------------------------------------------
   /** Dernier moment où l'onglet était affiché. */
   const shownAt = useRef(Date.now());
   useEffect(() => {

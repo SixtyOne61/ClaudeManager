@@ -332,8 +332,6 @@ function StatusIcon({ status }: { status: VcsStatus }) {
   return <FileDiffIcon size={13} className="review-status modified" />;
 }
 
-// ---- Diff d'un fichier, avec ses fils -----------------------------------------------------
-
 interface FileCtx {
   review: Review;
   draft: Draft | null;
@@ -537,8 +535,6 @@ function SplitDiff({ rows, after, selected, gutter }: TableProps) {
   );
 }
 
-// ---- Changelist cible (p4) ----------------------------------------------------------------
-
 function ChangelistPicker({ review }: { review: Review }) {
   const [lists, setLists] = useState<VcsChangelist[]>([]);
   useEffect(() => {
@@ -613,8 +609,6 @@ function LooseFiles({ review, onAdded }: { review: Review; onAdded: () => void }
     </div>
   );
 }
-
-// ---- Message de commit / description ------------------------------------------------------
 
 function CommitMessage({ review }: { review: Review }) {
   const { authorId, cwd } = review;

@@ -195,8 +195,6 @@ function ProjectViewImpl(props: Props) {
   /** Section de la nouvelle conversation en worktree dont on demande le nom (null = section par défaut). */
   const [worktreeFor, setWorktreeFor] = useState<{ sectionId: string | null } | null>(null);
 
-  // ---- Sections -------------------------------------------------------------------------
-
   const [addingSection, setAddingSection] = useState(false);
   const groups = useMemo(() => groupBySection(config, p.key, sessions), [config, p.key, sessions]);
   const defaultName = sectionName(defaultSection(config, p.key));
@@ -205,7 +203,6 @@ function ProjectViewImpl(props: Props) {
   const filtering = query.trim().length > 0;
   const change = props.onConfigChange;
 
-  // ---- Sélection multiple ---------------------------------------------------------------
   // Ctrl+clic ajoute ou retire une conversation, Maj+clic sélectionne une plage (dans l'ordre
   // affiché), la case à cocher fait comme Ctrl+clic. Tant qu'une sélection existe, un simple
   // clic sur une ligne la coche ou la décoche au lieu d'ouvrir la conversation.

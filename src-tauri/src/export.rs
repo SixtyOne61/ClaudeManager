@@ -27,7 +27,6 @@ pub struct Labels {
     pub received_from: String,
 }
 
-/// En-tête du fichier.
 pub struct Header<'a> {
     pub title: &'a str,
     pub project: Option<&'a str>,
@@ -48,7 +47,6 @@ enum Speaker {
     Assistant,
 }
 
-/// Convertit la conversation en Markdown.
 pub fn to_markdown(header: &Header, entries: &[Entry], labels: &Labels) -> String {
     let mut out = format!("# {}\n\n", one_line(header.title));
     let mut meta = Vec::new();

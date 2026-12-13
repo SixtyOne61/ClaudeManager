@@ -22,7 +22,6 @@ pub fn load(app_dir: &Path) -> serde_json::Value {
     crate::fsutil::read_json(&file(app_dir)).unwrap_or(serde_json::Value::Null)
 }
 
-/// Enregistre les files.
 pub fn save(app_dir: &Path, value: &serde_json::Value) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     crate::fsutil::write_atomic(&file(app_dir), text.as_bytes()).map_err(|e| e.to_string())

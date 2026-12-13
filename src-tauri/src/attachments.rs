@@ -49,8 +49,6 @@ pub fn save_pasted_image(request: Request<'_>) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-// ---- Visionneuse -------------------------------------------------------------------------
-
 /// Taille maximale d'une image ou d'un PDF envoyé à la visionneuse.
 const MAX_BINARY: u64 = 40 * 1024 * 1024;
 /// Texte lu au plus (le reste est signalé comme tronqué).

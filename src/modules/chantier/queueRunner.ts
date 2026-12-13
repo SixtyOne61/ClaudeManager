@@ -99,8 +99,6 @@ export function registerScreen(sessionId: string, read: () => string[]): () => v
   };
 }
 
-// ---- Transitions et annonces ---------------------------------------------------------------
-
 function dispatch(key: string, ev: QueueEvent) {
   const prev = getQueue(key);
   if (!prev) return;
@@ -160,8 +158,6 @@ function announce(key: string, before: QueueStatus, after: QueueStatus) {
   else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu" || after.reason.code === "reviewNotApproved")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
   if (body) notifySystem(host.config(), t("chantier.queue.notify.title", { project: host.projectName(key) }), body);
 }
-
-// ---- Avancer -------------------------------------------------------------------------------
 
 /**
  * Un ticket occupe-t-il la file (sa conversation ou sa review tourne) ? Une review non approuvée
@@ -329,8 +325,6 @@ async function completeTicket(key: string, it: QueueItem) {
   }
 }
 
-// ---- Suivi de la conversation du ticket en cours ----------------------------------------------
-
 /** Rôle d'une conversation suivie : celle du ticket, ou l'auteur / le reviewer de sa review. */
 type Role = "ticket" | "author" | "reviewer";
 
@@ -463,8 +457,6 @@ function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: s
   }
 }
 
-// ---- Limite d'utilisation ------------------------------------------------------------------
-
 const limitTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
 
 /** Conversation à relancer après la limite, et ce qu'il faut y taper. */
@@ -555,8 +547,6 @@ function menuUnknown(key: string, it: QueueItem, title: string) {
   dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "limitMenu", ticket: it.number } });
 }
 
-// ---- Réconciliation après chaque changement -----------------------------------------------
-
 let awake = false;
 
 function onQueuesChanged() {
@@ -585,8 +575,6 @@ function onQueuesChanged() {
     if (q.status.kind === "finished") updateQueue(key, (x) => (x && x.status.kind === "finished" ? clearQueue(x) : x));
   }
 }
-
-// ---- Boutons du bloc File -------------------------------------------------------------------
 
 /**
  * Démarrer / Reprendre. Un ticket resté en cours (app redémarrée, pause) est rattrapé : sa
@@ -626,7 +614,6 @@ export function keepQueueGoing(key: string) {
   dispatch(key, { type: "keepGoing" });
 }
 
-/** Démarre le suivi des files ; renvoie l'arrêt. */
 export function startQueueRunner(h: QueueHost): () => void {
   host = h;
   const offStore = subscribeQueues(onQueuesChanged);

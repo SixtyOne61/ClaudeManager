@@ -41,11 +41,6 @@ pub fn validate_project_key(key: &str) -> Result<(), String> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Terminal
-// ---------------------------------------------------------------------------
-
-/// Terminal utilisé pour lancer Claude.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Terminal {
     WindowsTerminal,
@@ -201,7 +196,6 @@ pub fn open_mac_terminal(terminal: Terminal, command_line: &str) -> Result<(), S
     }
 }
 
-/// Ouvre un dossier dans le gestionnaire de fichiers (Explorateur, Finder…).
 pub fn open_folder(dir: &str) -> Result<(), String> {
     if !Path::new(dir).is_dir() {
         return Err(ui_err("actions.folderNotFound", json!({ "path": dir })));
@@ -215,10 +209,6 @@ pub fn open_folder(dir: &str) -> Result<(), String> {
     };
     Command::new(opener).arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
-
-// ---------------------------------------------------------------------------
-// Déplacements de fichiers
-// ---------------------------------------------------------------------------
 
 /// Déplace un fichier ou un dossier. `rename` d'abord ; si la destination est sur un
 /// autre volume, copie puis suppression de la source (la source n'est retirée qu'une
@@ -358,7 +348,6 @@ pub fn archive(
     Ok(entry)
 }
 
-/// Remet une conversation archivée à son emplacement d'origine.
 pub fn restore(entry: &ArchiveEntry) -> Result<(), String> {
     let archived_file = PathBuf::from(&entry.archived_file);
     let original_file = PathBuf::from(&entry.original_file);

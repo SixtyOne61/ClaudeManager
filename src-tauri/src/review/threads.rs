@@ -119,7 +119,6 @@ pub fn author_prompt(t: &Thread) -> String {
     )
 }
 
-/// Enregistre la réponse de l'auteur dans le fil.
 pub fn record_author_reply(review: &mut Review, id: &str, reply: &str, now: u64) -> bool {
     let Some(t) = review.thread_mut(id) else { return false };
     let mut text = reply.trim().to_string();

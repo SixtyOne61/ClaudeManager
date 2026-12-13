@@ -196,10 +196,6 @@ pub(super) fn quote(text: &str) -> String {
     text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 
-// ---------------------------------------------------------------------------
-// Verdict du reviewer
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Remark {
     pub file: String,
@@ -346,10 +342,6 @@ pub fn apply_verdict(review: &mut Review, v: &Verdict, now: u64) {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// Réponse de l'auteur
-// ---------------------------------------------------------------------------
 
 /// Découpe la réponse de l'auteur par fil : chaque `#r3` / `#c2` ouvre la partie de ce fil.
 /// Texte sans aucune marque : tout pour chacun des fils `pending`.

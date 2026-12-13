@@ -81,7 +81,6 @@ pub struct Inputs<'a> {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    /// Identifiant de la règle.
     pub rule: &'static str,
     pub session_id: String,
     /// Clé sous laquelle « Ignorer » est enregistré pour la conversation : l'identifiant de
@@ -97,7 +96,6 @@ pub struct Suggestion {
     pub data: Value,
 }
 
-/// Une règle de suggestion.
 pub struct Rule {
     pub id: &'static str,
     pub detect: fn(&Inputs) -> Vec<Suggestion>,
@@ -119,10 +117,6 @@ pub struct Snapshot {
     pub contexts: Vec<ContextInfo>,
     pub suggestions: Vec<Suggestion>,
 }
-
-// ---------------------------------------------------------------------------
-// Règle « Contexte rempli »
-// ---------------------------------------------------------------------------
 
 /// Palier atteint par un contexte rempli à `pct` % : le plus haut parmi le seuil réglé et
 /// les paliers fixes au-dessus (80, 90). `None` : sous le seuil.
@@ -148,10 +142,6 @@ fn detect_context(i: &Inputs) -> Vec<Suggestion> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Règle « Conversations qui ont échangé »
-// ---------------------------------------------------------------------------
 
 /// Hub (non archivé) d'une conversation.
 fn active_hub<'a>(cfg: &'a Config, id: &str) -> Option<&'a Hub> {
@@ -204,10 +194,6 @@ fn detect_hub(i: &Inputs) -> Vec<Suggestion> {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Règle « Perforce »
-// ---------------------------------------------------------------------------
-
 /// Une suggestion par conversation dont la dernière commande p4 a échoué. « Ignorer » vaut
 /// jusqu'à l'erreur suivante (`since` : moment de l'erreur).
 fn detect_p4(i: &Inputs) -> Vec<Suggestion> {
@@ -223,10 +209,6 @@ fn detect_p4(i: &Inputs) -> Vec<Suggestion> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Règle « Reprise sans cache »
-// ---------------------------------------------------------------------------
 
 /// Reprise d'une conversation dans le terminal intégré (`claude --resume`), avec ce que son
 /// `.jsonl` disait à ce moment-là de la dernière réponse (voir `conversation::Meta`).
@@ -341,10 +323,6 @@ fn detect_cold_resume(i: &Inputs) -> Vec<Suggestion> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Moteur
-// ---------------------------------------------------------------------------
 
 /// La suggestion a été ignorée à un palier au moins aussi élevé, depuis le début de la
 /// situation.

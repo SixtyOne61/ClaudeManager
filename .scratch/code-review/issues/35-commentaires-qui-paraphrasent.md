@@ -1,6 +1,6 @@
 # ~900 lignes de commentaires qui paraphrasent le code
 
-Status: needs-triage
+Status: done
 Catégorie: commentaires — Gravité: basse — CONFIRMÉ
 Lignes supprimables: ~900
 

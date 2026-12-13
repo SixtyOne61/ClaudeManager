@@ -78,10 +78,6 @@ pub struct SessionInfo {
     pub start_tokens: Option<u64>,
 }
 
-// ---------------------------------------------------------------------------
-// Décodage tolérant d'une ligne
-// ---------------------------------------------------------------------------
-
 /// Désérialise un champ sans jamais échouer : un type inattendu donne `None`
 /// au lieu de rejeter toute la ligne.
 fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
@@ -190,10 +186,6 @@ pub(crate) fn is_interesting(line: &str) -> bool {
     }
     false
 }
-
-// ---------------------------------------------------------------------------
-// Nettoyage du texte des messages utilisateur
-// ---------------------------------------------------------------------------
 
 /// Extrait le texte d'un contenu de message (chaîne, ou blocs `{type:"text"}`).
 /// Les blocs `tool_result` / `image` sont ignorés.
@@ -368,10 +360,6 @@ fn truncate(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-// ---------------------------------------------------------------------------
-// Lecture d'une session
-// ---------------------------------------------------------------------------
-
 /// Encode un chemin comme le fait Claude Code pour nommer le dossier projet.
 pub fn encode_project_path(path: &str) -> String {
     path.chars()
@@ -476,7 +464,6 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
             continue;
         }
 
-        // Message utilisateur.
         if raw.is_meta == Some(true) {
             continue;
         }
@@ -534,10 +521,6 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
         start_tokens,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

@@ -28,7 +28,6 @@ interface ExportTarget {
   /** Répertoire de travail (aide à trouver le fichier ; chemins des actions écrits relativement). */
   cwd: string | null;
   title: string;
-  /** Nom affiché du projet. */
   project: string | null;
 }
 

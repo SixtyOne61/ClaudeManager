@@ -33,7 +33,6 @@ export const DEFAULT_HANDOFF_PROMPT =
 /** Explication du bouton Hand off grisé. */
 const handoffUnavailable = () => t("handoff.blocker.unavailable");
 
-/** Consigne du résumé de passation : celle des réglages, sinon le texte par défaut. */
 export function handoffPrompt(cfg: Config): string {
   return cfg.handoffPrompt?.trim() || DEFAULT_HANDOFF_PROMPT;
 }
@@ -61,8 +60,6 @@ export function parentOf(cfg: Config, successorId: string): string | null {
   return null;
 }
 
-// ---- Hand off en cours -----------------------------------------------------------------
-
 /** Étape d'un hand off en cours : rédaction du résumé (annulable), puis création de la suite. */
 type HandoffPhase = "summary" | "creating";
 
@@ -89,7 +86,6 @@ function subscribe(f: () => void) {
   };
 }
 
-/** Étape du hand off en cours pour cette conversation, ou null. */
 export function useHandoffState(sessionId: string): HandoffPhase | null {
   return useSyncExternalStore(subscribe, () => running.get(sessionId)?.phase ?? null);
 }
@@ -109,7 +105,6 @@ export function endHandoff(sessionId: string) {
   setRunning(sessionId, null);
 }
 
-/** « Annuler » pendant la rédaction du résumé : rien n'est créé ni archivé. */
 export function cancelHandoff(sessionId: string) {
   const r = running.get(sessionId);
   if (r?.phase === "summary") r.abort.abort();
@@ -129,8 +124,6 @@ export function useHandoffBlocker(sessionId: string): string | null {
   const activity = useActivities().get(sessionId);
   return handoffBlocker(activity, useHandoffState(sessionId));
 }
-
-// ---- Étapes -------------------------------------------------------------------------------
 
 type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };
 

@@ -62,7 +62,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// État partagé entre les commandes.
 struct AppState {
     paths: AppPaths,
     scanner: Scanner,
@@ -116,10 +115,6 @@ struct ScanResult {
     claude_root: String,
     app_dir: String,
 }
-
-// ---------------------------------------------------------------------------
-// Lecture
-// ---------------------------------------------------------------------------
 
 /// Liste tous les projets et leurs conversations.
 /// Les projets connus de la configuration mais sans conversation (créés depuis l'appli,
@@ -365,10 +360,6 @@ fn usage_report(state: State<AppState>, cache: State<usage::UsageCache>, day_sta
     cache.report(state.scanner.root(), &archives, &known, &day_starts, to)
 }
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
-
 #[tauri::command]
 fn get_config(state: State<AppState>) -> Config {
     state.config.lock().unwrap().clone()
@@ -394,10 +385,6 @@ fn save_config(app: AppHandle, state: State<AppState>, mut cfg: Config) -> Resul
     emit_suggestions(&app);
     Ok(cfg)
 }
-
-// ---------------------------------------------------------------------------
-// Suggestions
-// ---------------------------------------------------------------------------
 
 /// Contexte de chaque conversation et suggestions à afficher (voir suggestions.rs).
 fn suggestions_snapshot(app: &AppHandle) -> suggestions::Snapshot {
@@ -477,10 +464,6 @@ fn set_project_language(path: String, language: Option<String>) -> Result<(), St
     project_settings::update_language(project_dir(&path)?, language.as_deref())
 }
 
-// ---------------------------------------------------------------------------
-// Lancement
-// ---------------------------------------------------------------------------
-
 /// Ouvre un terminal dans `path` avec `claude`, ou `claude --resume <sessionId>`.
 #[tauri::command]
 fn launch_claude(state: State<AppState>, path: String, session_id: Option<String>) -> Result<(), String> {
@@ -501,10 +484,6 @@ fn check_open_elsewhere(state: State<AppState>, project_key: String, session_id:
 fn open_folder(path: String) -> Result<(), String> {
     actions::open_folder(&path)
 }
-
-// ---------------------------------------------------------------------------
-// Archives et Corbeille
-// ---------------------------------------------------------------------------
 
 /// Archive une conversation. Sans `force`, refuse une conversation modifiée il y a peu
 /// (erreur codée `actions::ERR_ACTIVE`, que l'interface propose de forcer).
@@ -705,10 +684,6 @@ fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResu
     Ok(PurgeResult { config, trashed, forgotten, errors })
 }
 
-// ---------------------------------------------------------------------------
-// Hand off (voir handoff.rs et src/handoff.ts)
-// ---------------------------------------------------------------------------
-
 /// Hand off, étape 2 : réponse de la parente à la consigne du résumé de passation, lue dans
 /// son `.jsonl`, et premier message de la suite (avec les autres membres de son hub, le cas
 /// échéant). `None` : réponse vide ou introuvable.
@@ -782,10 +757,6 @@ fn handoff_finish(app: AppHandle, state: State<AppState>, project_key: String, p
     emit_suggestions(&app);
     Ok(HandoffFinish { config, archive_error })
 }
-
-// ---------------------------------------------------------------------------
-// Propositions de skills (voir skills.rs et src/skills.ts)
-// ---------------------------------------------------------------------------
 
 /// Réglages des propositions de skills, bornés (fichier modifié à la main).
 fn skill_settings(state: &AppState) -> config::SkillSettings {
@@ -886,7 +857,6 @@ fn chantier_queues_load(state: State<AppState>) -> serde_json::Value {
     chantier_queue::load(&state.paths.app_dir)
 }
 
-/// Enregistre les files de tickets du Chantier.
 #[tauri::command(async)]
 fn chantier_queues_save(state: State<AppState>, queues: serde_json::Value) -> Result<(), String> {
     chantier_queue::save(&state.paths.app_dir, &queues)
@@ -969,10 +939,6 @@ fn skills_creation_message(skills: State<skills::SkillStore>, id: String, projec
     skills.get().proposals.iter().find(|p| p.id == id).map(|p| skills::creation_message(p, project_scope))
 }
 
-// ---------------------------------------------------------------------------
-// Hubs (voir hubs.rs et src/hubs.ts)
-// ---------------------------------------------------------------------------
-
 /// Applique une modification des hubs, enregistre et renvoie la configuration. Les suggestions
 /// sont recalculées (règle « hub » : deux conversations regroupées n'ont plus de suggestion).
 fn change_hubs(app: &AppHandle, change: impl FnOnce(&mut Config) -> Result<(), String>) -> Result<Config, String> {
@@ -1027,7 +993,6 @@ fn hub_set_member(app: AppHandle, hub_id: String, conversation_id: String, role:
     change_hubs(&app, |cfg| hubs::set_member(cfg, &hub_id, &conversation_id, role))
 }
 
-/// Retire une conversation d'un hub.
 #[tauri::command]
 fn hub_remove_member(app: AppHandle, hub_id: String, conversation_id: String) -> Result<Config, String> {
     change_hubs(&app, |cfg| hubs::remove_member(cfg, &hub_id, &conversation_id))
@@ -1102,10 +1067,6 @@ fn messaging_name(state: State<AppState>, session_id: String) -> Option<String> 
 fn messaging_directory_inner(state: &AppState) -> Vec<messages::NameUse> {
     state.scanner.remember_names(&messages::running_names(&claude_dir(state).join("sessions")))
 }
-
-// ---------------------------------------------------------------------------
-// Détection automatique des changements
-// ---------------------------------------------------------------------------
 
 /// Observe `~/.claude/projects` et émet `sessions-changed` (au plus une fois toutes
 /// les ~1,5 s) quand un `.jsonl` ou un titre de conversation change. Émet aussi

@@ -65,7 +65,6 @@ export function SettingsDialog(props: {
 }) {
   const { config, onChange } = props;
 
-  // Consigne du résumé de passation (hand off), enregistrée quand le champ perd le focus.
   const savedPrompt = handoffPrompt(config);
   const [prompt, setPrompt] = useState(savedPrompt);
   const commitPrompt = () => {

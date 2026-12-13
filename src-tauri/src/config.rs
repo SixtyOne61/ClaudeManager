@@ -10,25 +10,11 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Historique :
-/// - 1 : catégories, préférences de projet, archives.
-/// - 2 : sections dans les projets (`ProjectPrefs::sections`) et préférences par
-///   conversation (`Config::conversations`). Champs nouveaux avec valeur par défaut :
-///   un fichier en version 1 se lit tel quel, sans perte.
-/// - 3 : réglages des suggestions (`Config::suggestions`) et suggestions ignorées par
-///   conversation (`ConversationPrefs::dismissed_suggestions`). Champs nouveaux avec valeur
-///   par défaut : rien à convertir.
-/// - 4 : hand off — liens parente → suite (`Config::handoff_links`) et consigne du résumé de
-///   passation (`Config::handoff_prompt`). Champs nouveaux avec valeur par défaut : rien à
-///   convertir.
-/// - 5 : hubs (`Config::hubs`, voir hubs.rs). Champ nouveau avec valeur par défaut : rien à
-///   convertir.
-/// - 6 : modules (`Config::modules`, voir review/mod.rs) et gestionnaire de versions forcé
-///   (`ProjectPrefs::vcs`). Champs nouveaux avec valeur par défaut : rien à convertir.
-/// - 7 : les propositions de skills deviennent un module : `skills` (racine) passe dans
-///   `modules.skills` (voir [`migrate`]). Plus tard, sans changer de version : outils de diff
-///   externes (`ProjectPrefs::external_diff_tools`), champ nouveau avec valeur par défaut ;
-///   module Chantier (`ProjectPrefs::chantier`, `PendingPrompt::name` et `chantier`), idem.
+/// Historique : 1 catégories, préférences de projet, archives ; 2 sections et préférences par
+/// conversation ; 3 suggestions ; 4 hand off ; 5 hubs ; 6 modules et gestionnaire de versions
+/// forcé ; 7 `skills` (racine) passe dans `modules.skills` (voir [`migrate`]). Toute autre
+/// évolution ajoute des champs avec valeur par défaut : rien à convertir, la version ne change
+/// pas (outils de diff externes, module Chantier…).
 pub const CONFIG_VERSION: u32 = 7;
 
 /// Une catégorie, avec la liste ordonnée des projets qu'elle contient.
@@ -43,7 +29,6 @@ pub struct Category {
     pub project_keys: Vec<String>,
 }
 
-/// Préférences d'un projet.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectPrefs {
@@ -262,7 +247,6 @@ pub const DEFAULT_CACHE_ALERT_PERCENT: u32 = 30;
 /// Bornes de ce réglage.
 pub const CACHE_ALERT_PERCENT_RANGE: (u32, u32) = (5, 95);
 
-/// Réglages des suggestions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SuggestionSettings {
@@ -350,7 +334,6 @@ pub enum HubRole {
     Pair,
 }
 
-/// Une conversation rangée dans un hub.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HubMember {
@@ -443,7 +426,6 @@ pub struct Config {
     /// Demandes de permission affichées en carte dans la conversation (activé par défaut,
     /// ADR 0008) ; coupé : le terminal intégré remonte, comme avant.
     pub permission_cards: bool,
-    /// Réglages des suggestions (voir suggestions.rs).
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
     /// par le backend (voir handoff.rs) ; conservée tant que l'une des deux conversations existe.

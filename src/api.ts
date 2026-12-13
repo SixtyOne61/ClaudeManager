@@ -198,7 +198,6 @@ export interface ConversationPrefs {
 
 /** « Ignorer » sur une suggestion : masquée jusqu'à un palier plus élevé (voir suggestions.rs). */
 interface Dismissal {
-  /** Palier ignoré. */
   level: number;
   /** Moment du clic (ms depuis 1970). */
   at: number;
@@ -247,7 +246,6 @@ export interface SkillListing {
   threshold: number;
 }
 
-/** Réglages des suggestions. */
 export interface SuggestionSettings {
   /** Règles coupées (identifiants de règle). */
   disabled: string[];
@@ -355,9 +353,7 @@ export interface Config {
   archiveTrashDays: number;
   /** Notifications système (voir src/notifications.ts). */
   notificationsEnabled: boolean;
-  /** Notification à la fin d'un tour. */
   notifyTurnEnd: boolean;
-  /** Notification quand une action est requise. */
   notifyActionRequired: boolean;
   /** Raisonnement de Claude affiché (replié) dans la conversation. */
   showThinking: boolean;
@@ -372,7 +368,6 @@ export interface Config {
   hubs: Hub[];
   /** Langue de l'interface (code BCP 47) ; null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */
   language: string | null;
-  /** Modules et leurs réglages. */
   modules: Modules;
 }
 
@@ -384,7 +379,6 @@ export interface ReviewProjectSettings {
   checkCommand?: string | null;
 }
 
-/** Réglages du module Review. */
 export interface ReviewSettings {
   enabled: boolean;
   /** Pitch de base (null : pitch par défaut). */
@@ -869,8 +863,8 @@ export const api = {
   // Propositions de skills (voir src-tauri/src/skills.rs et src/modules/skills/).
   /** Question de l'analyse de fin de conversation pour une conversation de ce dossier. */
   skillsAnalysisPrompt: (sessionId: string, cwd: string) => invoke<string>("skills_analysis_prompt", { sessionId, cwd }),
-  /** Lit la réponse à l'analyse et la rattache (false : pas encore de réponse lisible). */
   skillsShouldAnalyse: (sessionId: string, cwd: string) => invoke<boolean>("skills_should_analyse", { sessionId, cwd }),
+  /** Lit la réponse à l'analyse et la rattache (false : pas encore de réponse lisible). */
   skillsRecord: (sessionId: string, cwd: string, prompt: string) => invoke<boolean>("skills_record", { sessionId, cwd, prompt }),
   /** Propositions en attente et rappel dû. */
   skillsList: () => invoke<SkillListing>("skills_list"),
@@ -902,7 +896,6 @@ export const api = {
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),
-  /** Renomme un hub et change sa couleur. */
   hubUpdate: (hubId: string, name: string, color: string | null) => invoke<Config>("hub_update", { hubId, name, color }),
   /** Supprime le regroupement seulement (les conversations ne sont pas touchées). */
   hubDelete: (hubId: string) => invoke<Config>("hub_delete", { hubId }),

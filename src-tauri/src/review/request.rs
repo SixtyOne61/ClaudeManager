@@ -71,9 +71,9 @@ fn part_of(e: &Entry) -> Option<(u32, Part)> {
 /// fichier quand `tail` n'en est que la fin (gros fichier), vide sinon. La première partie de
 /// `head` (la demande initiale, ou le résumé de passation) passe alors devant `tail`.
 ///
-/// Chaque message est coupé à environ 1 500 caractères (3 000 pour un résumé) ; au-delà de
-/// 8 000 caractères en tout, on garde la première partie et les plus récentes qui tiennent,
-/// avec le nombre de messages omis entre les deux.
+/// Chaque message est coupé à [`MAX_MESSAGE_CHARS`] ([`MAX_HANDOFF_CHARS`] pour un résumé) ;
+/// au-delà de [`MAX_TOTAL_CHARS`] en tout, on garde la première partie et les plus récentes qui
+/// tiennent, avec le nombre de messages omis entre les deux.
 pub fn user_request(head: &[Entry], tail: &[Entry]) -> Vec<Part> {
     let first = head.iter().find_map(part_of);
     let after = first.as_ref().map(|(line, _)| *line);

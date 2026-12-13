@@ -32,8 +32,6 @@
 import type { PermissionRequest } from "./permissionPrompt";
 import { BOX_TOP, ENTER, moveKeys, SPACE, TAB, unframe } from "./screen";
 
-// ---- Questions transmises par le hook ----------------------------------------------------
-
 interface AskOption {
   label: string;
   description: string;
@@ -89,8 +87,6 @@ export function toggleChoice(q: AskQuestion, a: QuestionAnswer, index: number): 
 export function setOtherText(q: AskQuestion, a: QuestionAnswer, text: string): QuestionAnswer {
   return q.multiSelect ? { ...a, other: text } : { choices: text.trim() ? [] : a.choices, other: text };
 }
-
-// ---- Lecture de l'écran ------------------------------------------------------------------
 
 /** Ligne numérotée de l'écran. */
 interface ScreenRow {
@@ -248,8 +244,6 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
   return reviewShown ? { kind: "review", rows, selected, submitRow } : null;
 }
 
-// ---- Suite de touches ----------------------------------------------------------------------
-
 /** Ce que l'écran doit montrer après l'envoi (`index` -1 : écran de validation). */
 type Expect =
   | { type: "cursor"; index: number; row: number }
@@ -360,8 +354,6 @@ export function expectMet(e: Expect, s: QuestionScreen | null): boolean {
   }
 }
 
-// ---- Envoi des réponses --------------------------------------------------------------------
-
 interface DriveIO {
   /** Lit l'écran (null : rien de reconnu). */
   read(): QuestionScreen | null;
@@ -450,8 +442,6 @@ export async function driveQuestionAnswers(
   }
   return { ok: false, reason: "trop d'étapes" };
 }
-
-// ---- Suivi de l'écran avant l'envoi --------------------------------------------------------
 
 /** Délai pour reconnaître l'écran des questions ; au-delà, repli sur le terminal. */
 export const QUESTION_APPEAR_MS = 1500;

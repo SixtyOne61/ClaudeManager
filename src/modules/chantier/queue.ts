@@ -112,8 +112,6 @@ export function newQueue(options: Partial<QueueOptions> | null | undefined): Tic
   return { items: [], options: { ...DEFAULT_QUEUE_OPTIONS, ...options }, status: { kind: "ready" } };
 }
 
-// ---- Composer ------------------------------------------------------------------------------
-
 const itemOf = (lot: Lot, tk: Ticket): QueueItem => ({
   ticket: tk.path,
   lot: lot.dir,
@@ -231,8 +229,6 @@ export function blockWarning(q: TicketQueue, index: number, lots: Lot[]): number
   });
 }
 
-// ---- Avancer -------------------------------------------------------------------------------
-
 type Step =
   /** Un ticket tourne : attendre sa fin. */
   | { kind: "wait" }
@@ -270,8 +266,6 @@ export function nextStep(q: TicketQueue, lots: Lot[]): Step {
   }
   return { kind: "launch", index, lot, ticket: tk };
 }
-
-// ---- Transitions ---------------------------------------------------------------------------
 
 export type QueueEvent =
   /** Démarrer / Reprendre : les tickets en échec repartent en attente. */

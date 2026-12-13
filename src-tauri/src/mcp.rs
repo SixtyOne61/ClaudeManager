@@ -34,7 +34,6 @@ pub struct McpServer {
     pub source: McpSource,
 }
 
-/// Fichier `.claude.json` de Claude Code.
 fn claude_json_path() -> Option<PathBuf> {
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
         Some(dir) => Some(PathBuf::from(dir).join(".claude.json")),

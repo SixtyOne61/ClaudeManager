@@ -66,11 +66,8 @@ const HOOK_TIMEOUT_S: u32 = 10;
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// L'agent travaille.
     Running,
-    /// L'agent attend l'utilisateur (permission, question, fin de tour).
     Waiting,
-    /// Le processus Claude Code de la conversation s'est arrêté.
     Ended,
 }
 
@@ -79,21 +76,13 @@ pub enum State {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// Un message vient d'être envoyé.
     Prompt,
-    /// Un outil va s'exécuter ou vient de s'exécuter.
     Tool,
-    /// Demande de permission (outil, plan…).
     Permission,
-    /// Question posée à l'utilisateur (AskUserQuestion, formulaire MCP…).
     Question,
-    /// Fin de tour : l'agent attend le prochain message.
     Turn,
-    /// Tour interrompu par une erreur d'API.
     Error,
-    /// Conversation qui vient de démarrer (ou d'être reprise).
     Start,
-    /// Fin de la conversation (processus Claude Code arrêté).
     End,
 }
 

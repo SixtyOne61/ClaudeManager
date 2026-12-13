@@ -47,7 +47,6 @@ const USER_COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 /// Champs de la ligne d'état de l'utilisateur recopiés dans la nôtre.
 const COPIED_FIELDS: [&str; 3] = ["padding", "refreshInterval", "hideVimModeIndicator"];
 
-/// Une fenêtre de limite.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
@@ -112,10 +111,6 @@ pub fn write_update(file: &Path, u: Update, at: u64) -> std::io::Result<Limits> 
     crate::fsutil::write_atomic(file, &serde_json::to_vec(&limits).map_err(std::io::Error::other)?)?;
     Ok(limits)
 }
-
-// ---------------------------------------------------------------------------
-// Ligne d'état affichée
-// ---------------------------------------------------------------------------
 
 /// Vrai si la commande est notre propre ligne d'état (pour ne jamais s'appeler soi-même).
 fn is_ours(command: &str) -> bool {
@@ -263,10 +258,6 @@ pub fn run_statusline() {
     let _ = out.flush();
 }
 
-// ---------------------------------------------------------------------------
-// Réglages et lancement
-// ---------------------------------------------------------------------------
-
 /// Bloc `statusLine` du fichier de réglages : notre commande, par son seul nom de fichier
 /// (le dossier est ajouté au `PATH`), plus `padding`, `refreshInterval` et
 /// `hideVimModeIndicator` repris de la ligne d'état de l'utilisateur. `None` si le nom de
@@ -302,10 +293,6 @@ pub fn path_with_exe_dir(exe: &Path, current: Option<OsString>) -> Option<OsStri
     }
     std::env::join_paths(dirs).ok()
 }
-
-// ---------------------------------------------------------------------------
-// Côté app
-// ---------------------------------------------------------------------------
 
 /// Observe `limits.json` et émet [`EVT_LIMITS`] à chaque changement.
 pub fn start_watcher(app: AppHandle, app_dir: &Path) {

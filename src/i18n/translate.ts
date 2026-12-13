@@ -91,9 +91,6 @@ async function readFile(code: string): Promise<LanguageFile | null> {
   return v && typeof v === "object" && v.entries ? v : null;
 }
 
-// ---- Langue affichée -------------------------------------------------------------------
-
-/** Affiche une langue intégrée, ou charge et affiche une langue enregistrée (`null` : français). */
 export async function applyLanguage(code: string | null | undefined): Promise<void> {
   if (!code || code === SOURCE_LANGUAGE) {
     setLanguage(SOURCE_LANGUAGE);
@@ -107,19 +104,15 @@ export async function applyLanguage(code: string | null | undefined): Promise<vo
   setLanguage(code, file ? upToDate(file) : {});
 }
 
-/** Textes encore à traduire pour une langue enregistrée. */
 export async function pendingCount(code: string): Promise<number> {
   if (isBuiltIn(code)) return 0;
   return pendingKeys(await readFile(code).catch(() => null)).length;
 }
 
-// ---- Identification de la langue -------------------------------------------------------
-
 const IDENTIFY_SYSTEM = `You identify human languages for a translation tool. The user message is what someone typed to name a language (in any language, possibly a code or with typos). Answer with a single JSON object and nothing else:
 - if it names a real human language (or a regional variant) that a user interface can be written in: {"language": true, "code": "<BCP 47 code, e.g. en, pt-BR, zh-Hant>", "name": "<the language's name written in that language itself, e.g. English, Português (Brasil), 中文（繁體）>"}
 - otherwise: {"language": false}. This includes languages invented for fiction or games (Klingon, Elvish/Sindarin, Dothraki, Na'vi…) even if they have a code, unknown names, things that are not languages, and gibberish. Constructed languages with a real community of speakers (Esperanto) count as real.`;
 
-/** « anglais » → { code: "en", name: "English" }. Erreur lisible si ce n'est pas une langue. */
 export async function identifyLanguage(input: string, job = "identify-" + Date.now()): Promise<{ code: string; name: string }> {
   const answer = await api.claudeAsk(job, MODEL, IDENTIFY_SYSTEM, input.trim());
   let v: { language?: boolean; code?: string; name?: string };
@@ -133,8 +126,6 @@ export async function identifyLanguage(input: string, job = "identify-" + Date.n
 }
 
 const tUnknown = () => t("settings.language.unknown");
-
-// ---- Traduction ------------------------------------------------------------------------
 
 function translateSystem(code: string, name: string): string {
   return `You translate the user interface of Claude Manager, a desktop client for Claude Code (Anthropic's coding agent), from French into ${name} (${code}).

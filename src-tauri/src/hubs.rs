@@ -21,7 +21,6 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Hub par identifiant.
 pub fn find<'a>(cfg: &'a Config, hub_id: &str) -> Option<&'a Hub> {
     cfg.hubs.iter().find(|h| h.id == hub_id)
 }
@@ -30,7 +29,6 @@ fn find_mut<'a>(cfg: &'a mut Config, hub_id: &str) -> Result<&'a mut Hub, String
     cfg.hubs.iter_mut().find(|h| h.id == hub_id).ok_or_else(not_found)
 }
 
-/// Erreur « Ce hub n'existe plus. ».
 fn not_found() -> String {
     ui_err("hubs.notFound", json!({}))
 }
@@ -65,7 +63,6 @@ pub fn create(cfg: &mut Config, name: &str, color: Option<String>, at: u64) -> R
     Ok(id)
 }
 
-/// Renomme un hub et change sa couleur.
 pub fn update(cfg: &mut Config, hub_id: &str, name: &str, color: Option<String>) -> Result<(), String> {
     let name = clean_name(name)?;
     let hub = find_mut(cfg, hub_id)?;
@@ -105,7 +102,6 @@ pub fn set_member(cfg: &mut Config, hub_id: &str, conversation_id: &str, role: H
     Ok(())
 }
 
-/// Retire une conversation d'un hub (la conversation n'est pas touchée).
 pub fn remove_member(cfg: &mut Config, hub_id: &str, conversation_id: &str) -> Result<(), String> {
     find_mut(cfg, hub_id)?.members.retain(|m| m.conversation_id != conversation_id);
     Ok(())

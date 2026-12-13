@@ -69,7 +69,6 @@ pub struct Interdiff {
 }
 
 impl Interdiff {
-    /// Rien n'a changé.
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.added.is_empty() && self.removed.is_empty()
     }

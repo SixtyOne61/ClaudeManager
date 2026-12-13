@@ -9,7 +9,6 @@
 // - À l'affichage, une ligne faite uniquement de mentions de chemins absolus est montrée en
 //   pièces jointes (les messages envoyés avant ce format avaient la ligne à la fin).
 
-/** Mention `@"chemin"` d'un fichier. */
 export const mention = (path: string) => `@"${path}"`;
 
 /** Texte envoyé au terminal pour un message et ses pièces jointes. */

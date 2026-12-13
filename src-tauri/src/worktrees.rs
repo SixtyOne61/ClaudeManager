@@ -23,7 +23,6 @@ pub struct WorktreeInfo {
     pub name: String,
     /// Chemin complet du worktree : c'est là qu'il faut relancer `claude --resume`.
     pub path: String,
-    /// Le dossier du worktree existe-t-il encore ?
     pub exists: bool,
 }
 
@@ -105,7 +104,6 @@ pub fn is_git_repo(path: &str) -> bool {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OpenConversation {
-    /// Dossier du terminal.
     pub cwd: String,
     /// La conversation tourne dans un worktree (existant, ou nouveau : son terminal est alors
     /// lancé dans le dossier du projet avec `claude --worktree`).
@@ -161,12 +159,10 @@ pub mod commands {
     }
 }
 
-/// La clé de projet désigne-t-elle un dossier de worktree ?
 pub fn is_worktree_key(key: &str) -> bool {
     key.to_ascii_lowercase().contains(KEY_MARKER)
 }
 
-/// La clé `key` est-elle celle d'un worktree du projet `parent` ?
 pub fn is_worktree_of(key: &str, parent: &str) -> bool {
     let (k, p) = (key.to_ascii_lowercase(), parent.to_ascii_lowercase());
     k.strip_prefix(&p).is_some_and(|rest| rest.starts_with(KEY_MARKER))

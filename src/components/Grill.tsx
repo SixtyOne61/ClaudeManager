@@ -11,8 +11,6 @@ import { t, type MessageKey } from "../i18n";
 import { renderMarkdown, renderMarkdownInline } from "../markdown";
 import { ANSWER_LINE, formatAnswers, getDraft, isAnswered, parseGrill, setDraft, type Answer, type Choice, type Draft, type PendingRound } from "../grill";
 
-// ---- Affichage dans la conversation -----------------------------------------------------
-
 /** HTML d'une réponse en cartes si c'est une série de questions, sinon null. */
 export function grillHtml(text: string): string | null {
   const round = parseGrill(text);
@@ -89,8 +87,6 @@ export function GrillAnswers({ text }: { text: string }) {
 export function isGrillAnswer(text: string): boolean {
   return ANSWER_LINE.test(text);
 }
-
-// ---- Formulaire de réponse ---------------------------------------------------------------
 
 /**
  * Série en attente de réponse et mode choisi : le formulaire, ou la zone de saisie normale

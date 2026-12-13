@@ -39,7 +39,6 @@ export function formatUsd(n: number): string {
   return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: n < 10 ? 2 : 0 }).format(n);
 }
 
-/** Date et heure. */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return t("common.dateUnknown");
   const d = new Date(iso);

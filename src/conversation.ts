@@ -60,13 +60,13 @@ export type ConversationEntry =
       /** Texte, ou seulement son aperçu si `partial` (voir useToolResultText). */
       text: string;
       isError: boolean;
-      /** Le texte complet a été tronqué côté Rust (20 000 caractères). */
+      /** Le texte complet a été tronqué côté Rust (`MAX_TEXT_CHARS` de conversation.rs). */
       truncated: boolean;
       /** Longueur du texte complet, en caractères. */
       size: number;
       /** Position de la ligne dans le `.jsonl` (relecture du texte complet). */
       offset: number;
-      /** `text` n'est que l'aperçu (300 caractères). */
+      /** `text` n'est que l'aperçu (`RESULT_PREVIEW_CHARS` de conversation.rs). */
       partial: boolean;
     }
   | { kind: "notice"; line: number; uuid: string | null; text: string; /** Notice de l'app, affichée dans la langue de l'interface. */ code?: "compacted" | "interrupted" }
@@ -167,8 +167,6 @@ const conversationApi = {
   subagent: (sessionId: string, cwd: string | null, toolUseId: string) => invoke<SubagentThread>("subagent_read", { sessionId, cwd, toolUseId }),
 };
 
-// ---- Fil d'un sous-agent, lu au dépliage -------------------------------------------------
-
 /** Fil du sous-agent lancé par un appel `Task` / `Agent` (voir `subagents::Subagent`). */
 export interface SubagentThread {
   /** Le fil a été retrouvé (sinon « Fil du sous-agent indisponible »). */
@@ -230,8 +228,6 @@ export function useSubagent(toolUseId: string): { thread: SubagentThread | null;
   }, [source, toolUseId]);
   return source ? state : { thread: null, failed: true };
 }
-
-// ---- Résultats d'outils chargés au dépliage ----------------------------------------------
 
 /** Conversation affichée, pour demander le texte complet d'un résultat d'outil. */
 export const ToolResultSource = createContext<{ sessionId: string; cwd: string | null } | null>(null);
@@ -374,8 +370,6 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
 
   return data;
 }
-
-// ---- Regroupement pour l'affichage -----------------------------------------------------
 
 type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
 export type ToolResultEntry = Extract<ConversationEntry, { kind: "toolResult" }>;
@@ -548,8 +542,6 @@ export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Gr
   return { entries, blocks, results, owners, turn };
 }
 
-// ---- Liste de tâches épinglée ----------------------------------------------------------
-
 /** Dernière liste `TodoWrite` de la conversation (panneau épinglé en haut de la vue). */
 interface PinnedTodos {
   /** Appel `TodoWrite` d'où vient la liste (même objet d'une lecture à l'autre). */
@@ -576,8 +568,6 @@ export function latestTodos(entries: ConversationEntry[]): PinnedTodos | null {
   }
   return null;
 }
-
-// ---- Modification du dernier message ---------------------------------------------------
 
 /** Outils qui modifient des fichiers (leurs effets restent après une interruption). */
 const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);

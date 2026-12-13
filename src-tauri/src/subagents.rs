@@ -27,7 +27,6 @@ pub const MAX_ENTRIES: usize = 400;
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Subagent {
-    /// Le fil a été retrouvé.
     pub found: bool,
     /// Type d'agent (`general-purpose`, `Explore`…), s'il est connu.
     pub agent_type: Option<String>,

@@ -46,7 +46,6 @@ const RECOMMENDATION = /^\s*➡️?\s?(.*)$/u;
 /** Séparateur Markdown entre deux questions. */
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 
-/** Retire les lignes vides au début et à la fin. */
 function trimLines(lines: string[]): string {
   return lines.join("\n").replace(/^\s*\n/, "").trim();
 }
@@ -160,8 +159,6 @@ export function pendingRound(entries: ConversationEntry[]): PendingRound | null 
   };
 }
 
-// ---- Réponses ---------------------------------------------------------------------------
-
 /** Réponse à une question : d'accord avec la recommandation, non, ou une réponse libre. */
 export type Choice = "yes" | "no" | "other";
 
@@ -212,8 +209,6 @@ export function formatAnswers(round: GrillRound, draft: Draft): string {
   const comment = draft.comment.trim();
   return comment ? `${lines.join("\n")}\n\n${comment}` : lines.join("\n");
 }
-
-// ---- Brouillons -------------------------------------------------------------------------
 
 /** Brouillons par conversation et par série : gardés tant que l'app est ouverte. */
 const drafts = new Map<string, Draft>();

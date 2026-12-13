@@ -22,8 +22,6 @@ import { waitForTurnEnd } from "../../handoff";
 import { readWithRetry } from "../../async";
 import { killTerminal } from "../../pty";
 
-// ---- Analyses en cours ------------------------------------------------------------------
-
 /** Au-delà, l'analyse est abandonnée (permission demandée malgré la consigne, agent bloqué…). */
 const ANALYSIS_TIMEOUT_MS = 3 * 60_000;
 

@@ -14,7 +14,6 @@ export function reviewSettings(cfg: Config): ReviewSettings {
   return cfg.modules.review;
 }
 
-/** Le module Review est-il activé ? */
 export function reviewEnabled(cfg: Config | null): boolean {
   return !!cfg?.modules.review.enabled;
 }

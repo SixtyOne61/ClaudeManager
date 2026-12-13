@@ -28,8 +28,6 @@ import { talkOutcome, waitTurn } from "./turns";
 import { readWithRetry } from "../../async";
 import { t } from "../../i18n";
 
-// ---- Reviews connues ----------------------------------------------------------------------
-
 let reviews: ReadonlyMap<string, Review> = new Map();
 const reviewListeners = new Set<() => void>();
 let started = false;
@@ -93,8 +91,6 @@ export function reviewOfReviewer(all: ReadonlyMap<string, Review>, reviewerId: s
   for (const r of all.values()) if (r.reviewerId === reviewerId) return r;
   return null;
 }
-
-// ---- Boucles en cours ---------------------------------------------------------------------
 
 /** Étape de la boucle : vérification (commande du projet), puis on attend le reviewer, ou l'auteur. */
 export type LoopStep = "checking" | "reviewer" | "author";
@@ -235,8 +231,6 @@ async function launch(req: StartRequest, queue: boolean): Promise<{ review: Revi
   runLoop(started.review, () => api.reviewFirstMessage(req.authorId)).catch(() => finish(req.authorId, "failed"));
   return started;
 }
-
-// ---- Mode file (file du Chantier) -----------------------------------------------------------
 
 /** Issue d'une review de la file. */
 export type QueueReviewOutcome =

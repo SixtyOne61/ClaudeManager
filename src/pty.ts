@@ -183,12 +183,10 @@ export function isTerminalRunning(key: string): boolean {
   return running.has(key);
 }
 
-/** Envoie du texte au terminal d'une conversation. */
 export function writeToTerminal(key: string, text: string): Promise<void> {
   return ptyApi.write(key, text);
 }
 
-/** Arrête `claude` dans ce terminal. */
 export async function killTerminal(key: string): Promise<void> {
   running.delete(key);
   await ptyApi.kill(key);

@@ -9,7 +9,6 @@ function chantierSettings(cfg: Config): ChantierSettings {
   return cfg.modules.chantier;
 }
 
-/** Le module Chantier est-il activé ? */
 export function chantierEnabled(cfg: Config | null): boolean {
   return !!cfg?.modules.chantier.enabled;
 }

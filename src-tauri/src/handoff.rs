@@ -102,7 +102,6 @@ pub fn summary_in_first_message(text: &str) -> Option<&str> {
     (!summary.is_empty()).then_some(summary)
 }
 
-/// Partie « hub » du premier message de la suite.
 fn hub_section(hub: &HandoffContext) -> String {
     let mut out = format!(
         "{HUB_START} « {} » de Claude Manager, avec le rôle de {} (repris de la conversation précédente).",

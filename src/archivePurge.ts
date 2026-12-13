@@ -10,7 +10,6 @@ import { clampInt } from "./util";
 export const ARCHIVE_TRASH_DAYS_MIN = rules.archiveTrashDays.min;
 export const ARCHIVE_TRASH_DAYS_MAX = rules.archiveTrashDays.max;
 
-/** Intervalle entre deux purges. */
 export const ARCHIVE_PURGE_INTERVAL_MS = 60 * 60_000;
 
 /** Nombre de jours avant la mise à la Corbeille, borné ; `null` : réglage coupé. */

@@ -59,8 +59,6 @@ export function resolvePeer(names: readonly NameUse[], peer: string, timestamp: 
   return pick.sessionId;
 }
 
-// ---- Noms de messagerie (partagés, lus seulement quand un message est affiché) -----------
-
 let directory: NameUse[] = [];
 const subscribers = new Set<() => void>();
 let stopListening: (() => void) | null = null;
@@ -92,12 +90,9 @@ function subscribe(f: () => void) {
   };
 }
 
-/** Noms de messagerie connus, mis à jour quand les conversations changent. */
 export function useMessagingDirectory(): readonly NameUse[] {
   return useSyncExternalStore(subscribe, () => directory);
 }
-
-// ---- Fil d'un hub --------------------------------------------------------------------------
 
 /** Filet de sécurité si un évènement de changement est manqué. */
 const HUB_POLL_MS = 15_000;
@@ -144,8 +139,6 @@ export function useHubThread(hub: Hub | null): HubMessage[] | null {
 
   return thread;
 }
-
-// ---- Liens vers les conversations ----------------------------------------------------------
 
 /** Titres et ouverture des conversations, pour les bulles « Message de … » / « Message à … ». */
 interface ConversationLinks {

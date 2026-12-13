@@ -395,7 +395,6 @@ fn header_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     k.trim().eq_ignore_ascii_case(key).then(|| v.trim())
 }
 
-/// Premier titre `# ` d'un texte markdown.
 fn first_title(text: &str) -> Option<String> {
     text.lines()
         .find_map(|l| l.strip_prefix("# "))

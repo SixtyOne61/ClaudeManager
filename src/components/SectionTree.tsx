@@ -294,7 +294,6 @@ function SectionBlock(props: {
   /** Absent pour la section par défaut, qui ne se supprime pas. */
   onDelete?: () => void;
   onColor: (c: string | null) => void;
-  /** Nouvelle sous-section. */
   onAddSub: () => void;
   onNew?: () => void;
   onNewWorktree?: () => void;

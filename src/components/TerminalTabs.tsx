@@ -236,49 +236,29 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
   );
 }
 
+/** Props de TerminalView, par conversation (`boardOf` → `onBoard`) : voir leur documentation dans TerminalView.tsx. */
 interface StackProps {
   terminals: OpenTerminal[];
-  /** Module Review activé : `/pair-review` dans une conversation (absent : module désactivé). */
   onReview?: (t: OpenTerminal, agent: string | null) => Promise<void>;
-  /** Module Review activé : « Gérer les reviewers… » / « Créer un reviewer… » (`create`) du
-   *  menu de `/pair-review ` : onglet Review des réglages, sur le projet de la conversation. */
   onManageReviewers?: (t: OpenTerminal, create: boolean) => void;
-  /** Ouvre la fenêtre de diff de la review d'un auteur. */
   onOpenReview?: (authorId: string) => void;
-  /** Ouvre la conversation reviewer d'une review. */
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
-  /** « Préparer un prompt » (pied de conversation) : ouvre la saisie pour le projet de cette conversation. */
   onAddPrompt?: (sessionId: string) => void;
-  /** Bouton « Chantier » de la barre d'outils : ouvre la vue Chantier du projet de cette
-   *  conversation (undefined : module inactif, ou projet sans chantier). */
   boardOf?: (sessionId: string) => (() => void) | undefined;
   active: string | null;
   onClose: (t: OpenTerminal) => void;
-  /** `claude` a démarré dans le terminal de cette conversation. */
   onStarted?: (t: OpenTerminal) => void;
-  /** Résultat de la recherche globale à montrer dans la conversation ouverte concernée. */
   focus?: SearchFocus | null;
-  /** « Ignorer » sur une suggestion (bandeau de l'onglet). */
   onDismissSuggestion?: (s: Suggestion) => void;
-  /** Gestionnaires des actions des suggestions (voir SuggestionBanners). */
   suggestionActions?: Partial<Record<string, SuggestionActionHandler>>;
-  /** Hand off d'une conversation (bouton de la barre d'outils et du bandeau de suggestion). */
   onHandoff?: (sessionId: string) => void;
-  /** Module Skills activé : `/kill-and-check-skill` termine une conversation (absent : module désactivé). */
   onCheckSkill?: (t: OpenTerminal) => void;
-  /** Parente et suite d'une conversation (liens de hand off). */
   lineageOf?: (sessionId: string) => HandoffLineage;
-  /** Ouvre une conversation par son identifiant (onglet, ou archives). */
   onOpenConversation?: (sessionId: string) => void;
-  /** Frappe dans une conversation (règle « Cache expiré »). */
   onTyping?: (sessionId: string, cold: ColdInfo | null) => void;
-  /** Délai avant la mise en veille d'un onglet inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: (sessionId: string) => number | null;
-  /** Seuil (% du contexte) de l'alerte « cache expiré » avant envoi (null : coupée), voir src/cacheWarning.ts. */
   cacheAlertPercent?: (sessionId: string) => number | null;
-  /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: (sessionId: string) => void;
-  /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
   permissionCards?: boolean;
 }
 

@@ -2,7 +2,6 @@
 
 import type { Config, ProjectInfo } from "./api";
 
-/** Vrai sous macOS. */
 export const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
 /** Touche de raccourci affichée : « ⌘ » sur Mac, « Ctrl » ailleurs. */

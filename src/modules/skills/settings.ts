@@ -17,7 +17,6 @@ export function skillSettings(cfg: Config): SkillSettings {
   return cfg.modules.skills;
 }
 
-/** Le module Skills est-il activé ? */
 export function skillsEnabled(cfg: Config | null): boolean {
   return !!cfg?.modules.skills.enabled;
 }

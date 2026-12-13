@@ -91,12 +91,10 @@ function subscribe(f: () => void) {
 /** Appelle `f` à chaque changement de langue ; renvoie de quoi se désabonner. */
 export const onLanguageChange = subscribe;
 
-/** Langue courante ; le composant qui l'appelle se redessine quand elle change. */
 export function useLanguage(): string {
   return useSyncExternalStore(subscribe, () => language);
 }
 
-/** Texte de la langue courante pour `key`, variables remplacées. */
 export function t(key: MessageKey, vars?: Vars): string {
   const pattern = dict[key] ?? FR[key] ?? key;
   try {
@@ -113,8 +111,6 @@ export function t(key: MessageKey, vars?: Vars): string {
 
 /** Le texte existe dans le catalogue (clé construite à l'exécution, par exemple une erreur). */
 export const hasKey = (key: string): key is MessageKey => key in FR;
-
-// ---- Mise en forme ---------------------------------------------------------------------
 
 const plurals = new Map<string, Intl.PluralRules>();
 function pluralRules(): Intl.PluralRules {

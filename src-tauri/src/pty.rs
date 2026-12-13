@@ -86,7 +86,6 @@ pub struct LaunchSpec {
     pub output: Option<Channel<PtyMessage>>,
 }
 
-/// Arguments pour reprendre une conversation existante.
 pub fn resume_args(session_id: &str) -> Result<Vec<String>, String> {
     crate::actions::validate_session_id(session_id)?;
     Ok(vec!["--resume".into(), session_id.into()])

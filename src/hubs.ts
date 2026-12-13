@@ -59,7 +59,6 @@ export function hubOf(cfg: Config, conversationId: string): { hub: Hub; role: Hu
   return null;
 }
 
-/** Coordinateur du hub, s'il en a un. */
 export function coordinatorOf(hub: Hub): HubMember | null {
   return hub.members.find((m) => m.role === "coordinateur") ?? null;
 }

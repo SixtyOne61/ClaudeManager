@@ -50,10 +50,6 @@ pub struct SlashEntry {
     pub argument_hint: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// Commandes intégrées
-// ---------------------------------------------------------------------------
-
 /// Principales commandes intégrées (noms vérifiés dans la référence des commandes). Leurs
 /// descriptions et indications d'arguments sont dans le catalogue i18n (`slash.builtin.*`).
 const BUILTINS: &[&str] = &[
@@ -77,10 +73,6 @@ pub fn builtins() -> Vec<SlashEntry> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// En-tête YAML (frontmatter)
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Default, PartialEq)]
 pub struct Frontmatter {
     pub name: Option<String>,
@@ -94,7 +86,6 @@ pub struct Frontmatter {
     pub first_line: Option<String>,
 }
 
-/// Enlève les guillemets d'une valeur YAML simple.
 fn unquote(v: &str) -> String {
     let v = v.trim();
     if v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\''))) {
@@ -193,10 +184,6 @@ fn with_prefix(prefix: Option<&str>, name: &str) -> String {
         _ => name.to_string(),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Découverte sur disque
-// ---------------------------------------------------------------------------
 
 /// Un skill : `<dossier>/SKILL.md`. Nom : `name` de l'en-tête, sinon le nom du dossier.
 fn read_skill(dir: &Path, source: Source, prefix: Option<&str>) -> Option<SlashEntry> {
@@ -456,7 +443,6 @@ pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
             push_unique(&mut list, &mut seen, e);
         }
     }
-    // Plugins.
     let enabled = enabled_plugins(claude_dir, cwd);
     let mut plugins = installed_enabled_plugins(claude_dir, cwd);
     for dir in skill_plugins {
@@ -475,10 +461,6 @@ pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
     }
     list
 }
-
-// ---------------------------------------------------------------------------
-// Liste chargée par Claude Code (`skill_listing` dans le .jsonl)
-// ---------------------------------------------------------------------------
 
 /// Skills annoncés par Claude Code dans la conversation, dans l'ordre : `(nom, description)`.
 #[derive(Debug, Default, Clone)]
@@ -574,10 +556,6 @@ impl ListingCache {
         l.clone()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

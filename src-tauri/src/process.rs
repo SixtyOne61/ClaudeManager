@@ -154,7 +154,6 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Cherche un exécutable par son nom dans le PATH.
 pub fn in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())

@@ -167,8 +167,6 @@ export function asConfirm(p: PermissionPrompt): ConfirmPrompt {
   return { title: p.title, details: p.details, options: p.options, selected: p.selected };
 }
 
-// ---- Contenu de la demande -------------------------------------------------------------
-
 /** Ce qui est demandé, lu dans `tool_input`. */
 type PermissionContent =
   | { kind: "command"; command: string; description: string | null }
@@ -218,8 +216,6 @@ export function permissionContent(req: PermissionRequest): PermissionContent | n
 export function hasDiff(req: PermissionRequest | null | undefined): boolean {
   return !!req && ["Edit", "MultiEdit", "Write"].includes(req.toolName) && !!req.toolInput && typeof req.toolInput === "object";
 }
-
-// ---- Suivi de la boîte à l'écran -------------------------------------------------------
 
 /** Délai pour reconnaître la boîte après le passage à « action requise » ; au-delà, repli. */
 export const PERMISSION_APPEAR_MS = 1500;

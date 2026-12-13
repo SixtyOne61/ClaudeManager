@@ -44,8 +44,6 @@ interface Props {
   onReadMiss?: () => void;
 }
 
-// ---- Modèle ----------------------------------------------------------------------------
-
 /** Choix du menu : argument de `/model`, libellé (lu à l'affichage). */
 const MODEL_CHOICES: { arg: string; label: () => string; family: string | null; oneM: boolean }[] = [
   { arg: "default", label: () => t("conversation.footer.modelDefault"), family: null, oneM: false },
@@ -71,8 +69,6 @@ export function currentModel(meta: ConversationMeta): { id: string; name: string
   return null;
 }
 
-// ---- Mode de permission ----------------------------------------------------------------
-
 /** Modes de Claude Code (https://code.claude.com/docs/en/permissions) : libellé et couleur. */
 function modeInfo(id: string): { label: string; tone: string; hint: string } | null {
   switch (id) {
@@ -96,11 +92,7 @@ function modeInfo(id: string): { label: string; tone: string; hint: string } | n
 /** Durée pendant laquelle la sortie du terminal est attribuée au Maj+Tab envoyé. */
 const CYCLE_WINDOW_MS = 2500;
 
-// ---- Contexte --------------------------------------------------------------------------
-
 const exact = (n: number) => n.toLocaleString(locale());
-
-// ---- Cache de prompt -------------------------------------------------------------------
 
 /** Pastille du cache : redessinée chaque seconde tant qu'il est chaud ; rien sans réponse. */
 function CachePill({ meta }: { meta: ConversationMeta }) {
@@ -129,8 +121,6 @@ function CachePill({ meta }: { meta: ConversationMeta }) {
     </span>
   );
 }
-
-// ---- Composant -------------------------------------------------------------------------
 
 export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCommand, onAddPrompt, onReadMiss }: Props) {
   const onReadMissRef = useRef(onReadMiss);

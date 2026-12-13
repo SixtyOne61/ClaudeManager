@@ -34,7 +34,6 @@ const MAX_DIFF_LINES: usize = 600;
 /// toutes les anciennes lignes retirées, puis toutes les nouvelles ajoutées.
 const MAX_DIFF_CELLS: usize = 250_000;
 
-/// Une ligne d'une différence de code.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     /// `" "` (inchangée), `"-"` (retirée), `"+"` (ajoutée), `"~"` (séparation entre deux modifications).
@@ -91,7 +90,6 @@ pub enum Entry {
         path: Option<String>,
         /// Différence de code calculée à partir de l'appel (Edit, MultiEdit, Write).
         diff: Option<Vec<DiffLine>>,
-        /// La différence a été coupée.
         diff_truncated: bool,
         /// Liste complète d'un appel `TodoWrite` (absente pour les autres outils).
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,7 +233,6 @@ pub struct Meta {
     pub permission_mode: Option<String>,
     /// Ligne où ce mode a été enregistré.
     pub permission_mode_line: Option<u32>,
-    /// Consommation de la dernière réponse.
     pub usage: Option<Usage>,
     /// Horodatage de cette dernière réponse (ms depuis l'époque Unix), s'il est lisible.
     /// Sert à l'analyse de fin de conversation (cache de prompt expiré, voir skills.rs) et au
@@ -462,10 +459,6 @@ fn line_start_after(file: &mut File, start: u64) -> Option<(u64, u32)> {
     let n = reader.read_until(b'\n', &mut rest).ok()?;
     Some((start + n as u64, counted + 1))
 }
-
-// ---------------------------------------------------------------------------
-// Décodage d'une ligne
-// ---------------------------------------------------------------------------
 
 /// Ajoute à `out` les éléments affichables d'une ligne `.jsonl`. Ligne illisible, type
 /// inconnu, sous-agent, ligne technique : rien n'est ajouté. (Utilisée par les tests.)

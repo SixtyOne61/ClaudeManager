@@ -246,17 +246,12 @@ impl MessageStore {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Noms de messagerie
-// ---------------------------------------------------------------------------
-
 /// Un nom de messagerie porté par une conversation à partir d'un moment.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NameUse {
     /// Nom de messagerie ou `local_<uuid>` de Claude Desktop.
     pub name: String,
-    /// Identifiant de la conversation.
     pub session_id: String,
     /// Depuis quand (ms depuis l'époque Unix ; 0 : inconnu).
     pub since: u64,
@@ -342,10 +337,6 @@ pub fn iso_ms(s: &str) -> Option<u64> {
     let days = era * 146_097 + doe - 719_468;
     u64::try_from(((days * 24 + h) * 60 + mi) * 60_000 + sec * 1000 + ms).ok()
 }
-
-// ---------------------------------------------------------------------------
-// Fil d'un hub
-// ---------------------------------------------------------------------------
 
 /// Une extrémité d'un message du fil d'un hub.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -462,10 +453,6 @@ pub fn hub_thread(members: &[(String, Arc<Vec<CrossMessage>>)], names: &[NameUse
     out.sort_by_key(|(at, _)| *at);
     (out.into_iter().map(|(_, m)| m).collect(), learnt)
 }
-
-// ---------------------------------------------------------------------------
-// Échanges entre conversations (suggestion « hub », voir suggestions.rs)
-// ---------------------------------------------------------------------------
 
 /// Au démarrage, seules les conversations dont le `.jsonl` a changé depuis moins de ce délai
 /// sont lues pour repérer les échanges ; ensuite, chaque `.jsonl` qui change est ajouté.

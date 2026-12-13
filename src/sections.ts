@@ -331,8 +331,6 @@ export function groupBySection(cfg: Config, projectKey: string, sessions: Sessio
   return { roots, sections: flat };
 }
 
-// ---- Préférences par conversation -----------------------------------------------------
-
 function conversationPrefs(cfg: Config, conversationId: string): ConversationPrefs {
   return cfg.conversations?.[conversationId] ?? {};
 }

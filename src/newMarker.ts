@@ -8,8 +8,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClaudeItem, ConversationBlock, ConversationEntry } from "./conversation";
 
-// ---- Dernière ligne vue, par conversation ------------------------------------------------
-
 const STORE_KEY = "lastSeenLines";
 /** Au-delà, les conversations vues le moins récemment sont oubliées. */
 const STORE_MAX = 500;
@@ -54,8 +52,6 @@ function markSeen(sessionId: string, line: number) {
   while (m.size > STORE_MAX) m.delete(m.keys().next().value!);
   save();
 }
-
-// ---- Position de la ligne ----------------------------------------------------------------
 
 /** Dernière ligne lue, ou null s'il n'y a rien. */
 export function lastLine(entries: ConversationEntry[]): number | null {
@@ -106,8 +102,6 @@ export function markerPosition(blocks: ConversationBlock[], line: number): Marke
   }
   return null;
 }
-
-// ---- Hook -------------------------------------------------------------------------------
 
 /** La fenêtre de l'app est au premier plan. */
 export function useWindowFocused(): boolean {

@@ -22,7 +22,6 @@ const MAX_OUTPUT_CHARS: usize = 8_000;
 /// Fin de la sortie lue (en octets) : de quoi couper ensuite à [`MAX_OUTPUT_CHARS`] caractères.
 const MAX_OUTPUT_BYTES: usize = MAX_OUTPUT_CHARS * 4;
 
-/// Résultat d'une vérification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Passed,

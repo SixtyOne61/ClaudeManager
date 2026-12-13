@@ -380,8 +380,6 @@ export function HubDialog(props: {
   );
 }
 
-// ---- « + Exécutant » ---------------------------------------------------------------------
-
 /** Bouton « + Exécutant », grisé (avec l'explication) si le hub n'a pas de coordinateur. */
 function AddExecutorButton({ hub, onClick, compact }: { hub: Hub; onClick: () => void; compact?: boolean }) {
   const blocker = executorBlocker(hub);
