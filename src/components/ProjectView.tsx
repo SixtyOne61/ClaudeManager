@@ -3,34 +3,15 @@
 // Chaque en-tête de section a une case pour sélectionner toutes ses conversations.
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import {
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  closestCenter,
-  pointerWithin,
-  useDraggable,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type CollisionDetection,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { useDragExpand } from "../useDragExpand";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { useDraggable } from "@dnd-kit/core";
 import {
   Archive,
-  ChevronDown,
-  ChevronRight,
   ClipboardList,
   ExternalLink,
   FileSearch,
   FolderInput,
   FolderOpen,
   Gauge,
-  GripVertical,
   ListChecks,
   NotebookPen,
   ListPlus,
@@ -47,7 +28,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { api, errorMessage, type Config, type McpServer, type PendingPrompt, type ProjectInfo, type Section, type SessionInfo } from "../api";
+import { api, errorMessage, type Config, type McpServer, type PendingPrompt, type ProjectInfo, type SessionInfo } from "../api";
 import type { PromptRun } from "../pendingPrompts";
 import { colorStyle, formatDate, isMac, modKey, projectName, relativeDate } from "../util";
 import {
@@ -55,27 +36,19 @@ import {
   addSection,
   conversationColor,
   defaultSection,
-  deleteSection,
   expandSection,
-  fallbackSection,
   groupBySection,
-  canNestSection,
-  isAncestorSection,
-  moveSection,
-  nestSection,
   projectSections,
   putConversationInSection,
-  renameSection,
   sectionName,
   setConversationColor,
-  setSectionCollapsed,
-  setSectionColor,
   storedSectionId,
   type SectionNode,
 } from "../sections";
 import { t } from "../i18n";
 import { ColorPicker } from "./ColorPicker";
 import { ProjectMenu } from "./ProjectMenu";
+import { SectionTree, type SectionSelection } from "./SectionTree";
 import { useScrollToFocus, type SearchFocus } from "./GlobalSearch";
 import { ProjectLanguageDialog, TextPrompt, WorktreePrompt } from "./Dialogs";
 import { worktreeNameError } from "../pty";
@@ -221,9 +194,7 @@ function ProjectViewImpl(props: Props) {
 
   // ---- Sections -------------------------------------------------------------------------
 
-  /** `parentId` : section qui reçoit la nouvelle section (null = premier niveau). */
-  const [sectionDialog, setSectionDialog] = useState<{ kind: "new"; parentId: string | null } | { kind: "rename"; section: Section } | null>(null);
-  const [dragId, setDragId] = useState<string | null>(null);
+  const [addingSection, setAddingSection] = useState(false);
   const groups = useMemo(() => groupBySection(config, p.key, sessions), [config, p.key, sessions]);
   const defaultName = sectionName(defaultSection(config, p.key));
   /** Projet sans aucune conversation ni autre section : un message plutôt qu'une section vide. */
@@ -268,23 +239,26 @@ function ProjectViewImpl(props: Props) {
   const selectAll = () => setSelected((sel) => new Set([...sel, ...displayed.map((s) => s.id)]));
 
   /** Case d'une section : état (aucune / partielle / toutes) et bascule, section repliée comprise. */
-  const sectionSelectable = (list: SessionInfo[]) => list.filter((s) => !s.provisional);
-  const sectionSelectState = (list: SessionInfo[]): "none" | "some" | "all" => {
-    const ids = sectionSelectable(list);
+  const sectionState = (list: SessionInfo[]): "none" | "some" | "all" => {
+    const ids = list.filter((s) => !s.provisional);
     const n = ids.filter((s) => selected.has(s.id)).length;
     return n === 0 ? "none" : n === ids.length ? "all" : "some";
   };
-  const toggleSection = (list: SessionInfo[]) => {
-    const ids = sectionSelectable(list).map((s) => s.id);
-    const all = sectionSelectState(list) === "all";
-    setSelected((sel) => {
-      const next = new Set(sel);
-      for (const id of ids) {
-        if (all) next.delete(id);
-        else next.add(id);
-      }
-      return next;
-    });
+  const sectionSelection: SectionSelection = {
+    selecting,
+    state: sectionState,
+    toggle: (list) => {
+      const ids = list.filter((s) => !s.provisional).map((s) => s.id);
+      const all = sectionState(list) === "all";
+      setSelected((sel) => {
+        const next = new Set(sel);
+        for (const id of ids) {
+          if (all) next.delete(id);
+          else next.add(id);
+        }
+        return next;
+      });
+    },
   };
 
   /** Clic sur la case à cocher (`toggle`) ou sur la ligne d'une conversation. */
@@ -367,101 +341,10 @@ function ProjectViewImpl(props: Props) {
     if (await run(selectedSessions)) clearSelection();
   };
 
-  // Un petit déplacement est nécessaire avant de commencer à glisser : les clics restent des clics.
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-
-  /**
-   * Détection de la cible : une section glissée vise les sections du même niveau ; une
-   * conversation glissée vise une zone de dépôt (corps d'une section), sinon un en-tête. Les
-   * sections étant imbriquées, la plus petite zone sous le pointeur (la plus profonde) gagne.
-   */
-  const collision: CollisionDetection = (args) => {
-    const parentOf = (id: string | number) => groups.sections.find((g) => "s:" + g.section.id === String(id))?.parentId ?? null;
-    if (String(args.active.id).startsWith("s:")) {
-      // Sur le corps d'une autre section : on s'y imbrique (la plus profonde gagne). Ailleurs : réordonnancement.
-      const activeId = String(args.active.id).slice(2);
-      const all = groups.sections.map((g) => g.section);
-      const hits = pointerWithin(args);
-      const nest = hits.filter((h) => String(h.id).startsWith("zone:") && canNestSection(all, activeId, String(h.id).slice(5)));
-      if (nest.length) {
-        const size = (id: string | number) => {
-          const r = args.droppableRects.get(id);
-          return r ? r.width * r.height : Infinity;
-        };
-        return nest.sort((a, b) => size(a.id) - size(b.id));
-      }
-      // Sur l'en-tête d'une de ses ancêtres (pas sur son corps) : la section en sort.
-      const header = hits.find((h) => {
-        const id = String(h.id).slice(2);
-        return String(h.id).startsWith("s:") && isAncestorSection(all, id, activeId) && !hits.some((z) => z.id === "zone:" + id);
-      });
-      if (header) return [header];
-      const level = parentOf(args.active.id);
-      const secs = args.droppableContainers.filter((c) => String(c.id).startsWith("s:") && parentOf(c.id) === level);
-      return closestCenter({ ...args, droppableContainers: secs });
-    }
-    const area = (id: string | number) => {
-      const r = args.droppableRects.get(id);
-      return r ? r.width * r.height : Infinity;
-    };
-    const hits = pointerWithin(args);
-    for (const prefix of ["zone:", "s:"]) {
-      const hit = hits.filter((h) => String(h.id).startsWith(prefix));
-      if (hit.length) return hit.sort((a, b) => area(a.id) - area(b.id));
-    }
-    return [];
-  };
-
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    setDragId(null);
-    if (!over) return;
-    const a = String(active.id);
-    const o = String(over.id);
-    if (a.startsWith("s:")) {
-      if (o.startsWith("s:")) change((c) => moveSection(c, p.key, a.slice(2), o.slice(2)));
-      else if (o.startsWith("zone:")) change((c) => nestSection(c, p.key, a.slice(2), o.slice(5)));
-      return;
-    }
-    const target = o.startsWith("zone:") ? o.slice(5) : o.startsWith("s:") ? o.slice(2) : null;
-    if (!target || !a.startsWith("v:")) return;
-    // Une conversation sélectionnée emmène toute la sélection.
-    const ids = draggedIds(a.slice(2)).filter(
-      (id) => (groups.sections.find((g) => g.sessions.some((s) => s.id === id))?.section.id ?? DEFAULT_SECTION_ID) !== target,
-    );
-    if (ids.length === 0) return;
-    moveTo(storedSectionId(target), ids, "nearest");
-  };
-
   /** Conversations déplacées en glissant `id` : toute la sélection si elle en fait partie. */
   const draggedIds = (id: string) => (selected.has(id) && selecting ? selectedSessions.map((s) => s.id) : [id]);
 
-  const confirmDeleteSection = async (node: SectionNode) => {
-    const { section } = node;
-    const n = section.conversationIds.length;
-    const name = sectionName(section);
-    const target = sectionName(fallbackSection(config, p.key, section.id));
-    const message =
-      node.children.length > 0
-        ? t("sidebar.section.deleteConfirmNested", { name, target })
-        : n
-          ? t("sidebar.section.deleteConfirmMove", { name, defaultName: target })
-          : t("sidebar.section.deleteConfirm", { name });
-    const ok = await ask(
-      message,
-      { title: t("sidebar.section.deleteTitle"), kind: "warning", okLabel: t("common.delete"), cancelLabel: t("common.cancel") },
-    );
-    if (ok) change((c) => deleteSection(c, p.key, section.id));
-  };
-
-  const draggedSession = dragId?.startsWith("v:") ? p.sessions.find((s) => s.id === dragId.slice(2)) : undefined;
-  const draggedSection = dragId?.startsWith("s:") ? groups.sections.find((g) => g.section.id === dragId.slice(2))?.section : undefined;
-  // Sections repliées dépliées le temps du survol d'un glisser-déposer.
-  const dragOpen = useDragExpand(dragId !== null, groups.sections.map((g) => g.section), draggedSection?.id ?? null);
-  /** Nombre de conversations glissées ensemble (sélection). */
-  const draggedCount = draggedSession ? draggedIds(draggedSession.id).length : 0;
-  const draggingSelection = draggedCount > 1;
-
-  const row = (s: SessionInfo) => (
+  const row = (s: SessionInfo, dragged: SessionInfo | undefined) => (
     <SessionRow
       key={s.id}
       session={s}
@@ -470,7 +353,7 @@ function ProjectViewImpl(props: Props) {
       canLaunch={canResume(s)}
       selected={!s.provisional && selected.has(s.id)}
       selecting={selecting}
-      dimmed={draggingSelection && selected.has(s.id)}
+      dimmed={!!dragged && draggedIds(dragged.id).length > 1 && selected.has(s.id)}
       onSelect={(e, toggle) => selectClick(s, e, toggle)}
       onLaunch={() => props.onLaunch(s.id, resumePath(s))}
       onOpen={() => props.onOpen(s)}
@@ -483,57 +366,6 @@ function ProjectViewImpl(props: Props) {
       onAddToHub={() => props.onAddToHub(s)}
     />
   );
-
-  /** Conversations d'une section et de toutes ses sous-sections. */
-  const subtreeSessions = (node: SectionNode): SessionInfo[] => [...node.sessions, ...node.children.flatMap(subtreeSessions)];
-
-  /** Une section, ses conversations puis ses sous-sections (récursif, profondeur illimitée). */
-  const renderSection = (node: SectionNode): React.ReactNode => {
-    const { section } = node;
-    // Recherche en cours ou projet vide : les sections sans conversation (sous-sections comprises) sont masquées.
-    if ((filtering || empty) && node.total === 0) return null;
-    const all = subtreeSessions(node);
-    return (
-      <SectionBlock
-        key={section.id}
-        section={dragOpen.has(section.id) ? { ...section, collapsed: false } : section}
-        count={node.total}
-        empty={node.sessions.length === 0 && node.children.length === 0}
-        selectState={sectionSelectState(all)}
-        selecting={selecting}
-        onSelectAll={sectionSelectable(all).length ? () => toggleSection(all) : undefined}
-        onToggle={() => change((c) => setSectionCollapsed(c, p.key, section.id, !section.collapsed))}
-        onRename={() => setSectionDialog({ kind: "rename", section })}
-        onDelete={section.id === DEFAULT_SECTION_ID ? undefined : () => confirmDeleteSection(node)}
-        onColor={(color) => change((c) => setSectionColor(c, p.key, section.id, color))}
-        onAddSub={() => setSectionDialog({ kind: "new", parentId: section.id })}
-        onNew={
-          canLaunch
-            ? () => {
-                // Section repliée : dépliée pour voir la nouvelle conversation.
-                change((c) => expandSection(c, p.key, section.id));
-                props.onNew(storedSectionId(section.id));
-              }
-            : undefined
-        }
-        onNewWorktree={
-          canLaunch && isGit
-            ? () => {
-                change((c) => expandSection(c, p.key, section.id));
-                setWorktreeFor({ sectionId: storedSectionId(section.id) });
-              }
-            : undefined
-        }
-      >
-        {node.sessions.map(row)}
-        {node.children.length > 0 && (
-          <SortableContext items={node.children.map((n) => "s:" + n.section.id)} strategy={verticalListSortingStrategy}>
-            {node.children.map(renderSection)}
-          </SortableContext>
-        )}
-      </SectionBlock>
-    );
-  };
 
   return (
     <main className="main">
@@ -627,7 +459,7 @@ function ProjectViewImpl(props: Props) {
         >
           <ListChecks size={15} />
         </button>
-        <button className="btn small" onClick={() => setSectionDialog({ kind: "new", parentId: null })} title={t("sidebar.section.addHint")}>
+        <button className="btn small" onClick={() => setAddingSection(true)} title={t("sidebar.section.addHint")}>
           <ListPlus size={14} /> {t("sidebar.section.add")}
         </button>
       </div>
@@ -637,31 +469,33 @@ function ProjectViewImpl(props: Props) {
         {empty && (
           <div className="empty">{p.sessions.length === 0 ? t("project.list.empty") : t("project.list.noMatch")}</div>
         )}
-        <DndContext
-          sensors={sensors}
-          collisionDetection={collision}
-          onDragStart={(e) => setDragId(String(e.active.id))}
-          onDragEnd={onDragEnd}
-          onDragCancel={() => setDragId(null)}
-        >
-          <SortableContext items={groups.roots.map((n) => "s:" + n.section.id)} strategy={verticalListSortingStrategy}>
-            {groups.roots.map(renderSection)}
-          </SortableContext>
-
-          <DragOverlay dropAnimation={null}>
-            {draggedSession && (
-              <div className="session-row overlay" style={colorStyle(conversationColor(config, draggedSession.id))}>
-                <div className="session-title">{draggedSession.title}</div>
-                {draggingSelection && <span className="badge drag-count">{t("project.drag.count", { count: draggedCount })}</span>}
+        <SectionTree
+          variant="main"
+          config={config}
+          projectKey={p.key}
+          groups={groups}
+          onConfigChange={change}
+          renderSession={row}
+          renderSessionOverlay={(s) => {
+            const count = draggedIds(s.id).length;
+            return (
+              <div className="session-row overlay" style={colorStyle(conversationColor(config, s.id))}>
+                <div className="session-title">{s.title}</div>
+                {count > 1 && <span className="badge drag-count">{t("project.drag.count", { count })}</span>}
               </div>
-            )}
-            {draggedSection && (
-              <div className="section overlay" style={colorStyle(draggedSection.color)}>
-                <div className="section-header">{sectionName(draggedSection)}</div>
-              </div>
-            )}
-          </DragOverlay>
-        </DndContext>
+            );
+          }}
+          // Une conversation sélectionnée emmène toute la sélection.
+          draggedIds={draggedIds}
+          onMoveConversations={(target, ids) => moveTo(storedSectionId(target), ids, "nearest")}
+          onNew={canLaunch ? (sectionId) => props.onNew(sectionId) : undefined}
+          onNewWorktree={canLaunch && isGit ? (sectionId) => setWorktreeFor({ sectionId }) : undefined}
+          selection={sectionSelection}
+          // Recherche en cours ou projet vide : les sections sans conversation (sous-sections comprises) sont masquées.
+          hideEmpty={filtering || empty}
+          addingSection={addingSection}
+          onAddingSectionChange={setAddingSection}
+        />
       </div>
 
       {selecting && (
@@ -705,17 +539,6 @@ function ProjectViewImpl(props: Props) {
           }}
         />
       )}
-      {sectionDialog?.kind === "new" && (
-        <TextPrompt
-          title={sectionDialog.parentId ? t("sidebar.section.newSubTitle") : t("sidebar.section.newTitle")}
-          label={t("common.name")}
-          onClose={() => setSectionDialog(null)}
-          onSubmit={(name) => {
-            change((c) => addSection(c, p.key, name, sectionDialog.parentId));
-            setSectionDialog(null);
-          }}
-        />
-      )}
       {sectionForSelection && (
         <TextPrompt
           title={t("sidebar.section.newTitle")}
@@ -735,112 +558,10 @@ function ProjectViewImpl(props: Props) {
           }}
         />
       )}
-      {sectionDialog?.kind === "rename" && (
-        <TextPrompt
-          title={t("sidebar.section.renameTitle")}
-          label={t("common.name")}
-          initial={sectionName(sectionDialog.section)}
-          onClose={() => setSectionDialog(null)}
-          onSubmit={(name) => {
-            change((c) => renameSection(c, p.key, sectionDialog.section.id, name));
-            setSectionDialog(null);
-          }}
-        />
-      )}
       {languageOpen && p.path && (
         <ProjectLanguageDialog path={p.path} onError={(e) => props.onError(errorMessage(e))} onClose={() => setLanguageOpen(false)} />
       )}
     </main>
-  );
-}
-
-function SectionBlock(props: {
-  section: Section;
-  /** Conversations de la section et de ses sous-sections. */
-  count: number;
-  /** Ni conversation ni sous-section : affiche l'invitation à déposer. */
-  empty: boolean;
-  /** Conversations de la section (sous-sections comprises) dans la sélection : aucune, une partie, toutes. */
-  selectState: "none" | "some" | "all";
-  /** Une sélection existe : la case reste visible. */
-  selecting: boolean;
-  /** Coche ou décoche toutes les conversations de la section (absent si elle n'en a pas). */
-  onSelectAll?: () => void;
-  onToggle: () => void;
-  onRename: () => void;
-  /** Absent pour la section par défaut, qui ne se supprime pas. */
-  onDelete?: () => void;
-  onColor: (c: string | null) => void;
-  /** Nouvelle sous-section. */
-  onAddSub: () => void;
-  /** Nouvelle conversation dans cette section (absent si le projet ne peut pas lancer Claude). */
-  onNew?: () => void;
-  /** Idem, dans un nouveau worktree (absent si le projet n'est pas un dépôt git). */
-  onNewWorktree?: () => void;
-  children: React.ReactNode;
-}) {
-  const { section } = props;
-  const sortable = useSortable({ id: "s:" + section.id });
-  const zone = useDroppable({ id: "zone:" + section.id });
-  const style: React.CSSProperties = {
-    transform: CSS.Translate.toString(sortable.transform),
-    transition: sortable.transition,
-    opacity: sortable.isDragging ? 0.4 : 1,
-  };
-  // Les boutons ne doivent pas déclencher le glisser-déposer.
-  const stop = (e: React.PointerEvent) => e.stopPropagation();
-  return (
-    <section
-      ref={sortable.setNodeRef}
-      data-section-id={section.id}
-      style={style}
-      className={"section" + (section.color ? " colored" : "") + (zone.isOver || sortable.isOver ? " drop-over" : "")}
-    >
-      <div
-        className={"section-header" + (props.selecting || props.selectState !== "none" ? " selecting" : "")}
-        style={colorStyle(section.color)}
-        {...sortable.attributes}
-        {...sortable.listeners}
-      >
-        <GripVertical size={14} className="grip" />
-        {props.onSelectAll && <SectionCheck state={props.selectState} onToggle={props.onSelectAll} onPointerDown={stop} />}
-        <button className="icon-btn bare" onPointerDown={stop} onClick={props.onToggle} title={section.collapsed ? t("common.expand") : t("common.collapse")}>
-          {section.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-        </button>
-        <span className="section-name" onDoubleClick={props.onRename}>
-          {sectionName(section)}
-        </span>
-        <span className="count">{props.count}</span>
-        <span className="hover-actions" onPointerDown={stop}>
-          {props.onNew && (
-            <button className="icon-btn" title={t("sidebar.section.newConversation")} onClick={props.onNew}>
-              <Plus size={13} />
-            </button>
-          )}
-          {props.onNewWorktree && (
-            <button className="icon-btn" title={t("project.section.newWorktree")} onClick={props.onNewWorktree}>
-              <GitBranchPlus size={13} />
-            </button>
-          )}
-          <button className="icon-btn" title={t("sidebar.section.addSub")} onClick={props.onAddSub}>
-            <ListPlus size={13} />
-          </button>
-          <button className="icon-btn" title={t("common.rename")} onClick={props.onRename}>
-            <Pencil size={13} />
-          </button>
-          <ColorPicker compact value={section.color} onChange={props.onColor} title={t("sidebar.section.color")} />
-          {props.onDelete && (
-            <button className="icon-btn" title={t("sidebar.section.deleteTitle")} onClick={props.onDelete}>
-              <Trash2 size={13} />
-            </button>
-          )}
-        </span>
-      </div>
-      <div ref={zone.setNodeRef} className="section-body">
-        {!section.collapsed && props.children}
-        {!section.collapsed && props.empty && <div className="empty-zone">{t("sidebar.section.dropConversations")}</div>}
-      </div>
-    </section>
   );
 }
 
@@ -878,29 +599,6 @@ const StartWeight = memo(function StartWeight(props: { sessions: SessionInfo[]; 
     </span>
   );
 });
-
-/** Case à trois états de l'en-tête d'une section : sélectionne toutes ses conversations. */
-function SectionCheck(props: { state: "none" | "some" | "all"; onToggle: () => void; onPointerDown: (e: React.PointerEvent) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (ref.current) ref.current.indeterminate = props.state === "some";
-  }, [props.state]);
-  return (
-    <input
-      ref={ref}
-      type="checkbox"
-      className="section-check"
-      checked={props.state === "all"}
-      readOnly
-      title={props.state === "all" ? t("project.section.deselectAll") : t("project.section.selectAll")}
-      onPointerDown={props.onPointerDown}
-      onClick={(e) => {
-        e.stopPropagation();
-        props.onToggle();
-      }}
-    />
-  );
-}
 
 /** Menu « Ranger dans une section… » de la barre de sélection. */
 function SectionMenu(props: { sections: SectionNode[]; onPick: (sectionId: string | null) => void; onNew: () => void }) {

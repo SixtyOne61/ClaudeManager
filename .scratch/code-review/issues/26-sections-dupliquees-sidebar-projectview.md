@@ -1,6 +1,6 @@
 # Arbre de sections dupliqué entre ProjectView et la barre latérale
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~110
 
@@ -15,3 +15,6 @@ Les copies ont déjà divergé : dans la Sidebar, supprimer une section vide aff
 
 ## Piste
 Module `SectionTree` partagé, paramétré par le rendu des lignes et la sélection.
+
+## Résolution
+Nouveau module `src/components/SectionTree.tsx` : glisser-déposer (collision, `onDragEnd`), `SectionBlock`, `SectionCheck`, confirmation de suppression, boîtes « nouvelle section / renommer », dépliage au survol et `useSameIds`. Paramètres : `variant` (classes `section*` / `category*`), rendu des lignes et de l'aperçu glissé, `draggedIds` + `onMoveConversations`, `onNew` / `onNewWorktree`, `selection`, `hideEmpty`. ProjectView et la barre latérale s'en servent ; la divergence est corrigée (section vide : message `deleteConfirm` aussi dans la barre latérale). Bilan : −628 / +78 dans les deux fichiers, +398 pour le module (≈ −150 lignes nettes).
