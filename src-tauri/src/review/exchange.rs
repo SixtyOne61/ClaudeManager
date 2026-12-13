@@ -81,9 +81,14 @@ pub fn followup_diff(previous: Option<&str>, current: &str) -> String {
 /// Message de suite au reviewer : réponses de l'auteur aux fils, `context` (sections, voir
 /// [`reviewer_first`]), puis le diff (voir [`followup_diff`]).
 pub fn reviewer_followup(review: &Review, context: &[String], diff: &str) -> String {
+    // `iteration == 0` : « Repasser par le reviewer », l'utilisateur relance la boucle.
+    let head = if review.iteration == 0 {
+        "L'utilisateur te redemande une relecture.".to_string()
+    } else {
+        format!("L'auteur a répondu et corrigé (itération {}).", review.iteration)
+    };
     let mut s = format!(
-        "[Review] L'auteur a répondu et corrigé (itération {}). Les commentaires de l'utilisateur (`#cN`) sont des fils comme les tiens : donne aussi ton avis dessus.\n",
-        review.iteration
+        "[Review] {head} Les commentaires de l'utilisateur (`#cN`) sont des fils comme les tiens : donne aussi ton avis dessus.\n"
     );
     let pending: Vec<&Thread> = review.threads.iter().filter(|t| t.pending_for_reviewer).collect();
     if !pending.is_empty() {
@@ -124,14 +129,17 @@ fn inline_diff(diff: &str) -> String {
     if diff.len() <= MAX_INLINE_DIFF {
         return format!("````diff\n{diff}\n````");
     }
-    // Coupe au début du dernier fichier qui tient en entier.
-    let mut end = MAX_INLINE_DIFF;
-    while !diff.is_char_boundary(end) {
-        end -= 1;
+    // Garde les fichiers entiers qui tiennent, dans l'ordre ; liste les autres.
+    let mut kept = String::new();
+    let mut rest: Vec<String> = Vec::new();
+    for (path, block) in super::interdiff::split_files(diff) {
+        if rest.is_empty() && kept.len() + block.len() <= MAX_INLINE_DIFF {
+            kept.push_str(&block);
+        } else {
+            rest.push(path);
+        }
     }
-    let cut = diff[..end].rfind("\n--- ").unwrap_or(0);
-    let rest: Vec<&str> = diff[cut..].lines().filter_map(|l| l.strip_prefix("+++ b/")).collect();
-    let mut s = format!("````diff\n{}\n````\n\nDiff trop long : lis directement dans le dépôt ces autres fichiers modifiés :\n", &diff[..cut]);
+    let mut s = format!("````diff\n{}\n````\n\nDiff trop long : lis directement dans le dépôt ces autres fichiers modifiés :\n", kept.trim_end());
     for f in rest {
         s.push_str(&format!("- {f}\n"));
     }
@@ -583,6 +591,26 @@ mod tests {
         r.iteration = 2;
         let f = reviewer_followup(&r, &["Vérification `x` : OK".into()], &d);
         assert!(f.find("Vérification").unwrap() < f.find("Changements depuis").unwrap());
+        assert!(f.contains("(itération 2)"));
+        // « Repasser par le reviewer » : pas d'« itération 0 ».
+        r.iteration = 0;
+        let f = reviewer_followup(&r, &[], &d);
+        assert!(f.starts_with("[Review] L'utilisateur te redemande une relecture.") && !f.contains("itération 0"));
+    }
+
+    #[test]
+    fn long_diff_cut_on_file_boundaries() {
+        // Ligne supprimée en `-- ` (commentaire SQL) : pas un début de fichier.
+        let mut big = String::from("--- a/big.sql\n+++ b/big.sql\n@@ -1,2 +1 @@\n-- commentaire\n");
+        while big.len() < MAX_INLINE_DIFF - 10 {
+            big.push_str("+x\n");
+        }
+        let gone = "--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n";
+        let last = "--- a/last.rs\n+++ b/last.rs\n@@ -1 +1 @@\n-a\n+b\n";
+        let s = inline_diff(&format!("{big}{gone}{last}"));
+        assert!(s.starts_with("````diff\n--- a/big.sql") && s.contains("-- commentaire\n+x"));
+        assert!(!s.contains("+++ /dev/null"));
+        assert!(s.ends_with("fichiers modifiés :\n- gone.rs\n- last.rs\n"));
     }
 
     #[test]

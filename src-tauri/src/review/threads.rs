@@ -127,15 +127,36 @@ pub fn record_author_reply(review: &mut Review, id: &str, reply: &str, now: u64)
     if let Some(rest) = text.strip_prefix(&prefix) {
         text = rest.trim_start_matches([' ', ':', '—', '-']).trim().to_string();
     }
-    let proposed = text.to_lowercase().contains(PROPOSE_MARK);
+    let (rest, proposed) = strip_propose_mark(&text);
     if proposed {
-        text = text.replace(PROPOSE_MARK, "").trim().to_string();
+        text = rest.trim().to_string();
     }
     t.messages.push(ThreadMessage { speaker: Speaker::Author, text, at: now });
     t.pending_for_author = false;
     t.pending_for_reviewer = true;
     t.resolution_proposed = proposed;
     true
+}
+
+/// `text` sans les occurrences de [`PROPOSE_MARK`], casse ignorée, et s'il y en avait.
+fn strip_propose_mark(text: &str) -> (String, bool) {
+    let n = PROPOSE_MARK.chars().count();
+    let mut out = String::with_capacity(text.len());
+    let mut found = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some(&(i, c)) = chars.peek() {
+        let at_mark = text[i..].chars().take(n).flat_map(char::to_lowercase).eq(PROPOSE_MARK.chars());
+        if at_mark {
+            found = true;
+            for _ in 0..n {
+                chars.next();
+            }
+        } else {
+            out.push(c);
+            chars.next();
+        }
+    }
+    (out, found)
 }
 
 /// Résout ou rouvre un fil (seul l'utilisateur résout).
@@ -230,5 +251,13 @@ mod tests {
         assert_eq!(r.threads[0].status, ThreadStatus::Open);
         assert!(r.threads[0].pending_for_author && !r.threads[0].resolution_proposed);
         assert!(!reply(&mut r, "c9", "?", 3));
+        assert!(!record_author_reply(&mut r, "c9", "?", 4));
+        assert!(!set_resolved(&mut r, "c9", true));
+    }
+
+    #[test]
+    fn propose_mark_ignores_case() {
+        assert_eq!(strip_propose_mark("Fait. (Résolution Proposée)"), ("Fait. ".to_string(), true));
+        assert_eq!(strip_propose_mark("Fait, sans marque."), ("Fait, sans marque.".to_string(), false));
     }
 }

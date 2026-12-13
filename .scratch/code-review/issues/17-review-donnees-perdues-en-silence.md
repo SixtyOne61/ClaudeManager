@@ -1,6 +1,6 @@
 # Review : instantané, diff tronqué et fils inconnus — erreurs avalées
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: basse — CONFIRMÉ
 Lignes supprimables: 0
 

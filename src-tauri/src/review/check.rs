@@ -32,6 +32,8 @@ pub enum Outcome {
     Cancelled,
     /// La commande n'a pas pu être lancée.
     NotStarted { error: String },
+    /// Le processus lancé n'a plus pu être suivi (erreur de `try_wait`) : il a été arrêté.
+    Lost { error: String, output: String },
 }
 
 /// Vérifications à arrêter (clé : identifiant de l'auteur).
@@ -99,9 +101,12 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => break Ok(Some(status)),
             Ok(None) => {}
-            Err(_) => break None,
+            Err(e) => {
+                crate::process::kill_tree(&mut child);
+                break Err(e.to_string());
+            }
         }
         if cancelled().lock().unwrap().remove(key) {
             crate::process::kill_tree(&mut child);
@@ -109,7 +114,7 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
         }
         if start.elapsed() >= timeout {
             crate::process::kill_tree(&mut child);
-            break None;
+            break Ok(None);
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -124,9 +129,10 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
     drop(readers);
     let text = String::from_utf8_lossy(&output.lock().unwrap()).replace("\r\n", "\n");
     match status {
-        Some(s) if s.success() => Outcome::Passed,
-        Some(s) => Outcome::Failed { code: s.code(), output: text },
-        None => Outcome::TimedOut { output: text },
+        Ok(Some(s)) if s.success() => Outcome::Passed,
+        Ok(Some(s)) => Outcome::Failed { code: s.code(), output: text },
+        Ok(None) => Outcome::TimedOut { output: text },
+        Err(error) => Outcome::Lost { error, output: text },
     }
 }
 
@@ -158,6 +164,10 @@ pub fn report(command: &str, outcome: &Outcome) -> String {
             block(output)
         ),
         Outcome::NotStarted { error } => format!("Vérification `{command}` : la commande n'a pas pu être lancée ({error})."),
+        Outcome::Lost { error, output } => format!(
+            "Vérification `{command}` lancée par l'app : processus perdu ({error}), elle a été arrêtée. Son résultat est inconnu.\n\n{}",
+            block(output)
+        ),
         Outcome::Cancelled => String::new(),
     }
 }

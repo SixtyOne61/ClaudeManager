@@ -309,7 +309,7 @@ pub mod commands {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         r.snapshot += 1;
         let text = vcs::full_diff(&files);
-        let _ = std::fs::write(dir.join(format!("diff-{}.diff", r.snapshot)), &text);
+        std::fs::write(dir.join(format!("diff-{}.diff", r.snapshot)), &text).map_err(|e| e.to_string())?;
         Ok((text, files.len()))
     }
 
@@ -449,8 +449,16 @@ pub mod commands {
     /// vérification (lancée ici, si le projet en a une) et diff du premier instantané.
     #[tauri::command(async)]
     pub fn review_first_message(app: AppHandle, author_id: String) -> Result<String, String> {
-        let r = load(&app, &author_id)?;
-        let diff = read_snapshot(&app, &r, r.snapshot).unwrap_or_default();
+        let mut r = load(&app, &author_id)?;
+        // Instantané disparu : on le refait plutôt que d'envoyer un diff vide.
+        let diff = match read_snapshot(&app, &r, r.snapshot) {
+            Some(d) => d,
+            None => {
+                let (d, _) = write_diff(&app, &mut r)?;
+                r = save(&app, r)?;
+                d
+            }
+        };
         let binaries = super::interdiff::binaries(&diff);
         let root = root(&app, &r).to_string_lossy().to_string();
         let context = [request_section(&app, &r), check_section(&app, &r)];
@@ -675,7 +683,9 @@ pub mod commands {
     pub fn review_thread_reply_read(app: AppHandle, author_id: String, thread_id: String, prompt: String) -> Result<bool, String> {
         let mut r = load(&app, &author_id)?;
         let Some(reply) = last_reply(&app, &r.author_id, &r.cwd, &prompt) else { return Ok(false) };
-        threads::record_author_reply(&mut r, &thread_id, &reply, now());
+        if !threads::record_author_reply(&mut r, &thread_id, &reply, now()) {
+            return Err(ui_err("review.threadNotFound", json!({})));
+        }
         save(&app, r)?;
         Ok(true)
     }
@@ -684,7 +694,9 @@ pub mod commands {
     #[tauri::command]
     pub fn review_set_resolved(app: AppHandle, author_id: String, thread_id: String, resolved: bool) -> Result<Review, String> {
         let mut r = load(&app, &author_id)?;
-        threads::set_resolved(&mut r, &thread_id, resolved);
+        if !threads::set_resolved(&mut r, &thread_id, resolved) {
+            return Err(ui_err("review.threadNotFound", json!({})));
+        }
         save(&app, r)
     }
 
