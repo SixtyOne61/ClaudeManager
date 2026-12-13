@@ -21,8 +21,6 @@ pub const ERR_ACTIVE: &str = "actions.sessionActive";
 use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -95,8 +93,7 @@ pub fn detect_terminal() -> Terminal {
     }
     let mut where_cmd = Command::new("where");
     where_cmd.arg("wt.exe");
-    #[cfg(windows)]
-    where_cmd.creation_flags(CREATE_NO_WINDOW);
+    crate::process::no_window(&mut where_cmd);
     match where_cmd.output() {
         Ok(out) if out.status.success() => Terminal::WindowsTerminal,
         _ => Terminal::PowerShell,

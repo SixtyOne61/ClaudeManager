@@ -228,14 +228,13 @@ fn claude_command(claude: &Path, args: &[String]) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut cmd = Command::new(&argv[0]);
         if argv[0] == "cmd.exe" {
             cmd.raw_arg(cmd_line(&argv[3..]));
         } else {
             cmd.args(&argv[1..]);
         }
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        crate::process::no_window(&mut cmd);
         cmd
     }
     #[cfg(not(windows))]

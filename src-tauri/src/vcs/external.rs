@@ -8,11 +8,10 @@ use super::Repo;
 use crate::config::{expand, opens_unreal_editor, tool_for, ExternalDiffTool, DIFF_NEW_VAR, DIFF_OLD_VAR};
 use crate::ui_error::ui_err;
 use serde_json::json;
-use std::io::Read;
+use crate::process::{shell, Keep, Pipes};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::process::Stdio;
+use std::time::Duration;
 
 /// Temps pendant lequel on surveille l'outil lancé : s'il s'arrête en erreur avant, on le dit ;
 /// au-delà, on le considère démarré (UnrealEditor met environ une minute à afficher le diff).
@@ -59,27 +58,7 @@ pub fn launch(command: &str, env: &[(&str, &Path)], cwd: &Path, wait: Duration) 
         .map_err(|e| ui_err("vcs.launchFailed", json!({ "program": command, "detail": e.to_string() })))?;
     // Les tuyaux sont vidés jusqu'à leur fermeture, même après le délai : un outil qui écrit
     // beaucoup ne se bloque jamais sur un tuyau plein. Seul le début est gardé.
-    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-    let pipes = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)];
-    let mut readers = 0;
-    for mut pipe in pipes.into_iter().flatten() {
-        readers += 1;
-        let (output, done) = (output.clone(), done_tx.clone());
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 8192];
-            while let Ok(n) = pipe.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let mut out = output.lock().unwrap();
-                let room = MAX_OUTPUT_BYTES.saturating_sub(out.len());
-                out.extend_from_slice(&buf[..n.min(room)]);
-            }
-            let _ = done.send(());
-        });
-    }
-    drop(done_tx);
+    let pipes = Pipes::read(&mut child, Keep::Head(MAX_OUTPUT_BYTES));
     // Un fil attend la fin du processus (et la recueille, même longtemps après le délai).
     let (status_tx, status_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -94,36 +73,9 @@ pub fn launch(command: &str, env: &[(&str, &Path)], cwd: &Path, wait: Duration) 
     if status.success() {
         return Ok(());
     }
-    let deadline = Instant::now() + READER_GRACE;
-    for _ in 0..readers {
-        if done_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
-            break;
-        }
-    }
-    let text = String::from_utf8_lossy(&output.lock().unwrap()).replace("\r\n", "\n").trim().to_string();
+    let text = pipes.finish(READER_GRACE).trim().to_string();
     let code = status.code().map_or_else(|| "?".to_string(), |c| c.to_string());
     Err(ui_err("vcs.diffToolFailed", json!({ "code": code, "detail": text })))
-}
-
-/// Le shell, sans fenêtre (diff externe et vérification de la review). Sous Windows, `/S /C "<commande>"` : `cmd` retire seulement les
-/// guillemets extérieurs, et une commande qui commence par un chemin entre guillemets
-/// (`"C:\…\UnrealEditor.exe" … {old} {new}`) garde tous les siens.
-pub fn shell(command: &str) -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = Command::new("cmd");
-        cmd.raw_arg(format!("/S /C \"{command}\"")).creation_flags(CREATE_NO_WINDOW);
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", command]).process_group(0);
-        cmd
-    }
 }
 
 /// Un identifiant de conversation utilisable comme nom de dossier sous [`temp_root`] : ni vide,
@@ -173,6 +125,7 @@ fn remove_dir(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn launch_failing_tool_gives_code_and_output() {

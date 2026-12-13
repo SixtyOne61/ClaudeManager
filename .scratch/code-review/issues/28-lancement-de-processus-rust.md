@@ -1,6 +1,6 @@
 # Lancement de processus, shell et recherche de Git Bash écrits plusieurs fois
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~80
 

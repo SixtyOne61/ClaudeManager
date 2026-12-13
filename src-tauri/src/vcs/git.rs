@@ -9,7 +9,6 @@ use crate::ui_error::ui_err;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// Arbre vide de git : base d'un dépôt sans aucun commit.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -187,20 +186,9 @@ pub fn base_file(root: &Path, rel_path: &str, dest_dir: &Path) -> Result<PathBuf
 
 /// Comme [`git`], mais la sortie standard reste en octets (contenu d'un fichier binaire).
 fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotepath=false"])
-        .args(args)
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = cmd.output().map_err(|e| ui_err("vcs.launchFailed", json!({ "program": "git", "detail": e.to_string() })))?;
+    let mut all = vec!["-c", "core.quotepath=false"];
+    all.extend_from_slice(args);
+    let out = super::run_bytes("git", &all, root, None)?;
     if !out.status.success() {
         return Err(ui_err("vcs.commandFailed", json!({ "detail": String::from_utf8_lossy(&out.stderr).trim() })));
     }

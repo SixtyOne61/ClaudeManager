@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -123,34 +122,15 @@ impl Output {
     }
 }
 
-/// Lance `program args` dans `cwd`, sans fenêtre, avec `stdin` éventuel.
+/// Lance `program args` dans `cwd`, sans fenêtre, avec `stdin` éventuel (voir
+/// [`crate::process::output`]). Sortie brute, en octets.
+pub fn run_bytes(program: &str, args: &[&str], cwd: &Path, stdin: Option<&str>) -> Result<std::process::Output, String> {
+    crate::process::output(program, args, cwd, stdin).map_err(|e| ui_err("vcs.launchFailed", json!({ "program": program, "detail": e.to_string() })))
+}
+
+/// [`run_bytes`], sortie en texte.
 pub fn run(program: &str, args: &[&str], cwd: &Path, stdin: Option<&str>) -> Result<Output, String> {
-    let mut cmd = Command::new(program);
-    // `p4` cherche son `P4CONFIG` à partir de `PWD` s'il existe (hérité d'un shell), pas du
-    // dossier courant réel.
-    cmd.args(args)
-        .current_dir(cwd)
-        .env("PWD", cwd)
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let mut child = cmd.spawn().map_err(|e| ui_err("vcs.launchFailed", json!({ "program": program, "detail": e.to_string() })))?;
-    if let Some(data) = stdin {
-        use std::io::Write;
-        if let Some(mut s) = child.stdin.take() {
-            let data = data.to_string();
-            std::thread::spawn(move || {
-                let _ = s.write_all(data.as_bytes());
-            });
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| ui_err("vcs.launchFailed", json!({ "program": program, "detail": e.to_string() })))?;
+    let out = run_bytes(program, args, cwd, stdin)?;
     Ok(Output {
         ok: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),

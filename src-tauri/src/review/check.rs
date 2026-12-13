@@ -2,16 +2,15 @@
 //! avant chaque message au reviewer : il n'a pas de shell, mais il reçoit le résultat. Un
 //! échec réel vaut mieux que des remarques spéculatives.
 //!
-//! La commande passe par le shell (`cmd /C` sous Windows, `sh -c` ailleurs), dans le dossier
+//! La commande passe par le shell ([`shell`]), dans le dossier
 //! de l'auteur, sans fenêtre. Au-delà du délai, ou sur « Interrompre » ([`cancel`]), elle est
 //! arrêtée avec ses processus enfants.
 
+use crate::process::{kill_tree, shell, Keep, Pipes};
 use std::collections::HashSet;
-use std::io::Read;
 use std::path::Path;
-use crate::vcs::external::shell;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Délai maximal d'une vérification.
@@ -20,12 +19,14 @@ pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const READER_GRACE: Duration = Duration::from_secs(2);
 /// Fin de la sortie gardée pour le reviewer (en caractères).
 const MAX_OUTPUT_CHARS: usize = 8_000;
+/// Fin de la sortie lue (en octets) : de quoi couper ensuite à [`MAX_OUTPUT_CHARS`] caractères.
+const MAX_OUTPUT_BYTES: usize = MAX_OUTPUT_CHARS * 4;
 
 /// Résultat d'une vérification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Passed,
-    /// Code de sortie non nul (`None` : processus tué par un signal), sortie complète.
+    /// Code de sortie non nul (`None` : processus tué par un signal), fin de la sortie.
     Failed { code: Option<i32>, output: String },
     /// Délai dépassé : la commande a été arrêtée.
     TimedOut { output: String },
@@ -56,61 +57,28 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
         Ok(c) => c,
         Err(e) => return Outcome::NotStarted { error: e.to_string() },
     };
-    // Sortie et erreurs dans un même tampon, dans l'ordre d'arrivée (à peu près).
-    let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-    // Chaque lecteur signale sa fin : on n'attend pas un tuyau gardé ouvert par un processus resté
-    // en arrière-plan (serveur de compilation, démon…).
-    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-    let readers: Vec<_> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
-        .into_iter()
-        .flatten()
-        .map(|mut pipe| {
-            let output = output.clone();
-            let done = done_tx.clone();
-            std::thread::spawn(move || {
-                let mut buf = [0u8; 8192];
-                while let Ok(n) = pipe.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    output.lock().unwrap().extend_from_slice(&buf[..n]);
-                }
-                let _ = done.send(());
-            })
-        })
-        .collect();
-    drop(done_tx);
-    let reader_count = readers.len();
+    let pipes = Pipes::read(&mut child, Keep::Tail(MAX_OUTPUT_BYTES));
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(Some(status)),
             Ok(None) => {}
             Err(e) => {
-                crate::process::kill_tree(&mut child);
+                kill_tree(&mut child);
                 break Err(e.to_string());
             }
         }
         if cancelled().lock().unwrap().remove(key) {
-            crate::process::kill_tree(&mut child);
+            kill_tree(&mut child);
             return Outcome::Cancelled;
         }
         if start.elapsed() >= timeout {
-            crate::process::kill_tree(&mut child);
+            kill_tree(&mut child);
             break Ok(None);
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    // Le processus a fini : on laisse au plus `READER_GRACE` pour vider les tuyaux, puis on
-    // garde ce qui est lu et on abandonne les lecteurs encore bloqués.
-    let deadline = Instant::now() + READER_GRACE;
-    for _ in 0..reader_count {
-        if done_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
-            break;
-        }
-    }
-    drop(readers);
-    let text = String::from_utf8_lossy(&output.lock().unwrap()).replace("\r\n", "\n");
+    let text = pipes.finish(READER_GRACE);
     match status {
         Ok(Some(s)) if s.success() => Outcome::Passed,
         Ok(Some(s)) => Outcome::Failed { code: s.code(), output: text },

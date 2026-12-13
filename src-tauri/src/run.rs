@@ -12,6 +12,7 @@
 //! plusieurs lignes s'exécute comme on l'aurait tapé ligne par ligne.
 
 use crate::pty::{normalize_dir, LaunchSpec, Program, PtyInfo, PtyManager};
+use crate::process::{find_bash, in_path};
 use crate::ui_error::ui_err;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -123,12 +124,6 @@ pub fn shell_argv(shell: Shell, script: &Path, keep_open: bool, powershell: &Pat
     })
 }
 
-/// Cherche un exécutable par son nom dans le PATH.
-fn in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())
-}
-
 /// Windows : PowerShell 7 (`pwsh.exe`) s'il est installé, sinon Windows PowerShell.
 /// Ailleurs : `pwsh`, s'il est installé.
 fn find_powershell() -> Option<PathBuf> {
@@ -146,34 +141,6 @@ fn argv_for(shell: Shell, script: &Path, keep_open: bool) -> Result<Vec<String>,
         _ => PathBuf::new(),
     };
     shell_argv(shell, script, keep_open, &powershell, find_bash().as_deref())
-}
-
-/// Hors Windows : le bash du système.
-#[cfg(not(windows))]
-fn find_bash() -> Option<PathBuf> {
-    ["/bin/bash", "/usr/bin/bash"].into_iter().map(PathBuf::from).find(|p| p.is_file()).or_else(|| in_path("bash"))
-}
-
-/// Bash de Git pour Windows (jamais celui de `System32`, qui est WSL) : à côté de `git.exe`
-/// dans le PATH, puis aux emplacements d'installation habituels.
-#[cfg(windows)]
-fn find_bash() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(git) = in_path("git.exe") {
-        // `Git\cmd\git.exe` ou `Git\bin\git.exe` (ou `Git\mingw64\bin\git.exe`).
-        for up in git.ancestors().skip(2).take(2) {
-            candidates.push(up.join(r"bin\bash.exe"));
-        }
-    }
-    for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
-        if let Some(pf) = std::env::var_os(var) {
-            candidates.push(PathBuf::from(pf).join(r"Git\bin\bash.exe"));
-        }
-    }
-    if let Some(local) = dirs::data_local_dir() {
-        candidates.push(local.join(r"Programs\Git\bin\bash.exe"));
-    }
-    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// Dossier des scripts temporaires (vidé de ses vieux scripts au passage).

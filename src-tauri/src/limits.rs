@@ -166,37 +166,11 @@ pub fn default_line(input: &Value) -> String {
     }
 }
 
-/// Git Bash, comme Claude Code : `CLAUDE_CODE_GIT_BASH_PATH`, sinon à côté de `git.exe`
-/// du `PATH`, sinon l'emplacement d'installation habituel (Windows seulement).
-#[cfg_attr(not(windows), allow(dead_code))]
-fn find_bash() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").map(PathBuf::from).filter(|p| p.is_file()) {
-        return Some(p);
-    }
-    let from_path = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path).find_map(|dir| {
-            if !dir.join("git.exe").is_file() {
-                return None;
-            }
-            // …\Git\cmd\git.exe ou …\Git\bin\git.exe → …\Git\bin\bash.exe
-            dir.parent().map(|g| g.join("bin").join("bash.exe")).filter(|b| b.is_file())
-        })
-    });
-    from_path.or_else(|| {
-        ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"].iter().find_map(|var| {
-            let base = PathBuf::from(std::env::var_os(var)?);
-            [base.join("Git").join("bin").join("bash.exe"), base.join("Programs").join("Git").join("bin").join("bash.exe")]
-                .into_iter()
-                .find(|b| b.is_file())
-        })
-    })
-}
-
 /// Lance la commande de l'utilisateur dans un shell, lui passe `input`, et renvoie sa
 /// sortie standard. `None` : échec, ou plus de [`USER_COMMAND_TIMEOUT`].
 fn run_user_command(command: &str, input: &str, cwd: Option<&Path>) -> Option<String> {
     // Hors Windows, le shell du système, comme Claude Code.
-    let bash = if cfg!(windows) { find_bash() } else { Some(PathBuf::from("/bin/sh")) };
+    let bash = if cfg!(windows) { crate::process::find_bash() } else { Some(PathBuf::from("/bin/sh")) };
     let mut cmd = match bash {
         Some(bash) => {
             let mut c = Command::new(bash);
@@ -213,12 +187,7 @@ fn run_user_command(command: &str, input: &str, cwd: Option<&Path>) -> Option<St
         cmd.current_dir(cwd);
     }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::process::no_window(&mut cmd);
     stop_std_handles_inheritance();
     let mut child = cmd.spawn().ok()?;
     let mut stdin = child.stdin.take()?;
