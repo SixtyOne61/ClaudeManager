@@ -1,6 +1,6 @@
 # Review de code complète — décembre 2026 (v0.18.4)
 
-Status: needs-triage
+Status: done
 
 ## Périmètre et méthode
 - Tout le code source de production (~54 700 lignes : `src-tauri/src`, `src`, `styles.css`, `scripts/`). Tests et `devMock.ts` relus seulement pour le code mort.
@@ -67,6 +67,10 @@ Status: needs-triage
 - [39](issues/39-stockages-jamais-purges.md) Stockages jamais purgés
 - [40](issues/40-textes-en-francais-cote-backend.md) Textes français côté backend
 - [41](issues/41-terminalview-automates-entremeles.md) TerminalView : automates entremêlés
+
+### Suivis (ouverts après la clôture)
+- [42](issues/42-terminalview-props.md) TerminalView : 22 props
+- [43](issues/43-knip-dans-le-projet.md) Ajouter knip au projet
 
 ## Ordre de correction suggéré
 1. Bugs 01, 02, 03 (perte de données / action non voulue).
