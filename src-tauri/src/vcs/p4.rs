@@ -27,8 +27,8 @@ fn p4(dir: &Path, args: &[&str], stdin: Option<&str>) -> Result<Vec<Record>, Str
 }
 
 /// Lance `p4 <args>` en sortie texte (diff, print).
-fn p4_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = run("p4", args, dir, None)?;
+fn p4_text(dir: &Path, args: &[&str], stdin: Option<&str>) -> Result<String, String> {
+    let out = run("p4", args, dir, stdin)?;
     if !out.ok {
         return Err(failed(&out));
     }
@@ -145,13 +145,13 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
         })
         .collect();
 
-    // Diffs des fichiers modifiés, en une seule commande.
+    // Diffs des fichiers modifiés, en une seule commande ; la liste passe par stdin (`-x -`)
+    // pour ne pas dépasser la longueur maximale d'une ligne de commande Windows.
     let edited: Vec<&str> = items.iter().filter(|i| i.status == Status::Modified && !i.binary && !i.local.is_empty()).map(|i| i.local.as_str()).collect();
     let mut chunks = HashMap::new();
     if !edited.is_empty() {
-        let mut args = vec!["diff", if ignore_ws { "-duwl" } else { "-du" }];
-        args.extend(edited.iter().copied());
-        chunks = split_diff(&p4_text(&repo.root, &args)?);
+        let args = ["-x", "-", "diff", if ignore_ws { "-duwl" } else { "-du" }];
+        chunks = split_diff(&p4_text(&repo.root, &args, Some(&edited.join("\n")))?);
     }
 
     let mut out: Vec<FileDiff> = items
@@ -170,7 +170,7 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
                         (!binary).then(|| diff::added(&path, &String::from_utf8_lossy(&bytes)))
                     }
                     Status::Deleted => {
-                        let old = p4_text(&repo.root, &["print", "-q", &format!("{}#have", i.depot)]).unwrap_or_default();
+                        let old = p4_text(&repo.root, &["print", "-q", &format!("{}#have", i.depot)], None).unwrap_or_default();
                         Some(diff::deleted(&path, &old))
                     }
                 }
@@ -253,9 +253,8 @@ pub fn add_to_changelist(repo: &Repo, change: &str, files: &[String]) -> Result<
     if files.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["reconcile", "-c", change];
-    args.extend(files.iter().map(String::as_str));
-    p4(&repo.root, &args, None).map(|_| ())
+    // Liste sur stdin (`-x -`) : longueur de ligne de commande limitée sous Windows.
+    p4(&repo.root, &["-x", "-", "reconcile", "-c", change], Some(&files.join("\n"))).map(|_| ())
 }
 
 /// Remplace la description d'un formulaire de changelist (`p4 change -o`).
@@ -349,7 +348,7 @@ fn raw_error(e: &str) -> String {
 /// Crée une changelist en attente avec `description`, sans y déplacer les fichiers de la
 /// changelist par défaut. Renvoie son numéro ; erreur : texte brut.
 pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, String> {
-    let form = p4_text(&repo.root, &["change", "-o"]).map_err(|e| raw_error(&e))?;
+    let form = p4_text(&repo.root, &["change", "-o"], None).map_err(|e| raw_error(&e))?;
     // Le formulaire d'une nouvelle changelist liste les fichiers de la changelist par défaut :
     // on les retire pour ne pas les y déplacer.
     let form = match form.find("\nFiles:") {
@@ -457,7 +456,7 @@ pub fn submit(repo: &Repo, change: &str, message: &str) -> Result<String, String
     let out = if change == "default" {
         run("p4", &["submit", "-d", message.trim()], &repo.root, None)?
     } else {
-        let form = p4_text(&repo.root, &["change", "-o", change])?;
+        let form = p4_text(&repo.root, &["change", "-o", change], None)?;
         let updated = run("p4", &["change", "-i"], &repo.root, Some(&set_description(&form, message)))?;
         if !updated.ok {
             return Err(failed(&updated));

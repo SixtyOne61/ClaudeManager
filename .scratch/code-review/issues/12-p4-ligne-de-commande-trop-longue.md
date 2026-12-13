@@ -1,6 +1,6 @@
 # p4 diff / reconcile : liste de fichiers sur la ligne de commande (limite Windows 32 767)
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — PLAUSIBLE
 Lignes supprimables: 0
 
