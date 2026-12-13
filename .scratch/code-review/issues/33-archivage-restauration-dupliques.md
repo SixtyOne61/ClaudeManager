@@ -1,6 +1,6 @@
 # Archivage / restauration / Corbeille : même logique recopiée, avec des écarts
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~60
 

@@ -82,7 +82,7 @@ import { linkConversation, unlinkConversation } from "./modules/chantier/links";
 import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner";
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
-import { resolveLanguage, t, useLanguage } from "./i18n";
+import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
 import { invalidateScans, rescan, useScan } from "./scanStore";
 import { getConfig, setConfig, updateConfig as saveConfigChange, useConfig } from "./configStore";
 import { useStable } from "./useStable";
@@ -102,6 +102,24 @@ const titleList = (l: SessionInfo[]) =>
 
 /** Les 5 premières lignes, puis « … et N autre(s) ». */
 const shortList = (l: string[]) => l.slice(0, 5).join("\n") + (l.length > 5 ? "\n" + t("app.andMore", { count: l.length - 5 }) : "");
+
+/** Textes de l'archivage d'un projet ou d'un hub (voir `archiveGroup`). */
+type GroupTexts = Record<"closeTabsFirst" | "archiveConfirm" | "archiveTitle" | "notArchived" | "archived", MessageKey>;
+const PROJECT_TEXTS: GroupTexts = {
+  closeTabsFirst: "app.project.closeTabsFirst",
+  archiveConfirm: "app.project.archiveConfirm",
+  archiveTitle: "app.project.archiveTitle",
+  notArchived: "app.project.notArchived",
+  archived: "app.project.archived",
+};
+const HUB_TEXTS: GroupTexts = {
+  closeTabsFirst: "app.hub.closeTabsFirst",
+  archiveConfirm: "app.hub.archiveConfirm",
+  archiveTitle: "app.hub.archiveTitle",
+  notArchived: "app.hub.notArchived",
+  archived: "app.hub.archived",
+};
+type RestoreResult = Awaited<ReturnType<typeof api.restoreProject>>;
 
 /** Boîte de dialogue ouverte (une seule à la fois). */
 type DialogState =
@@ -1172,59 +1190,73 @@ export default function App() {
   };
 
   /**
-   * Archive un projet : toutes ses conversations (worktrees compris) partent dans les
-   * archives, puis le projet est masqué de la barre latérale. Il garde sa catégorie, sa
-   * couleur et ses sections. S'il reste une conversation (ignorée ou en échec), le projet
-   * n'est pas archivé.
+   * Archive un projet ou un hub : ses conversations partent dans les archives (une à une, avec
+   * la confirmation habituelle), puis `mark` le masque de la barre latérale. S'il reste une
+   * conversation (ignorée ou en échec), il n'est pas archivé. Renvoie `true` s'il l'est.
    */
-  const archiveProject = async (p: ProjectInfo) => {
-    const name = projectName(p, config);
-    if (terminals.some((t) => p.sessions.some((s) => s.id === t.sessionId))) {
-      toast(t("app.project.closeTabsFirst", { name }), true);
-      return;
+  const archiveGroup = async (
+    name: string,
+    all: SessionInfo[],
+    texts: GroupTexts,
+    mark: (ids: string[]) => Promise<Config>,
+  ) => {
+    if (terminals.some((t) => all.some((s) => s.id === t.sessionId))) {
+      toast(t(texts.closeTabsFirst, { name }), true);
+      return false;
     }
-    const sessions = p.sessions.filter((s) => !s.provisional);
+    const sessions = all.filter((s) => !s.provisional);
     const n = sessions.length;
-    const ok = await ask(t("app.project.archiveConfirm", { name, count: n }), {
-      title: t("app.project.archiveTitle"),
+    const ok = await ask(t(texts.archiveConfirm, { name, count: n }), {
+      title: t(texts.archiveTitle),
       kind: "warning",
-      okLabel: t("app.project.archiveTitle"),
+      okLabel: t(texts.archiveTitle),
       cancelLabel: t("common.cancel"),
     });
-    if (!ok) return;
+    if (!ok) return false;
     let ids: string[] = [];
     if (n > 0) {
       const r = await bulkSessionAction(sessions, "archive", true);
-      if (!r) return;
+      if (!r) return false;
       if (r.remaining > 0) {
-        toast(t("app.project.notArchived", { name, count: r.remaining }), true);
-        return;
+        toast(t(texts.notArchived, { name, count: r.remaining }), true);
+        return false;
       }
       ids = r.done.map((s) => s.id);
     }
     try {
-      const archived = await api.markProjectArchived(p.key, ids);
+      const archived = await mark(ids);
       // Un scan lu avant l'archivage montrerait encore ses conversations et le désarchiverait.
       invalidateScans();
       setConfig(archived);
-      toast(t("app.project.archived", { name }));
-      setSelection((sel) => (sel?.kind === "project" && sel.key === p.key ? null : sel));
+      toast(t(texts.archived, { name }));
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     }
   };
 
-  const restoreProject = async (key: string, name: string) => {
+  /** Restaure un projet ou un hub archivé, en signalant les conversations restées archivées. */
+  const restoreGroup = async (name: string, restoredText: MessageKey, run: () => Promise<RestoreResult>) => {
     try {
-      const r = await api.restoreProject(key);
+      const r = await run();
       setConfig(r.config);
-      toast(t("app.project.restored", { name, count: r.restored }));
+      toast(t(restoredText, { name, count: r.restored }));
       if (r.errors.length > 0) toast(t("app.restore.errors", { count: r.errors.length, list: shortList(r.errors.map(errorMessage)) }), true);
     } catch (e) {
       showError(e);
     }
     await refresh();
   };
+
+  /** Archive un projet (worktrees compris) ; il garde sa catégorie, sa couleur et ses sections. */
+  const archiveProject = async (p: ProjectInfo) => {
+    if (await archiveGroup(projectName(p, config), p.sessions, PROJECT_TEXTS, (ids) => api.markProjectArchived(p.key, ids))) {
+      setSelection((sel) => (sel?.kind === "project" && sel.key === p.key ? null : sel));
+    }
+  };
+
+  const restoreProject = (key: string, name: string) => restoreGroup(name, "app.project.restored", () => api.restoreProject(key));
 
   const restoreArchive = async (a: ArchiveEntry) => {
     try {
@@ -1295,57 +1327,18 @@ export default function App() {
   };
 
   /**
-   * Archive un hub : ses conversations partent dans les archives (comme pour un projet), puis
-   * le hub est masqué de la barre latérale. S'il reste une conversation (ignorée ou en échec),
-   * le hub n'est pas archivé. Les membres déjà archivés seuls restent dans les archives à la
-   * restauration du hub.
+   * Archive un hub (voir `archiveGroup`). Les membres déjà archivés seuls restent dans les
+   * archives à la restauration du hub.
    */
   const archiveHub = async (hub: Hub) => {
     const sessions = hub.members.flatMap((m) => {
       const found = findSession(m.conversationId);
-      return found && !found.s.provisional ? [found.s] : [];
+      return found ? [found.s] : [];
     });
-    if (terminals.some((t) => sessions.some((s) => s.id === t.sessionId))) {
-      toast(t("app.hub.closeTabsFirst", { name: hub.name }), true);
-      return;
-    }
-    const n = sessions.length;
-    const ok = await ask(t("app.hub.archiveConfirm", { name: hub.name, count: n }), {
-      title: t("app.hub.archiveTitle"),
-      kind: "warning",
-      okLabel: t("app.hub.archiveTitle"),
-      cancelLabel: t("common.cancel"),
-    });
-    if (!ok) return;
-    let ids: string[] = [];
-    if (n > 0) {
-      const r = await bulkSessionAction(sessions, "archive", true);
-      if (!r) return;
-      if (r.remaining > 0) {
-        toast(t("app.hub.notArchived", { name: hub.name, count: r.remaining }), true);
-        return;
-      }
-      ids = r.done.map((s) => s.id);
-    }
-    try {
-      setConfig(await api.hubMarkArchived(hub.id, ids));
-      toast(t("app.hub.archived", { name: hub.name }));
-    } catch (e) {
-      showError(e);
-    }
+    await archiveGroup(hub.name, sessions, HUB_TEXTS, (ids) => api.hubMarkArchived(hub.id, ids));
   };
 
-  const restoreHub = async (hub: Hub) => {
-    try {
-      const r = await api.hubRestore(hub.id);
-      setConfig(r.config);
-      toast(t("app.hub.restored", { name: hub.name, count: r.restored }));
-      if (r.errors.length > 0) toast(t("app.restore.errors", { count: r.errors.length, list: shortList(r.errors.map(errorMessage)) }), true);
-    } catch (e) {
-      showError(e);
-    }
-    await refresh();
-  };
+  const restoreHub = (hub: Hub) => restoreGroup(hub.name, "app.hub.restored", () => api.hubRestore(hub.id));
 
   const deleteHub = async (hub: Hub) => {
     const ok = await ask(t("app.hub.deleteConfirm", { name: hub.name }), {
