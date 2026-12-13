@@ -4,6 +4,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useDismiss } from "../usePopover";
 
 export interface MenuPosition {
   x: number;
@@ -21,19 +22,12 @@ export function ContextMenu({ at, onClose, children }: { at: MenuPosition; onClo
     setPos({ x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)), y: Math.max(4, Math.min(at.y, window.innerHeight - r.height - 4)) });
   }, [at]);
 
+  useDismiss(ref, true, onClose, true);
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("mousedown", onDown, true);
-    document.addEventListener("keydown", onKey);
     window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     document.addEventListener("scroll", onClose, true);
     return () => {
-      document.removeEventListener("mousedown", onDown, true);
-      document.removeEventListener("keydown", onKey);
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
       document.removeEventListener("scroll", onClose, true);

@@ -2,7 +2,7 @@
 // regroupées en sections dans l'ordre choisi, dont la section par défaut (voir src/sections.ts).
 // Chaque en-tête de section a une case pour sélectionner toutes ses conversations.
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
 import {
   Archive,
@@ -60,6 +60,7 @@ import { HubLinkIcon } from "./Hubs";
 import { ConversationSuggestionIcon } from "./Suggestions";
 import { PendingPrompts } from "./PendingPrompts";
 import { startWeight } from "../startWeight";
+import { usePopover } from "../usePopover";
 
 interface Props {
   project: ProjectInfo;
@@ -602,23 +603,7 @@ const StartWeight = memo(function StartWeight(props: { sessions: SessionInfo[]; 
 
 /** Menu « Ranger dans une section… » de la barre de sélection. */
 function SectionMenu(props: { sections: SectionNode[]; onPick: (sectionId: string | null) => void; onNew: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Fermeture au clic à l'extérieur ou sur Échap (comme le sélecteur de couleur).
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = usePopover();
 
   const pick = (run: () => void) => {
     setOpen(false);

@@ -1,6 +1,6 @@
 // Sélecteur de couleur : couleurs prédéfinies, « aucune », ou couleur libre.
 
-import { useEffect, useRef, useState } from "react";
+import { usePopover } from "../usePopover";
 import { Palette, X } from "lucide-react";
 import { PRESET_COLORS } from "../util";
 import { t } from "../i18n";
@@ -14,23 +14,7 @@ interface Props {
 }
 
 export function ColorPicker({ value, onChange, title = t("common.color"), compact }: Props) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Fermeture au clic à l'extérieur ou sur Échap.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = usePopover();
 
   return (
     <div className="color-picker" ref={ref} onPointerDown={(e) => e.stopPropagation()}>

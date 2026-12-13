@@ -1,7 +1,7 @@
 // Menu « ⋯ » de l'en-tête d'un projet : réglages rares (couleur, catégorie, langue de Claude) et actions peu fréquentes
 // ou destructives (retirer, archiver), pour garder la ligne d'actions aux seules actions courantes.
 
-import { useEffect, useRef, useState } from "react";
+import { usePopover } from "../usePopover";
 import { Archive, Check, Ellipsis, Languages, X } from "lucide-react";
 import type { Config } from "../api";
 import { t } from "../i18n";
@@ -22,23 +22,7 @@ interface Props {
 }
 
 export function ProjectMenu(props: Props) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  // Fermeture au clic à l'extérieur ou sur Échap (comme le sélecteur de couleur).
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = usePopover();
 
   const pick = (run: () => void) => {
     setOpen(false);

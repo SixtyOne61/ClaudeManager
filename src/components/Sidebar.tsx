@@ -3,7 +3,7 @@
 // (déplaçables entre catégories), section « Non classés », accès aux archives et aux réglages. Icône 💡 sur une conversation
 // qui a une suggestion, et sur son projet et sa catégorie (voir src/suggestions.ts).
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -62,6 +62,7 @@ import { hasSuggestion, useSuggestions } from "../suggestions";
 import { ConversationSuggestionIcon, SuggestionIcon } from "./Suggestions";
 import { HubLinkIcon, HubsPanel, type HubActions } from "./Hubs";
 import { AnalysingBadge } from "../modules/skills/SkillProposals";
+import { usePopover } from "../usePopover";
 import { SectionTree, useSameIds } from "./SectionTree";
 
 /** Identifiants des conversations d'une liste de projets (pour les compteurs d'activité). */
@@ -525,21 +526,7 @@ function SidebarImpl(props: Props) {
 
 /** Menu « … » de l'en-tête : options rarement utilisées. */
 function MoreMenu({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  const { open, setOpen, ref } = usePopover();
   return (
     <div className="color-picker" ref={ref}>
       <button className="icon-btn" title={t("sidebar.header.more")} onClick={() => setOpen((o) => !o)}>

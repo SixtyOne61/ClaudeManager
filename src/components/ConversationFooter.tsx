@@ -26,6 +26,7 @@ import { modeFromOutput } from "../permissionMode";
 import { locale, t } from "../i18n";
 import { useSuggestions } from "../suggestions";
 import { contextFill } from "../contextFill";
+import { usePopover } from "../usePopover";
 
 interface Props {
   sessionId: string;
@@ -193,22 +194,7 @@ export function ConversationFooter({ sessionId, meta, headSkipped, enabled, onCo
   };
 
   const model = currentModel(meta);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  // Fermeture au clic à l'extérieur ou sur Échap.
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuOpen]);
+  const { open: menuOpen, setOpen: setMenuOpen, ref: menuRef } = usePopover();
   const chooseModel = (arg: string) => {
     setMenuOpen(false);
     onCommand(`/model ${arg}`, { quiet: true }).catch(() => {});

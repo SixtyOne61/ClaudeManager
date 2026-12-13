@@ -1,6 +1,6 @@
 # « Fermer au clic extérieur ou sur Échap » réécrit 6 fois
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~55
 
