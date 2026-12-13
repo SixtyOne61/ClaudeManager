@@ -4,9 +4,10 @@
 // change, puis toutes les heures.
 
 import type { Config } from "./api";
+import rules from "./sharedRules.json";
 
-export const ARCHIVE_TRASH_DAYS_MIN = 1;
-export const ARCHIVE_TRASH_DAYS_MAX = 3650;
+export const ARCHIVE_TRASH_DAYS_MIN = rules.archiveTrashDays.min;
+export const ARCHIVE_TRASH_DAYS_MAX = rules.archiveTrashDays.max;
 
 /** Intervalle entre deux purges. */
 export const ARCHIVE_PURGE_INTERVAL_MS = 60 * 60_000;

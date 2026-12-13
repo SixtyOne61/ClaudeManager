@@ -256,9 +256,11 @@ pub struct Dismissal {
 
 /// Seuil par défaut de la règle « Contexte rempli », en pourcentage.
 pub const DEFAULT_CONTEXT_THRESHOLD: u32 = 60;
-/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts) : remplissage minimal
-/// du contexte, en pourcentage, par défaut (30 % de 200 k = 60 k, `skills::LARGE_CONTEXT_TOKENS`).
+/// Règle « Cache expiré » (alerte avant envoi, voir src/cacheWarning.ts ; aussi l'analyse de fin
+/// de conversation, skills.rs) : remplissage minimal du contexte, en pourcentage, par défaut.
 pub const DEFAULT_CACHE_ALERT_PERCENT: u32 = 30;
+/// Bornes de ce réglage.
+pub const CACHE_ALERT_PERCENT_RANGE: (u32, u32) = (5, 95);
 
 /// Réglages des suggestions.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -290,6 +292,9 @@ impl Default for SuggestionSettings {
 /// jours, et nombre d'occurrences pour proposer un skill.
 pub const DEFAULT_SKILL_WINDOW_DAYS: u32 = 7;
 pub const DEFAULT_SKILL_THRESHOLD: u32 = 3;
+/// Bornes de ces réglages (fichier modifié à la main).
+pub const SKILL_WINDOW_RANGE: (u32, u32) = (1, 60);
+pub const SKILL_THRESHOLD_RANGE: (u32, u32) = (2, 20);
 
 /// Réglages du module Skills (`Config::modules.skills`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

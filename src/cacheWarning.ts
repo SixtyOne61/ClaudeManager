@@ -11,17 +11,18 @@
 // - formatRemaining(ms)          « 3 min », « 45 s » : compte à rebours de la pastille
 
 import type { ConversationMeta } from "./conversation";
+import rules from "./sharedRules.json";
 
 /** Durée de vie supposée tant qu'aucune écriture en cache n'a été lue (même règle que
  *  `cache_ttl_ms` côté Rust, qui fournit sinon la valeur). */
 export const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
 
-/** Bornes du seuil de l'alerte, en pourcentage du contexte. */
-export const CACHE_ALERT_PERCENT_MIN = 5;
-export const CACHE_ALERT_PERCENT_MAX = 95;
-/** Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que
+/** Bornes du seuil de l'alerte, en pourcentage du contexte (partagées avec config.rs). */
+export const CACHE_ALERT_PERCENT_MIN = rules.cacheAlertPercent.min;
+export const CACHE_ALERT_PERCENT_MAX = rules.cacheAlertPercent.max;
+/** Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (partagée avec
  *  `FALLBACK_CONTEXT_WINDOW` dans suggestions.rs). */
-const FALLBACK_CONTEXT_WINDOW = 200_000;
+const FALLBACK_CONTEXT_WINDOW = rules.fallbackContextWindow;
 
 /** Seuil de l'alerte en jetons : `percent` % de la fenêtre de contexte (200 k si inconnue),
  *  comme `cache_alert_tokens` dans suggestions.rs. */
@@ -40,7 +41,7 @@ export function contextTokens(meta: Pick<ConversationMeta, "usage">): number | n
 }
 
 /** État du cache : chaud (temps restant) ou expiré ; null tant qu'il n'y a pas de réponse
- *  datée. Expiré au-delà de la durée de vie, comme `cache_expired_on_large` (strictement plus). */
+ *  datée. Expiré au-delà de la durée de vie, comme `Resume::is_cold` (strictement plus). */
 export function cacheState(meta: CacheMeta, now: number): CacheState | null {
   if (meta.usageAt == null || !meta.usage) return null;
   const remainingMs = meta.usageAt + (meta.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS) - now;

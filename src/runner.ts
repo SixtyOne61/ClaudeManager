@@ -13,9 +13,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api";
 import { outputChannel, ptyApi, subscribePty, type PtyInfo } from "./pty";
+import rules from "./sharedRules.json";
 
-/** Langues de bloc exécutables (même liste que `Shell::from_lang` côté Rust). */
-const RUNNABLE = new Set(["powershell", "pwsh", "ps", "ps1", "cmd", "bat", "batch", "dos", "bash", "sh", "shell", "zsh", "console", "shell-session", "shellsession"]);
+/** Langues de bloc exécutables (liste partagée avec `Shell::from_lang`, vérifiée par un test Rust). */
+const RUNNABLE = new Set(rules.runnableLangs);
 
 export function isRunnableLang(lang: string): boolean {
   return RUNNABLE.has(lang.trim().toLowerCase());

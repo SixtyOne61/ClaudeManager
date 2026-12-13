@@ -2,11 +2,12 @@
 // modifications bornées de la configuration.
 
 import type { Config, SkillSettings } from "../../api";
+import rules from "../../sharedRules.json";
 
-export const SKILL_WINDOW_MIN = 1;
-export const SKILL_WINDOW_MAX = 60;
-export const SKILL_THRESHOLD_MIN = 2;
-export const SKILL_THRESHOLD_MAX = 20;
+export const SKILL_WINDOW_MIN = rules.skillWindowDays.min;
+export const SKILL_WINDOW_MAX = rules.skillWindowDays.max;
+export const SKILL_THRESHOLD_MIN = rules.skillThreshold.min;
+export const SKILL_THRESHOLD_MAX = rules.skillThreshold.max;
 
 /** Commande de Claude Manager qui termine une conversation (voir GLOSSARY.md, « Terminer »). */
 export const CHECK_SKILL_COMMAND = "kill-and-check-skill";

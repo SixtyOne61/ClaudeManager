@@ -38,6 +38,8 @@ mod scanner;
 mod search;
 mod sessions;
 mod shell_env;
+#[cfg(test)]
+mod shared_rules;
 mod skills;
 mod subagents;
 mod suggestions;
@@ -788,8 +790,8 @@ fn handoff_finish(app: AppHandle, state: State<AppState>, project_key: String, p
 /// Réglages des propositions de skills, bornés (fichier modifié à la main).
 fn skill_settings(state: &AppState) -> config::SkillSettings {
     let mut s = state.config.lock().unwrap().modules.skills.clone();
-    s.window_days = s.window_days.clamp(1, 60);
-    s.threshold = s.threshold.clamp(2, 20);
+    s.window_days = s.window_days.clamp(config::SKILL_WINDOW_RANGE.0, config::SKILL_WINDOW_RANGE.1);
+    s.threshold = s.threshold.clamp(config::SKILL_THRESHOLD_RANGE.0, config::SKILL_THRESHOLD_RANGE.1);
     s
 }
 
@@ -910,14 +912,16 @@ fn available_skills(state: &AppState, cwd: &str) -> Vec<String> {
 }
 
 /// L'analyse de fin de conversation vaut la peine (voir `skills::should_analyse`) : pas de
-/// commande déjà tapée par l'utilisateur, pas une grosse conversation dont le cache a expiré. Conversation
+/// commande déjà tapée par l'utilisateur, pas une grosse conversation dont le cache a expiré
+/// (même seuil que l'alerte « cache expiré »). Conversation
 /// introuvable : `true` (l'analyse échouera plus loin, en silence, comme avant).
 #[tauri::command(async)]
 fn skills_should_analyse(state: State<AppState>, session_id: String, cwd: String) -> Result<bool, String> {
     actions::validate_session_id(&session_id)?;
     let Some(path) = conversation::locate(state.scanner.root(), &session_id, Some(&cwd)) else { return Ok(true) };
     let builtins = commands_list::builtins().into_iter().map(|e| e.name.to_lowercase()).collect();
-    Ok(skills::should_analyse(&path, &builtins, fsutil::now_ms()))
+    let cache_alert_percent = state.config.lock().unwrap().suggestions.cache_alert_percent;
+    Ok(skills::should_analyse(&path, &builtins, fsutil::now_ms(), cache_alert_percent))
 }
 
 /// Lit la réponse de l'analyse dans le `.jsonl` et la rattache. `false` : pas encore de

@@ -11,6 +11,7 @@ import type { FileList } from "./fileMentions";
 import type { PtyMessage } from "./pty";
 import type { HubMessage, NameUse } from "./messages";
 import type { ContextInfo, Suggestion } from "./suggestions";
+import rules from "./sharedRules.json";
 
 const now = Date.now();
 const iso = (hoursAgo: number) => new Date(now - hoursAgo * 3600_000).toISOString();
@@ -114,7 +115,7 @@ let config: Config = {
   notifyActionRequired: true,
   showThinking: true,
   permissionCards: true,
-  suggestions: { disabled: [], contextThreshold: 60, cacheAlertPercent: 30 },
+  suggestions: { disabled: [], contextThreshold: rules.contextThreshold.default, cacheAlertPercent: rules.cacheAlertPercent.default },
   handoffLinks: {},
   handoffPrompt: null,
   language: null,
@@ -778,11 +779,11 @@ const contexts = new Map<string, ContextInfo>([
 /** Même règle que suggestions.rs (seuil réglable, paliers 80 et 90, « Ignorer » jusqu'au palier suivant). */
 function fakeSuggestions() {
   const archivedIds = new Set(config.archives.map((a) => a.sessionId));
-  const threshold = Math.min(95, Math.max(10, config.suggestions.contextThreshold));
+  const threshold = Math.min(rules.contextThreshold.max, Math.max(rules.contextThreshold.min, config.suggestions.contextThreshold));
   const enabled = !config.suggestions.disabled.includes("context");
   const suggestions: Suggestion[] = [];
   for (const c of enabled ? contexts.values() : []) {
-    const level = [threshold, ...[80, 90].filter((t) => t > threshold)].filter((t) => c.usedPercentage >= t).pop();
+    const level = [threshold, ...rules.contextTiers.filter((t) => t > threshold)].filter((t) => c.usedPercentage >= t).pop();
     if (level === undefined || archivedIds.has(c.sessionId)) continue;
     const d = config.conversations[c.sessionId]?.dismissedSuggestions?.context;
     if (d && d.level >= level && d.at >= c.since) continue;

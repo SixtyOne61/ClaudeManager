@@ -1,6 +1,6 @@
 # Règles métier écrites à la fois en Rust et en TS (dont une qui ignore le réglage)
 
-Status: needs-triage
+Status: done
 Catégorie: redondance / feature-mal-gérée — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~45
 
@@ -15,3 +15,9 @@ Lignes supprimables: ~45
 
 ## Piste
 Le Rust expose bornes, fenêtre (dans `Meta`) et langages ; `skills::should_analyse` passe par `Resume::is_cold` ; à défaut, un test croisé.
+
+## Résolution
+- `skills::should_analyse` passe par `Resume::from_meta` + `is_cold` avec `cache_alert_percent` et la fenêtre du modèle ; `LARGE_CONTEXT_TOKENS` supprimé. `cache_alert_tokens` borne le pourcentage (5–95, `config::CACHE_ALERT_PERCENT_RANGE`).
+- `src/sharedRules.json` : bornes (seuil de contexte, paliers, alerte cache, purge, Skills), fenêtre de repli, langues exécutables. Le TS lit ses constantes dedans ; `src-tauri/src/shared_rules.rs` (test) vérifie que le Rust donne les mêmes. `run::LANGS` remplace le `match` de `Shell::from_lang`.
+- Cas partagés rejoués des deux côtés (`sharedRules.test.ts` / `shared_rules.rs`) : `context_window` / `contextWindow`, `valid_name` / `validAgentName`.
+- Non traité : `samePath` (closure locale d'App.tsx) et le catalogue des commandes intégrées (i18n, à part).

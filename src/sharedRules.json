@@ -1,0 +1,39 @@
+{
+  "contextThreshold": { "min": 10, "max": 95, "default": 60 },
+  "contextTiers": [80, 90],
+  "cacheAlertPercent": { "min": 5, "max": 95, "default": 30 },
+  "fallbackContextWindow": 200000,
+  "archiveTrashDays": { "min": 1, "max": 3650 },
+  "skillWindowDays": { "min": 1, "max": 60 },
+  "skillThreshold": { "min": 2, "max": 20 },
+  "runnableLangs": ["powershell", "pwsh", "ps", "ps1", "cmd", "bat", "batch", "dos", "bash", "sh", "shell", "zsh", "console", "shell-session", "shellsession"],
+  "cases": {
+    "contextWindow": [
+      ["claude-opus-5-5", 1000000],
+      ["claude-opus-5-5[1m]", 1000000],
+      ["claude-opus-4-6", 1000000],
+      ["claude-opus-4-5-20251101", 200000],
+      ["claude-sonnet-4-5", 200000],
+      ["claude-sonnet-4", 200000],
+      ["claude-haiku-4-5", 200000],
+      ["claude-haiku-5", 1000000],
+      ["claude-fable-5-2", 1000000],
+      ["claude-mythos-1", 1000000],
+      ["claude-sonnet-4-5[1m]", 1000000],
+      ["claude-opus-3", null],
+      ["claude-unknown-5", null],
+      ["gpt-4", null]
+    ],
+    "agentName": [
+      ["reviewer", true],
+      ["code-review-2", true],
+      ["a", true],
+      ["", false],
+      ["-x", false],
+      ["Reviewer", false],
+      ["re viewer", false],
+      ["revue_code", false],
+      ["é", false]
+    ]
+  }
+}

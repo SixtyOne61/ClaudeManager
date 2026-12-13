@@ -18,6 +18,7 @@
 use crate::config::SkillSettings;
 use crate::fsutil::{same_path, write_atomic, DAY_MS};
 use crate::conversation::{read_chunk, Entry, Meta};
+use crate::suggestions::{cache_alert_tokens, Resume};
 use crate::handoff::last_reply;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -32,9 +33,6 @@ pub const MARKER: &str = "[Analyse de fin de conversation]";
 const MIN_NEW_CONFIDENCE: u8 = 4;
 /// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
 const DEFAULT_CONFIDENCE: u8 = 3;
-use crate::conversation::cache_ttl_ms;
-/// Taille de contexte (jetons) au-delà de laquelle une relecture sans cache coûte cher.
-pub const LARGE_CONTEXT_TOKENS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -392,23 +390,20 @@ pub fn skills_used_by_agent(entries: &[Entry]) -> Vec<String> {
     out
 }
 
-/// Le cache de prompt a probablement expiré sur une grosse conversation : la dernière
-/// réponse date de plus que la durée de vie du cache ([`cache_ttl_ms`]) et son contexte
-/// dépasse [`LARGE_CONTEXT_TOKENS`]. Sans horodatage ou sans consommation lisible : `false`
-/// (on analyse).
-pub fn cache_expired_on_large(meta: &Meta, now: u64) -> bool {
-    let (Some(at), Some(u)) = (meta.usage_at, meta.usage.as_ref()) else { return false };
-    let context = u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
-    now.saturating_sub(at) > cache_ttl_ms(meta) && context > LARGE_CONTEXT_TOKENS
+/// Le cache de prompt a probablement expiré sur une grosse conversation : même décision que
+/// l'alerte « cache expiré » ([`Resume::is_cold`], seuil de `cache_alert_percent` % de la
+/// fenêtre du modèle). Sans réponse datée : `false` (on analyse).
+fn cache_expired_on_large(meta: &Meta, now: u64, cache_alert_percent: u32) -> bool {
+    Resume::from_meta(meta, now).is_some_and(|r| r.is_cold(cache_alert_tokens(cache_alert_percent, r.window)))
 }
 
 /// L'analyse de fin de conversation vaut la peine pour ce `.jsonl` : pas de commande déjà
 /// tapée par l'utilisateur, et pas une grosse conversation dont le cache a expiré. Un gros
 /// fichier n'est lu que sur sa fin (`read_chunk`) : une commande tapée tout au début peut y
 /// échapper.
-pub fn should_analyse(transcript: &Path, builtins: &HashSet<String>, now: u64) -> bool {
+pub fn should_analyse(transcript: &Path, builtins: &HashSet<String>, now: u64, cache_alert_percent: u32) -> bool {
     let chunk = read_chunk(transcript, 0, 0);
-    !used_command(&chunk.entries, builtins) && !cache_expired_on_large(&chunk.meta, now)
+    !used_command(&chunk.entries, builtins) && !cache_expired_on_large(&chunk.meta, now, cache_alert_percent)
 }
 
 /// Premier message de la conversation qui crée le skill.
@@ -475,7 +470,8 @@ pub fn listing(store: &Store, now: u64, settings: &SkillSettings) -> Listing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::{CACHE_TTL_1H_MS, CACHE_TTL_5M_MS};
+    use crate::config::DEFAULT_CACHE_ALERT_PERCENT as PCT;
+    use crate::conversation::{cache_ttl_ms, CACHE_TTL_1H_MS, CACHE_TTL_5M_MS};
 
     fn settings() -> SkillSettings {
         SkillSettings { enabled: true, window_days: 7, threshold: 3 }
@@ -613,7 +609,7 @@ mod tests {
     /// Réponse dont l'écriture en cache est détaillée (`written_5m`, `written_1h` jetons).
     fn assistant_with_cache(at: &str, input: u64, cache_read: u64, written_5m: u64, written_1h: u64) -> serde_json::Value {
         serde_json::json!({ "type": "assistant", "timestamp": at, "uuid": "a", "message": {
-            "id": "m1", "model": "claude-opus-5-5", "role": "assistant",
+            "id": "m1", "model": "claude-opus-4-5", "role": "assistant",
             "content": [{ "type": "text", "text": "ok" }],
             "usage": { "input_tokens": input, "cache_creation_input_tokens": written_5m + written_1h, "cache_read_input_tokens": cache_read, "output_tokens": 10,
                 "cache_creation": { "ephemeral_5m_input_tokens": written_5m, "ephemeral_1h_input_tokens": written_1h } } } })
@@ -653,13 +649,17 @@ mod tests {
         let (small, large) = (meta(500, 10_000), meta(1_000, 90_000));
         assert_eq!(large.usage_at, Some(t0));
         // Récente et grosse : analysée.
-        assert!(!cache_expired_on_large(&large, t0 + 60_000));
+        assert!(!cache_expired_on_large(&large, t0 + 60_000, PCT));
         // Ancienne et petite : analysée.
-        assert!(!cache_expired_on_large(&small, t0 + 10 * 60_000));
+        assert!(!cache_expired_on_large(&small, t0 + 10 * 60_000, PCT));
         // Ancienne et grosse : sautée.
-        assert!(cache_expired_on_large(&large, t0 + 10 * 60_000));
+        assert!(cache_expired_on_large(&large, t0 + 10 * 60_000, PCT));
+        // Même conversation, seuil réglé plus haut ou fenêtre de 1 M : analysée (comme l'alerte).
+        assert!(!cache_expired_on_large(&large, t0 + 10 * 60_000, 50));
+        let one_m = Meta { model: Some("claude-opus-5-5".into()), ..large.clone() };
+        assert!(!cache_expired_on_large(&one_m, t0 + 10 * 60_000, PCT));
         // Sans usage : analysée.
-        assert!(!cache_expired_on_large(&entries(&[user("x")]).1, t0 + 10 * 60_000));
+        assert!(!cache_expired_on_large(&entries(&[user("x")]).1, t0 + 10 * 60_000, PCT));
     }
 
     #[test]
@@ -669,8 +669,8 @@ mod tests {
         // Cache d'une heure : encore chaud après 10 minutes, expiré après 61.
         let one_hour = entries(&[assistant_with_cache(at, 1_000, 90_000, 0, 2_000)]).1;
         assert_eq!(cache_ttl_ms(&one_hour), CACHE_TTL_1H_MS);
-        assert!(!cache_expired_on_large(&one_hour, t0 + 10 * 60_000));
-        assert!(cache_expired_on_large(&one_hour, t0 + 61 * 60_000));
+        assert!(!cache_expired_on_large(&one_hour, t0 + 10 * 60_000, PCT));
+        assert!(cache_expired_on_large(&one_hour, t0 + 61 * 60_000, PCT));
         // Cache de 5 minutes, ou inconnu : 5 minutes.
         let five = entries(&[assistant_with_cache(at, 1_000, 90_000, 2_000, 0)]).1;
         assert_eq!(cache_ttl_ms(&five), CACHE_TTL_5M_MS);
@@ -688,8 +688,8 @@ mod tests {
         let line = assistant_with_usage("2026-12-01T10:00:00.000Z", 1_000, 90_000).to_string();
         fs::write(&path, format!("{}\n{line}\n", user("fais x"))).unwrap();
         let t0 = crate::messages::iso_ms("2026-12-01T10:00:00.000Z").unwrap();
-        assert!(should_analyse(&path, &builtins, t0));
-        assert!(!should_analyse(&path, &builtins, t0 + 10 * 60_000));
+        assert!(should_analyse(&path, &builtins, t0, PCT));
+        assert!(!should_analyse(&path, &builtins, t0 + 10 * 60_000, PCT));
     }
 
     #[test]

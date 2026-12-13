@@ -40,9 +40,9 @@ pub const EVT_SUGGESTIONS: &str = "suggestions";
 /// Règle « Contexte rempli » : proposer un hand off.
 pub const RULE_CONTEXT: &str = "context";
 /// Paliers fixes de la règle « Contexte rempli », au-dessus du seuil réglable.
-const CONTEXT_TIERS: [u32; 2] = [80, 90];
+pub(crate) const CONTEXT_TIERS: [u32; 2] = [80, 90];
 /// Bornes du seuil réglable.
-const CONTEXT_THRESHOLD_RANGE: (u32, u32) = (10, 95);
+pub(crate) const CONTEXT_THRESHOLD_RANGE: (u32, u32) = (10, 95);
 
 /// Règle « Conversations qui ont échangé » : proposer de les regrouper dans un hub.
 pub const RULE_HUB: &str = "hub";
@@ -250,13 +250,14 @@ pub struct Resume {
     pub window: Option<u64>,
 }
 
-/// Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que
-/// `FALLBACK_CONTEXT_WINDOW` dans src/cacheWarning.ts).
+/// Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (valeur partagée avec
+/// src/cacheWarning.ts, voir shared_rules.rs).
 pub const FALLBACK_CONTEXT_WINDOW: u64 = 200_000;
 
-/// Seuil de l'alerte « cache expiré » en jetons : `percent` % de la fenêtre de contexte.
+/// Seuil de l'alerte « cache expiré » en jetons : `percent` % (borné) de la fenêtre de contexte.
 pub fn cache_alert_tokens(percent: u32, window: Option<u64>) -> u64 {
-    window.unwrap_or(FALLBACK_CONTEXT_WINDOW) * u64::from(percent) / 100
+    let (min, max) = crate::config::CACHE_ALERT_PERCENT_RANGE;
+    window.unwrap_or(FALLBACK_CONTEXT_WINDOW) * u64::from(percent.clamp(min, max)) / 100
 }
 
 impl Resume {

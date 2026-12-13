@@ -37,15 +37,18 @@ pub enum Shell {
     Bash,
 }
 
+/// Langues de bloc de chaque shell (liste partagée avec src/runner.ts, voir shared_rules.rs).
+pub(crate) const LANGS: [(Shell, &[&str]); 3] = [
+    (Shell::PowerShell, &["powershell", "pwsh", "ps", "ps1"]),
+    (Shell::Cmd, &["cmd", "bat", "batch", "dos"]),
+    (Shell::Bash, &["bash", "sh", "shell", "zsh", "console", "shell-session", "shellsession"]),
+];
+
 impl Shell {
     /// Langue du bloc (`bash`, `ps1`, `bat`…) → shell, ou `None` si ce n'est pas une commande.
     pub fn from_lang(lang: &str) -> Option<Shell> {
-        match lang.trim().to_ascii_lowercase().as_str() {
-            "powershell" | "pwsh" | "ps" | "ps1" => Some(Shell::PowerShell),
-            "cmd" | "bat" | "batch" | "dos" => Some(Shell::Cmd),
-            "bash" | "sh" | "shell" | "zsh" | "console" | "shell-session" | "shellsession" => Some(Shell::Bash),
-            _ => None,
-        }
+        let lang = lang.trim().to_ascii_lowercase();
+        LANGS.iter().find(|(_, names)| names.contains(&lang.as_str())).map(|(shell, _)| *shell)
     }
 
     fn extension(self) -> &'static str {

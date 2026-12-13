@@ -30,6 +30,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Config, SuggestionSettings } from "./api";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning";
+import rules from "./sharedRules.json";
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
@@ -263,9 +264,9 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
 
 // ---- Réglages et « Ignorer » (fonctions pures sur la configuration) ------------------------
 
-/** Bornes du seuil (mêmes que suggestions.rs). */
-export const CONTEXT_THRESHOLD_MIN = 10;
-export const CONTEXT_THRESHOLD_MAX = 95;
+/** Bornes du seuil (partagées avec suggestions.rs). */
+export const CONTEXT_THRESHOLD_MIN = rules.contextThreshold.min;
+export const CONTEXT_THRESHOLD_MAX = rules.contextThreshold.max;
 
 export function suggestionSettings(cfg: Config): SuggestionSettings {
   return cfg.suggestions;
