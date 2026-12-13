@@ -1,6 +1,6 @@
 # Trois hooks de menu de saisie quasi identiques (/, @, reviewer)
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~140
 

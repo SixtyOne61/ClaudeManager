@@ -3,6 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { hasKey, t } from "./i18n";
+import { fuzzyScore } from "./palette";
 
 /** `app` : commande de Claude Manager, interceptée avant d'arriver à Claude Code (ex. `/pair-review`). */
 type SlashSource = "builtin" | "user" | "project" | "plugin" | "app";
@@ -85,22 +86,10 @@ export function applySlashPick(text: string, caret: number, name: string): { tex
   return { text: head + rest, caret: head.length };
 }
 
-/** Les lettres de `q` apparaissent-elles dans l'ordre dans `s` ? Score : plus c'est serré, mieux c'est. */
-function fuzzyScore(s: string, q: string): number | null {
-  let pos = -1;
-  let first = -1;
-  for (const ch of q) {
-    pos = s.indexOf(ch, pos + 1);
-    if (pos < 0) return null;
-    if (first < 0) first = pos;
-  }
-  return pos - first - q.length + first / 10;
-}
-
 /**
  * Entrées correspondant à `query` : d'abord celles dont le nom commence par la saisie (nom
  * exact en tête, puis ordre alphabétique), puis celles dont un segment (`plugin:nom`,
- * `mot-composé`) commence par elle, puis les correspondances approchées (lettres dans l'ordre). Saisie vide : tout, par ordre alphabétique.
+ * `mot-composé`) commence par elle, puis les correspondances approchées (classement flou de la palette). Saisie vide : tout, par ordre alphabétique.
  */
 export function filterSlashCommands<T extends { name: string }>(entries: T[], query: string): T[] {
   const q = query.toLowerCase();
@@ -113,8 +102,8 @@ export function filterSlashCommands<T extends { name: string }>(entries: T[], qu
     } else if (n.split(/[:\-_/]/).some((seg, i) => i > 0 && seg.startsWith(q))) {
       scored.push({ e, tier: 1, score: 0 });
     } else {
-      const f = fuzzyScore(n, q);
-      if (f != null) scored.push({ e, tier: 2, score: f });
+      const f = fuzzyScore(q, n);
+      if (f != null) scored.push({ e, tier: 2, score: -f });
     }
   }
   scored.sort((a, b) => a.tier - b.tier || a.score - b.score || a.e.name.localeCompare(b.e.name));
