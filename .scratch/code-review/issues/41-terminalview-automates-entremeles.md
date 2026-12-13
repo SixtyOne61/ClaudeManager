@@ -1,6 +1,6 @@
 # TerminalView (1 057 lignes) : quatre automates de lecture d'écran entremêlés
 
-Status: needs-triage
+Status: done
 Catégorie: feature-mal-gérée — Gravité: basse — À discuter
 Lignes supprimables: ~20
 

@@ -27,6 +27,8 @@
 // (nouveau mode après Maj+Tab, réponse ou confirmation après `/model`, question de confiance
 // ou démarrage) et ne la reconnaît pas à temps, un bandeau le dit avec « Ouvrir le terminal » ;
 // l'écran lu est journalisé dans la console de développement (motifs à mettre à jour).
+// Ces lectures de l'écran sont dans ./terminalWatches.ts ; les règles de remontée et de
+// descente du terminal dans src/terminalUp.ts.
 //
 // La barre d'outils porte aussi le bouton Hand off (voir src/handoff.ts) et, après un hand
 // off, les liens « ← Suite de … » (vers la parente) et « Suite : … → » (vers la suite).
@@ -40,7 +42,7 @@
 // relancé (`--resume`) dès que l'onglet est réaffiché. Jamais pendant un tour, une permission
 // ou une question en attente, un hand off ou une boucle de review (auteur ou reviewer).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -62,29 +64,13 @@ import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, forgetLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
 import { cacheAlertTokens, cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
-import { answerKeys, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
-import { ESC } from "../screen";
-import { sleep } from "../async";
 import { ConfirmCard } from "./ConfirmCard";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
-import {
-  askQuestions,
-  driveQuestionAnswers,
-  parseQuestionScreen,
-  questionCardVisible,
-  stepQuestionWatch,
-  type QuestionAnswer,
-  type QuestionWatch,
-} from "../questionPrompt";
-import {
-  asConfirm,
-  isNegativeOption,
-  parsePermissionPrompt,
-  permissionCardVisible,
-  stepPermissionWatch,
-  type PermissionWatch,
-} from "../permissionPrompt";
+import { askQuestions, parseQuestionScreen, questionCardVisible } from "../questionPrompt";
+import { parsePermissionPrompt, permissionCardVisible } from "../permissionPrompt";
+import { upReducer, type TerminalUp } from "../terminalUp";
+import { useConfirmWatch, usePermissionCard, useQuestionCard, useReadMiss, useTrustWatch, type ReadMiss } from "./terminalWatches";
 import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import { tSplit } from "../i18n/rich";
@@ -155,12 +141,6 @@ type RunState =
   | { kind: "exited"; code: number | null }
   | { kind: "error"; message: string };
 
-/**
- * Pourquoi le terminal est affiché par-dessus la conversation (null : conversation affichée).
- * `manual` : « Voir le terminal », il ne redescend que sur demande.
- */
-type TerminalUp = null | "manual" | "permission" | "question" | "command" | "launch";
-
 /** Commandes de l'app dans le menu `/…`, selon les modules activés (interceptées par `send`). */
 function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undefined {
   const list: SlashEntry[] = [];
@@ -169,35 +149,8 @@ function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undef
   return list.length ? list : undefined;
 }
 
-// Lectures de l'écran du terminal (xterm) : aucune ne tourne en continu.
-// - Confiance dans le dossier : seulement après le lancement de `claude` (évènement `Launch`),
-//   arrêtée dès que la question s'affiche, au premier hook reçu (`SessionStart`…) ou après
-//   TRUST_WATCH_MS.
-// - Boîte de confirmation (« Switch model? ») : seulement après l'envoi d'une commande
-//   « silencieuse » ou un tour arrêté par une erreur (menu de la limite d'utilisation)
-//   (`watchConfirm`), arrêtée quand la boîte disparaît ou si elle n'est pas apparue après
-//   CONFIRM_APPEAR_MS. Relue aussi une fois avant chaque envoi (`guardConfirm`).
-// - Carte de permission : seulement pendant qu'une permission attend (hook `PermissionRequest`).
-/** Question de confiance du dossier posée par Claude Code au démarrage (selon les versions :
- *  « Do you trust the files in this folder? », « …one you trust? », « Yes, I trust this folder »). */
-const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
-/** Entre le lancement et le hook `SessionStart`, l'écran du terminal est relu à cet intervalle… */
-const TRUST_POLL_MS = 400;
-/** …pendant au plus ce délai (sans hooks, `SessionStart` n'arrive jamais). */
-const TRUST_WATCH_MS = 60_000;
-/** Ni question de confiance reconnue ni `SessionStart` après ce délai : bandeau de repli. */
-const TRUST_FALLBACK_MS = 30_000;
 /** Après l'envoi d'une commande `/…`, l'évènement « message envoyé » qui suit est le sien. */
 const COMMAND_GRACE_MS = 2000;
-/** Après une commande « silencieuse », l'écran est relu à cet intervalle… */
-const CONFIRM_POLL_MS = 150;
-/** …pendant ce délai pour voir la confirmation apparaître (elle s'affiche en moins d'une seconde). */
-const CONFIRM_APPEAR_MS = 3000;
-/** Pendant une demande de permission, l'écran est relu à cet intervalle (carte de permission). */
-const PERMISSION_POLL_MS = 150;
-
-/** Réaction de Claude Code attendue à l'écran et non reconnue à temps (bandeau de repli). */
-type ReadMiss = "mode" | "model" | "trust";
 
 /** Ce qui était attendu, en infobulle du bandeau de repli. */
 function readMissDetail(kind: ReadMiss): string {
@@ -310,7 +263,7 @@ export function TerminalView({
   /** Série de questions de Claude encore sans réponse : formulaire à la place de la zone de saisie. */
   const grill = useMemo(() => pendingRound(conversation.entries), [conversation.entries]);
   const grillMode = useGrillMode(sessionId, grill);
-  const [up, setUp] = useState<TerminalUp>(null);
+  const [up, dispatchUp] = useReducer(upReducer, null as TerminalUp);
   /** Moment où une commande `/…` a été envoyée depuis la zone de saisie. */
   const commandSentAt = useRef(0);
   /** La commande `/…` envoyée a lancé un tour de l'agent (ce n'était pas un menu). */
@@ -330,11 +283,6 @@ export function TerminalView({
   const permissionCardsRef = useRef(permissionCards);
   permissionCardsRef.current = permissionCards;
 
-  /** Fait redescendre le terminal s'il était remonté tout seul. */
-  const lowerAuto = useCallback(() => {
-    setUp((u) => (u === "manual" ? u : null));
-  }, []);
-
   /** Lignes visibles de l'écran du terminal. */
   const screenLines = useCallback(() => {
     const term = termRef.current;
@@ -344,71 +292,19 @@ export function TerminalView({
     for (let y = buf.viewportY; y < buf.viewportY + term.rows; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
     return lines;
   }, []);
-  /** L'écran du terminal affiche la question de confiance du dossier. */
-  const trustPromptShown = useCallback(() => TRUST_PROMPT.test(screenLines().join(" ").replace(/\s+/g, " ")), [screenLines]);
-
   /** Réaction attendue non reconnue à l'écran : bandeau « Ouvrir le terminal » (voir en-tête). */
-  const [readMiss, setReadMiss] = useState<ReadMiss | null>(null);
-  const reportReadMiss = useCallback(
-    (kind: ReadMiss) => {
-      console.warn(`[ClaudeManager] Réaction de Claude Code non reconnue (${kind}). Écran lu :\n${screenLines().join("\n")}`);
-      setReadMiss(kind);
-    },
-    [screenLines],
-  );
+  const { readMiss, reportReadMiss, clearReadMiss } = useReadMiss(screenLines);
   /** Ouvre le terminal (bouton du bandeau) : le bandeau a fait son office. */
   const openTerminalFromMiss = () => {
-    setReadMiss(null);
-    setUp("manual");
+    clearReadMiss();
+    dispatchUp({ type: "set", up: "manual" });
   };
+  useTrustWatch(sessionId, screenLines, dispatchUp, { reportReadMiss, clearReadMiss });
 
   // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
   // à l'écran (voir src/modules/chantier/queueRunner.ts).
   useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
-  /**
-   * Boîte de confirmation ouverte par une commande « silencieuse » (« Switch model? » après
-   * `/model` en cours de conversation). Cachée sous la conversation, elle avalerait le message
-   * suivant (texte collé ignoré, Entrée qui valide la boîte) : elle est donc reprise dans la
-   * conversation (ConfirmCard), à la place de la zone de saisie, tant qu'elle est à l'écran.
-   */
-  const [confirm, setConfirm] = useState<ConfirmPrompt | null>(null);
-  const confirmWatch = useRef<ReturnType<typeof setInterval>>(undefined);
-  useEffect(() => () => clearInterval(confirmWatch.current), []);
-  /** Ligne du dernier changement de modèle enregistré (`.jsonl`), lue par `watchConfirm`. */
-  const modelSwitchLine = useRef<number | null>(null);
-  modelSwitchLine.current = conversation.meta.modelSwitch?.line ?? null;
-  /**
-   * `model` : la commande est `/model …` ; sans boîte de confirmation, sa réponse (« Set model
-   * to … », à l'écran ou dans le `.jsonl`) doit apparaître à temps, sinon bandeau de repli.
-   * `limitMenu` : tour arrêté par la limite d'utilisation ; Claude Code ouvre son menu
-   * (« Stop and wait for limit to reset »…). Non reconnu : l'écran est noté dans la console.
-   */
-  const watchConfirm = useCallback(
-    (model: boolean, limitMenu = false) => {
-      clearInterval(confirmWatch.current);
-      const until = Date.now() + CONFIRM_APPEAR_MS;
-      const switchLine = modelSwitchLine.current;
-      let shown = false;
-      let replied = false;
-      confirmWatch.current = setInterval(() => {
-        const lines = screenLines();
-        const prompt = parseConfirmPrompt(lines);
-        if (prompt) {
-          shown = true;
-          setConfirm((c) => (samePrompt(c, prompt) ? c : prompt));
-          return;
-        }
-        if (model && !replied) replied = modelReplyShown(lines) || modelSwitchLine.current !== switchLine;
-        if (shown || replied || Date.now() > until) {
-          clearInterval(confirmWatch.current);
-          setConfirm(null);
-          if (model && !shown && !replied) reportReadMiss("model");
-          if (limitMenu && !shown) console.warn(`[ClaudeManager] Menu de limite d'utilisation non reconnu. Écran lu :\n${screenLines().join("\n")}`);
-        }
-      }, CONFIRM_POLL_MS);
-    },
-    [screenLines, reportReadMiss],
-  );
+  const { confirm, watchConfirm, guardConfirm } = useConfirmWatch(screenLines, conversation.meta.modelSwitch?.line ?? null, reportReadMiss);
   /** Réponse à la boîte depuis la carte : touches envoyées au terminal, comme au clavier. */
   const answerConfirm = (keys: string) => {
     ptyApi.write(sessionId, keys).catch(() => {});
@@ -416,9 +312,7 @@ export function TerminalView({
 
   // Suit l'état de la conversation (hooks de Claude Code, ticket 04).
   useEffect(() => {
-    let trustWatch: ReturnType<typeof setInterval> | undefined;
     const onActivity = (a: Activity | null) => {
-      clearInterval(trustWatch);
       setAgentBusy(isAgentBusy(a));
       setActivity(a);
       // Relancé ailleurs pendant la veille (boucle de review) : la conversation se réveille.
@@ -431,53 +325,25 @@ export function TerminalView({
         // Permission ou question AskUserQuestion en carte : le terminal ne remonte qu'en repli
         // (boîte non reconnue).
         const asCard = permissionCardsRef.current && (a.kind === "permission" || askQuestions(a.request) !== null);
-        if (!asCard) {
-          const reason = a.kind === "question" ? "question" : "permission";
-          setUp((u) => (u === "manual" ? u : reason));
-        }
+        if (!asCard) dispatchUp({ type: "raise", reason: a.kind === "question" ? "question" : "permission" });
       } else if (a?.state === "running") {
         // Le message de la commande `/…` elle-même ne compte pas (son menu est peut-être ouvert).
         const ownCommand = a.kind === "prompt" && Date.now() - commandSentAt.current < COMMAND_GRACE_MS;
         if (ownCommand) commandTurn.current = true;
-        else lowerAuto();
+        else dispatchUp({ type: "lower" });
       } else if (a?.state === "waiting" && a.kind === "turn" && commandTurn.current) {
         // Fin du tour lancé par une commande `/…` : sa réponse s'affiche dans la conversation.
         commandTurn.current = false;
-        setUp((u) => (u === "command" ? null : u));
+        dispatchUp({ type: "lower", reason: "command" });
       } else if (a?.state === "waiting" && a.kind === "error") {
         // Limite d'utilisation atteinte : Claude Code ouvre un menu. Caché sous la conversation,
         // il avalerait le premier message envoyé après la remise à zéro : il passe en carte.
         watchConfirm(false, a.detail === "rate_limit");
-      } else if (a?.kind === "start" && a.event === "Launch") {
-        // `claude` lancé, aucun hook encore : on guette la question de confiance du dossier à
-        // l'écran (le terminal ne remonte que si elle s'affiche vraiment).
-        const launchedAt = Date.now();
-        let missed = false;
-        trustWatch = setInterval(() => {
-          if (trustPromptShown()) {
-            clearInterval(trustWatch);
-            setReadMiss((m) => (m === "trust" ? null : m));
-            setUp((u) => (u === null ? "launch" : u));
-          } else if (Date.now() > launchedAt + TRUST_WATCH_MS) clearInterval(trustWatch);
-          else if (!missed && Date.now() > launchedAt + TRUST_FALLBACK_MS) {
-            // Ni question reconnue ni démarrage : la question a peut-être changé de libellé.
-            missed = true;
-            reportReadMiss("trust");
-          }
-        }, TRUST_POLL_MS);
-      } else if (a?.kind === "start") {
-        // `SessionStart` reçu : la question de confiance est passée.
-        setUp((u) => (u === "launch" ? null : u));
-        setReadMiss((m) => (m === "trust" ? null : m));
       }
     };
     onActivity(getActivity(sessionId));
-    const unsubscribe = subscribeActivity(sessionId, onActivity);
-    return () => {
-      clearInterval(trustWatch);
-      unsubscribe();
-    };
-  }, [sessionId, lowerAuto, trustPromptShown, reportReadMiss, watchConfirm]);
+    return subscribeActivity(sessionId, onActivity);
+  }, [sessionId, watchConfirm]);
 
   /**
    * « Arrêter » : interrompt l'agent. Pendant la rédaction d'un résumé de hand off, c'est aussi
@@ -492,121 +358,26 @@ export function TerminalView({
   /** ✏️ sur le dernier message : interrompt l'agent et met le message dans la zone de saisie. */
   const startEdit = (m: EditableMessage) => {
     sendInterrupt(sessionId).catch(() => {});
-    lowerAuto(); // une permission en attente est annulée par l'interruption
+    dispatchUp({ type: "lower" }); // une permission en attente est annulée par l'interruption
     setEditing(m);
   };
 
-  /** Une permission attend et doit s'afficher en carte. */
-  const awaitingPermission = permissionCards && state.kind === "running" && activity?.state === "waiting" && activity.kind === "permission";
-  const [perm, setPerm] = useState<PermissionWatch | null>(null);
-  const permRef = useRef(perm);
-  permRef.current = perm;
   /** Change à chaque refus : la zone de saisie reprend le focus pour la consigne. */
   const [inputFocus, setInputFocus] = useState(0);
-  useEffect(() => {
-    if (!awaitingPermission) {
-      setPerm(null);
-      return;
-    }
-    setPerm({ phase: "reading", since: Date.now() });
-    const timer = setInterval(() => {
-      const prompt = parsePermissionPrompt(screenLines());
-      setPerm((w) => (w ? stepPermissionWatch(w, prompt, Date.now()) : w));
-    }, PERMISSION_POLL_MS);
-    return () => clearInterval(timer);
-  }, [awaitingPermission, screenLines]);
-  // Boîte non reconnue à temps : repli sur le terminal, comme avant les cartes.
-  const permFallback = perm?.phase === "fallback";
-  useEffect(() => {
-    if (permFallback) setUp((u) => u ?? "permission");
-  }, [permFallback]);
-  /** Clic sur une option (ou Échap : `index` null) : touches envoyées, carte en attente du hook suivant. */
-  const answerPermission = (index: number | null) => {
-    const w = permRef.current;
-    if (w?.phase !== "shown") return;
-    const negative = index === null || isNegativeOption(w.prompt.options[index]);
-    const next: PermissionWatch = { phase: "answered", prompt: w.prompt, at: Date.now(), negative, misses: 0 };
-    permRef.current = next; // un double clic n'envoie pas deux fois les touches
-    setPerm(next);
-    ptyApi.write(sessionId, index === null ? ESC : answerKeys(asConfirm(w.prompt), index)).catch(() => {});
-    // Refus : Claude Code attend la consigne, écrite dans la zone de saisie.
-    if (negative) setInputFocus((n) => n + 1);
-  };
-  /** Questions de la demande en attente (null : pas une question AskUserQuestion lisible). */
-  const askList = useMemo(() => (activity?.state === "waiting" && activity.kind === "question" ? askQuestions(activity.request) : null), [activity]);
-  /** Identifie la demande : la notification qui suit le hook ne relance pas la carte. */
-  const questionKey =
-    permissionCards && state.kind === "running" && askList ? (activity?.request?.toolUseId ?? "") + JSON.stringify(askList) : null;
-  const [ask, setAsk] = useState<QuestionWatch | null>(null);
-  const askRef = useRef(ask);
-  askRef.current = ask;
-  const askListRef = useRef(askList);
-  askListRef.current = askList;
-  /** Change à chaque nouvelle demande : un envoi en cours pour l'ancienne s'arrête. */
-  const askRun = useRef(0);
+  const focusInput = useCallback(() => setInputFocus((n) => n + 1), []);
+  /** Une permission attend et doit s'afficher en carte. */
+  const awaitingPermission = permissionCards && state.kind === "running" && activity?.state === "waiting" && activity.kind === "permission";
+  const { perm, answerPermission, showPermission } = usePermissionCard(sessionId, awaitingPermission, screenLines, dispatchUp, focusInput);
+  const { askList, questionKey, ask, sendQuestionAnswers, declineQuestions, showQuestions } = useQuestionCard(
+    sessionId,
+    activity,
+    permissionCards && state.kind === "running",
+    screenLines,
+    dispatchUp,
+    focusInput,
+  );
   /** Le terminal garde sa taille (voir l'ajustement au conteneur). */
   const freezeFitRef = useRef(false);
-  useEffect(() => {
-    if (!questionKey) {
-      setAsk(null);
-      return;
-    }
-    const run = ++askRun.current;
-    setAsk({ phase: "reading", since: Date.now() });
-    const timer = setInterval(() => {
-      const qs = askListRef.current;
-      const w = askRef.current;
-      // Relue seulement en attendant l'écran, ou après l'envoi (réactivation).
-      if (!qs || (w?.phase !== "reading" && w?.phase !== "sent")) return;
-      const screen = parseQuestionScreen(screenLines(), qs);
-      setAsk((x) => (x ? stepQuestionWatch(x, screen, Date.now()) : x));
-    }, PERMISSION_POLL_MS);
-    return () => {
-      clearInterval(timer);
-      if (askRun.current === run) askRun.current++;
-    };
-  }, [questionKey, screenLines]);
-  // Écran non reconnu, ou écart pendant l'envoi : repli sur le terminal.
-  const askFallback = ask?.phase === "fallback";
-  useEffect(() => {
-    if (askFallback) setUp((u) => u ?? "question");
-  }, [askFallback]);
-  /** « Envoyer les réponses » : touches envoyées une à une, l'écran relu après chacune. */
-  const sendQuestionAnswers = async (answers: QuestionAnswer[]) => {
-    const qs = askListRef.current;
-    const w = askRef.current;
-    if (!qs || w?.phase !== "shown") return;
-    const run = askRun.current;
-    const sending: QuestionWatch = { phase: "sending", other: w.other };
-    askRef.current = sending; // un double clic n'envoie pas deux fois
-    setAsk(sending);
-    const r = await driveQuestionAnswers(
-      {
-        read: () => parseQuestionScreen(screenLines(), qs),
-        write: (keys) => ptyApi.write(sessionId, keys),
-        sleep,
-        cancelled: () => askRun.current !== run,
-      },
-      qs,
-      answers,
-    );
-    if (askRun.current !== run) return;
-    if (r.ok) setAsk({ phase: "sent", other: w.other, at: Date.now() });
-    else {
-      console.warn(`[ClaudeManager] Questions AskUserQuestion : ${r.reason}. Écran lu :\n${screenLines().join("\n")}`);
-      setAsk({ phase: "fallback" });
-    }
-  };
-  /** Échap dans la carte : refus, comme au clavier ; la zone de saisie revient avec le focus. */
-  const declineQuestions = () => {
-    const w = askRef.current;
-    if (w?.phase !== "shown") return;
-    const next: QuestionWatch = { phase: "sent", other: w.other, at: Date.now(), declined: true };
-    askRef.current = next;
-    setAsk(next);
-    ptyApi.write(sessionId, ESC).catch(() => {});
-    setInputFocus((n) => n + 1);
-  };
 
   /**
    * Boîte de permission (ou questions AskUserQuestion) encore à l'écran : un message envoyé
@@ -619,30 +390,17 @@ export function TerminalView({
     if (qs) {
       const screen = parseQuestionScreen(screenLines(), qs);
       if (!screen) return;
-      if (permissionCards) setAsk({ phase: "shown", other: screen.kind === "question" && screen.otherRow !== null });
-      else setUp((u) => u ?? "question");
+      if (permissionCards) showQuestions(screen.kind === "question" && screen.otherRow !== null);
+      else dispatchUp({ type: "fallback", reason: "question" });
       throw new Error("question pending");
     }
     if (a?.state !== "waiting" || a.kind !== "permission") return;
     const prompt = parsePermissionPrompt(screenLines());
     if (!prompt) return;
-    if (permissionCards) setPerm({ phase: "shown", prompt, misses: 0 });
-    else setUp((u) => u ?? "permission");
+    if (permissionCards) showPermission(prompt);
+    else dispatchUp({ type: "fallback", reason: "permission" });
     throw new Error("permission pending");
   };
-  /**
-   * Boîte de Claude Code encore ouverte (menu de la limite d'utilisation, confirmation…) :
-   * le texte collé serait ignoré et l'Entrée choisirait une option. Rien n'est envoyé, la
-   * boîte revient en carte ; le texte reste dans la zone de saisie.
-   */
-  const guardConfirm = () => {
-    const box = parseConfirmPrompt(screenLines());
-    if (!box) return;
-    setConfirm(box);
-    watchConfirm(false);
-    throw new Error("confirm pending");
-  };
-
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
   const send = async (text: string, opts?: { quiet?: boolean }) => {
     guardPermission();
@@ -669,7 +427,7 @@ export function TerminalView({
     }
     await sendMessage(sessionId, text);
     // Une commande `/…` peut ouvrir un menu interactif : le terminal remonte.
-    if (isCommand && !opts?.quiet) setUp((u) => (u === "manual" ? u : "command"));
+    if (isCommand && !opts?.quiet) dispatchUp({ type: "raise", reason: "command" });
     else if (isCommand) watchConfirm(/^\/model\b/.test(text));
   };
   const terminalShown = up !== null;
@@ -831,7 +589,7 @@ export function TerminalView({
       sleepingRef.current = true;
       setAsleep(sessionId, true);
       setState({ kind: "asleep" });
-      setUp(null);
+      dispatchUp({ type: "set", up: null });
       killTerminal(sessionId).catch(() => {});
       // Libère aussi l'historique du terminal ; la conversation reste lisible (`.jsonl`).
       termRef.current?.reset();
@@ -872,11 +630,11 @@ export function TerminalView({
       )}
       <div className="conv-toolbar">
         {terminalShown ? (
-          <button className="btn small" onClick={() => setUp(null)} title={t("conversation.toolbar.backToConversationTitle")}>
+          <button className="btn small" onClick={() => dispatchUp({ type: "set", up: null })} title={t("conversation.toolbar.backToConversationTitle")}>
             <MessagesSquare size={13} /> {t("conversation.toolbar.backToConversation")}
           </button>
         ) : (
-          <button className="btn small" onClick={() => setUp("manual")} title={t("conversation.toolbar.showTerminalTitle")}>
+          <button className="btn small" onClick={() => dispatchUp({ type: "set", up: "manual" })} title={t("conversation.toolbar.showTerminalTitle")}>
             <SquareTerminal size={13} /> {t("conversation.toolbar.showTerminal")}
           </button>
         )}
@@ -942,7 +700,7 @@ export function TerminalView({
           <button className="btn small" onClick={openTerminalFromMiss} title={t("conversation.readMiss.openTerminalTitle")}>
             <SquareTerminal size={13} /> {t("conversation.permission.openTerminal")}
           </button>
-          <button className="btn small ghost" onClick={() => setReadMiss(null)} title={t("conversation.readMiss.dismiss")}>
+          <button className="btn small ghost" onClick={() => clearReadMiss()} title={t("conversation.readMiss.dismiss")}>
             <X size={12} />
           </button>
         </div>
@@ -985,7 +743,7 @@ export function TerminalView({
           answered={perm.phase === "answered"}
           onAnswer={answerPermission}
           onCancel={() => answerPermission(null)}
-          onOpenTerminal={() => setUp("permission")}
+          onOpenTerminal={() => dispatchUp({ type: "set", up: "permission" })}
         />
       )}
       {ask && askList && questionVisible && ask.phase !== "fallback" && (
@@ -996,7 +754,7 @@ export function TerminalView({
           phase={ask.phase}
           onSend={sendQuestionAnswers}
           onCancel={declineQuestions}
-          onOpenTerminal={() => setUp("question")}
+          onOpenTerminal={() => dispatchUp({ type: "set", up: "question" })}
         />
       )}
       {/* Bandeau d'activité : seulement pendant l'état « en cours » (voir ActivityBanner). */}
