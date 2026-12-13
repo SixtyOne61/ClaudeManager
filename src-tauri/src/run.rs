@@ -102,7 +102,6 @@ fn forward_slashes(p: &Path) -> String {
 }
 
 /// Ligne de commande qui exécute le script. `keep_open` : le shell reste ouvert ensuite.
-/// Les arguments ne contiennent jamais de `;` (séparateur de commandes de `wt.exe`).
 pub fn shell_argv(shell: Shell, script: &Path, keep_open: bool, powershell: &Path, bash: Option<&Path>) -> Result<Vec<String>, String> {
     let script_s = script.to_string_lossy().to_string();
     Ok(match shell {
@@ -225,7 +224,7 @@ fn prepare(run_id: &str, lang: &str, code: &str, cwd: &str, keep_open: bool) -> 
 /// Ouvre une nouvelle fenêtre de terminal dans `cwd` qui exécute `argv` : Windows Terminal
 /// s'il est présent, sinon une console classique ; sous macOS, iTerm ou le Terminal.
 fn open_window(terminal: crate::actions::Terminal, cwd: &str, argv: &[String]) -> Result<(), String> {
-    use crate::actions::{open_mac_terminal, shell_quote, Terminal};
+    use crate::actions::{open_mac_terminal, shell_quote, wt_arg, Terminal};
     if matches!(terminal, Terminal::MacTerminal | Terminal::ITerm) {
         let args: Vec<String> = argv.iter().map(|a| shell_quote(a)).collect();
         return open_mac_terminal(terminal, &format!("cd {} && {}", shell_quote(cwd), args.join(" ")));
@@ -239,8 +238,8 @@ fn open_window(terminal: crate::actions::Terminal, cwd: &str, argv: &[String]) -
     };
     let result = if terminal == crate::actions::Terminal::WindowsTerminal {
         Command::new("wt.exe")
-            .args(["-w", "new", "-d", cwd])
-            .args(argv)
+            .args(["-w", "new", "-d", &wt_arg(cwd)])
+            .args(argv.iter().map(|a| wt_arg(a)))
             .current_dir(cwd)
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")

@@ -5,7 +5,7 @@
 //! [`super::base_file`] ; il est vidé à la clôture de la review et au démarrage de l'app.
 
 use super::Repo;
-use crate::config::{expand, opens_unreal_editor, tool_for, ExternalDiffTool};
+use crate::config::{expand, opens_unreal_editor, tool_for, ExternalDiffTool, DIFF_NEW_VAR, DIFF_OLD_VAR};
 use crate::ui_error::ui_err;
 use serde_json::json;
 use std::io::Read;
@@ -40,16 +40,17 @@ pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session
             return Ok(());
         }
     }
-    let command = expand(&tool.command, &old.to_string_lossy(), &new.to_string_lossy());
-    launch(&command, project_dir, START_WAIT)
+    launch(&expand(&tool.command), &[(DIFF_OLD_VAR, &old), (DIFF_NEW_VAR, &new)], project_dir, START_WAIT)
 }
 
-/// Lance `command` par le shell (`cmd /C` sans fenêtre, `sh -c` ailleurs) dans `cwd`, détaché,
+/// Lance `command` par le shell (`cmd /C` sans fenêtre, `sh -c` ailleurs) dans `cwd`, avec les
+/// variables d'environnement `env` en plus, détaché,
 /// et le surveille au plus `wait` : arrêt avec un code non nul (ou lancement impossible) →
 /// erreur avec le code et la sortie brute ; arrêt normal ou toujours en cours → `Ok`. Le
 /// processus n'est jamais arrêté ; sa sortie est lue (et jetée) jusqu'à sa fin.
-pub fn launch(command: &str, cwd: &Path, wait: Duration) -> Result<(), String> {
+pub fn launch(command: &str, env: &[(&str, &Path)], cwd: &Path, wait: Duration) -> Result<(), String> {
     let mut child = shell(command)
+        .envs(env.iter().copied())
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -104,10 +105,10 @@ pub fn launch(command: &str, cwd: &Path, wait: Duration) -> Result<(), String> {
     Err(ui_err("vcs.diffToolFailed", json!({ "code": code, "detail": text })))
 }
 
-/// Le shell, sans fenêtre. Sous Windows, `/S /C "<commande>"` : `cmd` retire seulement les
+/// Le shell, sans fenêtre (diff externe et vérification de la review). Sous Windows, `/S /C "<commande>"` : `cmd` retire seulement les
 /// guillemets extérieurs, et une commande qui commence par un chemin entre guillemets
 /// (`"C:\…\UnrealEditor.exe" … {old} {new}`) garde tous les siens.
-fn shell(command: &str) -> Command {
+pub fn shell(command: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -176,13 +177,13 @@ mod tests {
     #[test]
     fn launch_failing_tool_gives_code_and_output() {
         let dir = tempfile::tempdir().unwrap();
-        let err = launch("echo boom && exit 3", dir.path(), Duration::from_secs(5)).unwrap_err();
+        let err = launch("echo boom && exit 3", &[], dir.path(), Duration::from_secs(5)).unwrap_err();
         let v: serde_json::Value = serde_json::from_str(&err).unwrap();
         assert_eq!(v["uiError"], "vcs.diffToolFailed");
         assert_eq!(v["params"]["code"], "3");
         assert!(v["params"]["detail"].as_str().unwrap().contains("boom"), "{err}");
         // Arrêt normal dans le délai : pas d'erreur.
-        launch("echo ok", dir.path(), Duration::from_secs(5)).unwrap();
+        launch("echo ok", &[], dir.path(), Duration::from_secs(5)).unwrap();
     }
 
     #[test]
@@ -190,7 +191,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let slow = if cfg!(windows) { "ping -n 10 127.0.0.1" } else { "sleep 10" };
         let start = Instant::now();
-        launch(slow, dir.path(), Duration::from_millis(800)).unwrap();
+        launch(slow, &[], dir.path(), Duration::from_millis(800)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
     }
 
@@ -203,11 +204,36 @@ mod tests {
         let sub = dir.path().join("un dossier");
         std::fs::create_dir(&sub).unwrap();
         std::fs::write(sub.join("outil.cmd"), "@echo %~1 / %~2\r\n@exit /b 7\r\n").unwrap();
-        let cmd = expand(&format!("\"{}\" {{old}} {{new}}", sub.join("outil.cmd").display()), r"C:\a b\X#3.uasset", r"C:\c d\X.uasset");
-        let err = launch(&cmd, dir.path(), Duration::from_secs(5)).unwrap_err();
+        let cmd = expand(&format!("\"{}\" {{old}} {{new}}", sub.join("outil.cmd").display()));
+        let env = [(DIFF_OLD_VAR, Path::new(r"C:\a b\X#3.uasset")), (DIFF_NEW_VAR, Path::new(r"C:\c d\X.uasset"))];
+        let err = launch(&cmd, &env, dir.path(), Duration::from_secs(5)).unwrap_err();
         let v: serde_json::Value = serde_json::from_str(&err).unwrap();
         assert_eq!(v["params"]["code"], "7", "{err}");
         assert_eq!(v["params"]["detail"], r"C:\a b\X#3.uasset / C:\c d\X.uasset");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn launch_passes_file_names_literally() {
+        let dir = tempfile::tempdir().unwrap();
+        // `%1` garde les guillemets : le `&` du nom n'y coupe pas la ligne de `echo`.
+        std::fs::write(dir.path().join("outil.cmd"), "@echo %1\r\n@exit /b 7\r\n").unwrap();
+        let cmd = expand(&format!("\"{}\" {{old}}", dir.path().join("outil.cmd").display()));
+        let name = r"C:\a %OS% & b\X%PATH%!x!.uasset";
+        let err = launch(&cmd, &[(DIFF_OLD_VAR, Path::new(name))], dir.path(), Duration::from_secs(5)).unwrap_err();
+        let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(v["params"]["detail"], format!("\"{name}\""), "{err}");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn launch_does_not_evaluate_file_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = "/r/$(touch pwned) `touch x` $HOME.uasset";
+        let err = launch(&expand("echo {old}; exit 7"), &[(DIFF_OLD_VAR, Path::new(name))], dir.path(), Duration::from_secs(5)).unwrap_err();
+        let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(v["params"]["detail"], name, "{err}");
+        assert!(!dir.path().join("pwned").exists());
     }
 
     #[test]

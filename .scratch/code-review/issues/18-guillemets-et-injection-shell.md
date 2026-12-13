@@ -1,6 +1,6 @@
 # Commandes shell : guillemets mal protégés, injection par nom de fichier
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: basse — CONFIRMÉ (check.rs), PLAUSIBLE (autres)
 Lignes supprimables: 0
 

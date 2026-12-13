@@ -127,7 +127,7 @@ pub fn launch_claude(terminal: Terminal, dir: &str, session_id: Option<&str>) ->
             Terminal::WindowsTerminal => {
                 // Les arguments sont passés séparément : pas d'interprétation par un shell.
                 Command::new("wt.exe")
-                    .args(["-d", dir, "powershell.exe", "-NoExit", "-Command", &claude_cmd])
+                    .args(["-d", &wt_arg(dir), "powershell.exe", "-NoExit", "-Command", &claude_cmd])
                     .current_dir(dir)
                     .spawn()
             }
@@ -154,6 +154,12 @@ pub fn launch_claude(terminal: Terminal, dir: &str, session_id: Option<&str>) ->
 /// Erreur « Impossible d'ouvrir un terminal », avec le détail technique.
 pub fn terminal_failed(detail: &str) -> String {
     ui_err("actions.terminalFailed", json!({ "detail": detail }))
+}
+
+/// Un argument de `wt.exe`, qui coupe sa ligne de commande à chaque `;` (séparateur de ses
+/// sous-commandes), même entre guillemets : `\;` garde un `;` littéral.
+pub fn wt_arg(s: &str) -> String {
+    s.replace(';', r"\;")
 }
 
 /// Entoure un texte d'apostrophes pour un shell POSIX (`'` devient `'\''`).
@@ -432,6 +438,7 @@ mod tests {
     fn quotes_for_posix_shell() {
         assert_eq!(shell_quote("/Users/moi/Mon projet"), "'/Users/moi/Mon projet'");
         assert_eq!(shell_quote("/a/l'été"), r"'/a/l'\''été'");
+        assert_eq!(wt_arg(r"C:\a;b\c;d"), r"C:\a\;b\c\;d");
         assert_eq!(shell_quote("$(rm -rf ~)"), "'$(rm -rf ~)'");
     }
 

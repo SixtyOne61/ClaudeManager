@@ -9,7 +9,8 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::vcs::external::shell;
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -45,24 +46,6 @@ fn cancelled() -> &'static Mutex<HashSet<String>> {
 /// Arrête la vérification en cours de cette review, s'il y en a une.
 pub fn cancel(key: &str) {
     cancelled().lock().unwrap().insert(key.to_string());
-}
-
-fn shell(command: &str) -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").raw_arg(command).creation_flags(CREATE_NO_WINDOW);
-        cmd
-    }
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", command]).process_group(0);
-        cmd
-    }
 }
 
 /// Lance `command` dans `cwd` et attend sa fin (au plus `timeout`). `key` : identifiant de la
@@ -204,6 +187,10 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        // Programme entre guillemets suivi d'un argument entre guillemets : `cmd /C` sans `/S`
+        // retirait le premier et le dernier guillemet.
+        let quoted = if cfg!(windows) { r#""cmd" /c "exit 0""# } else { r#""sh" -c "exit 0""# };
+        assert_eq!(run("t5", quoted, dir.path(), TIMEOUT), Outcome::Passed);
     }
 
     #[test]

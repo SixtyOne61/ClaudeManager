@@ -112,9 +112,17 @@ pub fn tool_for<'a>(tools: &'a [ExternalDiffTool], rel_path: &str) -> Option<&'a
     tools.iter().find(|t| glob_matches(&t.pattern, rel_path, cfg!(windows)))
 }
 
-/// Remplace `{old}` et `{new}` par les chemins, entre guillemets doubles.
-pub fn expand(command: &str, old: &str, new: &str) -> String {
-    command.replace("{old}", &format!("\"{old}\"")).replace("{new}", &format!("\"{new}\""))
+/// Variables d'environnement qui portent les chemins « avant » et « après » à la commande d'un
+/// outil de diff (voir [`expand`]).
+pub const DIFF_OLD_VAR: &str = "CLAUDE_MANAGER_DIFF_OLD";
+pub const DIFF_NEW_VAR: &str = "CLAUDE_MANAGER_DIFF_NEW";
+
+/// Remplace `{old}` et `{new}` par la lecture, entre guillemets doubles, de [`DIFF_OLD_VAR`] et
+/// [`DIFF_NEW_VAR`] (`%…%` pour `cmd`, `$…` pour `sh`) : le shell ne réinterprète pas la valeur
+/// d'une variable, donc un nom de fichier n'est jamais évalué (`$(…)`, `%VAR%`).
+pub fn expand(command: &str) -> String {
+    let read = |var: &str| if cfg!(windows) { format!("\"%{var}%\"") } else { format!("\"${var}\"") };
+    command.replace("{old}", &read(DIFF_OLD_VAR)).replace("{new}", &read(DIFF_NEW_VAR))
 }
 
 /// Glob minimal : `*`, `?`, `**` (zéro ou plusieurs dossiers). Sans `/` dans le motif, on
@@ -1027,14 +1035,15 @@ mod tests {
     #[test]
     fn external_diff_tool_expand() {
         let cmd = r#""C:\UE 5.7\UnrealEditor.exe" "C:\Powerz\Powerz.uproject" -diff {old} {new}"#;
-        let out = expand(cmd, r"C:\Temp\claude-manager\diff\c 1\BP_Hero#12.uasset", r"C:\My Work\Content\BP_Hero.uasset");
-        assert_eq!(
-            out,
-            r#""C:\UE 5.7\UnrealEditor.exe" "C:\Powerz\Powerz.uproject" -diff "C:\Temp\claude-manager\diff\c 1\BP_Hero#12.uasset" "C:\My Work\Content\BP_Hero.uasset""#
-        );
+        let (old, new) = if cfg!(windows) {
+            (r#""%CLAUDE_MANAGER_DIFF_OLD%""#, r#""%CLAUDE_MANAGER_DIFF_NEW%""#)
+        } else {
+            (r#""$CLAUDE_MANAGER_DIFF_OLD""#, r#""$CLAUDE_MANAGER_DIFF_NEW""#)
+        };
+        assert_eq!(expand(cmd), format!(r#""C:\UE 5.7\UnrealEditor.exe" "C:\Powerz\Powerz.uproject" -diff {old} {new}"#));
         // Plusieurs occurrences, ou aucune.
-        assert_eq!(expand("t {new} {old} {new}", "a", "b"), r#"t "b" "a" "b""#);
-        assert_eq!(expand("t", "a", "b"), "t");
+        assert_eq!(expand("t {new} {old} {new}"), format!("t {new} {old} {new}"));
+        assert_eq!(expand("t"), "t");
     }
 
     #[test]
