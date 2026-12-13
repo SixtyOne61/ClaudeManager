@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -63,21 +63,6 @@ fn shell(command: &str) -> Command {
     }
 }
 
-/// Arrête le processus et ses enfants (`cmd /C cargo test` lance `cargo`, qui lance les tests).
-fn kill_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(0x0800_0000).output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).output();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 /// Lance `command` dans `cwd` et attend sa fin (au plus `timeout`). `key` : identifiant de la
 /// review, pour [`cancel`].
 pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
@@ -119,11 +104,11 @@ pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
             Err(_) => break None,
         }
         if cancelled().lock().unwrap().remove(key) {
-            kill_tree(&mut child);
+            crate::process::kill_tree(&mut child);
             return Outcome::Cancelled;
         }
         if start.elapsed() >= timeout {
-            kill_tree(&mut child);
+            crate::process::kill_tree(&mut child);
             break None;
         }
         std::thread::sleep(Duration::from_millis(100));

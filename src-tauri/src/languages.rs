@@ -143,8 +143,10 @@ pub mod commands {
     /// Arrête un appel `claude -p` en cours (sans effet s'il est déjà fini).
     #[tauri::command]
     pub fn claude_cancel(store: State<'_, LanguageStore>, job: String) {
-        if let Some(mut child) = store.jobs.lock().unwrap().remove(&job) {
-            let _ = child.kill();
+        let child = store.jobs.lock().unwrap().remove(&job);
+        if let Some(mut child) = child {
+            // `taskkill` prend un moment : pas sur le fil de l'interface.
+            std::thread::spawn(move || crate::process::kill_tree(&mut child));
         }
     }
 }
@@ -175,15 +177,8 @@ fn run_claude(jobs: &Mutex<HashMap<String, Child>>, job: &str, model: &str, syst
     let mut args = args;
     args.push("--system-prompt-file".into());
     args.push(system_file.to_string_lossy().to_string());
-    let argv = crate::pty::build_argv(&claude, &args);
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..]).current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    let mut cmd = claude_command(&claude, &args);
+    cmd.current_dir(&cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| ui_err("languages.claudeFailed", json!({ "detail": e.to_string() })))?;
     let mut stdin = child.stdin.take();
     let mut stdout = child.stdout.take();
@@ -222,6 +217,47 @@ fn run_claude(jobs: &Mutex<HashMap<String, Child>>, job: &str, model: &str, syst
     parse_claude_output(&out)
 }
 
+/// Commande qui lance `claude` sans fenêtre, dans son propre groupe de processus sous Unix
+/// (pour que [`crate::process::kill_tree`] arrête aussi ses enfants).
+///
+/// Installation npm sous Windows (`claude.cmd`) : `cmd /d /s /c "<ligne>"`. Avec `/s`, `cmd`
+/// retire seulement les guillemets extérieurs ; sans, plus de deux guillemets dans la ligne
+/// (profil `C:\Users\Jean Dupont` : chemin du script et du fichier de consigne) la cassent.
+fn claude_command(claude: &Path, args: &[String]) -> Command {
+    let argv = crate::pty::build_argv(claude, args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = Command::new(&argv[0]);
+        if argv[0] == "cmd.exe" {
+            cmd.raw_arg(cmd_line(&argv[3..]));
+        } else {
+            cmd.args(&argv[1..]);
+        }
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]).process_group(0);
+        cmd
+    }
+}
+
+/// Arguments de `cmd /d /s /c` : `/d /s /c "<script> <args>"`, chaque argument vide ou qui
+/// contient une espace ou un caractère spécial de `cmd` entre guillemets.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn cmd_line(script_and_args: &[String]) -> String {
+    let quoted: Vec<String> = script_and_args
+        .iter()
+        .map(|a| if a.is_empty() || a.contains([' ', '\t', '&', '|', '<', '>', '^', '(', ')']) { format!("\"{a}\"") } else { a.clone() })
+        .collect();
+    format!("/d /s /c \"{}\"", quoted.join(" "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +281,18 @@ mod tests {
         std::fs::write(d.path().join("it.json"), "pas du json").unwrap();
         let l = list(d.path());
         assert_eq!(l.iter().map(|x| x.code.as_str()).collect::<Vec<_>>(), ["de", "en"]);
+    }
+
+    #[test]
+    fn cmd_line_keeps_quotes_of_paths_with_spaces() {
+        let argv: Vec<String> = [r"C:\Users\Jean Dupont\npm\claude.cmd", "-p", "--tools", "", "--system-prompt-file", r"C:\Users\Jean Dupont\Temp\system-1.txt"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            cmd_line(&argv),
+            r#"/d /s /c ""C:\Users\Jean Dupont\npm\claude.cmd" -p --tools "" --system-prompt-file "C:\Users\Jean Dupont\Temp\system-1.txt"""#
+        );
     }
 
     #[test]

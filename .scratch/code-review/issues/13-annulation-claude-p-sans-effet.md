@@ -1,6 +1,6 @@
 # claude_cancel ne tue pas node quand Claude Code est installé par npm
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — PLAUSIBLE
 Lignes supprimables: 0
 

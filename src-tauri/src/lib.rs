@@ -26,6 +26,7 @@ mod limits;
 mod mcp;
 mod messages;
 mod project_settings;
+mod process;
 mod pty;
 mod review;
 mod run;
