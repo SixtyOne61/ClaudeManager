@@ -7,7 +7,7 @@ import { Archive, ChevronDown, ChevronRight, Pencil, Plus, Trash2, UserPlus, X }
 import { api, type ArchiveEntry, type Config, type Hub, type HubMember, type HubRole, type ProjectInfo, type SessionInfo } from "../api";
 import { colorStyle } from "../util";
 import { projectName } from "../format";
-import { countActivities, type Activity } from "../activity";
+import { countActivities, subscribeActivity, type Activity } from "../activity";
 import { hasSuggestion, useSuggestions } from "../suggestions";
 import { HUB_ROLES, activeHubs, coordinatorOf, executorBlocker, hubHint, hubOf, roleHint, roleLabel, sortedMembers } from "../hubs";
 import { t } from "../i18n";
@@ -402,9 +402,6 @@ export interface ExecutorRequest {
   worktree: string | null;
 }
 
-/** Relecture du nom de messagerie du coordinateur tant que la fenêtre est ouverte (il peut être lancé entre-temps). */
-const COORDINATOR_POLL_MS = 3000;
-
 /**
  * « + Exécutant » : projet (par défaut celui du coordinateur), tâche, et « Dans un nouveau
  * worktree » coché par défaut (nom facultatif). Indique si le coordinateur tourne (son nom de
@@ -455,10 +452,12 @@ export function ExecutorDialog(props: {
         .then((n) => !cancelled && setName(n))
         .catch(() => !cancelled && setName(null));
     pull();
-    const timer = setInterval(pull, COORDINATOR_POLL_MS);
+    // Le coordinateur peut être lancé pendant que la fenêtre est ouverte : son nom est relu
+    // à chaque changement de son état.
+    const unsubscribe = subscribeActivity(coordinatorId, pull);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      unsubscribe();
     };
   }, [coordinatorId]);
 

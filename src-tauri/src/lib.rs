@@ -356,7 +356,7 @@ fn get_config(state: State<AppState>) -> Config {
 /// sont recalculées (réglages, « Ignorer »).
 #[tauri::command]
 fn save_config(app: AppHandle, state: State<AppState>, base: serde_json::Value, cfg: serde_json::Value) -> Result<Config, String> {
-    let saved = {
+    let (saved, purge_changed) = {
         let mut current = state.config.lock().unwrap();
         let now = serde_json::to_value(&*current).map_err(|e| e.to_string())?;
         let mut next: Config = serde_json::from_value(config::merge_edit(&base, cfg, now)).map_err(|e| e.to_string())?;
@@ -365,9 +365,13 @@ fn save_config(app: AppHandle, state: State<AppState>, base: serde_json::Value, 
         next.hubs = current.hubs.clone();
         next.version = config::CONFIG_VERSION;
         state.save_config(&next)?;
+        let purge_changed = (current.archive_auto_trash, current.archive_trash_days) != (next.archive_auto_trash, next.archive_trash_days);
         *current = next.clone();
-        next
+        (next, purge_changed)
     };
+    if purge_changed {
+        app.state::<archive_purge::PurgeWorker>().wake();
+    }
     if !saved.modules.chantier.enabled {
         app.state::<chantier_watch::BoardWatches>().clear();
     }
@@ -630,24 +634,19 @@ fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, S
     Ok(cfg.clone())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PurgeResult {
-    /// Configuration à jour, `None` si rien n'a changé.
-    config: Option<Config>,
-    /// Conversations mises à la Corbeille.
-    trashed: u32,
-    /// Projets et hubs archivés oubliés (plus aucune conversation dans les archives).
-    forgotten: u32,
-    /// Conversations restées dans les archives, avec la raison (code `archives.restoreItemFailed`).
-    errors: Vec<String>,
-}
-
-/// Met à la Corbeille les conversations archivées depuis plus de `days` jours, puis oublie
-/// les projets et hubs archivés depuis plus de `days` jours qui n'ont plus rien dans les
-/// archives (voir archive_purge.rs). Appelée par l'interface quand le réglage est activé.
-#[tauri::command(async)]
-fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResult, String> {
+/// Met à la Corbeille les conversations archivées depuis plus de `days` jours de la config,
+/// puis oublie les projets et hubs archivés depuis plus de `days` jours qui n'ont plus rien
+/// dans les archives (voir archive_purge.rs), et range le bilan pour l'interface. Sans effet si
+/// le réglage est coupé.
+fn purge_expired_archives(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let days = {
+        let cfg = state.config.lock().unwrap();
+        if !cfg.archive_auto_trash {
+            return;
+        }
+        cfg.archive_trash_days.clamp(archive_purge::DAYS_MIN, archive_purge::DAYS_MAX)
+    };
     let _io = state.archive_io.lock().unwrap();
     let cutoff = archive_purge::cutoff(fsutil::now_ms(), days);
     let expired = archive_purge::expired_conversations(&state.config.lock().unwrap(), cutoff);
@@ -664,13 +663,37 @@ fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResu
     }
     let mut cfg = state.config.lock().unwrap();
     let forgotten = archive_purge::forget_expired_containers(&mut cfg, cutoff);
-    let config = if trashed + forgotten > 0 {
-        state.save_config(&cfg)?;
-        Some(cfg.clone())
+    let (config, failure) = if trashed + forgotten > 0 {
+        match state.save_config(&cfg) {
+            Ok(()) => (Some(cfg.clone()), None),
+            Err(e) => (None, Some(e)),
+        }
     } else {
-        None
+        (None, None)
     };
-    Ok(PurgeResult { config, trashed, forgotten, errors })
+    drop(cfg);
+    if app.state::<archive_purge::PurgeWorker>().add(days, config, trashed, forgotten, errors, failure) {
+        let _ = app.emit(archive_purge::EVT_PURGED, ());
+    }
+}
+
+/// Purge des archives anciennes : au démarrage, à chaque changement du réglage, puis toutes
+/// les heures.
+fn start_archive_purge(app: AppHandle) {
+    let (tx, rx) = mpsc::channel();
+    app.state::<archive_purge::PurgeWorker>().set_waker(tx);
+    std::thread::spawn(move || loop {
+        purge_expired_archives(&app);
+        if let Err(mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(archive_purge::INTERVAL) {
+            return;
+        }
+    });
+}
+
+/// Bilan des purges pas encore montré (au chargement, et à l'évènement `archives-purged`).
+#[tauri::command]
+fn archive_purge_report(worker: State<archive_purge::PurgeWorker>) -> Option<archive_purge::Report> {
+    worker.take()
 }
 
 /// Hand off, étape 2 : réponse de la parente à la consigne du résumé de passation, lue dans
@@ -884,7 +907,7 @@ fn skills_should_analyse(state: State<AppState>, session_id: String, cwd: String
 }
 
 /// Lit la réponse de l'analyse dans le `.jsonl` et la rattache. `false` : pas encore de
-/// réponse lisible (l'interface relit quelques fois, puis abandonne).
+/// réponse lisible (l'interface relit à chaque écriture du `.jsonl`, puis abandonne).
 #[tauri::command(async)]
 fn skills_record(state: State<AppState>, skills: State<skills::SkillStore>, session_id: String, cwd: String, prompt: String) -> Result<bool, String> {
     actions::validate_session_id(&session_id)?;
@@ -1253,6 +1276,7 @@ pub fn run() {
         .manage(chantier_queue::KeepAwake::default())
         // Réponses déjà lues pour le tableau de bord d'usage (voir usage.rs).
         .manage(usage::UsageCache::default())
+        .manage(archive_purge::PurgeWorker::default())
         .on_window_event(pty::on_window_event)
         .setup(|app| {
             // Restes d'une fermeture brutale (plantage, arrêt forcé).
@@ -1264,6 +1288,7 @@ pub fn run() {
             });
             let root = app.state::<AppState>().paths.claude_projects.clone();
             start_watcher(app.handle().clone(), root);
+            start_archive_purge(app.handle().clone());
             // États des conversations écrits par les hooks (voir activity.rs).
             let app_dir = app.state::<AppState>().paths.app_dir.clone();
             activity::start_watcher(app.handle().clone(), &app_dir);
@@ -1300,7 +1325,7 @@ pub fn run() {
             restore_project,
             trash_session,
             trash_archive,
-            purge_expired_archives,
+            archive_purge_report,
             check_open_elsewhere,
             handoff_summary,
             handoff_finish,

@@ -111,7 +111,7 @@ async function analyse(sessionId: string, cwd: string, abort: AbortController): 
     const turn = waitForTurnEnd(sessionId, signal);
     await sendMessage(sessionId, prompt);
     if ((await turn) !== "done") return;
-    await readWithRetry(() => api.skillsRecord(sessionId, cwd, prompt), Boolean, signal);
+    await readWithRetry(() => api.skillsRecord(sessionId, cwd, prompt), Boolean, sessionId, signal);
   } finally {
     clearTimeout(timer);
   }

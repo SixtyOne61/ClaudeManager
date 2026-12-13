@@ -15,10 +15,12 @@
 // - forgetNewSession(id)      oublie ces options (fichier apparu, conversation abandonnée)
 // - ptyApi.write(key, texte)  envoie du texte au terminal (frappes, message à envoyer)
 // - isTerminalRunning(key)    vrai si `claude` tourne dans le terminal de la conversation
+// - syncTerminals()           au chargement : terminaux déjà ouverts (page rechargée)
 // - subscribePty(key, ...)    reçoit la sortie et la fin de `claude` pour cette clé
 // - watchPtyOutput(key, fn)   observe aussi la sortie (pied de conversation : mode affiché)
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { t } from "./i18n";
 
 export interface PtyInfo {
@@ -65,8 +67,19 @@ interface PtyHandlers {
 }
 
 const handlers = new Map<string, PtyHandlers>();
-/** Clés dont `claude` tourne, d'après les lancements et les messages reçus. */
+/**
+ * Clés dont `claude` tourne, dans toutes les fenêtres : terminaux ouverts au chargement de la
+ * page (`syncTerminals`), puis lancements et fermetures diffusés par le backend (`pty-started`,
+ * `pty-exited`), et ceux de cette fenêtre dès qu'ils sont connus.
+ */
 const running = new Set<string>();
+
+/** Au chargement de la page : terminaux déjà ouverts, et suivi des lancements et fermetures. */
+export async function syncTerminals(): Promise<void> {
+  await listen<string>("pty-started", (e) => running.add(e.payload));
+  await listen<string>("pty-exited", (e) => running.delete(e.payload));
+  for (const p of await ptyApi.list()) if (p.running) running.add(p.key);
+}
 
 /** Répartit un message du terminal `key` : terminal affiché, puis observateurs. */
 function dispatch(key: string, m: PtyMessage) {

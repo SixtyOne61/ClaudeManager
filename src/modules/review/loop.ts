@@ -22,7 +22,7 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, isUiError, type Config, type Review, type ReviewStopReason } from "../../api";
-import { killTerminal, ptyApi, startReviewerTerminal } from "../../pty";
+import { isTerminalRunning, killTerminal, startReviewerTerminal } from "../../pty";
 import { newId } from "../../util";
 import { talkOutcome, waitTurn } from "./turns";
 import { readWithRetry } from "../../async";
@@ -367,14 +367,14 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
   if (interrupted()) return finish(authorId, "interrupted");
   patchRun(authorId, { step: "reviewer" });
   // Le reviewer est (re)lancé avec ses options (lecture seule, modèle) s'il ne tourne pas.
-  const reviewerUp = (await ptyApi.list().catch(() => [])).some((p) => p.key === reviewerId && p.running);
+  const reviewerUp = isTerminalRunning(reviewerId);
   if (!reviewerUp) await startReviewerTerminal(reviewerId, cwd, authorId, reviewerTitle(review) ?? undefined);
 
   if (!(await exchange(reviewerId, prompt, !reviewerUp))) return fail(reviewerUp ? "failed" : "reviewerStart");
   let reformatted = false;
   for (;;) {
     const read = anchor;
-    const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, read), (t) => t.kind !== "noReply");
+    const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, read), (t) => t.kind !== "noReply", reviewerId);
     if (turn.kind !== "verdict") {
       // Conclusion illisible : on la redemande une fois.
       if (reformatted) return finish(authorId, "invalidVerdict");
@@ -389,7 +389,7 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
       patchRun(authorId, { step: "author" });
       if (!(await exchange(authorId, toAuthor))) return false;
       const read = anchor;
-      await readWithRetry(() => api.reviewAuthorTurn(authorId, read), (ok) => ok);
+      await readWithRetry(() => api.reviewAuthorTurn(authorId, read), (ok) => ok, authorId);
       return true;
     };
     if (turn.approved) {

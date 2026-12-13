@@ -25,7 +25,7 @@
 // - registerScreen(id, read)      lignes visibles du terminal d'une conversation (TerminalView)
 
 import { activityDisplay, getActivity, onActivityChange, type Activity } from "../../activity";
-import { api, errorMessage, isUiError, type Config, type PendingPrompt, type QueueReview } from "../../api";
+import { api, errorMessage, isUiError, type Config, type PendingPrompt, type QueueReview, type VcsKind } from "../../api";
 import { isHandoffRunning } from "../../handoff";
 import { sendMessage } from "../../conversation";
 import { notifySystem } from "../../notify";
@@ -179,10 +179,17 @@ function scheduleDrive(key: string) {
   setTimeout(() => void drive(key), 0);
 }
 
-/** La file est-elle en git (option « un commit par ticket ») ? */
-async function isGit(path: string): Promise<boolean> {
-  return (await api.vcsDetect(path).catch(() => null))?.kind === "git";
+/** Gestionnaire de versions de chaque file en marche, détecté une fois (oublié à son arrêt). */
+const vcsKinds = new Map<string, Promise<VcsKind | null>>();
+
+function vcsKind(key: string, path: string): Promise<VcsKind | null> {
+  let kind = vcsKinds.get(key);
+  if (!kind) vcsKinds.set(key, (kind = api.vcsDetect(path).then((r) => r.kind, () => null)));
+  return kind;
 }
+
+/** La file est-elle en git (option « un commit par ticket ») ? */
+const isGit = async (key: string, path: string) => (await vcsKind(key, path)) === "git";
 
 async function drive(key: string) {
   if (!host || driving.has(key)) return;
@@ -222,7 +229,7 @@ async function drive(key: string) {
         case "launch": {
           const it = fresh.items[step.index];
           const prompt = ticketPrompt(chantierTemplate(host.config()), step.lot, step.ticket);
-          if (fresh.options.commit && (await isGit(path))) prompt.text += `\n\n${NO_COMMIT_NOTE}`;
+          if (fresh.options.commit && (await isGit(key, path))) prompt.text += `\n\n${NO_COMMIT_NOTE}`;
           const error = await host.launch(key, path, prompt, (sessionId) => dispatch(key, { type: "launched", ticket: it.ticket, sessionId }));
           if (error !== null) dispatch(key, { type: "launchFailed", ticket: it.ticket, error });
           return;
@@ -246,7 +253,7 @@ async function ticketSucceeded(key: string, it: QueueItem) {
   const q = getQueue(key);
   const path = host?.projectPath(key);
   if (!q || !path || !host) return;
-  const vcs = (await api.vcsDetect(path).catch(() => null))?.kind ?? null;
+  const vcs = await vcsKind(key, path);
   const review = activeReview(q.options, { reviewEnabled: reviewEnabled(host.config()), vcs });
   if (!review || !it.sessionId || !isTerminalRunning(it.sessionId)) return completeTicket(key, it);
   if (it.review) return completeTicket(key, { ...it, review: { ...it.review, outcome: it.review.outcome ?? "notApproved" } });
@@ -313,7 +320,7 @@ async function completeTicket(key: string, it: QueueItem) {
   const q = getQueue(key);
   const path = host?.projectPath(key);
   if (!q || !path) return;
-  if (q.options.commit && (await isGit(path))) {
+  if (q.options.commit && (await isGit(key, path))) {
     try {
       const commit = await api.vcsCommit(path, commitMessage(it));
       dispatch(key, { type: "ticketDone", ticket: it.ticket, commit });
@@ -330,9 +337,9 @@ type Role = "ticket" | "author" | "reviewer";
 
 /**
  * File et ticket en cours dont `sessionId` est la conversation (lancée par la file, ou sa suite
- * après un hand off), ou l'une des deux conversations de sa review en cours.
+ * après un hand off : `handedOff`), ou l'une des deux conversations de sa review en cours.
  */
-function itemOf(sessionId: string): { key: string; item: QueueItem; role: Role } | null {
+function itemOf(sessionId: string): { key: string; item: QueueItem; role: Role; handedOff?: boolean } | null {
   const cfg = host?.config() ?? null;
   for (const [key, q] of allQueues()) {
     const it = runningItem(q);
@@ -347,10 +354,7 @@ function itemOf(sessionId: string): { key: string; item: QueueItem; role: Role }
     }
     if (it.sessionId === sessionId) return { key, item: it, role: "ticket" };
     const links = ticketConversations(cfg, key, it.ticket);
-    if (links[links.length - 1] === sessionId) {
-      dispatch(key, { type: "conversation", ticket: it.ticket, sessionId });
-      return { key, item: { ...it, sessionId }, role: "ticket" };
-    }
+    if (links[links.length - 1] === sessionId) return { key, item: { ...it, sessionId }, role: "ticket", handedOff: true };
   }
   return null;
 }
@@ -406,6 +410,7 @@ function onActivity(sessionId: string, next: Activity | null) {
   const found = itemOf(sessionId);
   if (!found) return;
   const { key, item, role } = found;
+  if (found.handedOff) dispatch(key, { type: "conversation", ticket: item.ticket, sessionId });
   if (role !== "ticket") return onReviewActivity(key, item, role, sessionId, next);
   if (!next) {
     clearTimeout(turnChecks.get(sessionId));
@@ -553,6 +558,7 @@ function onQueuesChanged() {
   const queues = allQueues();
   // Ordinateur éveillé tant qu'une file est en marche.
   const active = [...queues.values()].some(isQueueActive);
+  for (const key of vcsKinds.keys()) if (!isQueueActive(queues.get(key))) vcsKinds.delete(key);
   if (active !== awake) {
     awake = active;
     api.keepAwake(active).catch(() => {});

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ARCHIVE_PURGE_INTERVAL_MS, archiveTrashDays } from "./archivePurge";
 import {
   api,
   ERR_ACTIVE,
@@ -300,28 +299,24 @@ export default function App() {
     };
   }, [refreshSkills]);
 
-  // Archives anciennes mises à la Corbeille (voir src/archivePurge.ts) : au démarrage, quand le
-  // réglage change, puis toutes les heures. Une même erreur n'est signalée qu'une fois.
-  const trashDays = archiveTrashDays(config);
-  const purgeErrorsShown = useRef(new Set<string>());
+  // Archives anciennes mises à la Corbeille par le backend (voir src-tauri/src/archive_purge.rs) :
+  // bilan en attente pris au chargement puis à chaque purge.
   useEffect(() => {
-    if (trashDays === null) return;
-    const purge = async () => {
-      try {
-        const r = await api.purgeExpiredArchives(trashDays);
-        if (r.config) setConfig(r.config);
-        if (r.trashed > 0 || r.forgotten > 0) toast(t("app.archive.autoTrashed", { count: r.trashed, days: trashDays }));
-        const fresh = r.errors.filter((e) => !purgeErrorsShown.current.has(e));
-        fresh.forEach((e) => purgeErrorsShown.current.add(e));
-        if (fresh.length > 0) toast(t("app.archive.autoTrashErrors", { count: fresh.length, list: shortList(fresh.map(errorMessage)) }), true);
-      } catch (e) {
-        showError(e);
-      }
-    };
-    purge();
-    const timer = setInterval(purge, ARCHIVE_PURGE_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [trashDays]);
+    const take = () =>
+      api
+        .archivePurgeReport()
+        .then((r) => {
+          if (!r) return;
+          if (r.config) setConfig(r.config);
+          if (r.trashed > 0 || r.forgotten > 0) toast(t("app.archive.autoTrashed", { count: r.trashed, days: r.days }));
+          if (r.errors.length > 0) toast(t("app.archive.autoTrashErrors", { count: r.errors.length, list: shortList(r.errors.map(errorMessage)) }), true);
+          if (r.failure) showError(r.failure);
+        })
+        .catch(showError);
+    const unlisten = listen("archives-purged", take);
+    take();
+    return () => void unlisten.then((u) => u());
+  }, []);
 
   /** Identifiants des conversations qui ont un fichier. */
   const knownIds = useMemo(() => new Set((scan?.projects ?? []).flatMap((p) => p.sessions.map((s) => s.id))), [scan]);

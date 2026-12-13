@@ -18,14 +18,14 @@ const api = vi.hoisted(() => ({
 const pty = vi.hoisted(() => ({
   killTerminal: vi.fn(),
   startReviewerTerminal: vi.fn(),
-  list: vi.fn(),
+  isTerminalRunning: vi.fn(),
 }));
 const talkOutcome = vi.hoisted(() => vi.fn());
 const waitTurn = vi.hoisted(() => vi.fn());
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
-vi.mock("../pty", () => ({ killTerminal: pty.killTerminal, startReviewerTerminal: pty.startReviewerTerminal, ptyApi: { list: pty.list } }));
+vi.mock("../pty", () => ({ killTerminal: pty.killTerminal, startReviewerTerminal: pty.startReviewerTerminal, isTerminalRunning: pty.isTerminalRunning }));
 vi.mock("../modules/review/turns", () => ({ talkOutcome, waitTurn }));
 vi.mock("../async", async (importOriginal) => ({ ...(await importOriginal<typeof import("../async")>()), readWithRetry: (read: () => Promise<unknown>) => read() }));
 
@@ -79,7 +79,7 @@ beforeEach(() => {
   api.reviewReviewerFollowup.mockResolvedValue("suite");
   api.reviewCancelCheck.mockResolvedValue(undefined);
   api.reviewList.mockResolvedValue([]);
-  pty.list.mockResolvedValue([]);
+  pty.isTerminalRunning.mockReturnValue(false);
   pty.startReviewerTerminal.mockResolvedValue({});
   pty.killTerminal.mockResolvedValue(undefined);
   talkOutcome.mockResolvedValue("done");

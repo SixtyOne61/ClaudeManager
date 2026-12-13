@@ -45,6 +45,12 @@ pub enum PtyMessage {
     Exit { code: Option<u32> },
 }
 
+/// Terminal lancé / fermé (payload : sa clé), diffusés à toutes les fenêtres : `isTerminalRunning`
+/// dans src/pty.ts. Le canal de sortie ne suffit pas : il ne va qu'à une fenêtre, et un canal
+/// créé avant un rechargement de la page n'arrive plus nulle part.
+const EVT_STARTED: &str = "pty-started";
+const EVT_EXITED: &str = "pty-exited";
+
 /// Canal de sortie actuel d'un terminal, remplacé à chaque rattachement.
 type OutputSlot = Arc<Mutex<Option<Channel<PtyMessage>>>>;
 /// Entrée d'un terminal, avec son propre verrou : une écriture bloquée (entrée pleine) ne
@@ -472,6 +478,7 @@ impl PtyManager {
                 drop(master);
             });
         }
+        let _ = tauri::Emitter::emit(app, EVT_STARTED, &spec.key);
         Ok(PtyInfo { key: spec.key, cwd, running: true })
     }
 
@@ -576,9 +583,10 @@ fn read_loop(
     }
     let code = *exit_code.lock().unwrap();
     send(PtyMessage::Exit { code });
-    // Conversation terminée (sauf si un nouveau terminal a déjà pris le relais).
-    if is_claude {
-        if !app.state::<PtyManager>().is_running(&key) {
+    // Terminal fermé, sauf si un nouveau a déjà pris le relais.
+    if !app.state::<PtyManager>().is_running(&key) {
+        let _ = tauri::Emitter::emit(&app, EVT_EXITED, &key);
+        if is_claude {
             crate::activity::emit(&app, &key, None);
         }
     }

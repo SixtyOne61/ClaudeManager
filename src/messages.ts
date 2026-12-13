@@ -94,8 +94,6 @@ export function useMessagingDirectory(): readonly NameUse[] {
   return useSyncExternalStore(subscribe, () => directory);
 }
 
-/** Filet de sécurité si un évènement de changement est manqué. */
-const HUB_POLL_MS = 15_000;
 /** Regroupe les écritures en rafale d'un membre actif. */
 const HUB_DEBOUNCE_MS = 400;
 
@@ -128,11 +126,9 @@ export function useHubThread(hub: Hub | null): HubMessage[] | null {
     const unlisten = listen<string>("conversation-changed", (e) => {
       if (members.has(e.payload)) later();
     });
-    const poll = setInterval(pull, HUB_POLL_MS);
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
-      clearInterval(poll);
       unlisten.then((u) => u());
     };
   }, [hubId, memberKey]);

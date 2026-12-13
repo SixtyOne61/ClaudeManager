@@ -311,14 +311,19 @@ interface HubCreated {
   hubId: string;
 }
 
-/** Résultat de la mise à la Corbeille automatique des archives anciennes. */
-interface PurgeResult {
+/** Bilan de la mise à la Corbeille automatique des archives anciennes, faite par le backend
+ *  (voir src-tauri/src/archive_purge.rs), depuis le dernier bilan pris. */
+interface PurgeReport {
   /** Configuration à jour, `null` si rien n'a changé. */
   config: Config | null;
   trashed: number;
   /** Projets et hubs archivés oubliés. */
   forgotten: number;
+  days: number;
+  /** Chacune signalée une seule fois. */
   errors: string[];
+  /** Échec de l'enregistrement de la configuration. */
+  failure: string | null;
 }
 
 export interface ArchiveEntry {
@@ -844,7 +849,7 @@ export const api = {
   trashSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<void>("trash_session", { projectKey, sessionId, force }),
   trashArchive: (sessionId: string) => invoke<Config>("trash_archive", { sessionId }),
-  purgeExpiredArchives: (days: number) => invoke<PurgeResult>("purge_expired_archives", { days }),
+  archivePurgeReport: () => invoke<PurgeReport | null>("archive_purge_report"),
   /**
    * Erreur codée `ERR_ACTIVE` si la conversation a été modifiée il y a moins de 2 minutes par
    * un autre programme. `releasedAt` : fermeture (ms) du terminal intégré de l'app pour elle.

@@ -12,14 +12,8 @@ import { useSyncExternalStore } from "react";
 import { getActivity, isAgentBusy, subscribeActivity } from "../../activity";
 import { sendMessage } from "../../conversation";
 import { sendWhenReady, waitForTurnEnd } from "../../handoff";
-import { ptyApi, resumeInTerminal } from "../../pty";
+import { isTerminalRunning, resumeInTerminal } from "../../pty";
 import { readWithRetry } from "../../async";
-
-/** Le terminal de la conversation tourne-t-il (dans n'importe quelle fenêtre) ? */
-async function isRunning(sessionId: string): Promise<boolean> {
-  const list = await ptyApi.list().catch(() => []);
-  return list.some((p) => p.key === sessionId && p.running);
-}
 
 /**
  * Attend que la conversation ne travaille plus : fin du tour en cours, et réponse de
@@ -67,7 +61,7 @@ export async function waitTurn(sessionId: string, signal: AbortSignal): Promise<
 /** Comme `talk`, en distinguant un tour arrêté sur la limite d'utilisation. */
 export async function talkOutcome(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<TalkOutcome> {
   let starting = firstMessage;
-  if (!starting && !(await isRunning(sessionId))) {
+  if (!starting && !isTerminalRunning(sessionId)) {
     // Sans terminal affiché (fenêtre de diff) : l'app répond elle-même à la console.
     await resumeInTerminal(sessionId, cwd, 120, 40, true);
     starting = true;
@@ -152,7 +146,7 @@ async function drain(authorId: string) {
     let ok = false;
     try {
       const prompt = await job.prompt();
-      ok = (await talk(authorId, q.cwd, prompt)) && (await readWithRetry(() => job.record(prompt), (x) => x));
+      ok = (await talk(authorId, q.cwd, prompt)) && (await readWithRetry(() => job.record(prompt), (x) => x, authorId));
     } catch {
       ok = false;
     }

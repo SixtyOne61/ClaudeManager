@@ -1,20 +1,19 @@
 // Coût d'une review (bandeau et fenêtre de diff) : jetons consommés par le reviewer et par
 // l'auteur depuis `/pair-review`, avec le nombre d'itérations. Calculé par le backend
 // (`review_cost`, somme des `usage` des réponses écrites après le lancement) ; relu à chaque
-// changement de la review, et régulièrement pendant la boucle.
+// changement de la review, et pendant la boucle à chaque écriture de l'une des deux conversations.
 
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, type Review, type ReviewCost as Cost } from "../../api";
 import { formatTokens, tokensTitle } from "../../format";
 import { t } from "../../i18n";
 import { totalOf } from "../../usage";
 
-/** Relecture pendant la boucle : les réponses arrivent entre deux changements de la review. */
-const POLL_MS = 15_000;
-
 function useReviewCost(review: Review | null): Cost | null {
   const [cost, setCost] = useState<Cost | null>(null);
   const authorId = review?.authorId;
+  const reviewerId = review?.reviewerId;
   const looping = review?.phase === "loop";
   useEffect(() => {
     if (!authorId) return setCost(null);
@@ -25,12 +24,17 @@ function useReviewCost(review: Review | null): Cost | null {
         () => {},
       );
     load();
-    const timer = looping ? window.setInterval(load, POLL_MS) : undefined;
+    // Les réponses arrivent entre deux changements de la review.
+    const unlisten = looping
+      ? listen<string>("conversation-changed", (e) => {
+          if (e.payload === authorId || e.payload === reviewerId) load();
+        })
+      : null;
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      void unlisten?.then((u) => u());
     };
-  }, [authorId, looping, review?.updatedAt]);
+  }, [authorId, reviewerId, looping, review?.updatedAt]);
   return cost;
 }
 

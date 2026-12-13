@@ -183,7 +183,7 @@ export async function requestSummary(sessionId: string, cwd: string | null, prom
   if (outcome === "error") return fail(t("handoff.failed.turnError"));
   let summary: HandoffSummary | null;
   try {
-    summary = await readWithRetry(() => api.handoffSummary(sessionId, cwd, prompt, parentTitle), Boolean, abort.signal);
+    summary = await readWithRetry(() => api.handoffSummary(sessionId, cwd, prompt, parentTitle), Boolean, sessionId, abort.signal);
   } catch (e) {
     return fail(t("handoff.failed.impossible", { error: errorMessage(e) }));
   }

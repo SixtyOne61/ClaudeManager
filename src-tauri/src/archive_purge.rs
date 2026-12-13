@@ -3,11 +3,20 @@
 //! Une conversation archivée depuis plus de `days` jours part dans la Corbeille (récupérable,
 //! voir `actions::trash_archive`). Un projet ou un hub archivé depuis plus de `days` jours
 //! dont il ne reste plus aucune conversation dans les archives disparaît de l'app : ses
-//! préférences sont oubliées (son dossier n'est pas touché). Le réglage (activé, nombre de
-//! jours) vit dans l'interface, qui appelle la purge au démarrage puis toutes les heures.
+//! préférences sont oubliées (son dossier n'est pas touché). Le backend lance la purge au
+//! démarrage, quand le réglage change ([`PurgeWorker::wake`]) puis toutes les heures ; le
+//! bilan attend que l'interface le prenne ([`PurgeWorker::take`], évènement [`EVT_PURGED`]).
 
 use crate::config::{ArchiveEntry, Config};
+use serde::Serialize;
 use std::collections::HashSet;
+use std::sync::mpsc::Sender;
+use std::sync::Mutex;
+use std::time::Duration;
+
+pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Un bilan attend d'être pris par l'interface ([`PurgeWorker::take`]).
+pub const EVT_PURGED: &str = "archives-purged";
 
 /// Bornes du nombre de jours (l'interface borne aussi le champ).
 pub(crate) const DAYS_MIN: u32 = 1;
@@ -53,6 +62,73 @@ pub fn forget_expired_containers(cfg: &mut Config, cutoff: u64) -> u32 {
     (projects.len() + hubs.len()) as u32
 }
 
+/// Bilan des purges que l'interface n'a pas encore pris.
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    /// Configuration à jour, absente si rien n'a changé.
+    pub config: Option<Config>,
+    pub trashed: u32,
+    /// Projets et hubs archivés oubliés (plus aucune conversation dans les archives).
+    pub forgotten: u32,
+    /// Nombre de jours du réglage lors de la dernière purge.
+    pub days: u32,
+    /// Conversations restées dans les archives (code `archives.restoreItemFailed`), chacune
+    /// signalée une seule fois.
+    pub errors: Vec<String>,
+    /// Échec de l'enregistrement de la configuration.
+    pub failure: Option<String>,
+}
+
+#[derive(Default)]
+pub struct PurgeWorker {
+    waker: Mutex<Option<Sender<()>>>,
+    pending: Mutex<Option<Report>>,
+    shown: Mutex<HashSet<String>>,
+}
+
+impl PurgeWorker {
+    pub fn set_waker(&self, tx: Sender<()>) {
+        *self.waker.lock().unwrap() = Some(tx);
+    }
+
+    /// Relance la purge tout de suite (réglage modifié).
+    pub fn wake(&self) {
+        if let Some(tx) = self.waker.lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
+    }
+
+    /// Ajoute le résultat d'une purge au bilan en attente. Renvoie vrai s'il y a quelque
+    /// chose à montrer.
+    pub fn add(&self, days: u32, config: Option<Config>, trashed: u32, forgotten: u32, errors: Vec<String>, failure: Option<String>) -> bool {
+        let fresh: Vec<String> = {
+            let mut shown = self.shown.lock().unwrap();
+            errors.into_iter().filter(|e| shown.insert(e.clone())).collect()
+        };
+        if config.is_none() && trashed == 0 && forgotten == 0 && fresh.is_empty() && failure.is_none() {
+            return false;
+        }
+        let mut pending = self.pending.lock().unwrap();
+        let r = pending.get_or_insert_with(Report::default);
+        r.days = days;
+        r.trashed += trashed;
+        r.forgotten += forgotten;
+        r.errors.extend(fresh);
+        if config.is_some() {
+            r.config = config;
+        }
+        if failure.is_some() {
+            r.failure = failure;
+        }
+        true
+    }
+
+    pub fn take(&self) -> Option<Report> {
+        self.pending.lock().unwrap().take()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +136,18 @@ mod tests {
 
     fn entry(id: &str, at: u64) -> ArchiveEntry {
         ArchiveEntry { session_id: id.into(), archived_at: at, ..Default::default() }
+    }
+
+    #[test]
+    fn reports_accumulate_and_errors_show_once() {
+        let w = PurgeWorker::default();
+        assert!(!w.add(15, None, 0, 0, vec![], None));
+        assert!(w.add(15, None, 2, 0, vec!["e".into()], None));
+        assert!(!w.add(15, None, 0, 0, vec!["e".into()], None));
+        assert!(w.add(20, Some(Config::default()), 1, 1, vec![], None));
+        let r = w.take().unwrap();
+        assert_eq!((r.days, r.trashed, r.forgotten, r.errors, r.config.is_some()), (20, 3, 1, vec!["e".to_string()], true));
+        assert!(w.take().is_none());
     }
 
     #[test]
