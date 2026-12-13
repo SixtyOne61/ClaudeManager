@@ -299,7 +299,7 @@ function demoTranscript(): ConversationEntry[] {
       truncated: false,
     },
     { kind: "assistant", line: 4, uuid: "d4", text: "Je regarde **le menu** et le script associé." },
-    { kind: "tool", line: 4, uuid: "d4t", id: "tw1", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(0) },
+    { kind: "tool", line: 4, uuid: "d4t", id: "tw1", name: "TodoWrite", title: "", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(0) },
     { kind: "toolResult", line: 4, toolUseId: "tw1", text: "Todos have been modified successfully.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 5, uuid: "d5", id: "t1", name: "Bash", title: "git status --short", detail: "État du dépôt", path: null, diff: null, diffTruncated: false },
     { kind: "toolResult", line: 6, toolUseId: "t1", text: " M src/menu.js\n?? notes.txt", isError: false, truncated: false, size: 0, offset: 0, partial: false },
@@ -311,7 +311,7 @@ function demoTranscript(): ConversationEntry[] {
       uuid: "d8",
       text: "J'ai trouvé le problème :\n\n1. le menu est **ouvert** mais jamais refermé ;\n2. `aria-expanded` n'est pas mis à jour.\n\n```js\nmenu.classList.toggle('open');\n```\n\nPour vérifier :\n\n```bash\nnpm test -- menu\n```\n\n```powershell\nGet-ChildItem src\n```\n\nCôté application, la même logique en TypeScript et en Rust :\n\n```ts\n// Bascule du menu\nexport function toggleMenu(menu: HTMLElement): boolean {\n  const open = menu.classList.toggle(\"open\");\n  menu.setAttribute(\"aria-expanded\", String(open));\n  return open;\n}\n```\n\n```rust\n/* État du menu */\nfn toggle(open: &mut bool) -> &'static str {\n    *open = !*open;\n    if *open { \"ouvert\" } else { \"fermé\" }\n}\n```\n\n```json\n{ \"menu\": { \"open\": false, \"items\": 3 } }\n```\n\n| Fichier | Changement |\n| --- | --- |\n| menu.js | bascule |\n\nVoir [la doc](https://example.com) (ouverte dans le navigateur).",
     },
-    { kind: "tool", line: 8, uuid: "d8t", id: "tw2", name: "TodoWrite", title: "4 tâche(s)", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(2) },
+    { kind: "tool", line: 8, uuid: "d8t", id: "tw2", name: "TodoWrite", title: "", detail: null, path: null, diff: null, diffTruncated: false, todos: demoTodos(2) },
     { kind: "toolResult", line: 8, toolUseId: "tw2", text: "Todos have been modified successfully.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
     { kind: "tool", line: 9, uuid: "d9", id: "t3", name: "Edit", title: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", detail: null, path: "C:\\Users\\moi\\Projets\\SiteVitrine\\src\\menu.js", diff, diffTruncated: false },
     { kind: "toolResult", line: 10, toolUseId: "t3", text: "The file has been updated.", isError: false, truncated: false, size: 0, offset: 0, partial: false },
@@ -1588,7 +1588,7 @@ export function installDevMock() {
           .join("\n\n")
           .trim();
         if (!summary) return null;
-        const firstMessage = `Cette conversation prend la suite de « ${a.parentTitle} », dont le contexte était trop rempli. Voici le résumé de passation qu'elle a rédigé pour toi :\n\n${summary}`;
+        const firstMessage = `Cette conversation prend la suite de « ${a.parentTitle} », dont le contexte était trop rempli. Voici le résumé de passation qu'elle a rédigé pour toi :\n\n<handoff-summary>\n${summary}\n</handoff-summary>`;
         return { summary, firstMessage };
       }
       case "handoff_finish": {

@@ -7,6 +7,7 @@
 //! image disparue (image collée supprimée, fichier déplacé) est retrouvée dans le `.jsonl` de
 //! la conversation, où Claude Code en garde une copie.
 
+use crate::ui_error::ui_err;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::io::{BufRead, BufReader, Read};
@@ -29,7 +30,7 @@ pub fn clear() {
 #[tauri::command]
 pub fn save_pasted_image(request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("image attendue en octets bruts".into());
+        return Err(image_save_failed("raw bytes expected"));
     };
     let ext: String = request
         .headers()
@@ -42,11 +43,15 @@ pub fn save_pasted_image(request: Request<'_>) -> Result<String, String> {
         .collect();
     let ext = if ext.is_empty() { "png".to_string() } else { ext.to_lowercase() };
     let dir = dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(image_save_failed)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let path = dir.join(format!("image-{stamp}.{ext}"));
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(image_save_failed)?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+fn image_save_failed(detail: impl ToString) -> String {
+    ui_err("attachments.imageSaveFailed", serde_json::json!({ "detail": detail.to_string() }))
 }
 
 /// Taille maximale d'une image ou d'un PDF envoyé à la visionneuse.

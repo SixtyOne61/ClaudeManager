@@ -73,38 +73,30 @@ pub fn first_message(parent_title: &str, summary: &str, hub: Option<&HandoffCont
     } else {
         format!("Cette conversation prend la suite de « {parent} », dont le contexte était trop rempli.")
     };
-    let mut out = format!("{intro} {SUMMARY_LEAD}\n\n{}", summary.trim());
+    let mut out = format!("{intro} Voici le résumé de passation qu'elle a rédigé pour toi :\n\n{SUMMARY_OPEN}\n{}\n{SUMMARY_CLOSE}", summary.trim());
     if let Some(hub) = hub {
         out.push_str(&hub_section(hub));
     }
     out
 }
 
-/// Début de tout premier message de suite ([`first_message`]).
-const SUCCESSOR_INTRO: &str = "Cette conversation prend la suite";
-/// Phrase qui précède le résumé dans le premier message de suite.
-const SUMMARY_LEAD: &str = "Voici le résumé de passation qu'elle a rédigé pour toi :";
-/// Début de la partie « hub » ([`hub_section`]). Assez précis pour ne pas confondre avec une
-/// ligne `---` du résumé lui-même.
-const HUB_START: &str = "\n\n---\n\nTu fais partie du hub";
+/// Balises autour du résumé dans le premier message de suite : elles le délimitent sans
+/// dépendre de la langue du texte qui l'entoure.
+const SUMMARY_OPEN: &str = "<handoff-summary>";
+const SUMMARY_CLOSE: &str = "</handoff-summary>";
 
-/// Résumé de passation contenu dans un premier message de suite ([`first_message`]), sans la
-/// phrase d'introduction ni la partie « hub ». `None` : ce n'est pas un premier message de
-/// suite. Reconnu au texte, pas à la position : la conversation n'est parfois lue que sur sa
-/// fin.
+/// Résumé de passation contenu dans un premier message de suite ([`first_message`]), reconnu
+/// à ses balises. `None` : ce n'est pas un premier message de suite. Reconnu au texte, pas à
+/// la position : la conversation n'est parfois lue que sur sa fin.
 pub fn summary_in_first_message(text: &str) -> Option<&str> {
-    let text = text.trim_start();
-    if !text.starts_with(SUCCESSOR_INTRO) {
-        return None;
-    }
-    let (_, rest) = text.split_once(SUMMARY_LEAD)?;
-    let summary = rest.rfind(HUB_START).map_or(rest, |i| &rest[..i]).trim();
+    let (_, rest) = text.split_once(SUMMARY_OPEN)?;
+    let summary = rest[..rest.rfind(SUMMARY_CLOSE)?].trim();
     (!summary.is_empty()).then_some(summary)
 }
 
 fn hub_section(hub: &HandoffContext) -> String {
     let mut out = format!(
-        "{HUB_START} « {} » de Claude Manager, avec le rôle de {} (repris de la conversation précédente).",
+        "\n\n---\n\nTu fais partie du hub « {} » de Claude Manager, avec le rôle de {} (repris de la conversation précédente).",
         hub.hub_name,
         role_label(hub.role)
     );
@@ -260,7 +252,7 @@ mod tests {
         let s = read_summary(&path, PROMPT, "Menu mobile", None).unwrap();
         assert_eq!(s.summary, "## Objectif\nX");
         assert!(s.first_message.starts_with("Cette conversation prend la suite de « Menu mobile »"));
-        assert!(s.first_message.ends_with("\n\n## Objectif\nX"));
+        assert!(s.first_message.ends_with("\n\n<handoff-summary>\n## Objectif\nX\n</handoff-summary>"));
         assert_eq!(read_summary(&tmp.path().join("absent.jsonl"), PROMPT, "X", None), None);
         // Sans titre de parente.
         assert!(first_message("  ", "R", None).starts_with("Cette conversation prend la suite d'une conversation précédente"));
@@ -280,7 +272,7 @@ mod tests {
         };
         let m = first_message("Coordination", "## Objectif\nX", Some(&hub));
         assert!(m.starts_with("Cette conversation prend la suite de « Coordination »"));
-        assert!(m.contains("## Objectif\nX\n\n---\n\nTu fais partie du hub « Refonte »"));
+        assert!(m.contains("## Objectif\nX\n</handoff-summary>\n\n---\n\nTu fais partie du hub « Refonte »"));
         assert!(m.contains("avec le rôle de coordinateur"));
         assert!(m.contains("- « Menu » (exécutant) — nom de messagerie actuel : `site-ab`"));
         assert!(m.contains("- « Formulaire » (exécutant) — pas lancée en ce moment"));
@@ -301,7 +293,8 @@ mod tests {
         let in_hub = first_message("Parente", "Résumé", Some(&hub));
         assert_eq!(summary_in_first_message(&in_hub), Some("Résumé"));
         assert_eq!(summary_in_first_message("Ajoute un export"), None);
-        assert_eq!(summary_in_first_message("Cette conversation prend la suite, mais sans résumé"), None);
+        assert_eq!(summary_in_first_message("<handoff-summary>\n</handoff-summary>"), None);
+        assert_eq!(summary_in_first_message("<handoff-summary> sans fin"), None);
     }
 
     fn config_with_section() -> Config {

@@ -23,8 +23,9 @@ pub fn load(app_dir: &Path) -> serde_json::Value {
 }
 
 pub fn save(app_dir: &Path, value: &serde_json::Value) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&file(app_dir), text.as_bytes()).map_err(|e| e.to_string())
+    let failed = |detail: String| crate::ui_error::ui_err("chantier.queueSaveFailed", serde_json::json!({ "detail": detail }));
+    let text = serde_json::to_string_pretty(value).map_err(|e| failed(e.to_string()))?;
+    crate::fsutil::write_atomic(&file(app_dir), text.as_bytes()).map_err(|e| failed(e.to_string()))
 }
 
 /// Ordinateur tenu éveillé (état géré par Tauri).

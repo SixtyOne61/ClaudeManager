@@ -57,8 +57,7 @@ function mcpName(name: string): string | null {
  * TodoWrite : ligne compacte « Tâches 3/7 » (la liste complète est épinglée en haut de la
  * conversation), liste en texte dans les détails.
  */
-function todosDisplay(title: string, todos: Todo[] | undefined): ToolDisplay {
-  if (!todos) return { label: t("conversation.actions.todos"), Icon: ListTodo, summary: title, input: title || null };
+function todosDisplay(todos: Todo[] = []): ToolDisplay {
   const done = todos.filter((td) => td.status === "completed").length;
   const mark = (s: string) => (s === "completed" ? "[x]" : s === "in_progress" ? "[~]" : "[ ]");
   return {
@@ -98,7 +97,7 @@ export function toolDisplay(name: string, title: string, todos?: Todo[]): ToolDi
     case "Skill":
       return plain(t("conversation.actions.skill"), Sparkles);
     case "TodoWrite":
-      return todosDisplay(title, todos);
+      return todosDisplay(todos);
   }
   // Outils MCP et inconnus : le titre est le JSON des paramètres, gardé pour les détails.
   const mcp = mcpName(name);
@@ -191,7 +190,7 @@ function ToolDetails({ action, display }: { action: Action; display: ToolDisplay
   const full = useToolResultText(hideResult ? undefined : result);
   return (
     <div className="action-details">
-      {tool.detail && <div className="action-detail">{toolDetail(tool.name, tool.detail)}</div>}
+      {tool.detail && <div className="action-detail">{tool.detail}</div>}
       {display.input && <pre className="action-input">{display.input}</pre>}
       {tool.diff && <DiffView lines={tool.diff} truncated={tool.diffTruncated} path={tool.path} />}
       {result && !hideResult && <FoldedText text={full.text} truncated={result.truncated} startFolded={isRead} error={result.isError} />}
@@ -374,8 +373,3 @@ function FoldedText({ text, truncated, startFolded, error }: { text: string; tru
   );
 }
 
-/** Détail d'un outil ; celui de TodoWrite (« N tâche(s) », écrit par le backend) dans la langue de l'interface. */
-function toolDetail(name: string, detail: string): string {
-  const n = name === "TodoWrite" ? parseInt(detail, 10) : NaN;
-  return Number.isFinite(n) ? t("conversation.actions.todoCount", { count: n }) : detail;
-}

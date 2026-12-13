@@ -747,11 +747,10 @@ fn tool_entry(line: u32, uuid: Option<String>, id: &str, name: String, input: &V
         "Skill" => s("skill").unwrap_or_default(),
         // Rapport final d'un sous-agent (fil d'un sous-agent, voir subagents.rs).
         "SubagentHandback" => truncate(&s("message").unwrap_or_default()).0,
+        // Pas de titre : l'interface compte les tâches dans sa langue.
         "TodoWrite" => {
-            let list = todo_list(input);
-            let title = format!("{} tâche(s)", list.len());
-            todos = Some(list);
-            title
+            todos = Some(todo_list(input));
+            String::new()
         }
         _ => compact_json(input),
     };
@@ -1014,7 +1013,7 @@ Bonjour
         let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_t","name":"TodoWrite","input":{"todos":[{"content":"Lire le code","status":"completed","activeForm":"Lecture du code"},{"content":"Corriger le menu","status":"in_progress","activeForm":"Correction du menu"},{"content":"Lancer les tests","status":"pending"},{"content":"  ","status":"pending"},{"status":"pending"}]}}]},"uuid":"a"}"#;
         let e = parse(&[line, BASH]);
         let Entry::Tool { name, title, todos: Some(todos), .. } = &e[0] else { panic!("{:?}", e[0]) };
-        assert_eq!((name.as_str(), title.as_str()), ("TodoWrite", "3 tâche(s)"));
+        assert_eq!((name.as_str(), title.as_str()), ("TodoWrite", ""));
         let todo = |c: &str, s: &str, a: Option<&str>| Todo { content: c.into(), status: s.into(), active_form: a.map(Into::into) };
         assert_eq!(
             todos,

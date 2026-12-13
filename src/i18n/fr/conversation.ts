@@ -3,7 +3,6 @@
 export default {
   "conversation.notice.compacted": "Conversation compactée",
   "conversation.notice.interrupted": "Interrompu par l'utilisateur",
-  "conversation.actions.todoCount": "{count, plural, one {# tâche} other {# tâches}}",
   // Fil de la conversation (src/components/ConversationView.tsx)
   "conversation.view.headSkipped": "Début de la conversation non affiché (fichier volumineux) : il reste visible dans le terminal.",
   "conversation.view.newConversation": "Nouvelle conversation : écris ton premier message ci-dessous.",

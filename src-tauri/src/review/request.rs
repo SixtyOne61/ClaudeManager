@@ -64,7 +64,7 @@ fn part_of(e: &Entry) -> Option<(u32, Part)> {
 
 /// Demande de l'utilisateur dans la conversation de l'auteur, dans l'ordre : ses messages,
 /// sans les commandes `/…` ni les messages tapés par l'app (`[Review…]`, analyse de fin de
-/// conversation). Le premier message d'une suite de hand-off, reconnu à son texte, donne le
+/// conversation). Le premier message d'une suite de hand-off, reconnu aux balises du résumé, donne le
 /// résumé de passation ([`Part::Handoff`]), qui porte la demande d'origine.
 ///
 /// `tail` : les entrées lues ([`crate::conversation::read_chunk`]) ; `head` : le début du

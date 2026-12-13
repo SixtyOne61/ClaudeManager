@@ -872,7 +872,9 @@ fn chantier_open(app: tauri::AppHandle, project: String, path: String) -> Result
     let Some(file) = chantier::file_path(Path::new(&project), &path) else {
         return Err(ui_err("attachments.fileNotFound", json!({})));
     };
-    app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| ui_err("chantier.openFailed", json!({ "detail": e.to_string() })))
 }
 
 /// Une vue Chantier s'ouvre sur `project` : son `.scratch/` est surveillé, et chaque changement
