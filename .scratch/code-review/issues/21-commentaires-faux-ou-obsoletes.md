@@ -1,6 +1,6 @@
 # Commentaires faux, obsolètes ou mal placés
 
-Status: needs-triage
+Status: done
 Catégorie: bug (documentation) — Gravité: basse — CONFIRMÉ
 Lignes supprimables: ~20
 

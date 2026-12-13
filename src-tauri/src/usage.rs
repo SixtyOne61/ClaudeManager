@@ -213,7 +213,7 @@ pub struct ConversationUsage {
 pub struct UsageReport {
     /// Un par jour demandé (`day_starts`), dans le même ordre.
     pub days: Vec<DayUsage>,
-    /// Conversations, de la plus consommatrice (jetons lus + sortie) à la moins.
+    /// Conversations, de la plus consommatrice (entrée + cache écrit + cache lu + sortie) à la moins.
     pub conversations: Vec<ConversationUsage>,
     /// Fichiers relus (absents du cache ou modifiés).
     pub files_read: u32,

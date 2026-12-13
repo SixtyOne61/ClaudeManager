@@ -1021,7 +1021,7 @@ const ProjectRow = memo(function ProjectRow(props: {
   activity: ActivityCount;
   /** Une conversation du projet a une suggestion. */
   suggested: boolean;
-  /** Nombre de prompts en attente (liste « À lancer »). */
+  /** Nombre de futurs prompts (liste « À lancer »). */
   pending: number;
   /** Le projet a un chantier (module actif) : icône qui ouvre la vue Chantier. */
   board: boolean;
@@ -1076,7 +1076,7 @@ const ProjectRow = memo(function ProjectRow(props: {
   );
 });
 
-/** Compteur de prompts en attente à côté d'un projet (absent à zéro). */
+/** Compteur de futurs prompts à côté d'un projet (absent à zéro). */
 function PendingCount({ count }: { count: number }) {
   if (count === 0) return null;
   return (

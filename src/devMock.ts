@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Config, ConversationUsage, DayUsage, Hub, HubRole, OpenConversation, ProjectInfo, ScanResult, SearchResult, SessionHits, SessionInfo, Tokens, UsageReport } from "./api";
+import { ERR_ACTIVE, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { FileList } from "./fileMentions";
@@ -14,6 +14,8 @@ import type { ContextInfo, Suggestion } from "./suggestions";
 
 const now = Date.now();
 const iso = (hoursAgo: number) => new Date(now - hoursAgo * 3600_000).toISOString();
+/** Erreur codée du backend quand une conversation a été modifiée il y a peu (voir `ui_err`). */
+const activeError = (where: "here" | "elsewhere") => JSON.stringify({ uiError: ERR_ACTIVE, params: { where } });
 
 function session(key: string, n: number, title: string, hoursAgo: number, source: SessionInfo["titleSource"] = "custom"): SessionInfo {
   return {
@@ -1479,7 +1481,7 @@ export function installDevMock() {
         const s = scan.projects.flatMap((p) => p.sessions).find((x) => x.id === a.sessionId && x.projectKey === a.projectKey);
         const released = a.releasedAt as number | null;
         if (s && Date.now() - s.modifiedMs < 120_000 && !(released && s.modifiedMs <= released + 5000))
-          throw "SESSION_ACTIVE: cette conversation a été modifiée il y a moins de 2 minutes, elle est peut-être ouverte dans Claude Desktop ou dans un autre terminal.";
+          throw activeError("elsewhere");
         return null;
       }
       case "search_all":
@@ -1488,7 +1490,7 @@ export function installDevMock() {
         const p = scan.projects.find((x) => x.sessions.some((s) => s.id === a.sessionId))!;
         const s = p.sessions.find((x) => x.id === a.sessionId)!;
         if (!a.force && Date.now() - s.modifiedMs < 120_000)
-          throw "SESSION_ACTIVE: cette conversation a été modifiée il y a moins de 2 minutes, elle est peut-être ouverte dans Claude Desktop ou dans un autre terminal.";
+          throw activeError("here");
         p.sessions = p.sessions.filter((x) => x !== s);
         scan = { ...scan };
         dropFromHubs(s.id);
@@ -1499,7 +1501,7 @@ export function installDevMock() {
         const p = scan.projects.find((x) => x.sessions.some((s) => s.id === a.sessionId))!;
         const s = p.sessions.find((x) => x.id === a.sessionId)!;
         if (!a.force && Date.now() - s.modifiedMs < 120_000)
-          throw "SESSION_ACTIVE: cette conversation a été modifiée il y a moins de 2 minutes, elle est peut-être ouverte dans Claude Desktop ou dans un autre terminal.";
+          throw activeError("here");
         p.sessions = p.sessions.filter((x) => x !== s);
         archived.set(s.id, s);
         scan = { ...scan };

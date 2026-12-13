@@ -69,7 +69,7 @@ export function PendingPromptEditor(props: { initial?: string; onSubmit: (text: 
   );
 }
 
-/** Fenêtre de saisie d'un prompt en attente, ouverte depuis le pied d'une conversation. */
+/** Fenêtre de saisie d'un futur prompt, ouverte depuis le pied d'une conversation. */
 export function PendingPromptDialog(props: { project: string; onSubmit: (text: string) => void; onClose: () => void }) {
   return (
     <Modal title={t("pendingPrompts.dialogTitle", { project: props.project })} onClose={props.onClose}>

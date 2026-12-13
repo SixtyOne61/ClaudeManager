@@ -67,7 +67,7 @@ pub struct ProjectPrefs {
     /// voir vcs/mod.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vcs: Option<crate::vcs::Kind>,
-    /// Prompts en attente (liste « À lancer »), dans l'ordre d'affichage. Ils n'existent que
+    /// Futurs prompts (liste « À lancer »), dans l'ordre d'affichage. Ils n'existent que
     /// dans ce projet : ils disparaissent avec lui (voir `prune_pending_prompts`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pending_prompts: Vec<PendingPrompt>,
@@ -622,7 +622,7 @@ pub fn prune_conversations(cfg: &mut Config, existing: &HashSet<String>) -> bool
     crate::hubs::prune(cfg, keep) || changed
 }
 
-/// Vide les prompts en attente des projets qui ont disparu : `present` contient les clés des
+/// Vide les futurs prompts des projets qui ont disparu : `present` contient les clés des
 /// projets encore listés (dossier de Claude Code ou projet créé dans l'appli). Un projet
 /// archivé garde les siens. Renvoie `true` si quelque chose a changé.
 pub fn prune_pending_prompts(cfg: &mut Config, present: &HashSet<String>) -> bool {

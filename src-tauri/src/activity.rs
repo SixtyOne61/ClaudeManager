@@ -70,12 +70,12 @@ pub enum State {
     Running,
     /// L'agent attend l'utilisateur (permission, question, fin de tour).
     Waiting,
-    /// La session Claude Code s'est terminée.
+    /// Le processus Claude Code de la conversation s'est arrêté.
     Ended,
 }
 
-/// Raison précise de l'état (utile au ticket « Interface de conversation » pour savoir
-/// quand faire remonter le terminal).
+/// Raison précise de l'état (l'interface de conversation s'en sert pour savoir quand faire
+/// remonter le terminal).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -93,7 +93,7 @@ pub enum Kind {
     Error,
     /// Conversation qui vient de démarrer (ou d'être reprise).
     Start,
-    /// Fin de la session.
+    /// Fin de la conversation (processus Claude Code arrêté).
     End,
 }
 
@@ -175,8 +175,7 @@ impl PermissionRequest {
 
 /// La `Notification` permission_prompt ne porte pas la demande : elle garde celle du
 /// `PermissionRequest` qui l'a précédée (même conversation, toujours en attente). Si c'était
-/// une question `AskUserQuestion`, la notification reste une question (carte de questions,
-/// ticket 13).
+/// une question `AskUserQuestion`, la notification reste une question (carte de questions).
 pub fn carry_request(prev: Option<&Activity>, mut next: Activity) -> Activity {
     if next.kind == Kind::Permission && next.request.is_none() {
         let waiting = |k: Kind| prev.filter(|p| p.session_id == next.session_id && p.state == State::Waiting && p.kind == k);

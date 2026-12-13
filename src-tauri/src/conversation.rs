@@ -1,4 +1,4 @@
-//! Lecture d'une conversation pour l'afficher (interface de conversation, ticket 05), en
+//! Lecture d'une conversation pour l'afficher (interface de conversation), en
 //! LECTURE SEULE.
 //!
 //! Le `.jsonl` est lu par morceaux : l'interface garde la position atteinte (`offset`, en

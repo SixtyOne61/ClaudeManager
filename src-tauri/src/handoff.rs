@@ -14,7 +14,7 @@
 //! liste les autres membres avec la consigne de les prévenir de son nouveau nom de messagerie.
 //!
 //! Le lien est gardé dans `config.json` sous `handoffLinks` (identifiant de la parente →
-//! [`HandoffLink`]) ; [`successor_of`] et [`parent_of`] le lisent dans les deux sens.
+//! [`HandoffLink`]) ; [`parent_of`] le lit dans l'autre sens (suite → parente).
 
 use crate::config::{Config, HandoffLink};
 use crate::conversation::{read_chunk, Entry};

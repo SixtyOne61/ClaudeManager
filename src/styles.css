@@ -1236,7 +1236,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .skill-proposal-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .skill-proposal-buttons { margin-left: auto; display: inline-flex; gap: 6px; }
 
-/* ---------- Prompts en attente (liste « À lancer ») ---------- */
+/* ---------- Futurs prompts (liste « À lancer ») ---------- */
 .pending-block { margin: 0 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); }
 .pending-header { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 6px; }
 .pending-title { font-weight: 600; font-size: 12.5px; text-transform: uppercase; letter-spacing: .4px; flex: 1; }

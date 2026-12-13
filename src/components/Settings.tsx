@@ -1,11 +1,9 @@
 // Réglages de l'app (menu « … » de la barre latérale), en onglets latéraux comme les
-// réglages de Rider : affichage, les suggestions (voir
-// src/suggestions.ts) — une case par règle pour la couper, le seuil de la règle
-// « Contexte rempli », l'inactivité et le contexte de la règle « Conversation ancienne », le
-// contexte minimal de l'alerte « Cache expiré » — et
-// la consigne du résumé de passation du hand off (voir
-// src/handoff.ts) — les modules (voir src/modules/index.ts) et l'onglet de chaque module
-// activé. Chaque changement est enregistré tout de suite dans config.json.
+// réglages de Rider : affichage, suggestions (voir src/suggestions.ts : une case par règle
+// pour la couper, le seuil de la règle « Contexte rempli », le contexte minimal de la règle
+// « Cache expiré »), consigne du résumé de passation du hand off (voir src/handoff.ts),
+// langue, modules (voir src/modules/index.ts) et l'onglet de chaque module activé.
+// Chaque changement est enregistré tout de suite dans config.json.
 
 import { useEffect, useRef, useState } from "react";
 import type { Config, ProjectInfo } from "../api";

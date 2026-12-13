@@ -1,4 +1,4 @@
-//! Lecture des sessions Claude Code, en LECTURE SEULE.
+//! Lecture des conversations Claude Code, en LECTURE SEULE.
 //!
 //! Organisation sur disque (vérifiée sur la machine) :
 //!

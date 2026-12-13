@@ -38,7 +38,7 @@ export function moveGroup<T extends { group?: TabGroup }>(tabs: T[], from: strin
 }
 
 /**
- * Onglets sans `id`, dans l'ordre affiché par la barre : regroupés, les onglets sont d'abord
+ * Onglets sans ceux que retient `isRemoved`, dans l'ordre affiché par la barre : regroupés, les onglets sont d'abord
  * rangés par groupe. Sans ça, fermer le premier onglet d'un groupe dont un autre onglet est
  * plus loin dans la liste ferait passer ce groupe derrière ses voisins.
  */

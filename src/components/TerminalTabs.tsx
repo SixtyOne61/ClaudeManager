@@ -248,7 +248,7 @@ interface StackProps {
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
-  /** « Mettre un prompt en attente » (pied de conversation) : ouvre la saisie pour le projet de cette conversation. */
+  /** « Préparer un prompt » (pied de conversation) : ouvre la saisie pour le projet de cette conversation. */
   onAddPrompt?: (sessionId: string) => void;
   /** Bouton « Chantier » de la barre d'outils : ouvre la vue Chantier du projet de cette
    *  conversation (undefined : module inactif, ou projet sans chantier). */
@@ -271,11 +271,11 @@ interface StackProps {
   lineageOf?: (sessionId: string) => HandoffLineage;
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
   onOpenConversation?: (sessionId: string) => void;
-  /** Frappe dans une conversation (règle « conversation ancienne »). */
+  /** Frappe dans une conversation (règle « Cache expiré »). */
   onTyping?: (sessionId: string, cold: ColdInfo | null) => void;
   /** Délai avant la mise en veille d'un onglet inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs?: (sessionId: string) => number | null;
-  /** Seuil (jetons) de l'alerte « cache expiré » avant envoi (null : coupée), voir src/cacheWarning.ts. */
+  /** Seuil (% du contexte) de l'alerte « cache expiré » avant envoi (null : coupée), voir src/cacheWarning.ts. */
   cacheAlertPercent?: (sessionId: string) => number | null;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
   onMuteCacheAlert?: (sessionId: string) => void;

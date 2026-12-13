@@ -12,7 +12,7 @@ const MIN_CHARS = 2;
 
 /**
  * Conversation ouverte depuis la recherche globale, avec la position du message trouvé
- * (`line`, `uuid`) : l'interface de conversation (ticket 05) pourra y faire défiler.
+ * (`line`, `uuid`) : l'interface de conversation y fait défiler.
  * Un nouvel objet à chaque ouverture, pour repositionner même sur la même conversation.
  */
 export interface SearchFocus {

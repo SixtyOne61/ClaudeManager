@@ -284,8 +284,6 @@ fn set_description(form: &str, message: &str) -> String {
     out
 }
 
-/// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux) : `default` si aucun
-/// n'est dans une changelist numérotée, `None` si aucun n'est ouvert.
 /// `change` est-elle encore une changelist en attente ? `Some(false)` : supprimée ou soumise
 /// (p4 renumérote à la soumission) ; `None` : p4 n'a pas répondu (réseau, login…).
 pub fn is_pending(repo: &Repo, change: &str) -> Option<bool> {
@@ -299,6 +297,8 @@ pub fn has_opened(repo: &Repo, change: &str) -> Option<bool> {
     Some(!recs.is_empty())
 }
 
+/// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux) : `default` si aucun
+/// n'est dans une changelist numérotée, `None` si aucun n'est ouvert.
 pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
     // Seulement les fichiers du projet (pas les fichiers temporaires de l'agent) ; une erreur
     // sur un fichier n'empêche pas de lire les autres.

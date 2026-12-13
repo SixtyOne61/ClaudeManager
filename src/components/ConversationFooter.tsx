@@ -36,7 +36,7 @@ interface Props {
   enabled: boolean;
   /** Envoie une commande `/…` comme la zone de saisie (le terminal remonte). */
   onCommand: (text: string, opts?: { quiet?: boolean }) => Promise<void>;
-  /** Bouton « Mettre un prompt en attente » (liste « À lancer » du projet). */
+  /** Bouton « Préparer un prompt » (liste « À lancer » du projet). */
   onAddPrompt?: () => void;
   /** Nouveau mode non reconnu dans le terminal après un Maj+Tab (bandeau de repli). */
   onReadMiss?: () => void;

@@ -1,7 +1,7 @@
 //! Terminal intégré : pseudo-terminaux Windows (ConPTY, via `portable-pty`) qui font
 //! tourner le binaire `claude` officiel, tel quel.
 //!
-//! # Utilisation (pour les tickets suivants)
+//! # Utilisation
 //!
 //! - [`PtyManager::launch`] démarre `claude <args…>` dans un dossier, sous une **clé**
 //!   (l'identifiant de la conversation). Les arguments sont libres :
@@ -105,7 +105,7 @@ pub fn new_or_resume_args(session_id: &str, file_exists: bool) -> Result<Vec<Str
     if file_exists { resume_args(session_id) } else { new_session_args(session_id) }
 }
 
-/// Arguments pour dupliquer une conversation (ticket conversation-vivante 09) : Claude Code
+/// Arguments pour dupliquer une conversation : Claude Code
 /// reprend `source` dans une nouvelle conversation (`--fork-session`, mode interactif comme
 /// toute conversation, voir ADR 0001) dont l'app choisit l'identifiant (`--session-id`), pour
 /// la connaître dès le lancement comme une nouvelle conversation.

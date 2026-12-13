@@ -239,7 +239,7 @@ export default function App() {
   /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
   const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), [showError]);
 
-  /** Prompts en attente en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
+  /** Futurs prompts en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
   const [promptRuns, setPromptRuns] = useState<Record<string, PromptRun>>({});
   const setPromptRun = useCallback((id: string, run: PromptRun | null) => {
     setPromptRuns((runs) => {
@@ -670,17 +670,17 @@ export default function App() {
     startAndSend(projectKey, path, sectionId, worktree, prompt);
   };
 
+  /** Seule une conversation qui a un fichier peut être dupliquée. */
+  const canDuplicate = (sessionId: string) => {
+    const found = findSession(sessionId);
+    return !!found && !found.s.provisional;
+  };
   /**
    * « Dupliquer » (menu d'une conversation, d'un onglet, palette) : nouvel onglet avec
    * `claude --resume <id> --fork-session --session-id <copie>` en mode interactif (ADR 0001),
    * dans le dossier de l'originale (son worktree le cas échéant). La copie est rangée dans la
    * section de l'originale, juste sous elle, titrée « <titre> (copie) » (voir src/duplicate.ts).
    */
-  /** Seule une conversation qui a un fichier peut être dupliquée. */
-  const canDuplicate = (sessionId: string) => {
-    const found = findSession(sessionId);
-    return !!found && !found.s.provisional;
-  };
   const duplicateConversation = (sessionId: string) => {
     const found = findSession(sessionId);
     if (!found || found.s.provisional) return; // pas encore de fichier : rien à copier
@@ -690,7 +690,7 @@ export default function App() {
   };
 
   /**
-   * Démarre la conversation et, pour un prompt en attente, lui envoie son texte (voir plus bas).
+   * Démarre la conversation et, pour un futur prompt, lui envoie son texte (voir plus bas).
    * Prompt venu d'un ticket du Chantier : la conversation sera liée au ticket une fois `claude` démarré.
    */
   const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
@@ -703,7 +703,7 @@ export default function App() {
   };
 
   /**
-   * Lance un prompt en attente : même parcours que « Nouvelle conversation » (fenêtre de
+   * Lance un futur prompt : même parcours que « Nouvelle conversation » (fenêtre de
    * worktree comprise), puis le texte est tapé quand Claude est prêt. Le prompt n'est retiré de
    * la liste qu'une fois envoyé ; sinon il reste, avec l'erreur. Conversation hors section, sauf
    * pour un prompt venu d'un ticket du Chantier : rangée dans la section du lot (créée au besoin,
@@ -852,14 +852,14 @@ export default function App() {
     runAnalysis(tab.sessionId, tab.cwd).then(() => releasedAt.current.set(tab.sessionId, Date.now()));
   };
 
+  /** Couleur d'un projet pour le liseré de ses onglets : la sienne, sinon celle de sa catégorie. */
+  const projectColor = (key: string): string | null =>
+    config?.projects[key]?.color ?? config?.categories.find((c) => c.projectKeys.includes(key))?.color ?? null;
   /**
    * Onglets avec le titre à jour (le vrai titre remplace « Nouvelle conversation ») et, si le
    * réglage est activé, leur groupe : le hub (non archivé) de la conversation, sinon son projet
    * (couleur du projet, sinon de sa catégorie).
    */
-  /** Couleur d'un projet pour le liseré de ses onglets : la sienne, sinon celle de sa catégorie. */
-  const projectColor = (key: string): string | null =>
-    config?.projects[key]?.color ?? config?.categories.find((c) => c.projectKeys.includes(key))?.color ?? null;
   const tabs: TabInfo[] = terminals.map((t) => {
     const p = [...projects.values()].find((x) => x.sessions.some((s) => s.id === t.sessionId));
     const title = p?.sessions.find((s) => s.id === t.sessionId)?.title;
@@ -900,7 +900,6 @@ export default function App() {
 
   // ---- Hand off (voir src/handoff.ts) ----------------------------------------------------
 
-  /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
   /** Nom affiché d'un projet par sa clé (la clé elle-même si le projet n'est plus listé). */
   const projectLabel = (key: string): string => {
     const p = projects.get(key);
@@ -918,6 +917,7 @@ export default function App() {
     }
   };
 
+  /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
   const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
     for (const p of projects.values()) {
       const s = p.sessions.find((x) => x.id === id);

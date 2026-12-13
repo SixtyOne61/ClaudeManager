@@ -131,7 +131,7 @@ interface Props {
   onOpenReview?: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
   onOpenReviewer?: (reviewerId: string, cwd: string) => void;
-  /** Pied de conversation : « Mettre un prompt en attente » dans le projet de cette conversation. */
+  /** Pied de conversation : « Préparer un prompt » dans le projet de cette conversation. */
   onAddPrompt?: () => void;
   /** Barre d'outils : « Chantier », ouvre la vue Chantier du projet (absent : module inactif ou pas de chantier). */
   onBoard?: () => void;
@@ -159,8 +159,6 @@ type RunState =
  */
 type TerminalUp = null | "manual" | "permission" | "question" | "command" | "launch";
 
-/** Question de confiance du dossier posée par Claude Code au démarrage (selon les versions :
- *  « Do you trust the files in this folder? », « …one you trust? », « Yes, I trust this folder »). */
 /** Commandes de l'app dans le menu `/…`, selon les modules activés (interceptées par `send`). */
 function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undefined {
   const list: SlashEntry[] = [];
@@ -178,6 +176,8 @@ function appCommands(review: boolean, checkSkill: boolean): SlashEntry[] | undef
 //   (`watchConfirm`), arrêtée quand la boîte disparaît ou si elle n'est pas apparue après
 //   CONFIRM_APPEAR_MS. Relue aussi une fois avant chaque envoi (`guardConfirm`).
 // - Carte de permission : seulement pendant qu'une permission attend (hook `PermissionRequest`).
+/** Question de confiance du dossier posée par Claude Code au démarrage (selon les versions :
+ *  « Do you trust the files in this folder? », « …one you trust? », « Yes, I trust this folder »). */
 const TRUST_PROMPT = /trust (the files in )?this folder|one you trust/i;
 /** Entre le lancement et le hook `SessionStart`, l'écran du terminal est relu à cet intervalle… */
 const TRUST_POLL_MS = 400;
@@ -364,15 +364,15 @@ export function TerminalView({
     setUp("manual");
   };
 
+  // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
+  // à l'écran (voir src/modules/chantier/queueRunner.ts).
+  useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
   /**
    * Boîte de confirmation ouverte par une commande « silencieuse » (« Switch model? » après
    * `/model` en cours de conversation). Cachée sous la conversation, elle avalerait le message
    * suivant (texte collé ignoré, Entrée qui valide la boîte) : elle est donc reprise dans la
    * conversation (ConfirmCard), à la place de la zone de saisie, tant qu'elle est à l'écran.
    */
-  // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
-  // à l'écran (voir src/modules/chantier/queueRunner.ts).
-  useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
   const [confirm, setConfirm] = useState<ConfirmPrompt | null>(null);
   const confirmWatch = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => () => clearInterval(confirmWatch.current), []);

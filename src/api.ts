@@ -1,5 +1,6 @@
-// Types et appels au backend Rust (voir src-tauri/src/lib.rs).
-// Toutes les opérations sur disque passent par ces fonctions.
+// Types et appels au backend Rust (voir src-tauri/src/lib.rs). La plupart des commandes
+// passent par `api` ; quelques modules (terminal, conversation, activité…) appellent `invoke`
+// directement.
 
 import { hasKey, t, type Vars } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
@@ -85,7 +86,7 @@ export interface ProjectPrefs {
   noWorktreeOffer?: boolean;
   /** Gestionnaire de versions choisi (absent : détection automatique, voir vcs/mod.rs). */
   vcs?: VcsKind | null;
-  /** Prompts en attente (liste « À lancer »), dans l'ordre d'affichage (voir src/pendingPrompts.ts). */
+  /** Futurs prompts (liste « À lancer »), dans l'ordre d'affichage (voir src/pendingPrompts.ts). */
   pendingPrompts?: PendingPrompt[];
   /** Outils de diff externes, dans l'ordre : le premier motif qui correspond l'emporte (voir config.rs). */
   externalDiffTools?: ExternalDiffTool[];
@@ -746,14 +747,13 @@ export const api = {
    * l'app doit proposer un worktree (dépôt git, au moins deux hors worktree), sinon null.
    */
   worktreeOffer: (path: string, open: OpenConversation[]) => invoke<number | null>("worktree_offer", { path, open }),
-  /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
   /** Pitch de base du reviewer par défaut (module Review). */
   reviewDefaultPitch: () => invoke<string>("review_default_pitch"),
   /** Modèle du reviewer par défaut (sans réglage). */
   reviewDefaultModel: () => invoke<string>("review_default_model"),
   /**
    * Reviewers spécialisés possibles pour une conversation dans `cwd` : agents personnels puis
-   * du projet, y compris les masqués et ceux en erreur (voir `ReviewerAgent.usable`).
+   * du projet, y compris les masqués et ceux en erreur (voir `reviewerAgentUsable`).
    */
   listReviewerAgents: (cwd: string | null) => invoke<ReviewerAgent[]>("list_reviewer_agents", { cwd }),
   readReviewerAgent: (path: string) => invoke<OpenedReviewerAgent>("read_reviewer_agent", { path }),
@@ -817,6 +817,7 @@ export const api = {
   /** « Approuver » : commit et push (git) ou submit (p4), puis clôt la review. */
   reviewApprove: (authorId: string, message: string) => invoke<{ review: Review; output: string }>("review_approve", { authorId, message }),
   reviewPushErrorPrompt: (authorId: string, output: string) => invoke<string>("review_push_error_prompt", { authorId, output }),
+  /** Gestionnaire de versions de `path` (`refresh` : oublie les détections en cache). */
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Commit sans push de tout le travail du dossier (git) ; hash court, null s'il n'y avait rien à commiter. */
   vcsCommit: (path: string, message: string) => invoke<string | null>("vcs_commit", { path, message }),
@@ -828,7 +829,6 @@ export const api = {
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */
   vcsAddToChangelist: (path: string, change: string, files: string[]) =>
     invoke<void>("vcs_add_to_changelist", { path, change, files }),
-  /** « Approuver » : commit et push (git) ou submit (p4). Renvoie la sortie des commandes. */
   /** Changelist de conversation (p4), si elle existe. */
   vcsConversationChangelist: (sessionId: string) => invoke<string | null>("vcs_conversation_changelist", { sessionId }),
   /** « Ouvrir le diff » d'un fichier modifié avec l'outil externe du projet (`file` : relatif à la
@@ -849,7 +849,7 @@ export const api = {
   trashArchive: (sessionId: string) => invoke<Config>("trash_archive", { sessionId }),
   purgeExpiredArchives: (days: number) => invoke<PurgeResult>("purge_expired_archives", { days }),
   /**
-   * Erreur `SESSION_ACTIVE` si la conversation a été modifiée il y a moins de 2 minutes par
+   * Erreur codée `ERR_ACTIVE` si la conversation a été modifiée il y a moins de 2 minutes par
    * un autre programme. `releasedAt` : fermeture (ms) du terminal intégré de l'app pour elle.
    */
   checkOpenElsewhere: (projectKey: string, sessionId: string, releasedAt: number | null) =>
@@ -931,7 +931,6 @@ export const api = {
   usageReport: (dayStarts: number[], to: number) => invoke<UsageReport>("usage_report", { dayStarts, to }),
 };
 
-/** Convertit une erreur Tauri (chaîne) ou JS en message lisible. */
 /**
  * Texte d'une erreur, dans la langue de l'interface. Le backend renvoie les erreurs que
  * l'utilisateur doit comprendre sous forme codée (`{"uiError":"pty.notFound","params":{…}}`,

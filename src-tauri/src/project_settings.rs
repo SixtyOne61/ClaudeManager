@@ -1,5 +1,5 @@
-// Réglages Claude Code propres à un projet, écrits dans `<projet>/.claude/settings.local.json`
-// (réglages personnels du projet, non partagés avec l'équipe).
+//! Réglages Claude Code propres à un projet, écrits dans `<projet>/.claude/settings.local.json`
+//! (réglages personnels du projet, non partagés avec l'équipe).
 
 use crate::ui_error::ui_err;
 use serde_json::{json, Map, Value};

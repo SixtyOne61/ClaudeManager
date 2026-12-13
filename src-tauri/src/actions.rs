@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Une session modifiée il y a moins de ce délai est peut-être encore ouverte dans Claude.
+/// Une conversation modifiée il y a moins de ce délai est peut-être encore ouverte dans Claude.
 const ACTIVE_WINDOW_MS: u64 = 120_000;
 
 /// Code d'erreur (voir ui_error.rs) reconnu par l'interface pour proposer de forcer l'action.
@@ -334,9 +334,9 @@ pub fn may_be_open_elsewhere(mtime: u64, now: u64, released_at: Option<u64>) -> 
     recent && !written_by_app
 }
 
-/// Archive une session : déplace le `.jsonl` (et son dossier) vers
-/// `<archive_dir>/<projet>/` et écrit un manifeste `<id>.archive.json` à côté,
-/// qui permet la restauration même sans `config.json`.
+/// Archive une conversation : déplace le `.jsonl` (et son dossier) vers
+/// `<archive_dir>/<projet>/` et écrit à côté un manifeste `<id>.archive.json` (copie de
+/// l'entrée d'archive ; l'app ne le relit pas, la restauration passe par `config.json`).
 pub fn archive(
     files: &SessionFiles,
     archive_dir: &Path,
@@ -358,7 +358,7 @@ pub fn archive(
     move_path(&files.file, &dest_file).map_err(|e| move_failed("actions.archiveFailed", e))?;
     if let (Some(src), Some(dst)) = (&files.dir, &dest_dir) {
         if let Err(e) = move_path(src, dst) {
-            // On remet le .jsonl en place pour ne pas laisser une session à moitié archivée.
+            // On remet le .jsonl en place pour ne pas laisser une conversation à moitié archivée.
             let _ = move_path(&dest_file, &files.file);
             return Err(move_failed("actions.archiveFailed", e));
         }
@@ -368,7 +368,7 @@ pub fn archive(
     Ok(entry)
 }
 
-/// Remet une session archivée à son emplacement d'origine.
+/// Remet une conversation archivée à son emplacement d'origine.
 pub fn restore(entry: &ArchiveEntry) -> Result<(), String> {
     let archived_file = PathBuf::from(&entry.archived_file);
     let original_file = PathBuf::from(&entry.original_file);

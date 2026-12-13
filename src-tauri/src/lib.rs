@@ -1,8 +1,10 @@
 //! Claude Manager : backend Tauri.
 //!
-//! Commandes exposées à l'interface (voir `src/api.ts` côté front) :
-//! lecture des projets/sessions, configuration, lancement de Claude, archives, Corbeille,
-//! hand off, hubs.
+//! Commandes exposées à l'interface (voir `src/api.ts` côté front), entre autres :
+//! lecture des projets et conversations, configuration, terminal intégré, lancement de
+//! Claude, archives, Corbeille, hand off, hubs, recherche, suggestions, usage, langues,
+//! messagerie, et les commandes des modules (Review, Skills, Chantier) et des
+//! gestionnaires de versions.
 //! Un observateur de fichiers émet l'évènement `sessions-changed` quand une conversation
 //! apparaît, change ou disparaît.
 
@@ -146,7 +148,7 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
         projects.push(Scanner::make_project(key, path, Vec::new()));
     }
 
-    // Un projet disparu de Claude Code emporte ses prompts en attente. Un dossier de projets
+    // Un projet disparu de Claude Code emporte ses futurs prompts. Un dossier de projets
     // introuvable (scan vide) ne doit rien effacer.
     if state.scanner.root().is_dir() {
         let present: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
@@ -202,7 +204,7 @@ fn search_sessions(state: State<AppState>, project_key: String, query: String) -
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
         .collect();
-    // Un thread par fichier (limité par le nombre de fichiers du projet, généralement faible).
+    // Au plus 8 threads, chacun sur un paquet de fichiers.
     let hits = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for chunk in files.chunks(files.len().div_ceil(8).max(1)) {
@@ -248,7 +250,7 @@ fn tool_result_read(state: State<AppState>, session_id: String, cwd: Option<Stri
         .ok_or_else(|| "tool result not found".to_string())
 }
 
-/// Fil du sous-agent lancé par l'appel `tool_use_id` (conversation-vivante 06), demandé au
+/// Fil du sous-agent lancé par l'appel `tool_use_id`, demandé au
 /// dépliage de l'action `Task` / `Agent`, puis relu à chaque `conversation-changed` tant qu'il
 /// tourne. Conversation ou fil introuvable : `found: false`.
 #[tauri::command(async)]
@@ -259,7 +261,7 @@ fn subagent_read(state: State<AppState>, session_id: String, cwd: Option<String>
         .unwrap_or_default())
 }
 
-/// Export Markdown d'une conversation (conversation-vivante 08) : le `.jsonl` complet est
+/// Export Markdown d'une conversation : le `.jsonl` complet est
 /// relu et converti (voir export.rs), puis écrit à `path`, choisi par l'utilisateur dans la
 /// boîte d'enregistrement. `title` et `project` : tels qu'affichés ; la date vient du fichier.
 #[tauri::command(async)]
@@ -492,8 +494,8 @@ fn launch_claude(state: State<AppState>, path: String, session_id: Option<String
     actions::launch_claude(state.terminal, &path, session_id.as_deref())
 }
 
-/// Avant d'ouvrir une conversation dans le terminal intégré : erreur préfixée
-/// `SESSION_ACTIVE` si son fichier a été modifié il y a moins de 2 minutes par un autre
+/// Avant d'ouvrir une conversation dans le terminal intégré : erreur codée
+/// `actions::ERR_ACTIVE` si son fichier a été modifié il y a moins de 2 minutes par un autre
 /// programme (Claude Desktop, un autre terminal). `released_at` : moment (ms) où l'app a
 /// fermé son propre terminal pour cette conversation, ses écritures ne comptent pas.
 #[tauri::command(async)]
@@ -511,8 +513,8 @@ fn open_folder(path: String) -> Result<(), String> {
 // Archives et Corbeille
 // ---------------------------------------------------------------------------
 
-/// Archive une conversation. Sans `force`, refuse une session modifiée il y a peu
-/// (erreur préfixée `SESSION_ACTIVE`, que l'interface propose de forcer).
+/// Archive une conversation. Sans `force`, refuse une conversation modifiée il y a peu
+/// (erreur codée `actions::ERR_ACTIVE`, que l'interface propose de forcer).
 #[tauri::command(async)]
 fn archive_session(state: State<AppState>, project_key: String, session_id: String, force: bool) -> Result<Config, String> {
     archive_one(&state, &project_key, &session_id, force)?;
@@ -1106,7 +1108,7 @@ fn messaging_directory_inner(state: &AppState) -> Vec<messages::NameUse> {
 // ---------------------------------------------------------------------------
 
 /// Observe `~/.claude/projects` et émet `sessions-changed` (au plus une fois toutes
-/// les ~1,5 s) quand un `.jsonl` ou un titre de session change. Émet aussi
+/// les ~1,5 s) quand un `.jsonl` ou un titre de conversation change. Émet aussi
 /// `conversation-changed` (identifiant de la conversation) dès qu'un `.jsonl` change, au
 /// plus toutes les ~250 ms, pour l'interface de conversation affichée en direct.
 /// Les `.jsonl` qui changent alimentent aussi les échanges entre conversations (règle « hub »
@@ -1133,7 +1135,7 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
                 }
             }
             // projet/session/subagents/agent-….jsonl (4) : fil d'un sous-agent, relu par
-            // l'interface s'il est déplié (conversation-vivante 06).
+            // l'interface s'il est déplié.
             if is_jsonl && depth == 4 {
                 let session = p.parent().filter(|d| d.file_name().is_some_and(|n| n == "subagents")).and_then(Path::parent);
                 if let Some(name) = session.and_then(Path::file_name) {
@@ -1176,8 +1178,14 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
         // Le watcher vit aussi longtemps que ce thread.
         let _watcher = watcher;
         while rx.recv().is_ok() {
-            // Regroupe les rafales d'évènements (une session active écrit en continu).
-            while rx.recv_timeout(Duration::from_millis(1500)).is_ok() {}
+            // Regroupe les évènements reçus pendant 1,5 s : une conversation active écrit en
+            // continu, attendre la fin de la rafale n'émettrait jamais.
+            let until = Instant::now() + Duration::from_millis(1500);
+            while let Some(left) = until.checked_duration_since(Instant::now()) {
+                if rx.recv_timeout(left).is_err() {
+                    break;
+                }
+            }
             let _ = app.emit("sessions-changed", ());
         }
     });

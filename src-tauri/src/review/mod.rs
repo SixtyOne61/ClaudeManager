@@ -35,14 +35,14 @@ pub const DEFAULT_REVIEWER_MODEL: &str = "opus";
 /// Titre de l'ajout du projet au pitch.
 const PROJECT_HEADING: &str = "Propre à ce projet :";
 
-/// Itérations reviewer ↔ auteur par défaut, et bornes.
+/// Itérations reviewer ↔ auteur par défaut.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 3;
 
 /// Réglages du module Review (`Config::modules.review`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReviewSettings {
-    /// Module activé : `/review` est intercepté et l'onglet Review apparaît dans les réglages.
+    /// Module activé : `/pair-review` est intercepté et l'onglet Review apparaît dans les réglages.
     pub enabled: bool,
     /// Pitch de base (`None` : [`DEFAULT_PITCH`]).
     pub base_pitch: Option<String>,

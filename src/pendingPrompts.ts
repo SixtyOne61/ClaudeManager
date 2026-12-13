@@ -1,4 +1,4 @@
-// Prompts en attente : liste « À lancer » d'un projet (stockée dans `ProjectPrefs.pendingPrompts`).
+// Futurs prompts : liste « À lancer » d'un projet (stockée dans `ProjectPrefs.pendingPrompts`).
 // Chaque fonction renvoie une nouvelle configuration (à passer à `updateConfig` dans App.tsx).
 
 import type { Config, PendingPrompt } from "./api";
@@ -9,7 +9,7 @@ const EMPTY: PendingPrompt[] = [];
 /** Lancement d'un prompt en cours (en mémoire, jamais enregistré) ou échoué avec son message. */
 export type PromptRun = { status: "launching" } | { status: "error"; error: string };
 
-/** Prompts en attente du projet, dans l'ordre d'affichage. */
+/** Futurs prompts du projet, dans l'ordre d'affichage. */
 export function pendingPromptsOf(config: Config, projectKey: string): PendingPrompt[] {
   return config.projects[projectKey]?.pendingPrompts ?? EMPTY;
 }

@@ -14,8 +14,9 @@
 //   pause levée quand la boucle repart, l'une des deux conversations fermée → arrêt, limite
 //   d'utilisation chez l'une des deux → même attente que pour un ticket ;
 // - à l'heure de reprise après la limite, le menu de la limite est fermé (reconnu à l'écran,
-//   jamais à l'aveugle : écran illisible ou boîte inconnue → pause), puis seule la conversation arrêtée est relancée : celle du ticket ou
-//   l'auteur de sa review reçoivent le message de reprise, le reviewer sa demande de relecture ;
+//   jamais à l'aveugle : écran illisible ou boîte inconnue → pause), puis seule la conversation
+//   arrêtée est relancée : celle du ticket ou l'auteur de sa review reçoivent le message de
+//   reprise, le reviewer sa demande de relecture ;
 // - l'ordinateur reste éveillé tant qu'une file est en marche ;
 // - une notification système prévient quand une file s'arrête, se termine ou attend la limite.
 //

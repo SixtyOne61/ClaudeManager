@@ -100,9 +100,9 @@ interface Props {
    * `worktree` : dans un nouveau worktree, avec ce nom (vide = nom choisi par Claude Code).
    */
   onNew: (sectionId: string | null, worktree?: string) => void;
-  /** Lancements en cours ou échoués des prompts en attente, par id (voir src/pendingPrompts.ts). */
+  /** Lancements en cours ou échoués des futurs prompts, par id (voir src/pendingPrompts.ts). */
   promptRuns: Record<string, PromptRun>;
-  /** Lance un prompt en attente dans une nouvelle conversation du projet. */
+  /** Lance un futur prompt dans une nouvelle conversation du projet. */
   onLaunchPrompt: (prompt: PendingPrompt) => void;
   /** Ouvre la conversation dans le terminal intégré. */
   onOpen: (s: SessionInfo) => void;
@@ -139,7 +139,7 @@ export const ProjectView = memo(ProjectViewImpl);
 function ProjectViewImpl(props: Props) {
   const { project: p, config } = props;
   const [query, setQuery] = useState("");
-  /** Saisie d'un prompt en attente ouverte (bouton de l'en-tête ou « + » du bloc « À lancer »). */
+  /** Saisie d'un futur prompt ouverte (bouton de l'en-tête ou « + » du bloc « À lancer »). */
   const [addingPrompt, setAddingPrompt] = useState(false);
   const [deep, setDeep] = useState(false);
   const [deepHits, setDeepHits] = useState<Set<string> | null>(null);
