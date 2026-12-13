@@ -1,6 +1,6 @@
 # Le contrôle i18n échoue en permanence sur 3 clés construites dynamiquement
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0 (+1)
 

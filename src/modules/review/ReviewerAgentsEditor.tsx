@@ -24,6 +24,14 @@ import {
   type ModelChoice,
 } from "./agentForm";
 
+/** Texte d'un fichier d'agent inutilisable (clés écrites en entier, pour la vérification du catalogue). */
+const agentErrorLabel = (e: NonNullable<ReviewerAgent["error"]>) =>
+  e === "unreadable"
+    ? t("review.agents.error.unreadable")
+    : e === "missingHeader"
+      ? t("review.agents.error.missingHeader")
+      : t("review.agents.error.invalidHeader");
+
 interface Project {
   key: string;
   path: string;
@@ -223,7 +231,7 @@ export function ReviewerAgentsEditor(props: {
                   <span className="reviewer-agents-badge">{t(a.location === "project" ? "review.menu.project" : "review.menu.personal")}</span>
                   <span className="reviewer-agents-model">{a.model ?? t("review.agents.modelInherited")}</span>
                   {a.masked && <span className="reviewer-agents-warn">{t("review.agents.masked")}</span>}
-                  {a.error && <span className="reviewer-agents-error">{t(`review.agents.error.${a.error}`)}</span>}
+                  {a.error && <span className="reviewer-agents-error">{agentErrorLabel(a.error)}</span>}
                   {a.description && <span className="reviewer-agents-desc">{a.description}</span>}
                 </div>
                 {!a.error && (
