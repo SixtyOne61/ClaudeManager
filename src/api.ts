@@ -65,6 +65,8 @@ export interface ScanResult {
   terminal: string;
   claudeRoot: string;
   appDir: string;
+  /** Config modifiée par ce scan (conversations disparues, projet désarchivé…), sinon absente. */
+  config: Config | null;
 }
 
 export interface Category {

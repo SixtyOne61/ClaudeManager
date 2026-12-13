@@ -7,7 +7,7 @@
 // un groupe se déplace d'un bloc par glisser-déposer. Sans regroupement, chaque onglet se
 // déplace seul.
 
-import { useCallback, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -236,87 +236,135 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
   );
 }
 
-/** Props de TerminalView, par conversation (`boardOf` → `onBoard`) : voir leur documentation dans TerminalView.tsx. */
-interface StackProps {
-  terminals: OpenTerminal[];
-  onReview?: (t: OpenTerminal, agent: string | null) => Promise<void>;
-  onManageReviewers?: (t: OpenTerminal, create: boolean) => void;
-  onOpenReview?: (authorId: string) => void;
-  onOpenReviewer?: (reviewerId: string, cwd: string) => void;
-  onAddPrompt?: (sessionId: string) => void;
-  boardOf?: (sessionId: string) => (() => void) | undefined;
-  active: string | null;
-  onClose: (t: OpenTerminal) => void;
-  onStarted?: (t: OpenTerminal) => void;
-  focus?: SearchFocus | null;
-  onDismissSuggestion?: (s: Suggestion) => void;
-  suggestionActions?: Partial<Record<string, SuggestionActionHandler>>;
-  onHandoff?: (sessionId: string) => void;
-  onCheckSkill?: (t: OpenTerminal) => void;
-  lineageOf?: (sessionId: string) => HandoffLineage;
-  onOpenConversation?: (sessionId: string) => void;
-  onTyping?: (sessionId: string, cold: ColdInfo | null) => void;
-  sleepAfterMs?: (sessionId: string) => number | null;
-  cacheAlertPercent?: (sessionId: string) => number | null;
-  onMuteCacheAlert?: (sessionId: string) => void;
-  permissionCards?: boolean;
+/**
+ * Actions des conversations ouvertes, fournies par App.tsx : un seul objet stable, pour que
+ * chaque terminal (mémorisé) ne se redessine que si ce qui le concerne change.
+ */
+export interface ConversationHost {
+  close: (t: OpenTerminal) => void;
+  /** `claude` a démarré dans le terminal. */
+  started: (t: OpenTerminal) => void;
+  dismissSuggestion: (s: Suggestion) => void;
+  suggestionActions: Partial<Record<string, SuggestionActionHandler>>;
+  handoff: (sessionId: string) => void;
+  checkSkill: (t: OpenTerminal) => void;
+  openConversation: (sessionId: string) => void;
+  typing: (sessionId: string, cold: ColdInfo | null) => void;
+  review: (t: OpenTerminal, agent: string | null) => Promise<void>;
+  manageReviewers: (t: OpenTerminal, create: boolean) => void;
+  openReview: (authorId: string) => void;
+  openReviewer: (reviewerId: string, cwd: string) => void;
+  addPrompt: (sessionId: string) => void;
+  /** Vue Chantier du projet de la conversation. */
+  openBoard: (sessionId: string) => void;
+  muteCacheAlert: (sessionId: string) => void;
 }
 
-export function TerminalStack({
-  terminals,
-  active,
-  onClose,
-  onStarted,
-  focus,
-  onDismissSuggestion,
-  suggestionActions,
-  onHandoff,
-  onCheckSkill,
-  lineageOf,
-  onOpenConversation,
-  onTyping,
-  onReview,
-  onManageReviewers,
-  onOpenReview,
-  onOpenReviewer,
-  onAddPrompt,
-  boardOf,
-  sleepAfterMs,
-  cacheAlertPercent,
-  onMuteCacheAlert,
-  permissionCards = true,
-}: StackProps) {
+/** Ce qui change d'une conversation à l'autre (voir TerminalView.tsx). */
+export interface ConversationState {
+  lineage: HandoffLineage;
+  sleepAfterMs: number | null;
+  cacheAlertPercent: number | null;
+  /** Le projet a un chantier (bouton « Chantier »). */
+  board: boolean;
+}
+
+interface StackProps {
+  terminals: OpenTerminal[];
+  active: string | null;
+  focus: SearchFocus | null;
+  host: ConversationHost;
+  stateOf: (sessionId: string) => ConversationState;
+  /** Modules activés : Review (`/pair-review`) et Skills (`/kill-and-check-skill`). */
+  review: boolean;
+  checkSkill: boolean;
+  permissionCards: boolean;
+}
+
+export function TerminalStack({ terminals, active, focus, host, stateOf, review, checkSkill, permissionCards }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
-      {terminals.map((t) => (
-        <TerminalView
-          key={t.sessionId}
-          sessionId={t.sessionId}
-          cwd={t.cwd}
-          isNew={t.isNew}
-          active={active === t.sessionId}
-          onClose={() => onClose(t)}
-          onStarted={() => onStarted?.(t)}
-          focus={focus?.sessionId === t.sessionId ? focus : null}
-          onDismissSuggestion={onDismissSuggestion}
-          suggestionActions={suggestionActions}
-          onHandoff={onHandoff && (() => onHandoff(t.sessionId))}
-          onCheckSkill={onCheckSkill && (() => onCheckSkill(t))}
-          lineage={lineageOf?.(t.sessionId)}
-          onOpenConversation={onOpenConversation}
-          onTyping={onTyping && ((cold) => onTyping(t.sessionId, cold))}
-          onReview={onReview && ((agent) => onReview(t, agent))}
-          onManageReviewers={onManageReviewers && ((create) => onManageReviewers(t, create))}
-          onOpenReview={onOpenReview}
-          onOpenReviewer={onOpenReviewer}
-          onAddPrompt={onAddPrompt ? () => onAddPrompt(t.sessionId) : undefined}
-          onBoard={boardOf?.(t.sessionId)}
-          sleepAfterMs={sleepAfterMs?.(t.sessionId) ?? null}
-          cacheAlertPercent={cacheAlertPercent?.(t.sessionId) ?? null}
-          onMuteCacheAlert={onMuteCacheAlert && (() => onMuteCacheAlert(t.sessionId))}
-          permissionCards={permissionCards}
-        />
-      ))}
+      {terminals.map((t) => {
+        const s = stateOf(t.sessionId);
+        return (
+          <TerminalSlot
+            key={t.sessionId}
+            term={t}
+            active={active === t.sessionId}
+            focus={focus?.sessionId === t.sessionId ? focus : null}
+            host={host}
+            review={review}
+            checkSkill={checkSkill}
+            permissionCards={permissionCards}
+            parent={s.lineage.parent}
+            successor={s.lineage.successor}
+            sleepAfterMs={s.sleepAfterMs}
+            cacheAlertPercent={s.cacheAlertPercent}
+            board={s.board}
+          />
+        );
+      })}
     </div>
   );
 }
+
+type SlotProps = Omit<StackProps, "terminals" | "active" | "stateOf"> &
+  Omit<ConversationState, "lineage"> &
+  HandoffLineage & { term: OpenTerminal; active: boolean };
+
+const sameLink = (a: HandoffLineage["parent"], b: HandoffLineage["parent"]) => a === b || (!!a && !!b && a.id === b.id && a.title === b.title);
+
+/** Un terminal, redessiné seulement si ses propres données changent. */
+const TerminalSlot = memo(
+  function TerminalSlot({ term, active, focus, host, review, checkSkill, permissionCards, parent, successor, sleepAfterMs, cacheAlertPercent, board }: SlotProps) {
+    const id = term.sessionId;
+    const lineage = useMemo(() => ({ parent, successor }), [parent, successor]);
+    const on = useMemo(
+      () => ({
+        close: () => host.close(term),
+        started: () => host.started(term),
+        handoff: () => host.handoff(id),
+        checkSkill: () => host.checkSkill(term),
+        typing: (cold: ColdInfo | null) => host.typing(id, cold),
+        review: (agent: string | null) => host.review(term, agent),
+        manageReviewers: (create: boolean) => host.manageReviewers(term, create),
+        addPrompt: () => host.addPrompt(id),
+        board: () => host.openBoard(id),
+        muteCacheAlert: () => host.muteCacheAlert(id),
+      }),
+      [host, term, id],
+    );
+    return (
+      <TerminalView
+        sessionId={id}
+        cwd={term.cwd}
+        isNew={term.isNew}
+        active={active}
+        onClose={on.close}
+        onStarted={on.started}
+        focus={focus}
+        onDismissSuggestion={host.dismissSuggestion}
+        suggestionActions={host.suggestionActions}
+        onHandoff={on.handoff}
+        onCheckSkill={checkSkill ? on.checkSkill : undefined}
+        lineage={lineage}
+        onOpenConversation={host.openConversation}
+        onTyping={on.typing}
+        onReview={review ? on.review : undefined}
+        onManageReviewers={on.manageReviewers}
+        onOpenReview={host.openReview}
+        onOpenReviewer={host.openReviewer}
+        onAddPrompt={on.addPrompt}
+        onBoard={board ? on.board : undefined}
+        sleepAfterMs={sleepAfterMs}
+        cacheAlertPercent={cacheAlertPercent}
+        onMuteCacheAlert={on.muteCacheAlert}
+        permissionCards={permissionCards}
+      />
+    );
+  },
+  (a, b) => {
+    const keys = Object.keys(a) as (keyof SlotProps)[];
+    return keys.every((k) => (k === "parent" || k === "successor" ? sameLink(a[k], b[k]) : a[k] === b[k]));
+  },
+);

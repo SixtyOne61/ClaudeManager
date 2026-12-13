@@ -4,7 +4,8 @@
 // mémorisé (`memo`) qui reçoit un projet ou une conversation intacte ne se redessine pas, et un
 // scan identique ne redessine rien du tout.
 //
-// - rescan()            relance le scan ; une réponse dépassée n'est pas appliquée
+// - rescan()            relance le scan ; une réponse dépassée n'est pas appliquée (ni la config
+//                        qu'il a modifiée, voir `ScanResult.config`)
 // - invalidateScans()   écarte les scans en cours (la config vient de changer ce qu'ils lisent)
 // - getScan()           résultat courant (null avant le premier scan)
 // - useScan()           résultat courant (composants React)
@@ -12,6 +13,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api, localizeScan, type ProjectInfo, type ScanResult, type SessionInfo, type WorktreeInfo } from "./api";
+import { setConfig } from "./configStore";
 import { onLanguageChange } from "./i18n";
 
 let current: ScanResult | null = null;
@@ -42,6 +44,7 @@ export async function rescan(): Promise<ScanResult> {
   const result = await api.scan();
   if (gen > settled) {
     settled = gen;
+    if (result.config) setConfig(result.config);
     setScan(result);
   }
   return result;

@@ -114,6 +114,8 @@ struct ScanResult {
     terminal: &'static str,
     claude_root: String,
     app_dir: String,
+    /// Config modifiée par ce scan (conversations disparues, projet désarchivé…), sinon absente.
+    config: Option<Config>,
 }
 
 /// Liste tous les projets et leurs conversations.
@@ -125,7 +127,7 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
     // Une nouvelle conversation lancée dans le terminal intégré n'a pas encore de fichier :
     // sa place dans une section est gardée tant que son terminal est ouvert.
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
-    prune_config(&state, &projects, &open);
+    let mut changed = prune_config(&state, &projects, &open);
     let cfg = state.config.lock().unwrap().clone();
     let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
 
@@ -142,12 +144,17 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
 
     // Un projet disparu de Claude Code emporte ses futurs prompts. Un dossier de projets
     // introuvable (scan vide) ne doit rien effacer.
-    if state.scanner.root().is_dir() {
-        let present: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
+    {
         let mut cfg = state.config.lock().unwrap();
-        if config::prune_pending_prompts(&mut cfg, &present) {
+        let mut dirty = config::wake_archived_projects(&mut cfg, projects.iter().map(|p| (p.key.as_str(), p.sessions.iter().map(|s| s.id.as_str()).collect())));
+        if state.scanner.root().is_dir() {
+            let present: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
+            dirty |= config::prune_pending_prompts(&mut cfg, &present);
+        }
+        if dirty {
             let _ = state.save_config(&cfg);
         }
+        changed |= dirty;
     }
 
     // Pour les projets créés depuis l'appli, le chemin choisi fait foi.
@@ -162,6 +169,7 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
         terminal: state.terminal.label(),
         claude_root: state.scanner.root().to_string_lossy().to_string(),
         app_dir: state.paths.app_dir.to_string_lossy().to_string(),
+        config: changed.then(|| state.config.lock().unwrap().clone()),
     }
 }
 
@@ -169,16 +177,18 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
 /// n'existent plus (ni sur le disque, ni dans les archives). Sans effet si le dossier
 /// des projets de Claude est introuvable : un scan vide ne doit rien effacer.
 /// `open` : conversations ouvertes dans le terminal intégré, conservées même sans fichier.
-fn prune_config(state: &AppState, projects: &[ProjectInfo], open: &[String]) {
+fn prune_config(state: &AppState, projects: &[ProjectInfo], open: &[String]) -> bool {
     if !state.scanner.root().is_dir() {
-        return;
+        return false;
     }
     let mut existing: HashSet<String> = projects.iter().flat_map(|p| p.sessions.iter().map(|s| s.id.clone())).collect();
     existing.extend(open.iter().cloned());
     let mut cfg = state.config.lock().unwrap();
-    if config::prune_conversations(&mut cfg, &existing) {
+    let changed = config::prune_conversations(&mut cfg, &existing);
+    if changed {
         let _ = state.save_config(&cfg);
     }
+    changed
 }
 
 /// Recherche plein texte dans les conversations d'un projet. Renvoie les ids trouvés.

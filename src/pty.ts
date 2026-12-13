@@ -11,9 +11,8 @@
 // Un terminal est repéré par une clé : l'identifiant de la conversation.
 // - ptyApi.resume(...)        lance `claude --resume <id>` (ou retrouve le terminal ouvert)
 // - ptyApi.newSession(...)    lance `claude --session-id <id>` (nouvelle conversation)
-// - startInNewWorktree(id, n) la nouvelle conversation démarrera avec `claude --worktree [n]`
-// - startAsFork(id, source)   la nouvelle conversation sera une copie de `source` (`--fork-session`)
-// - startWithName(id, name)   la nouvelle conversation démarrera avec `claude --name <name>`
+// - prepareNewSession(id, o)  options de lancement d'une nouvelle conversation (worktree, copie, nom)
+// - forgetNewSession(id)      oublie ces options (fichier apparu, conversation abandonnée)
 // - ptyApi.write(key, texte)  envoie du texte au terminal (frappes, message à envoyer)
 // - isTerminalRunning(key)    vrai si `claude` tourne dans le terminal de la conversation
 // - subscribePty(key, ...)    reçoit la sortie et la fin de `claude` pour cette clé
@@ -115,39 +114,26 @@ export async function resumeInTerminal(sessionId: string, cwd: string, cols: num
 }
 
 /**
- * Nouvelles conversations à démarrer dans un nouveau worktree : identifiant → nom du worktree
- * (vide = nom choisi par Claude Code). Renseigné à la création de la conversation, lu au
- * lancement du terminal ; gardé pour une relance avant le premier message.
+ * Options de lancement d'une nouvelle conversation créée par l'app. `worktree` : nom du nouveau
+ * worktree (`claude --worktree [nom]`, vide = nom choisi par Claude Code) ; `forkOf` :
+ * conversation dupliquée (`--fork-session`) ; `name` : `claude --name`. Lues à chaque lancement
+ * du terminal (une relance avant le premier message les réutilise) ; le backend les ignore dès
+ * que le fichier existe.
  */
-const newWorktrees = new Map<string, string>();
-
-/** La prochaine ouverture de cette nouvelle conversation se fera dans un nouveau worktree. */
-export function startInNewWorktree(sessionId: string, name: string) {
-  newWorktrees.set(sessionId, name);
+export interface NewSessionOptions {
+  worktree?: string;
+  forkOf?: string;
+  name?: string;
 }
 
-/**
- * Copies de conversations à démarrer (« Dupliquer ») : identifiant de la copie → conversation
- * d'origine. Renseigné à la création, lu au lancement du terminal ; gardé pour une relance
- * avant que la copie ait son fichier (le backend passe alors à `--resume`).
- */
-const forkSources = new Map<string, string>();
+const newSessions = new Map<string, NewSessionOptions>();
 
-/** La prochaine ouverture de cette nouvelle conversation fera une copie de `sourceId`. */
-export function startAsFork(sessionId: string, sourceId: string) {
-  forkSources.set(sessionId, sourceId);
+export function prepareNewSession(sessionId: string, opts: NewSessionOptions) {
+  if (opts.worktree !== undefined || opts.forkOf || opts.name) newSessions.set(sessionId, opts);
 }
 
-/**
- * Nouvelles conversations nommées par l'app (`claude --name`, par exemple un ticket du
- * Chantier) : identifiant → nom. Lu au lancement du terminal ; le backend ne le passe qu'avant
- * le premier message.
- */
-const newNames = new Map<string, string>();
-
-/** La prochaine ouverture de cette nouvelle conversation lui donnera ce nom. */
-export function startWithName(sessionId: string, name: string) {
-  newNames.set(sessionId, name);
+export function forgetNewSession(sessionId: string) {
+  newSessions.delete(sessionId);
 }
 
 /** Caractères admis dans un nom de worktree (même règle que `validate_worktree_name` côté Rust). */
@@ -162,7 +148,8 @@ export function worktreeNameError(name: string): string | null {
 
 /** Lance une nouvelle conversation dont l'app a choisi l'identifiant (ou la reprend si elle a déjà un fichier). */
 export async function newSessionInTerminal(sessionId: string, cwd: string, cols: number, rows: number): Promise<PtyInfo> {
-  const info = await ptyApi.newSession(sessionId, cwd, cols, rows, newWorktrees.get(sessionId), undefined, forkSources.get(sessionId), newNames.get(sessionId));
+  const o = newSessions.get(sessionId);
+  const info = await ptyApi.newSession(sessionId, cwd, cols, rows, o?.worktree, undefined, o?.forkOf, o?.name);
   running.add(info.key);
   return info;
 }

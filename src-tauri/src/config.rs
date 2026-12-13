@@ -629,6 +629,25 @@ pub fn prune_pending_prompts(cfg: &mut Config, present: &HashSet<String>) -> boo
     changed
 }
 
+/// Un projet archivé où une nouvelle conversation est apparue (Claude Desktop, terminal externe)
+/// revient dans la barre latérale ; ses conversations archivées restent dans les archives.
+/// `sessions` : identifiants des conversations listées par projet. Une conversation archivée
+/// (avec le projet ou seule) ne compte pas : un scan lu avant l'archivage la montre encore.
+/// Renvoie `true` si quelque chose a changé.
+pub fn wake_archived_projects<'a>(cfg: &mut Config, sessions: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>) -> bool {
+    let archived: HashSet<String> = cfg.archives.iter().map(|a| a.session_id.clone()).collect();
+    let mut changed = false;
+    for (key, ids) in sessions {
+        let Some(prefs) = cfg.projects.get_mut(key) else { continue };
+        let Some(archive) = &prefs.archived else { continue };
+        if ids.iter().any(|id| !archived.contains(*id) && !archive.session_ids.iter().any(|x| x == id)) {
+            prefs.archived = None;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// Clé du projet archivé auquel appartient une conversation archivée avec lui.
 pub fn archived_project_of(cfg: &Config, session_id: &str) -> Option<String> {
     cfg.projects
@@ -868,6 +887,19 @@ mod tests {
         assert_eq!(s.parent_id, None);
         assert_eq!(back.projects["C--p"].sections[1].parent_id.as_deref(), Some("sec"));
         assert_eq!(back.conversations["a"].color.as_deref(), Some("#dc2626"));
+    }
+
+    #[test]
+    fn wake_archived_projects_only_for_new_conversations() {
+        let mut cfg = Config::default();
+        cfg.projects.entry("p".into()).or_default().archived = Some(ProjectArchive { archived_at: 1, session_ids: vec!["a".into()] });
+        cfg.archives.push(serde_json::from_value(serde_json::json!({"sessionId":"b","projectKey":"p","title":"T","archivedAt":1,"originalFile":"o","archivedFile":"x"})).unwrap());
+        // Scan lu avant l'archivage : seulement des conversations archivées.
+        assert!(!wake_archived_projects(&mut cfg, [("p", vec!["a", "b"])]));
+        assert!(cfg.projects["p"].archived.is_some());
+        assert!(!wake_archived_projects(&mut cfg, [("autre", vec!["c"])]));
+        assert!(wake_archived_projects(&mut cfg, [("p", vec!["a", "c"])]));
+        assert!(cfg.projects["p"].archived.is_none());
     }
 
     #[test]

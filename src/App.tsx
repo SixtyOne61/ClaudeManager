@@ -1,8 +1,7 @@
 // Composant racine : charge les données, garde la configuration et relie les vues au backend.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { X } from "lucide-react";
 import { ARCHIVE_PURGE_INTERVAL_MS, archiveTrashDays } from "./archivePurge";
 import {
   api,
@@ -26,16 +25,19 @@ import { Sidebar, type Selection } from "./components/Sidebar";
 import { ProjectView } from "./components/ProjectView";
 import { ArchivesView } from "./components/ArchivesView";
 import { UsageView } from "./components/UsageView";
-import { GlobalSearch, type SearchFocus } from "./components/GlobalSearch";
+import { GlobalSearch } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { modKey, newId, projectShown, worktreePath } from "./util";
 import { baseName, projectName, relativeDate } from "./format";
-import { TerminalStack, TerminalTabBar, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
+import { TerminalStack, TerminalTabBar, type ConversationHost, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
+import { Toasts } from "./components/Toasts";
+import { showError, toast } from "./toasts";
+import { initialView, shownSelection, viewReducer, type TabOwner } from "./view";
 import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { isTerminalRunning, killTerminal, ptyApi, startAsFork, startInNewWorktree, startWithName, worktreeNameError } from "./pty";
+import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -51,6 +53,7 @@ import {
   isRuleEnabled,
   muteCacheAlert,
   noteTyping,
+  type ColdInfo,
   type Suggestion,
 } from "./suggestions";
 import { SettingsDialog, type SettingsTab } from "./components/Settings";
@@ -139,13 +142,28 @@ type DialogState =
   | { kind: "worktreeOffer"; projectKey: string; path: string; sectionId: string | null; count: number; prompt?: PendingPrompt }
   | null;
 
+/**
+ * Nouvelle conversation lancée par l'app dont le fichier n'existe pas encore : affichée tout de
+ * suite dans son projet (titre provisoire), puis rangée une fois `claude` démarré (`place` et
+ * `hubId` sont alors consommés). Oubliée quand son fichier apparaît ou qu'elle est abandonnée.
+ */
+interface PendingLaunch {
+  session: SessionInfo;
+  /** Section où la ranger (`after` : copie, juste après l'originale ; `ticket` : ticket du Chantier à lier, voir links.ts). */
+  place: { sectionId: string | null; after?: string; ticket?: string } | null;
+  /** Hub où la ranger comme exécutant (« + Exécutant »). */
+  hubId?: string;
+}
+
 export default function App() {
   // Changement de langue : toute l'interface se redessine.
   useLanguage();
   // Projets et conversations : store à part (src/scanStore.ts), objets inchangés conservés.
   const scan = useScan();
   const config = useConfig();
-  const [selection, setSelection] = useState<Selection>(null);
+  // Zone principale : vue sélectionnée, recherche et onglet affiché (voir src/view.ts).
+  const [view, dispatch] = useReducer(viewReducer, initialView);
+  const { searchOpen, focus: searchFocus, activeTab: activeTerminal } = view;
 
   // Langue de l'interface (voir src/i18n/translate.ts) : chargée au démarrage et à chaque choix
   // dans les réglages ; jamais choisie, celle du système si l'app la livre (anglais), sinon le
@@ -165,71 +183,44 @@ export default function App() {
   }, [languageCode, configLoaded]);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [loading, setLoading] = useState(false);
-  const [toasts, setToasts] = useState<{ id: number; text: string; error?: boolean }[]>([]);
-  const toastId = useRef(0);
-  // Recherche globale : vue ouverte, texte cherché (gardé au retour) et dernier résultat ouvert.
-  const [searchOpen, setSearchOpen] = useState(false);
+  // Recherche globale : texte cherché, gardé au retour.
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchFocus, setSearchFocus] = useState<SearchFocus | null>(null);
 
-  // Ctrl+Maj+F (⌘+Maj+F sur Mac) ouvre la recherche globale.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setActiveTerminal(null);
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  // Palette de commandes (Ctrl+K, ⌘K sur Mac ; voir src/components/CommandPalette.tsx). Écoutée
-  // à la capture, pour passer avant le terminal intégré. Pas d'ouverture par-dessus une boîte
-  // de dialogue. Seule l'ouverture redessine l'app : la frappe reste dans la palette.
+  // Raccourcis, jamais par-dessus une boîte de dialogue : Ctrl+Maj+F (⌘+Maj+F sur Mac) ouvre la
+  // recherche globale, Ctrl+K (⌘K) la palette de commandes (voir src/components/CommandPalette.tsx).
+  // Écoutés à la capture, pour passer avant le terminal intégré. Seule l'ouverture de la palette
+  // redessine l'app : la frappe reste dans la palette.
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const dialogOpen = useRef(false);
+  const dialogOpen = dialog !== null;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (e.shiftKey && key === "f") {
+        e.preventDefault();
+        if (!dialogOpen) dispatch({ type: "openSearch" });
+      } else if (!e.shiftKey && key === "k") {
         e.preventDefault();
         e.stopPropagation();
-        setPaletteOpen((open) => !open && !dialogOpen.current);
+        setPaletteOpen((open) => !open && !dialogOpen);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [dialogOpen]);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
-  // Terminal intégré : conversations ouvertes (onglets) et onglet affiché (null = vue projet).
+  // Terminal intégré : conversations ouvertes (onglets).
   const [terminals, setTerminals] = useState<OpenTerminal[]>([]);
-  const [activeTerminal, setActiveTerminal] = useState<string | null>(null);
-  // Nouvelles conversations lancées dans le terminal intégré dont le fichier n'existe pas
-  // encore : affichées tout de suite dans leur projet, avec un titre provisoire.
-  const [pending, setPending] = useState<SessionInfo[]>([]);
-  /**
-   * Section où ranger une nouvelle conversation, une fois `claude` démarré (`after` : copie,
-   * juste après l'originale ; `ticket` : ticket du Chantier auquel la lier, voir links.ts).
-   */
-  const placeIn = useRef(new Map<string, { projectKey: string; sectionId: string | null; after?: string; ticket?: string }>());
+  /** Nouvelles conversations sans fichier, par identifiant (voir `PendingLaunch`). */
+  const [launches, setLaunches] = useState<ReadonlyMap<string, PendingLaunch>>(() => new Map());
   /** Copies faites par « Dupliquer » dans cette session de l'app (voir src/duplicate.ts). */
   const [copies, setCopies] = useState<ReadonlyMap<string, CopyInfo>>(() => new Map());
   const copyTitles = useRef<CopyTitleCache>(new Map());
-  /** Hub où ranger un nouvel exécutant (« + Exécutant »), une fois `claude` démarré. */
-  const joinHub = useRef(new Map<string, string>());
   /** Moment où l'app a fermé son propre terminal pour une conversation (voir ticket 09). */
   const releasedAt = useRef(new Map<string, number>());
   /** Conversations en cours d'ouverture (vérification « ouverte ailleurs » en attente). */
   const opening = useRef(new Set<string>());
-
-  const toast = useCallback((text: string, error = false) => {
-    const id = ++toastId.current;
-    setToasts((t) => [...t, { id, text, error }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), error ? 8000 : 3500);
-  }, []);
-  const showError = useCallback((e: unknown) => toast(errorMessage(e), true), [toast]);
 
   /** Relit les projets et conversations (rapide grâce au cache du backend). */
   const refresh = useCallback(async () => {
@@ -241,7 +232,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [showError]);
+  }, []);
 
   // Chargement initial + rafraîchissement automatique quand Claude Code écrit une session.
   useEffect(() => {
@@ -253,10 +244,10 @@ export default function App() {
     return () => {
       unlisten.then((f) => f());
     };
-  }, [refresh, showError]);
+  }, [refresh]);
 
   /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
-  const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), [showError]);
+  const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), []);
 
   /** Futurs prompts en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
   const [promptRuns, setPromptRuns] = useState<Record<string, PromptRun>>({});
@@ -330,37 +321,51 @@ export default function App() {
     purge();
     const timer = setInterval(purge, ARCHIVE_PURGE_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [trashDays, toast, showError]);
+  }, [trashDays]);
 
   /** Identifiants des conversations qui ont un fichier. */
   const knownIds = useMemo(() => new Set((scan?.projects ?? []).flatMap((p) => p.sessions.map((s) => s.id))), [scan]);
 
-  // Projets, avec en tête les nouvelles conversations qui n'ont pas encore de fichier. Mêmes
-  // projets qu'avant (le scan garde les objets inchangés) : la même Map, pour les composants
-  // mémorisés.
+  // Le fichier d'une nouvelle conversation est apparu : son vrai titre prend le relais, ses
+  // options de lancement ne servent plus.
+  useEffect(() => {
+    const found = [...launches.keys()].filter((id) => knownIds.has(id));
+    if (found.length === 0) return;
+    found.forEach(forgetNewSession);
+    setLaunches((m) => new Map([...m].filter(([id]) => !knownIds.has(id))));
+  }, [knownIds, launches]);
+
+  // Projets, avec en tête les nouvelles conversations qui n'ont pas encore de fichier, et les
+  // copies (« Dupliquer ») juste sous leur originale, titrées « (copie) » (voir src/duplicate.ts).
+  // Un projet du scan inchangé, avec les mêmes conversations ajoutées, garde l'objet construit
+  // au rendu précédent ; rien d'inchangé : la même Map (composants mémorisés).
+  const built = useRef(new Map<ProjectInfo, ProjectInfo>());
   const projectsRef = useRef(new Map<string, ProjectInfo>());
-  // Les copies (« Dupliquer ») sont placées juste sous leur originale et titrées « (copie) »
-  // (voir src/duplicate.ts).
   const projects = useMemo(() => {
-    const map = new Map((scan?.projects ?? []).map((p) => [p.key, p]));
-    const prev = projectsRef.current;
     const added = new Map<string, SessionInfo[]>();
-    for (const s of pending) {
-      if (!map.has(s.projectKey) || knownIds.has(s.id)) continue;
-      added.set(s.projectKey, [...(added.get(s.projectKey) ?? []), s]);
+    for (const { session: s } of launches.values()) {
+      if (!knownIds.has(s.id)) added.set(s.projectKey, [s, ...(added.get(s.projectKey) ?? [])]);
     }
-    for (const p of map.values()) {
+    const prevBuilt = built.current;
+    built.current = new Map();
+    const map = new Map<string, ProjectInfo>();
+    for (const p of scan?.projects ?? []) {
       const extra = added.get(p.key);
-      const sessions = arrangeCopies(extra ? [...extra.reverse(), ...p.sessions] : p.sessions, copies, copyTitles.current);
-      if (sessions === p.sessions) continue;
-      // Projet avec une nouvelle conversation ou une copie : l'objet construit au rendu précédent s'il est équivalent.
-      const old = prev.get(p.key);
-      const same = old && old.sessions.length === sessions.length && old.sessions.every((x, i) => x === sessions[i]) && old.key === p.key && old.path === p.path && old.exists === p.exists && old.isTemp === p.isTemp && old.lastActivity === p.lastActivity;
-      map.set(p.key, same ? old : { ...p, sessions });
+      const sessions = arrangeCopies(extra ? [...extra, ...p.sessions] : p.sessions, copies, copyTitles.current);
+      if (sessions === p.sessions) {
+        map.set(p.key, p);
+        continue;
+      }
+      const old = prevBuilt.get(p);
+      const same = old && old.sessions.length === sessions.length && old.sessions.every((x, i) => x === sessions[i]);
+      const out = same ? old : { ...p, sessions };
+      built.current.set(p, out);
+      map.set(p.key, out);
     }
+    const prev = projectsRef.current;
     const unchanged = map.size === prev.size && [...map].every(([k, v]) => prev.get(k) === v);
     return unchanged ? prev : map;
-  }, [scan, pending, knownIds, copies]);
+  }, [scan, launches, knownIds, copies]);
   projectsRef.current = projects;
 
   /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
@@ -373,140 +378,136 @@ export default function App() {
   };
 
   // Projets qui ont un chantier (`.scratch/` avec un lot) : icône dans la barre latérale, entrée
-  // du menu du projet et de la palette. Relu à chaque scan ; rien quand le module est désactivé.
+  // du menu du projet et de la palette. Relu quand la liste des dossiers de projet change ; rien
+  // quand le module est désactivé.
   const boardEnabled = chantierEnabled(config);
   const [boardProjects, setBoardProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const projectDirs = JSON.stringify((scan?.projects ?? []).filter((p) => p.path && p.exists).map((p) => [p.key, p.path]));
   useEffect(() => {
-    const withPath = (scan?.projects ?? []).filter((p) => p.path && p.exists);
+    const withPath: [string, string][] = JSON.parse(projectDirs);
     if (!boardEnabled || withPath.length === 0) {
       setBoardProjects((prev) => (prev.size === 0 ? prev : new Set()));
       return;
     }
     let alive = true;
     api
-      .chantierProjects(withPath.map((p) => p.path!))
+      .chantierProjects(withPath.map(([, path]) => path))
       .then((paths) => {
         if (!alive) return;
         const found = new Set(paths);
-        const keys = new Set(withPath.filter((p) => found.has(p.path!)).map((p) => p.key));
+        const keys = new Set(withPath.filter(([, path]) => found.has(path)).map(([key]) => key));
         setBoardProjects((prev) => (prev.size === keys.size && [...keys].every((k) => prev.has(k)) ? prev : keys));
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [scan, boardEnabled]);
-  // Module désactivé : la vue Chantier affichée laisse place au projet.
-  useEffect(() => {
-    if (!boardEnabled) setSelection((sel) => (sel?.kind === "chantier" ? { kind: "project", key: sel.key } : sel));
-  }, [boardEnabled]);
+  }, [projectDirs, boardEnabled]);
 
-  // Le fichier d'une nouvelle conversation est apparu : son vrai titre prend le relais.
-  useEffect(() => {
-    setPending((ps) => (ps.some((s) => knownIds.has(s.id)) ? ps.filter((s) => !knownIds.has(s.id)) : ps));
-  }, [knownIds]);
-
-  // Un projet archivé où une nouvelle conversation est apparue (Claude Desktop, terminal
-  // externe) revient dans la barre latérale ; ses conversations archivées y restent.
-  useEffect(() => {
-    if (!scan || !config) return;
-    const awake = scan.projects.filter((p) => config.projects[p.key]?.archived && p.sessions.length > 0).map((p) => p.key);
-    if (awake.length === 0) return;
-    updateConfig((c) => ({
-      ...c,
-      projects: Object.fromEntries(Object.entries(c.projects).map(([k, v]) => [k, awake.includes(k) ? { ...v, archived: null } : v])),
-    }));
-  }, [scan, config, updateConfig]);
-
-  // Sélectionne par défaut le projet le plus récemment actif.
+  // Vue affichée (voir `shownSelection`) ; rien : le projet le plus récemment actif.
+  const hubIds = useMemo(() => new Set(config ? activeHubs(config).map((h) => h.id) : []), [config]);
+  const selection = shownSelection(view.selection, boardEnabled, hubIds);
   useEffect(() => {
     if (selection || !scan || !config) return;
     const first = [...scan.projects]
       .filter((p) => !p.isTemp && !config.projects[p.key]?.archived)
       .sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""))[0];
-    if (first) setSelection({ kind: "project", key: first.key });
+    if (first) dispatch({ type: "select", selection: { kind: "project", key: first.key } });
   }, [scan, config, selection]);
 
-  // Changer d'onglet de conversation : le projet sélectionné (surligné dans la barre latérale,
-  // affiché au retour sur « Projets ») devient celui de la conversation.
-  // Un hub sélectionné reste sélectionné quand on ouvre l'une de ses conversations : l'onglet
-  // « Projets » y ramène.
-  useEffect(() => {
-    if (activeTerminal === null) return;
-    const key = findSession(activeTerminal)?.p.key;
-    if (!key) return;
-    setSelection((sel) => {
-      if ((sel?.kind === "project" || sel?.kind === "chantier") && sel.key === key) return sel;
-      if (sel?.kind === "hub" && config?.hubs.some((h) => h.id === sel.id && h.members.some((m) => m.conversationId === activeTerminal))) return sel;
-      return { kind: "project", key };
-    });
-  }, [activeTerminal, projects, config]);
-
-  // Un hub supprimé ou archivé n'est plus affiché.
-  useEffect(() => {
-    if (!config) return;
-    setSelection((sel) => (sel?.kind === "hub" && !activeHubs(config).some((h) => h.id === sel.id) ? null : sel));
-  }, [config]);
+  // Fonctions stables passées à la barre latérale, à la vue projet et aux terminaux (mémorisés),
+  // et aux abonnements créés une fois : elles appellent toujours la version du dernier rendu
+  // (voir src/useStable.ts).
+  const stable = useStable();
 
   // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre. Review de la file du
   // Chantier : pas de fenêtre ; approuvée, son reviewer (déjà arrêté par la boucle) perd son onglet.
-  const closeReviewerTabRef = useRef<(reviewerId: string) => void>(() => {});
-  useEffect(
-    () =>
-      onLoopFinished((authorId, reason, review) => {
-        if (opensDiffWindow(review)) return void openReviewWindow(authorId).catch(showError);
-        if (reason === "approved" && review) closeReviewerTabRef.current(review.reviewerId);
-      }),
-    [showError],
-  );
+  useEffect(() => {
+    const closeReviewerTab = stable.get<(reviewerId: string) => void>("closeReviewerTab");
+    return onLoopFinished((authorId, reason, review) => {
+      if (opensDiffWindow(review)) return void openReviewWindow(authorId).catch(showError);
+      if (reason === "approved" && review) closeReviewerTab(review.reviewerId);
+    });
+  }, [stable]);
   // Boucles d'une session précédente, et « Repasser par le reviewer » demandé depuis une
   // fenêtre de diff (la boucle tourne dans la fenêtre principale, qui verrouille la saisie).
   useEffect(() => {
     void recoverOrphanLoops();
     const off = listen<string>(EVT_REVIEW_RESUME, (e) => void resumeReview(e.payload).catch(showError));
     return () => void off.then((f) => f());
-  }, [showError]);
-  // Review approuvée (poussée ou soumise) : archivage du reviewer, défini plus bas.
-  const archiveReviewerRef = useRef<(reviewerId: string) => Promise<void>>(async () => {});
+  }, []);
+  // Review approuvée (poussée ou soumise) : archivage du reviewer.
   useEffect(() => {
+    const archiveReviewer = stable.get<(reviewerId: string) => Promise<void>>("archiveReviewer");
     const off = listen<{ authorId: string; reviewerId: string }>(EVT_REVIEW_APPROVED, (e) =>
-      void archiveReviewerRef.current(e.payload.reviewerId).catch(showError),
+      void archiveReviewer(e.payload.reviewerId)?.catch(showError),
     );
     return () => void off.then((f) => f());
-  }, [showError]);
+  }, [stable]);
 
   // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
-  const notifyTarget = useRef<NotifyTarget | null>(null);
-  useEffect(() => startNotifications(() => notifyTarget.current), []);
+  useEffect(() => {
+    const target = stable.get<() => NotifyTarget>("notifyTarget");
+    return startNotifications(() => target() ?? null);
+  }, [stable]);
 
   // Files de tickets du Chantier (voir src/modules/chantier/queueRunner.ts) : suivies au niveau
   // de l'app, vue Chantier ouverte ou non. `useQueues` fait redessiner l'app quand une file
   // change (la conversation du ticket en cours n'est jamais mise en veille).
   useQueues();
-  const queueHost = useRef<QueueHost | null>(null);
-  useEffect(
-    () =>
-      startQueueRunner({
-        config: getConfig,
-        projectPath: (key) => queueHost.current?.projectPath(key) ?? null,
-        projectName: (key) => queueHost.current?.projectName(key) ?? key,
-        launch: (key, path, prompt, started) => queueHost.current?.launch(key, path, prompt, started) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
-        applyConfig: (cfg) => queueHost.current?.applyConfig(cfg),
-      }),
-    [],
-  );
+  useEffect(() => {
+    const launch = stable.get<QueueHost["launch"]>("queue.launch");
+    return startQueueRunner({
+      config: getConfig,
+      projectPath: (key) => projectsRef.current.get(key)?.path ?? null,
+      projectName: (key) => {
+        const p = projectsRef.current.get(key);
+        const cfg = getConfig();
+        return p && cfg ? projectName(p, cfg) : key;
+      },
+      launch: (key, path, prompt, started) => launch(key, path, prompt, started) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
+      applyConfig: setConfig,
+    });
+  }, [stable]);
 
-  // Fonctions stables passées à la barre latérale et à la vue projet (mémorisées) : elles
-  // appellent toujours la version du dernier rendu (voir src/useStable.ts).
-  const stable = useStable();
+  /** Actions des conversations ouvertes (terminaux), un seul objet stable. */
+  const host = useMemo<ConversationHost>(() => {
+    const get = stable.get;
+    return {
+      close: get("host.close"),
+      started: get("host.started"),
+      dismissSuggestion: get("host.dismissSuggestion"),
+      suggestionActions: { [ACTION_HUB]: { run: get("host.acceptHub") } },
+      handoff: get("host.handoff"),
+      checkSkill: get("host.checkSkill"),
+      openConversation: get("host.openConversation"),
+      typing: get("host.typing"),
+      review: async (term, agent) => get<ConversationHost["review"]>("host.review")(term, agent),
+      manageReviewers: get("host.manageReviewers"),
+      openReview: get("host.openReview"),
+      openReviewer: get("host.openReviewer"),
+      addPrompt: get("host.addPrompt"),
+      openBoard: get("host.openBoard"),
+      muteCacheAlert: get("host.muteCacheAlert"),
+    };
+  }, [stable]);
 
   if (!config || !scan) {
     return <div className="loading-screen">{t("app.loading")}</div>;
   }
 
   const selectedProject = selection?.kind === "project" ? projects.get(selection.key) : undefined;
-  const boardProject = selection?.kind === "chantier" && boardEnabled ? projects.get(selection.key) : undefined;
-  dialogOpen.current = dialog !== null;
+  const boardProject = selection?.kind === "chantier" ? projects.get(selection.key) : undefined;
+
+  /** Où est la conversation d'un onglet, pour que la sélection la suive (voir src/view.ts). */
+  const ownerOf = (id: string): TabOwner | null => {
+    const key = findSession(id)?.p.key;
+    return key ? { projectKey: key, hubIds: config.hubs.filter((h) => h.members.some((m) => m.conversationId === id)).map((h) => h.id) } : null;
+  };
+  /** Affiche un onglet (null : la vue sélectionnée, « Projets »). */
+  const showTab = (id: string | null, owner = ownerOf(id ?? activeTerminal ?? "")) => dispatch({ type: "tab", id, owner });
+  /** Affiche une vue de la zone principale (projet, hub, archives, usage, Chantier). */
+  const selectView = (selection: Selection) => dispatch({ type: "show", selection });
 
   const setProjectPref = (key: string, patch: Partial<Config["projects"][string]>) =>
     updateConfig((c) => ({ ...c, projects: { ...c.projects, [key]: { ...c.projects[key], ...patch } } }));
@@ -537,7 +538,7 @@ export default function App() {
         categories: c.categories.map((cat) => ({ ...cat, projectKeys: cat.projectKeys.filter((k) => k !== p.key) })),
       };
     }).then(refresh);
-    setSelection(null);
+    dispatch({ type: "deselectProject", key: p.key });
   };
 
   const launch = (path: string | null, sessionId?: string) => {
@@ -563,7 +564,7 @@ export default function App() {
       releasedAt.current.set(s.id, Date.now());
     }
     if (terminals.some((t) => t.sessionId === s.id)) {
-      setActiveTerminal(s.id);
+      showTab(s.id);
       return;
     }
     if (opening.current.has(s.id)) return; // double clic : une seule vérification
@@ -583,7 +584,7 @@ export default function App() {
     }
     opening.current.delete(s.id);
     setTerminals((ts) => (ts.some((t) => t.sessionId === s.id) ? ts : [...ts, { sessionId: s.id, cwd, title: s.title }]));
-    setActiveTerminal(s.id);
+    showTab(s.id);
   };
 
   /**
@@ -593,29 +594,26 @@ export default function App() {
    * `opts.title` : titre provisoire ; `opts.inWorktree` : worktree existant dans lequel elle
    * tourne (`path` est alors son dossier) ; `opts.copyOf` : conversation dupliquée (copie
    * lancée avec `--fork-session`, rangée juste après elle) ; `opts.name` : nom donné à la
-   * conversation (`claude --name`, par exemple un ticket du Chantier), aussi titre provisoire.
-   * Renvoie son identifiant.
+   * conversation (`claude --name`, par exemple un ticket du Chantier), aussi titre provisoire ;
+   * `opts.ticket` : ticket du Chantier auquel la lier ; `opts.hubId` : hub où la ranger comme
+   * exécutant. Renvoie son identifiant.
    */
   const startNewConversation = (
     projectKey: string,
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string },
   ): string | null => {
     if (!path) return null;
     const id = newId();
     const title = opts?.name || opts?.title || newConversationTitle();
-    if (opts?.name) startWithName(id, opts.name);
     const now = new Date();
     const source = opts?.copyOf;
-    if (source) {
-      startAsFork(id, source.id);
-      setCopies((m) => new Map(m).set(id, { sourceId: source.id, sourceTitle: source.title, title }));
-    }
+    prepareNewSession(id, { worktree, forkOf: source?.id, name: opts?.name });
+    if (source) setCopies((m) => new Map(m).set(id, { sourceId: source.id, sourceTitle: source.title, title }));
     // Dans un nouveau worktree (`worktree` défini, vide = nom choisi par Claude Code) :
     // badge « worktree » tout de suite ; le vrai chemin arrive avec le fichier (ticket 08).
-    if (worktree !== undefined) startInNewWorktree(id, worktree);
     const wtName = worktree?.trim();
     const session: SessionInfo = {
       id,
@@ -641,11 +639,11 @@ export default function App() {
               exists: true,
             },
     };
-    placeIn.current.set(id, { projectKey, sectionId, after: source?.id });
-    setPending((ps) => [...ps, session]);
+    const place = source || sectionId || opts?.ticket ? { sectionId, after: source?.id, ticket: opts?.ticket } : null;
+    setLaunches((m) => new Map(m).set(id, { session, place, hubId: opts?.hubId }));
     setTerminals((ts) => [...ts, { sessionId: id, cwd: path, title, isNew: true }]);
     // En arrière-plan (ticket lancé par la file du Chantier) : l'onglet s'ouvre sans prendre le focus.
-    if (!opts?.background) setActiveTerminal(id);
+    if (!opts?.background) showTab(id, { projectKey, hubIds: opts?.hubId ? [opts.hubId] : [] });
     return id;
   };
 
@@ -701,10 +699,8 @@ export default function App() {
    * Prompt venu d'un ticket du Chantier : la conversation sera liée au ticket une fois `claude` démarré.
    */
   const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
-    const id = startNewConversation(projectKey, path, sectionId, worktree, prompt?.name ? { name: prompt.name } : undefined);
+    const id = startNewConversation(projectKey, path, sectionId, worktree, { name: prompt?.name || undefined, ticket: prompt?.chantier?.ticket });
     if (!prompt) return;
-    const place = id ? placeIn.current.get(id) : undefined;
-    if (place && prompt.chantier) place.ticket = prompt.chantier.ticket;
     if (id) sendPendingPrompt(id, projectKey, prompt);
     else setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
   };
@@ -743,23 +739,12 @@ export default function App() {
       updateConfig((c) => lotSection(c, projectKey, chantier.lot, chantier.lotTitle).config);
       sectionId = lotSection(getConfig()!, projectKey, chantier.lot, chantier.lotTitle).sectionId;
     }
-    const id = startNewConversation(projectKey, path, sectionId, undefined, { name: prompt.name || undefined, background: true });
+    const id = startNewConversation(projectKey, path, sectionId, undefined, { name: prompt.name || undefined, background: true, ticket: chantier?.ticket });
     if (!id) return t("pendingPrompts.error.noFolder");
-    const place = placeIn.current.get(id);
-    if (place && prompt.chantier) place.ticket = prompt.chantier.ticket;
     started(id);
     return (await sendWhenReady(id, prompt.text)) ? null : t("pendingPrompts.error.notStarted");
   };
-  queueHost.current = {
-    config: getConfig,
-    projectPath: (key) => projects.get(key)?.path ?? null,
-    projectName: (key) => {
-      const p = projects.get(key);
-      return p && config ? projectName(p, config) : key;
-    },
-    launch: launchQueuedTicket,
-    applyConfig: setConfig,
-  };
+  stable.fn("queue.launch", launchQueuedTicket);
 
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
     if (await sendWhenReady(sessionId, prompt.text)) {
@@ -775,24 +760,22 @@ export default function App() {
    * ticket si elle vient du Chantier. Fait après le lancement, pour que le backend garde sa
    * place (terminal ouvert) même sans fichier.
    */
-  const terminalStarted = (t: OpenTerminal) => {
+  const terminalStarted = (term: OpenTerminal) => {
+    const launch = launches.get(term.sessionId);
+    if (!launch || (!launch.place && !launch.hubId)) return;
+    const id = term.sessionId;
+    const { place, hubId, session } = launch;
+    setLaunches((m) => (m.has(id) ? new Map(m).set(id, { session, place: null }) : m));
     // Nouvel exécutant : rangé dans son hub une fois son terminal ouvert (sans fichier, il
     // serait sinon retiré du hub au scan suivant).
-    const hubId = joinHub.current.get(t.sessionId);
-    if (hubId) {
-      joinHub.current.delete(t.sessionId);
-      api.hubSetMember(hubId, t.sessionId, "executant").then(setConfig).catch(showError);
-    }
-    const place = placeIn.current.get(t.sessionId);
+    if (hubId) api.hubSetMember(hubId, id, "executant").then(setConfig).catch(showError);
     if (!place) return;
-    placeIn.current.delete(t.sessionId);
-    const { projectKey, sectionId, after, ticket } = place;
-    if (!after && !sectionId && !ticket) return;
+    const { sectionId, after, ticket } = place;
     updateConfig((c) => {
       let next = c;
-      if (after) next = putConversationAfter(next, projectKey, after, t.sessionId);
-      else if (sectionId) next = putConversationInSection(next, projectKey, sectionId, t.sessionId);
-      if (ticket) next = linkConversation(next, projectKey, ticket, t.sessionId);
+      if (after) next = putConversationAfter(next, session.projectKey, after, id);
+      else if (sectionId) next = putConversationInSection(next, session.projectKey, sectionId, id);
+      if (ticket) next = linkConversation(next, session.projectKey, ticket, id);
       return next;
     });
   };
@@ -802,9 +785,12 @@ export default function App() {
     const fresh = await rescan().catch(() => null);
     if (!fresh) return;
     if (fresh.projects.some((p) => p.sessions.some((s) => s.id === id))) return;
-    placeIn.current.delete(id);
-    joinHub.current.delete(id);
-    setPending((ps) => ps.filter((s) => s.id !== id));
+    forgetNewSession(id);
+    setLaunches((m) => {
+      const next = new Map(m);
+      next.delete(id);
+      return next;
+    });
     updateConfig((c) => unlinkConversation(putConversationInSection(c, "", null, id), id));
   };
 
@@ -829,7 +815,7 @@ export default function App() {
     await killTerminal(tab.sessionId).catch(() => {});
     releasedAt.current.set(tab.sessionId, Date.now());
     dropTab(tab.sessionId);
-    setActiveTerminal((a) => (a === tab.sessionId ? null : a));
+    dispatch({ type: "tabClosed", id: tab.sessionId });
     if (tab.isNew) await dropIfEmpty(tab.sessionId);
   };
 
@@ -849,7 +835,7 @@ export default function App() {
       return;
     }
     dropTab(tab.sessionId);
-    setActiveTerminal((a) => (a === tab.sessionId ? null : a));
+    dispatch({ type: "tabClosed", id: tab.sessionId });
     runAnalysis(tab.sessionId, tab.cwd).then(() => releasedAt.current.set(tab.sessionId, Date.now()));
   };
 
@@ -886,16 +872,14 @@ export default function App() {
       next.splice(j, 0, ...next.splice(i, 1));
       return next;
     });
-  notifyTarget.current = {
+  stable.fn("notifyTarget", (): NotifyTarget => ({
     config,
-    activeTab: searchOpen ? null : activeTerminal,
+    activeTab: activeTerminal,
     titleOf: (id) => tabs.find((tb) => tb.sessionId === id)?.title ?? findSession(id)?.s.title ?? null,
     openTab: (id) => {
-      if (!terminals.some((tb) => tb.sessionId === id)) return;
-      setSearchOpen(false);
-      setActiveTerminal(id);
+      if (terminals.some((tb) => tb.sessionId === id)) showTab(id);
     },
-  };
+  }));
 
   /** Nom affiché d'un projet par sa clé (la clé elle-même si le projet n'est plus listé). */
   const projectLabel = (key: string): string => {
@@ -953,7 +937,7 @@ export default function App() {
       await killTerminal(sessionId).catch(() => {});
       releasedAt.current.set(sessionId, Date.now());
       dropTab(sessionId);
-      setActiveTerminal((a) => (a === sessionId ? successorId : a));
+      dispatch({ type: "tabClosed", id: sessionId, next: successorId });
       const done = await api.handoffFinish(parent.projectKey, sessionId, successorId);
       setConfig(done.config);
       if (done.archiveError) toast(t("app.handoff.archiveFailed", { title: parent.title, error: errorMessage(done.archiveError) }), true);
@@ -977,20 +961,20 @@ export default function App() {
   };
 
   // Review de la file approuvée : l'onglet du reviewer (arrêté par la boucle) est retiré.
-  closeReviewerTabRef.current = (reviewerId: string) => {
+  const closeReviewerTab = stable.fn("closeReviewerTab", (reviewerId: string) => {
     dropTab(reviewerId);
-    setActiveTerminal((a) => (a === reviewerId ? null : a));
-  };
+    dispatch({ type: "tabClosed", id: reviewerId });
+  });
   // Review approuvée : la conversation du reviewer est fermée et archivée (voir l'abonnement
   // plus haut, avant le premier rendu).
-  archiveReviewerRef.current = async (reviewerId: string) => {
+  stable.fn("archiveReviewer", async (reviewerId: string) => {
     await killTerminal(reviewerId).catch(() => {});
-    closeReviewerTabRef.current(reviewerId);
+    closeReviewerTab(reviewerId);
     const found = findSession(reviewerId);
     if (found) setConfig(await api.archiveSession(found.s.projectKey, reviewerId, true));
     toast(t("review.approve.done"));
     refresh();
-  };
+  });
 
   /**
    * Ouvre la conversation reviewer d'une review. Elle tourne déjà, sans affichage : son onglet
@@ -1005,7 +989,7 @@ export default function App() {
     const review = reviewOfReviewer(knownReviews(), reviewerId);
     const title = found?.s.title ?? (review && reviewerTitle(review)) ?? t("review.thread.reviewer");
     setTerminals((ts) => (ts.some((x) => x.sessionId === reviewerId) ? ts : [...ts, { sessionId: reviewerId, cwd, title }]));
-    setActiveTerminal(reviewerId);
+    showTab(reviewerId);
   };
 
   /**
@@ -1014,7 +998,7 @@ export default function App() {
    */
   const runReview = async (term: OpenTerminal, agent: string | null) => {
     const found = findSession(term.sessionId);
-    const projectKey = found?.p.key ?? pending.find((s) => s.id === term.sessionId)?.projectKey ?? "";
+    const projectKey = found?.p.key ?? launches.get(term.sessionId)?.session.projectKey ?? "";
     try {
       setConfig(await startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey, agent }));
       toast(t("review.started"));
@@ -1028,10 +1012,7 @@ export default function App() {
   const openConversationById = (id: string) => {
     const archive = config.archives.find((a) => a.sessionId === id);
     if (archive) {
-      setSearchOpen(false);
-      setSearchFocus({ projectKey: archive.projectKey, sessionId: id, archived: true, line: null, uuid: null });
-      setSelection({ kind: "archives" });
-      setActiveTerminal(null);
+      dispatch({ type: "reveal", focus: { projectKey: archive.projectKey, sessionId: id, archived: true, line: null, uuid: null }, inTab: false, owner: null });
       return;
     }
     const found = findSession(id);
@@ -1196,7 +1177,7 @@ export default function App() {
   /** Archive un projet (worktrees compris) ; il garde sa catégorie, sa couleur et ses sections. */
   const archiveProject = async (p: ProjectInfo) => {
     if (await archiveGroup(projectName(p, config), p.sessions, PROJECT_TEXTS, (ids) => api.markProjectArchived(p.key, ids))) {
-      setSelection((sel) => (sel?.kind === "project" && sel.key === p.key ? null : sel));
+      dispatch({ type: "deselectProject", key: p.key });
     }
   };
 
@@ -1344,19 +1325,13 @@ export default function App() {
     const text = executorFirstMessage(r.task, hub.name, { messagingName, title: conversationTitle(coordinator.conversationId) ?? "coordinateur" });
     const firstLine = r.task.split(/\r?\n/)[0].trim();
     const title = firstLine.length > 60 ? firstLine.slice(0, 59) + "…" : firstLine;
-    const id = startNewConversation(p.key, p.path, null, r.worktree ?? undefined, { title: title || newConversationTitle() });
+    const id = startNewConversation(p.key, p.path, null, r.worktree ?? undefined, { title: title || newConversationTitle(), hubId: hub.id });
     if (!id) return;
-    joinHub.current.set(id, hub.id);
     if (!(await sendWhenReady(id, text))) toast(t("app.hub.executorNotStarted"), true);
   };
 
   /** Ouvre la « Vue Hub » dans la zone principale, comme un projet. */
-  const openHub = (hubId: string) => {
-    setSearchOpen(false);
-    setSearchFocus(null);
-    setSelection({ kind: "hub", id: hubId });
-    setActiveTerminal(null);
-  };
+  const openHub = (hubId: string) => selectView({ kind: "hub", id: hubId });
 
   const hubActions: HubActions = stable.group("hub", {
     onOpenConversation: openConversationById,
@@ -1413,33 +1388,15 @@ export default function App() {
     api.skillsSetStatus(proposal.id, "refused").catch(showError).finally(refreshSkills);
   };
 
-  /** Ouvre une conversation trouvée : son projet (ou les archives) avec la conversation repérée. */
+  /** Ouvre une conversation trouvée : son onglet s'il est ouvert, sinon son projet (ou les archives), avec la conversation repérée. */
   const openSearchResult = (s: SessionHits, hit: SearchHit | undefined) => {
     const archived = s.archived || !projects.has(s.projectKey);
-    setSearchFocus({ projectKey: s.projectKey, sessionId: s.sessionId, archived, line: hit?.line ?? null, uuid: hit?.uuid ?? null });
-    // Conversation ouverte dans un onglet : on y va, et l'interface de conversation défile
-    // jusqu'au message trouvé.
-    if (!s.archived && terminals.some((t) => t.sessionId === s.sessionId)) {
-      setSearchOpen(false);
-      setActiveTerminal(s.sessionId);
-      return;
-    }
-    setSelection(archived ? { kind: "archives" } : { kind: "project", key: s.projectKey });
-    setSearchOpen(false);
-    setActiveTerminal(null);
+    const inTab = !s.archived && terminals.some((t) => t.sessionId === s.sessionId);
+    const focus = { projectKey: s.projectKey, sessionId: s.sessionId, archived, line: hit?.line ?? null, uuid: hit?.uuid ?? null };
+    dispatch({ type: "reveal", focus, inTab, owner: inTab ? ownerOf(s.sessionId) : null });
   };
 
-  /** Affiche une vue de la zone principale (projet, hub, archives, usage). */
-  const selectView = (s: Selection) => {
-    setSearchOpen(false);
-    setSearchFocus(null);
-    setSelection(s);
-    setActiveTerminal(null);
-  };
-  const openGlobalSearch = () => {
-    setActiveTerminal(null);
-    setSearchOpen(true);
-  };
+  const openGlobalSearch = () => dispatch({ type: "openSearch" });
   const openSettings = () => setDialog({ kind: "settings" });
 
   /**
@@ -1506,6 +1463,35 @@ export default function App() {
   const shownHub = selection?.kind === "hub" ? (activeHubs(config).find((h) => h.id === selection.id) ?? null) : null;
   const conversationLinks = { titleOf: conversationTitle, open: openConversationById };
 
+  // Actions des terminaux (voir `host`).
+  stable.fn("host.close", closeTerminal);
+  stable.fn("host.started", terminalStarted);
+  stable.fn("host.dismissSuggestion", (s: Suggestion) => {
+    dismissLocal(s.sessionId);
+    updateConfig((c) => dismissSuggestion(c, s));
+  });
+  stable.fn("host.acceptHub", acceptHubSuggestion);
+  stable.fn("host.handoff", startHandoff);
+  stable.fn("host.checkSkill", finishTerminal);
+  stable.fn("host.openConversation", openConversationById);
+  stable.fn("host.typing", (id: string, cold: ColdInfo | null) => noteTyping(id, config, cold));
+  stable.fn("host.review", runReview);
+  stable.fn("host.manageReviewers", (term: OpenTerminal, create: boolean) =>
+    setDialog({ kind: "settings", tab: "review", reviewers: { projectKey: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key ?? null, create } }),
+  );
+  stable.fn("host.openReview", (id: string) => void openReviewWindow(id).catch(showError));
+  stable.fn("host.openReviewer", openReviewer);
+  stable.fn("host.addPrompt", (id: string) => {
+    const found = findSession(id);
+    if (found) setDialog({ kind: "addPendingPrompt", projectKey: found.p.key });
+    else toast(t("pendingPrompts.noProject"), true);
+  });
+  stable.fn("host.openBoard", (id: string) => {
+    const key = findSession(id)?.p.key;
+    if (key) selectView({ kind: "chantier", key });
+  });
+  stable.fn("host.muteCacheAlert", (id: string) => updateConfig((c) => muteCacheAlert(c, id)));
+
   const defaultCategory = selectedProject ? config.categories.find((c) => c.projectKeys.includes(selectedProject.key))?.id ?? null : null;
 
   return (
@@ -1542,50 +1528,21 @@ export default function App() {
       />
 
       <div className="main-column">
-      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : "project"} active={activeTerminal} onSelect={(id) => {
-        // « Projets » : retour au projet de la conversation qu'on quitte (ou au hub, ou au
-        // chantier de ce projet, affiché).
-        if (id === null && activeProject && !shownHub && boardProject?.key !== activeProject.key) {
-          setSearchOpen(false);
-          setSelection({ kind: "project", key: activeProject.key });
-        }
-        setActiveTerminal(id);
-      }} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}
-        onClose={closeTerminal}
-        onStarted={terminalStarted}
         focus={searchFocus}
-        onDismissSuggestion={(s) => {
-          dismissLocal(s.sessionId);
-          updateConfig((c) => dismissSuggestion(c, s));
-        }}
-        onTyping={(id, cold) => noteTyping(id, config, cold)}
-        sleepAfterMs={(id) => (isQueueConversation(id) ? null : sleepDelayFor(config, id))}
-        cacheAlertPercent={(id) => cacheAlertThreshold(config, id)}
-        onMuteCacheAlert={(id) => updateConfig((c) => muteCacheAlert(c, id))}
+        host={host}
+        stateOf={(id) => ({
+          lineage: lineageOf(id),
+          sleepAfterMs: isQueueConversation(id) ? null : sleepDelayFor(config, id),
+          cacheAlertPercent: cacheAlertThreshold(config, id),
+          board: boardProjects.has(findSession(id)?.p.key ?? ""),
+        })}
+        review={reviewEnabled(config)}
+        checkSkill={skillsEnabled(config)}
         permissionCards={config.permissionCards}
-        suggestionActions={{ [ACTION_HUB]: { run: acceptHubSuggestion } }}
-        onHandoff={startHandoff}
-        onCheckSkill={skillsEnabled(config) ? finishTerminal : undefined}
-        lineageOf={lineageOf}
-        onOpenConversation={openConversationById}
-        onReview={reviewEnabled(config) ? runReview : undefined}
-        onManageReviewers={(term, create) =>
-          setDialog({ kind: "settings", tab: "review", reviewers: { projectKey: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key ?? null, create } })
-        }
-        onOpenReview={(id) => void openReviewWindow(id).catch(showError)}
-        onOpenReviewer={openReviewer}
-        onAddPrompt={(id) => {
-          const found = findSession(id);
-          if (found) setDialog({ kind: "addPendingPrompt", projectKey: found.p.key });
-          else toast(t("pendingPrompts.noProject"), true);
-        }}
-        boardOf={(id) => {
-          const key = findSession(id)?.p.key;
-          return key && boardProjects.has(key) ? () => selectView({ kind: "chantier", key }) : undefined;
-        }}
       />
       {activeTerminal !== null ? null : searchOpen ? (
         <GlobalSearch
@@ -1594,7 +1551,7 @@ export default function App() {
           query={searchQuery}
           onQueryChange={setSearchQuery}
           onOpen={openSearchResult}
-          onClose={() => setSearchOpen(false)}
+          onClose={() => dispatch({ type: "closeSearch" })}
           onError={showError}
         />
       ) : shownHub ? (
@@ -1716,7 +1673,7 @@ export default function App() {
                 }),
               }));
               await refresh();
-              setSelection({ kind: "project", key });
+              selectView({ kind: "project", key });
               if (r.startConversation) newConversation(key, r.path, null);
             } catch (e) {
               showError(e);
@@ -1840,16 +1797,7 @@ export default function App() {
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
       {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
-      <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={"toast" + (t.error ? " error" : "")}>
-            <span>{t.text}</span>
-            <button className="icon-btn bare" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>
-              <X size={13} />
-            </button>
-          </div>
-        ))}
-      </div>
+      <Toasts />
     </div>
     </ShowThinkingContext.Provider>
     </ConversationLinksContext.Provider>

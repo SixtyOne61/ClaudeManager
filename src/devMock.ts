@@ -55,6 +55,7 @@ let scan: ScanResult = {
   terminal: "Windows Terminal",
   claudeRoot: "C:\\Users\\moi\\.claude\\projects",
   appDir: "C:\\Users\\moi\\AppData\\Roaming\\claude-manager",
+  config: null,
   projects: [
     project("SiteVitrine", [["Refonte de la page d'accueil", 1], ["Formulaire de contact", 30], ["Peux-tu corriger le bug du menu mobile qui ne se ferme pas ?", 80]]),
     // « Ouverte dans Desktop » : modifiée il y a 30 s (avertissement à la reprise).
