@@ -1,6 +1,6 @@
 # Fichiers et tables en mémoire jamais purgés
 
-Status: needs-triage
+Status: done
 Catégorie: feature-mal-gérée — Gravité: basse — CONFIRMÉ (grep)
 Lignes supprimables: 0
 

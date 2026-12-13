@@ -59,7 +59,7 @@ import { GrillBackBar, GrillForm, useGrillMode } from "./Grill";
 import { pendingRound } from "../grill";
 import type { SearchFocus } from "./GlobalSearch";
 import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
-import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
+import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, forgetLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
 import { cacheAlertTokens, cacheWarningTokens } from "../cacheWarning";
 import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
 import { answerKeys, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
@@ -262,7 +262,7 @@ export function TerminalView({
   // Lu par le terminal (abonnement créé une fois) : toujours la version à jour.
   const onTypingRef = useRef<(() => void) | undefined>(undefined);
   // Conversation fermée : le bandeau ajouté à la frappe disparaît.
-  useEffect(() => () => dismissLocal(sessionId), [sessionId]);
+  useEffect(() => () => forgetLocal(sessionId), [sessionId]);
 
   /** Raison pour laquelle Hand off est grisé (null : disponible). */
   const handoffReason = useHandoffBlocker(sessionId);

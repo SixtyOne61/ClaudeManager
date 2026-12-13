@@ -152,6 +152,10 @@ async function drain(authorId: string) {
     }
     doneOf.get(job)?.(ok);
   }
-  q.busy = false;
-  publish(authorId, null);
+  // File vide : oubliée (l'échange suivant en recrée une).
+  queues.delete(authorId);
+  const next = new Map(states);
+  next.delete(authorId);
+  states = next;
+  listeners.forEach((f) => f());
 }

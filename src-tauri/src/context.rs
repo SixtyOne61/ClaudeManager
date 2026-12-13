@@ -150,6 +150,12 @@ impl ContextStore {
         self.0.lock().unwrap().clone()
     }
 
+    /// Oublie les conversations qui ne sont plus gardées (`keep` faux), sauf celles relevées
+    /// après `before` (ms) : voir [`crate::fsutil::remove_stale_session_files`].
+    pub fn retain(&self, keep: impl Fn(&str) -> bool, before: u64) {
+        self.0.lock().unwrap().retain(|id, info| keep(id) || info.at > before);
+    }
+
     fn set(&self, info: ContextInfo) {
         self.0.lock().unwrap().insert(info.session_id.clone(), info);
     }

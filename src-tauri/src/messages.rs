@@ -244,6 +244,12 @@ impl MessageStore {
         self.files.lock().unwrap().insert(path.to_path_buf(), StoredMessages { stamp, offset, line, list: list.clone() });
         list
     }
+
+    /// Oublie les fichiers des conversations qui ne sont plus gardées (`keep(id)` faux, `id` :
+    /// nom du fichier sans `.jsonl`) ; un fichier relu plus tard est simplement lu en entier.
+    pub fn retain(&self, keep: impl Fn(&str) -> bool) {
+        self.files.lock().unwrap().retain(|path, _| path.file_stem().and_then(|s| s.to_str()).is_some_and(&keep));
+    }
 }
 
 /// Un nom de messagerie porté par une conversation à partir d'un moment.

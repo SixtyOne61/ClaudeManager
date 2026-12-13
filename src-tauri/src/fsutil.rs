@@ -30,6 +30,24 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     })
 }
 
+/// Supprime de `dir` les fichiers `<id>.json` d'une conversation qui n'est plus gardée
+/// (`keep(id)` faux) et qui n'ont pas changé depuis `min_age_ms` : une conversation lancée hors
+/// de l'app peut écrire son état avant que son `.jsonl` n'apparaisse. Toute erreur est ignorée.
+pub fn remove_stale_session_files(dir: &Path, keep: impl Fn(&str) -> bool, min_age_ms: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let limit = now_ms().saturating_sub(min_age_ms);
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if keep(id) || crate::sessions::file_stamp(&path).is_none_or(|(mtime, _)| mtime > limit) {
+            continue;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
 /// Contenu JSON d'un fichier (`None` : absent ou illisible).
 pub fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
@@ -59,6 +77,24 @@ pub fn one_line(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_only_old_files_of_forgotten_conversations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        for name in ["kept.json", "gone.json", "other.txt"] {
+            std::fs::write(d.join(name), "{}").unwrap();
+        }
+        // Fichiers récents : gardés même si la conversation n'existe plus.
+        remove_stale_session_files(d, |id| id == "kept", DAY_MS);
+        assert!(d.join("gone.json").exists());
+        remove_stale_session_files(d, |id| id == "kept", 0);
+        assert!(d.join("kept.json").exists());
+        assert!(!d.join("gone.json").exists());
+        assert!(d.join("other.txt").exists());
+        // Dossier absent : rien.
+        remove_stale_session_files(&d.join("absent"), |_| false, 0);
+    }
 
     #[test]
     fn write_atomic_creates_dir_and_replaces() {

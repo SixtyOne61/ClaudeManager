@@ -123,20 +123,27 @@ struct ScanResult {
 /// (créés depuis l'appli, ou dont toutes les conversations sont archivées) sont ajoutés avec
 /// une liste vide.
 #[tauri::command(async)]
-fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
+fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
     let mut projects = state.scanner.scan();
     // Une nouvelle conversation lancée dans le terminal intégré n'a pas encore de fichier :
     // sa place dans une section est gardée tant que son terminal est ouvert.
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
     let listed: Vec<(&str, Vec<&str>)> = projects.iter().map(|p| (p.key.as_str(), p.sessions.iter().map(|s| s.id.as_str()).collect())).collect();
+    let root_found = state.scanner.root().is_dir();
     let (cfg, changed) = {
         let mut cfg = state.config.lock().unwrap();
-        let changed = config::reconcile(&mut cfg, &listed, &open, state.scanner.root().is_dir());
+        let changed = config::reconcile(&mut cfg, &listed, &open, root_found);
         if changed {
             let _ = state.save_config(&cfg);
         }
         (cfg.clone(), changed)
     };
+    if root_found {
+        let mut keep: HashSet<&str> = listed.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+        keep.extend(open.iter().map(String::as_str));
+        keep.extend(cfg.archives.iter().map(|a| a.session_id.as_str()));
+        purge_forgotten_conversations(&app, &state.paths.app_dir, &keep);
+    }
 
     let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
     let mut added = HashSet::new();
@@ -162,6 +169,27 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
         app_dir: state.paths.app_dir.to_string_lossy().to_string(),
         config: changed.then_some(cfg),
     }
+}
+
+/// Dernière purge de [`purge_forgotten_conversations`] (ms), pour ne la faire qu'une fois par heure.
+static LAST_PURGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Oublie les conversations qui n'existent plus (ni sur le disque, ni ouvertes, ni archivées) :
+/// leurs fichiers d'état, de contexte et de changelist (inchangés depuis un jour) et leurs
+/// entrées en mémoire. Au plus une fois par heure.
+fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet<&str>) {
+    use std::sync::atomic::Ordering;
+    let now = fsutil::now_ms();
+    let last = LAST_PURGE.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < fsutil::DAY_MS / 24 || LAST_PURGE.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    let kept = |id: &str| keep.contains(id);
+    for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir)] {
+        fsutil::remove_stale_session_files(&dir, kept, fsutil::DAY_MS);
+    }
+    app.state::<context::ContextStore>().retain(kept, now.saturating_sub(fsutil::DAY_MS));
+    app.state::<messages::MessageStore>().retain(kept);
 }
 
 /// Recherche plein texte dans les conversations d'un projet. Renvoie les ids trouvés.

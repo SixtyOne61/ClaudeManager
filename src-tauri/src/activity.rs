@@ -374,12 +374,9 @@ pub fn on_launched(session_id: &str) {
     let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
 }
 
-/// État effectif : `None` (fermée) si le terminal intégré ne tourne pas ou si la
-/// session s'est terminée.
-fn effective(app: &AppHandle, dir: &Path, session_id: &str) -> Option<Activity> {
-    if !app.state::<PtyManager>().is_running(session_id) {
-        return None;
-    }
+/// État effectif d'une conversation dont le terminal intégré tourne (l'appelant le vérifie) :
+/// `None` (fermée) si la session s'est terminée.
+fn effective(dir: &Path, session_id: &str) -> Option<Activity> {
     read_activity(dir, session_id).filter(|a| a.state != State::Ended)
 }
 
@@ -414,7 +411,7 @@ pub fn start_watcher(app: AppHandle, app_dir: &Path) {
             if crate::actions::validate_session_id(&id).is_err() || !app.state::<PtyManager>().is_running(&id) {
                 continue;
             }
-            let a = effective(&app, &dir, &id);
+            let a = effective(&dir, &id);
             emit(&app, &id, a);
         }
     });
@@ -425,7 +422,7 @@ pub fn start_watcher(app: AppHandle, app_dir: &Path) {
 pub fn activity_list(app: AppHandle) -> Vec<Activity> {
     let dir = state_dir(&AppPaths::detect().app_dir);
     let keys: Vec<String> = app.state::<PtyManager>().list().into_iter().filter(|p| p.running).map(|p| p.key).collect();
-    keys.iter().filter_map(|k| effective(&app, &dir, k)).collect()
+    keys.iter().filter_map(|k| effective(&dir, k)).collect()
 }
 
 #[cfg(test)]

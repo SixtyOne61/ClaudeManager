@@ -210,7 +210,7 @@ export function formatAnswers(round: GrillRound, draft: Draft): string {
   return comment ? `${lines.join("\n")}\n\n${comment}` : lines.join("\n");
 }
 
-/** Brouillons par conversation et par série : gardés tant que l'app est ouverte. */
+/** Brouillons par conversation, de sa série en attente : gardés tant que l'app est ouverte. */
 const drafts = new Map<string, Draft>();
 
 const draftKey = (sessionId: string, roundKey: string) => `${sessionId}\u0000${roundKey}`;
@@ -224,6 +224,9 @@ export function getDraft(sessionId: string, roundKey: string): Draft {
 }
 
 export function setDraft(sessionId: string, roundKey: string, draft: Draft | null) {
-  if (draft) drafts.set(draftKey(sessionId, roundKey), draft);
-  else drafts.delete(draftKey(sessionId, roundKey));
+  const key = draftKey(sessionId, roundKey);
+  // Une seule série en attente par conversation : les brouillons des séries passées sont oubliés.
+  for (const k of drafts.keys()) if (k !== key && k.startsWith(draftKey(sessionId, ""))) drafts.delete(k);
+  if (draft) drafts.set(key, draft);
+  else drafts.delete(key);
 }

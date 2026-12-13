@@ -426,6 +426,8 @@ pub mod commands {
             started_at: now(),
             ..Default::default()
         };
+        // Diffs d'une review précédente restés sur le disque (close avant qu'on les supprime).
+        state::clear_work_dir(&app_dir(&app), &author_id);
         let (_, count) = write_diff(&app, &mut review)?;
         if count == 0 {
             return Err(ui_err("review.nothingToReview", json!({})));
@@ -598,6 +600,7 @@ pub mod commands {
         r.phase = Phase::Cancelled;
         // Fichiers « avant » du diff externe : comme à l'approbation.
         let _ = vcs::external::clear_conversation(&author_id);
+        state::clear_work_dir(&app_dir(&app), &author_id);
         save(&app, r)
     }
 
@@ -783,6 +786,7 @@ pub mod commands {
         // Fichiers « avant » du diff externe : plus utiles une fois la review close (un fichier
         // encore tenu par un éditeur ouvert reste, le démarrage suivant le retentera).
         let _ = vcs::external::clear_conversation(&author_id);
+        state::clear_work_dir(&dir, &author_id);
         r.commit_message = Some(message).filter(|m| !m.trim().is_empty());
         r.phase = Phase::Approved;
         Ok(Approved { review: save(&app, r)?, output })

@@ -54,7 +54,7 @@ impl ConvState {
     }
 }
 
-fn dir(app_dir: &Path) -> PathBuf {
+pub(crate) fn dir(app_dir: &Path) -> PathBuf {
     app_dir.join("changelists")
 }
 

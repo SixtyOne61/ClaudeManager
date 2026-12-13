@@ -251,6 +251,14 @@ pub fn work_dir(app_dir: &Path, author_id: &str) -> Result<PathBuf, String> {
     Ok(reviews_dir(app_dir).join(author_id))
 }
 
+/// Supprime les diffs d'une review : ils ne servent qu'à la boucle et à la relecture, plus une
+/// fois la review close. Un fichier tenu ouvert reste, la prochaine review de l'auteur le retentera.
+pub fn clear_work_dir(app_dir: &Path, author_id: &str) {
+    if let Ok(dir) = work_dir(app_dir, author_id) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 pub fn load(app_dir: &Path, author_id: &str) -> Option<Review> {
     let text = std::fs::read_to_string(file(app_dir, author_id).ok()?).ok()?;
     serde_json::from_str(&text).ok()

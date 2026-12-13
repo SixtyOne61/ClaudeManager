@@ -364,18 +364,33 @@ const stillRunning = (key: string, ticket: string, sessionId: string) => {
   return it?.state === "running" && it.ticket === ticket && it.sessionId === sessionId;
 };
 
-const turnChecks = new Map<string, ReturnType<typeof setTimeout>>();
+/** Relectures de fin de tour à venir, par conversation, avec la file concernée. */
+const turnChecks = new Map<string, { key: string; timer: ReturnType<typeof setTimeout> }>();
+
+function cancelTurnCheck(sessionId: string) {
+  clearTimeout(turnChecks.get(sessionId)?.timer);
+  turnChecks.delete(sessionId);
+}
 
 /** Fin de tour : le ticket est relu ; `done` → réussi, sinon échec (après quelques relectures). */
 function scheduleTurnCheck(key: string, it: QueueItem, sessionId: string) {
-  clearTimeout(turnChecks.get(sessionId));
-  turnChecks.set(
-    sessionId,
-    setTimeout(() => {
-      turnChecks.delete(sessionId);
-      void checkTurn(key, it, sessionId);
-    }, TURN_SETTLE_MS),
-  );
+  cancelTurnCheck(sessionId);
+  const timer = setTimeout(() => {
+    turnChecks.delete(sessionId);
+    void checkTurn(key, it, sessionId);
+  }, TURN_SETTLE_MS);
+  turnChecks.set(sessionId, { key, timer });
+}
+
+/** Attentes après la fermeture d'une conversation (voir CLOSED_SETTLE_MS), annulées à l'arrêt du suivi. */
+const settleTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function afterClosedSettle(fn: () => void) {
+  const timer = setTimeout(() => {
+    settleTimers.delete(timer);
+    fn();
+  }, CLOSED_SETTLE_MS);
+  settleTimers.add(timer);
 }
 
 async function checkTurn(key: string, it: QueueItem, sessionId: string) {
@@ -413,17 +428,17 @@ function onActivity(sessionId: string, next: Activity | null) {
   if (found.handedOff) dispatch(key, { type: "conversation", ticket: item.ticket, sessionId });
   if (role !== "ticket") return onReviewActivity(key, item, role, sessionId, next);
   if (!next) {
-    clearTimeout(turnChecks.get(sessionId));
+    cancelTurnCheck(sessionId);
     if (isHandoffRunning(sessionId)) return; // la suite va la remplacer
-    setTimeout(() => {
+    afterClosedSettle(() => {
       if (!getActivity(sessionId) && stillRunning(key, item.ticket, sessionId) && !isTerminalRunning(sessionId)) {
         dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason: { code: "closed", ticket: item.number } });
       }
-    }, CLOSED_SETTLE_MS);
+    });
     return;
   }
   if (next.state === "running") {
-    clearTimeout(turnChecks.get(sessionId));
+    cancelTurnCheck(sessionId);
     dispatch(key, { type: "working", ticket: item.ticket });
     return;
   }
@@ -441,12 +456,12 @@ function onActivity(sessionId: string, next: Activity | null) {
 function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: string, next: Activity | null) {
   if (!item.sessionId || !isReviewRunning(item.sessionId)) return; // boucle finie : voir reviewFinished
   if (!next) {
-    setTimeout(() => {
+    afterClosedSettle(() => {
       const cur = reviewingItem(key, item.ticket);
       if (getActivity(sessionId) || !cur || cur.review?.outcome || isTerminalRunning(sessionId)) return;
       const reason: QueueReason = role === "author" ? { code: "closed", ticket: item.number } : { code: "reviewClosed", ticket: item.number };
       dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason });
-    }, CLOSED_SETTLE_MS);
+    });
     return;
   }
   if (next.state === "running") {
@@ -559,6 +574,7 @@ function onQueuesChanged() {
   // Ordinateur éveillé tant qu'une file est en marche.
   const active = [...queues.values()].some(isQueueActive);
   for (const key of vcsKinds.keys()) if (!isQueueActive(queues.get(key))) vcsKinds.delete(key);
+  for (const [id, c] of turnChecks) if (!runningItem(queues.get(c.key))) cancelTurnCheck(id);
   if (active !== awake) {
     awake = active;
     api.keepAwake(active).catch(() => {});
@@ -630,8 +646,10 @@ export function startQueueRunner(h: QueueHost): () => void {
     offActivity();
     for (const { timer } of limitTimers.values()) clearTimeout(timer);
     limitTimers.clear();
-    for (const timer of turnChecks.values()) clearTimeout(timer);
+    for (const { timer } of turnChecks.values()) clearTimeout(timer);
     turnChecks.clear();
+    for (const timer of settleTimers) clearTimeout(timer);
+    settleTimers.clear();
     if (awake) {
       awake = false;
       api.keepAwake(false).catch(() => {});
