@@ -5,15 +5,10 @@
 // langue, modules (voir src/modules/index.ts) et l'onglet de chaque module activé.
 // Chaque changement est enregistré tout de suite dans config.json.
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Config, ProjectInfo } from "../api";
-import { MODULES } from "../modules";
-import { ReviewSettingsPanel, type ReviewersFocus } from "../modules/review/ReviewSettings";
-import { reviewEnabled } from "../modules/review/settings";
-import { SkillsSettingsPanel } from "../modules/skills/SkillsSettings";
-import { skillsEnabled } from "../modules/skills/settings";
-import { ChantierSettingsPanel } from "../modules/chantier/ChantierSettings";
-import { chantierEnabled } from "../modules/chantier/settings";
+import { MODULES, type ModuleId } from "../modules";
+import type { ReviewersFocus } from "../modules/review/ReviewSettings";
 import {
   CONTEXT_THRESHOLD_MAX,
   CONTEXT_THRESHOLD_MIN,
@@ -27,33 +22,30 @@ import {
 } from "../suggestions";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "../cacheWarning";
 import { ARCHIVE_TRASH_DAYS_MAX, ARCHIVE_TRASH_DAYS_MIN, clampArchiveTrashDays } from "../archivePurge";
+import { NumberSetting } from "./NumberSetting";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
-import { t } from "../i18n";
+import { t, type MessageKey } from "../i18n";
 import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
 import { notificationSettings } from "../notifications";
 
-/** Onglets des réglages, dans l'ordre de la liste latérale. */
-const SETTINGS_TABS = [
+/** Onglets des réglages, dans l'ordre de la liste latérale, suivis de ceux des modules. */
+const BASE_TABS = [
   { id: "display", labelKey: "settings.tab.display" },
   { id: "suggestions", labelKey: "settings.tab.suggestions" },
   { id: "handoff", labelKey: "settings.tab.handoff" },
   { id: "language", labelKey: "settings.tab.language" },
   { id: "modules", labelKey: "settings.tab.modules" },
-  // Onglets des modules, affichés seulement si le module est activé (voir `visibleTabs`).
-  { id: "review", labelKey: "review.module.label" },
-  { id: "skills", labelKey: "skills.module.label" },
-  { id: "chantier", labelKey: "chantier.module.label" },
 ] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
+export type SettingsTab = (typeof BASE_TABS)[number]["id"] | ModuleId;
 
 /** Dernier onglet consulté (préférence locale, comme celles de la barre latérale). */
 const TAB_PREF = "claudeManager.settingsTab";
 function loadTab(): SettingsTab {
   try {
     const v = localStorage.getItem(TAB_PREF);
-    if (SETTINGS_TABS.some((tb) => tb.id === v)) return v as SettingsTab;
+    if (BASE_TABS.some((tb) => tb.id === v) || MODULES.some((m) => m.id === v)) return v as SettingsTab;
   } catch {
     /* stockage indisponible */
   }
@@ -61,9 +53,8 @@ function loadTab(): SettingsTab {
 }
 
 /** Onglets affichés : ceux des modules désactivés sont masqués. */
-function visibleTabs(config: Config) {
-  const moduleOn: Partial<Record<SettingsTab, (c: Config) => boolean>> = { review: reviewEnabled, skills: skillsEnabled, chantier: chantierEnabled };
-  return SETTINGS_TABS.filter((tb) => moduleOn[tb.id]?.(config) ?? true);
+function visibleTabs(config: Config): { id: SettingsTab; labelKey: MessageKey }[] {
+  return [...BASE_TABS, ...MODULES.filter((m) => m.enabled(config))];
 }
 
 export function SettingsDialog(props: {
@@ -77,72 +68,18 @@ export function SettingsDialog(props: {
   reviewers?: ReviewersFocus;
 }) {
   const { config, onChange } = props;
-  const saved = suggestionSettings(config).contextThreshold;
-  const [threshold, setThreshold] = useState(String(saved));
-
-  type Change = ((c: Config) => Config) | null;
-
-  /** Seuil saisi, enregistré quand le champ perd le focus (ou à la fermeture). */
-  const thresholdChange = (): Change => {
-    const n = Number(threshold);
-    if (!Number.isFinite(n) || threshold.trim() === "") {
-      setThreshold(String(saved));
-      return null;
-    }
-    const clamped = Math.round(Math.min(CONTEXT_THRESHOLD_MAX, Math.max(CONTEXT_THRESHOLD_MIN, n)));
-    setThreshold(String(clamped));
-    return clamped !== saved ? (c) => setContextThreshold(c, clamped) : null;
-  };
 
   // Consigne du résumé de passation (hand off), enregistrée quand le champ perd le focus.
   const savedPrompt = handoffPrompt(config);
   const [prompt, setPrompt] = useState(savedPrompt);
-  const promptChange = (): Change => {
-    if (!prompt.trim()) {
-      setPrompt(savedPrompt);
-      return null;
-    }
-    return prompt.trim() !== savedPrompt ? (c) => setHandoffPrompt(c, prompt) : null;
+  const commitPrompt = () => {
+    if (!prompt.trim()) setPrompt(savedPrompt);
+    else if (prompt.trim() !== savedPrompt) onChange((c) => setHandoffPrompt(c, prompt));
   };
 
-  // Délai de mise en veille des onglets inactifs, enregistré quand le champ perd le focus.
-  const savedSleep = config.sleepIdleMinutes;
-  const [sleepMinutes, setSleepMinutes] = useState(String(savedSleep));
-  const sleepChange = (): Change => {
-    const n = Number(sleepMinutes);
-    if (!Number.isFinite(n) || sleepMinutes.trim() === "") {
-      setSleepMinutes(String(savedSleep));
-      return null;
-    }
-    const clamped = Math.round(Math.min(SLEEP_MINUTES_MAX, Math.max(SLEEP_MINUTES_MIN, n)));
-    setSleepMinutes(String(clamped));
-    return clamped !== savedSleep ? (c) => ({ ...c, sleepIdleMinutes: clamped }) : null;
-  };
-
-  // Jours dans les archives avant la Corbeille, enregistrés quand le champ perd le focus.
-  const savedTrashDays = clampArchiveTrashDays(config.archiveTrashDays);
-  const [trashDays, setTrashDays] = useState(String(savedTrashDays));
-  const trashDaysChange = (): Change => {
-    const n = Number(trashDays);
-    if (!Number.isFinite(n) || trashDays.trim() === "") {
-      setTrashDays(String(savedTrashDays));
-      return null;
-    }
-    const clamped = clampArchiveTrashDays(n);
-    setTrashDays(String(clamped));
-    return clamped !== savedTrashDays ? (c) => ({ ...c, archiveTrashDays: clamped }) : null;
-  };
-
-  const commit = (change: Change) => change && onChange(change);
-  const commitThreshold = () => commit(thresholdChange());
-  const commitSleep = () => commit(sleepChange());
-  const commitTrashDays = () => commit(trashDaysChange());
-  const commitPrompt = () => commit(promptChange());
-
-  /** Fermeture : les champs pas encore enregistrés le sont en une seule fois. */
+  /** Fermeture : la consigne pas encore enregistrée l'est ; les champs numériques s'enregistrent en disparaissant. */
   const close = () => {
-    const changes = [thresholdChange(), sleepChange(), trashDaysChange(), promptChange()].filter((c): c is (c: Config) => Config => c !== null);
-    if (changes.length) onChange((c) => changes.reduce((acc, f) => f(acc), c));
+    commitPrompt();
     props.onClose();
   };
 
@@ -160,7 +97,8 @@ export function SettingsDialog(props: {
   const tabs = visibleTabs(config);
   const shown: SettingsTab = tabs.some((tb) => tb.id === tab) ? tab : "modules";
 
-  const panels: Record<SettingsTab, React.ReactNode> = {
+  const module = MODULES.find((m) => m.id === shown);
+  const panels: Record<Exclude<SettingsTab, ModuleId>, React.ReactNode> = {
     modules: (
       <>
         <h3 className="settings-heading">{t("settings.tab.modules")}</h3>
@@ -176,9 +114,6 @@ export function SettingsDialog(props: {
         ))}
       </>
     ),
-    review: <ReviewSettingsPanel config={config} projects={props.projects} onChange={onChange} reviewers={props.reviewers} />,
-    skills: <SkillsSettingsPanel config={config} onChange={onChange} />,
-    chantier: <ChantierSettingsPanel config={config} onChange={onChange} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>
@@ -215,20 +150,16 @@ export function SettingsDialog(props: {
             {t("settings.display.sleepIdleTabs")}
           </label>
           <small className="settings-rule-help">{t("settings.display.sleepIdleTabsHelp")}</small>
-          <label className="settings-inline">
-            {t("settings.display.sleepMinutesBefore")}
-            <input
-              type="number"
-              min={SLEEP_MINUTES_MIN}
-              max={SLEEP_MINUTES_MAX}
-              step={5}
-              value={sleepMinutes}
-              disabled={!config.sleepIdleTabs}
-              onChange={(e) => setSleepMinutes(e.target.value)}
-              onBlur={commitSleep}
-            />
-            {t("settings.display.sleepMinutesAfter")}
-          </label>
+          <NumberSetting
+            before={t("settings.display.sleepMinutesBefore")}
+            after={t("settings.display.sleepMinutesAfter")}
+            min={SLEEP_MINUTES_MIN}
+            max={SLEEP_MINUTES_MAX}
+            step={5}
+            value={config.sleepIdleMinutes}
+            disabled={!config.sleepIdleTabs}
+            onCommit={(n) => onChange((c) => ({ ...c, sleepIdleMinutes: n }))}
+          />
         </div>
         <div className="settings-rule">
           <label className="checkbox">
@@ -240,20 +171,16 @@ export function SettingsDialog(props: {
             {t("settings.display.archiveAutoTrash")}
           </label>
           <small className="settings-rule-help">{t("settings.display.archiveAutoTrashHelp")}</small>
-          <label className="settings-inline">
-            {t("settings.display.archiveTrashDaysBefore")}
-            <input
-              type="number"
-              min={ARCHIVE_TRASH_DAYS_MIN}
-              max={ARCHIVE_TRASH_DAYS_MAX}
-              step={1}
-              value={trashDays}
-              disabled={!config.archiveAutoTrash}
-              onChange={(e) => setTrashDays(e.target.value)}
-              onBlur={commitTrashDays}
-            />
-            {t("settings.display.archiveTrashDaysAfter")}
-          </label>
+          <NumberSetting
+            before={t("settings.display.archiveTrashDaysBefore")}
+            after={t("settings.display.archiveTrashDaysAfter")}
+            min={ARCHIVE_TRASH_DAYS_MIN}
+            max={ARCHIVE_TRASH_DAYS_MAX}
+            step={1}
+            value={clampArchiveTrashDays(config.archiveTrashDays)}
+            disabled={!config.archiveAutoTrash}
+            onCommit={(n) => onChange((c) => ({ ...c, archiveTrashDays: n }))}
+          />
         </div>
         <div className="settings-rule">
           <label className="checkbox">
@@ -322,20 +249,16 @@ export function SettingsDialog(props: {
               </label>
               <small className="settings-rule-help">{rule.description}</small>
               {id === "context" && (
-                <label className="settings-inline">
-                  {t("settings.suggestions.thresholdBefore")}
-                  <input
-                    type="number"
-                    min={CONTEXT_THRESHOLD_MIN}
-                    max={CONTEXT_THRESHOLD_MAX}
-                    step={5}
-                    value={threshold}
-                    disabled={!enabled}
-                    onChange={(e) => setThreshold(e.target.value)}
-                    onBlur={commitThreshold}
-                  />
-                  {t("settings.suggestions.thresholdAfter")}
-                </label>
+                <NumberSetting
+                  before={t("settings.suggestions.thresholdBefore")}
+                  after={t("settings.suggestions.thresholdAfter")}
+                  min={CONTEXT_THRESHOLD_MIN}
+                  max={CONTEXT_THRESHOLD_MAX}
+                  step={5}
+                  value={suggestionSettings(config).contextThreshold}
+                  disabled={!enabled}
+                  onCommit={(n) => onChange((c) => setContextThreshold(c, n))}
+                />
               )}
               {id === RULE_CACHE && (
                 <NumberSetting
@@ -410,7 +333,11 @@ export function SettingsDialog(props: {
             ))}
           </nav>
           <div className="settings-panel" role="tabpanel">
-            {panels[shown]}
+            {module ? (
+              <module.SettingsPanel config={config} projects={props.projects} onChange={onChange} reviewers={props.reviewers} />
+            ) : (
+              panels[shown as Exclude<SettingsTab, ModuleId>]
+            )}
           </div>
         </div>
         <div className="modal-actions">
@@ -420,60 +347,5 @@ export function SettingsDialog(props: {
         </div>
       </form>
     </Modal>
-  );
-}
-
-/**
- * Champ numérique d'un réglage, enregistré quand il perd le focus, sur Entrée, ou quand il
- * disparaît (changement d'onglet, fermeture). Une saisie vide ou invalide est abandonnée ; la
- * valeur est bornée.
- */
-export function NumberSetting(props: {
-  before: string;
-  after: string;
-  min: number;
-  max: number;
-  step: number;
-  value: number;
-  disabled: boolean;
-  onCommit: (n: number) => void;
-}) {
-  const [text, setText] = useState(String(props.value));
-  useEffect(() => setText(String(props.value)), [props.value]);
-  const latest = useRef({ text, props });
-  latest.current = { text, props };
-  const commit = () => {
-    const { text, props: p } = latest.current;
-    const n = Number(text);
-    if (text.trim() === "" || !Number.isFinite(n)) {
-      setText(String(p.value));
-      return;
-    }
-    const clamped = Math.round(Math.min(p.max, Math.max(p.min, n)));
-    setText(String(clamped));
-    if (clamped !== p.value) p.onCommit(clamped);
-  };
-  useEffect(() => () => commit(), []); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <label className="settings-inline">
-      {props.before}
-      <input
-        type="number"
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        value={text}
-        disabled={props.disabled}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit();
-          }
-        }}
-      />
-      {props.after}
-    </label>
   );
 }

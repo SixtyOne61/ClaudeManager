@@ -1,6 +1,6 @@
 # Réglages : NumberSetting réimplémenté 3 fois, onglets de modules recopiés
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~60
 

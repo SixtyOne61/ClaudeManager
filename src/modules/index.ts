@@ -3,18 +3,33 @@
 // Les réglages d'un module n'apparaissent que s'il est activé ; ils sont conservés quand on le
 // désactive.
 
-import type { Config } from "../api";
+import type { ComponentType } from "react";
+import type { Config, ProjectInfo } from "../api";
 import type { MessageKey } from "../i18n";
+import { ReviewSettingsPanel, type ReviewersFocus } from "./review/ReviewSettings";
+import { SkillsSettingsPanel } from "./skills/SkillsSettings";
+import { ChantierSettingsPanel } from "./chantier/ChantierSettings";
 import { reviewEnabled, setReviewEnabled } from "./review/settings";
 import { setSkillsEnabled, skillsEnabled } from "./skills/settings";
 import { chantierEnabled, setChantierEnabled } from "./chantier/settings";
 
+export type ModuleId = "review" | "skills" | "chantier";
+
 interface ModuleInfo {
-  id: "review" | "skills" | "chantier";
+  id: ModuleId;
   labelKey: MessageKey;
   descriptionKey: MessageKey;
   enabled: (cfg: Config | null) => boolean;
   setEnabled: (cfg: Config, enabled: boolean) => Config;
+  /** Onglet du module dans les réglages. */
+  SettingsPanel: ComponentType<ModuleSettingsProps>;
+}
+
+export interface ModuleSettingsProps {
+  config: Config;
+  projects: ProjectInfo[];
+  onChange: (change: (c: Config) => Config) => void;
+  reviewers?: ReviewersFocus;
 }
 
 export const MODULES: ModuleInfo[] = [
@@ -24,6 +39,7 @@ export const MODULES: ModuleInfo[] = [
     descriptionKey: "review.module.description",
     enabled: reviewEnabled,
     setEnabled: setReviewEnabled,
+    SettingsPanel: ReviewSettingsPanel,
   },
   {
     id: "skills",
@@ -31,6 +47,7 @@ export const MODULES: ModuleInfo[] = [
     descriptionKey: "skills.module.description",
     enabled: skillsEnabled,
     setEnabled: setSkillsEnabled,
+    SettingsPanel: SkillsSettingsPanel,
   },
   {
     id: "chantier",
@@ -38,5 +55,6 @@ export const MODULES: ModuleInfo[] = [
     descriptionKey: "chantier.module.description",
     enabled: chantierEnabled,
     setEnabled: setChantierEnabled,
+    SettingsPanel: ChantierSettingsPanel,
   },
 ];

@@ -9,7 +9,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
-import { NumberSetting } from "../../components/Settings";
+import { NumberSetting } from "../../components/NumberSetting";
 import { t } from "../../i18n";
 import { projectName } from "../../util";
 import { ReviewerAgentsEditor } from "./ReviewerAgentsEditor";

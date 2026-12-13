@@ -2,7 +2,7 @@
 // (et intervalle du rappel) et seuil de proposition.
 
 import type { Config } from "../../api";
-import { NumberSetting } from "../../components/Settings";
+import { NumberSetting } from "../../components/NumberSetting";
 import { t } from "../../i18n";
 import {
   SKILL_THRESHOLD_MAX,
