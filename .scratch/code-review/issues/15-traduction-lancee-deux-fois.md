@@ -1,6 +1,6 @@
 # Un double-clic sur « Mettre à jour » lance deux traductions en parallèle
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — CONFIRMÉ (vérifié)
 Lignes supprimables: 0
 

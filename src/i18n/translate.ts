@@ -204,6 +204,8 @@ export function clearTranslationJob() {
 export async function startTranslation(code: string, name: string): Promise<void> {
   if (translationRunning() || isBuiltIn(code)) return;
   cancelled = false;
+  // Publiée avant le premier await : un second appel (double-clic) voit la traduction en cours.
+  publish({ code, name, done: 0, total: 0, finished: null });
   const file: LanguageFile = (await readFile(code).catch(() => null)) ?? { code, name, entries: {} };
   file.name = file.name || name;
   const keys = pendingKeys(file);
