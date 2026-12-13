@@ -4,16 +4,21 @@
 // mémorisé (`memo`) qui reçoit un projet ou une conversation intacte ne se redessine pas, et un
 // scan identique ne redessine rien du tout.
 //
+// - rescan()            relance le scan ; une réponse dépassée n'est pas appliquée
+// - invalidateScans()   écarte les scans en cours (la config vient de changer ce qu'ils lisent)
 // - setScan(next)       remplace le résultat (en gardant les objets inchangés)
 // - getScan()           résultat courant (null avant le premier scan)
 // - useScan()           résultat courant (composants React)
 // - mergeScan(prev, next)  partage des objets inchangés (pur, testé)
 
 import { useSyncExternalStore } from "react";
-import type { ProjectInfo, ScanResult, SessionInfo, WorktreeInfo } from "./api";
+import { api, type ProjectInfo, type ScanResult, type SessionInfo, type WorktreeInfo } from "./api";
 
 let current: ScanResult | null = null;
 const listeners = new Set<() => void>();
+/** Numéro du dernier scan demandé, et du dernier appliqué ou écarté. */
+let requested = 0;
+let settled = 0;
 
 /** Remplace le résultat du scan ; rien n'est notifié s'il n'a pas changé. */
 export function setScan(next: ScanResult) {
@@ -21,6 +26,28 @@ export function setScan(next: ScanResult) {
   if (merged === current) return;
   current = merged;
   listeners.forEach((f) => f());
+}
+
+/**
+ * Relance le scan et applique sa réponse, sauf si un scan demandé après lui a déjà été
+ * appliqué ou si `invalidateScans` l'a écarté. Renvoie la réponse dans tous les cas.
+ */
+export async function rescan(): Promise<ScanResult> {
+  const gen = ++requested;
+  const result = await api.scan();
+  if (gen > settled) {
+    settled = gen;
+    setScan(result);
+  }
+  return result;
+}
+
+/**
+ * Écarte les scans en cours : leur réponse, lue avant un changement de la config (projet
+ * archivé…), le contredirait. Le prochain `rescan` repart de l'état à jour.
+ */
+export function invalidateScans() {
+  settled = requested;
 }
 
 export function getScan(): ScanResult | null {

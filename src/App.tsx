@@ -83,7 +83,8 @@ import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage } from "./i18n";
-import { setScan, useScan } from "./scanStore";
+import { invalidateScans, rescan, useScan } from "./scanStore";
+import { getConfig, setConfig, updateConfig as saveConfigChange, useConfig } from "./configStore";
 import { useStable } from "./useStable";
 import { exportConversation } from "./conversationExport";
 import { arrangeCopies, type CopyInfo, type CopyTitleCache } from "./duplicate";
@@ -124,7 +125,7 @@ export default function App() {
   useLanguage();
   // Projets et conversations : store à part (src/scanStore.ts), objets inchangés conservés.
   const scan = useScan();
-  const [config, setConfig] = useState<Config | null>(null);
+  const config = useConfig();
   const [selection, setSelection] = useState<Selection>(null);
 
   // Langue de l'interface (voir src/i18n/translate.ts) : chargée au démarrage et à chaque choix
@@ -215,7 +216,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setScan(await api.scan());
+      await rescan();
     } catch (e) {
       showError(e);
     } finally {
@@ -228,34 +229,15 @@ export default function App() {
     api.getConfig().then(setConfig).catch(showError);
     refresh();
     const unlisten = listen("sessions-changed", () => {
-      api.scan().then(setScan).catch(() => {});
+      rescan().catch(() => {});
     });
     return () => {
       unlisten.then((f) => f());
     };
   }, [refresh, showError]);
 
-  /** Modifie la configuration : mise à jour immédiate de l'écran, puis enregistrement. */
-  const updateConfig = useCallback(
-    async (change: (c: Config) => Config) => {
-      if (!config) return;
-      const next = change(config);
-      setConfig(next);
-      try {
-        setConfig(await api.saveConfig(next));
-      } catch (e) {
-        showError(e);
-        api.getConfig().then(setConfig).catch(() => {});
-      }
-    },
-    [config, showError],
-  );
-  // Pour les rappels asynchrones (terminal démarré, fermé) : toujours la configuration à jour.
-  const updateConfigRef = useRef(updateConfig);
-  updateConfigRef.current = updateConfig;
-  // Pour le suivi des files du Chantier : toujours la configuration à jour.
-  const configRef = useRef(config);
-  configRef.current = config;
+  /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
+  const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), [showError]);
 
   /** Prompts en attente en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
   const [promptRuns, setPromptRuns] = useState<Record<string, PromptRun>>({});
@@ -484,7 +466,7 @@ export default function App() {
   useEffect(
     () =>
       startQueueRunner({
-        config: () => configRef.current,
+        config: getConfig,
         projectPath: (key) => queueHost.current?.projectPath(key) ?? null,
         projectName: (key) => queueHost.current?.projectName(key) ?? key,
         launch: (key, path, prompt, started) => queueHost.current?.launch(key, path, prompt, started) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
@@ -748,14 +730,11 @@ export default function App() {
    */
   const launchQueuedTicket = async (projectKey: string, path: string, prompt: PendingPrompt, started: (sessionId: string) => void): Promise<string | null> => {
     let sectionId: string | null = null;
-    const cfg = configRef.current;
-    if (prompt.chantier && cfg) {
-      const placed = lotSection(cfg, projectKey, prompt.chantier.lot, prompt.chantier.lotTitle);
-      if (placed.config !== cfg) {
-        configRef.current = placed.config;
-        updateConfigRef.current(() => placed.config);
-      }
-      sectionId = placed.sectionId;
+    const { chantier } = prompt;
+    if (chantier && getConfig()) {
+      // La section est créée si besoin ; relue ensuite dans la config, qui la retient pour ce lot.
+      updateConfig((c) => lotSection(c, projectKey, chantier.lot, chantier.lotTitle).config);
+      sectionId = lotSection(getConfig()!, projectKey, chantier.lot, chantier.lotTitle).sectionId;
     }
     const id = startNewConversation(projectKey, path, sectionId, undefined, { name: prompt.name || undefined, background: true });
     if (!id) return t("pendingPrompts.error.noFolder");
@@ -765,7 +744,7 @@ export default function App() {
     return (await sendWhenReady(id, prompt.text)) ? null : t("pendingPrompts.error.notStarted");
   };
   queueHost.current = {
-    config: () => configRef.current,
+    config: getConfig,
     projectPath: (key) => projects.get(key)?.path ?? null,
     projectName: (key) => {
       const p = projects.get(key);
@@ -778,7 +757,7 @@ export default function App() {
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
     if (await sendWhenReady(sessionId, prompt.text)) {
       setPromptRun(prompt.id, null);
-      updateConfigRef.current((c) => removePendingPrompt(c, projectKey, prompt.id));
+      updateConfig((c) => removePendingPrompt(c, projectKey, prompt.id));
     } else {
       setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.notStarted") });
     }
@@ -802,7 +781,7 @@ export default function App() {
     placeIn.current.delete(t.sessionId);
     const { projectKey, sectionId, after, ticket } = place;
     if (!after && !sectionId && !ticket) return;
-    updateConfigRef.current((c) => {
+    updateConfig((c) => {
       let next = c;
       if (after) next = putConversationAfter(next, projectKey, after, t.sessionId);
       else if (sectionId) next = putConversationInSection(next, projectKey, sectionId, t.sessionId);
@@ -813,14 +792,13 @@ export default function App() {
 
   /** Nouvelle conversation fermée sans message (aucun fichier) : elle disparaît, de sa section aussi. */
   const dropIfEmpty = async (id: string) => {
-    const fresh = await api.scan().catch(() => null);
+    const fresh = await rescan().catch(() => null);
     if (!fresh) return;
-    setScan(fresh);
     if (fresh.projects.some((p) => p.sessions.some((s) => s.id === id))) return;
     placeIn.current.delete(id);
     joinHub.current.delete(id);
     setPending((ps) => ps.filter((s) => s.id !== id));
-    updateConfigRef.current((c) => unlinkConversation(putConversationInSection(c, "", null, id), id));
+    updateConfig((c) => unlinkConversation(putConversationInSection(c, "", null, id), id));
   };
 
   /**
@@ -1225,7 +1203,10 @@ export default function App() {
       ids = r.done.map((s) => s.id);
     }
     try {
-      setConfig(await api.markProjectArchived(p.key, ids));
+      const archived = await api.markProjectArchived(p.key, ids);
+      // Un scan lu avant l'archivage montrerait encore ses conversations et le désarchiverait.
+      invalidateScans();
+      setConfig(archived);
       toast(t("app.project.archived", { name }));
       setSelection((sel) => (sel?.kind === "project" && sel.key === p.key ? null : sel));
     } catch (e) {
@@ -1808,17 +1789,15 @@ export default function App() {
             try {
               const key = await api.addProject(r.path, r.language);
               // add_project a enregistré le chemin côté backend : on repart de la config à jour.
-              const fresh = await api.getConfig();
-              const prefs = { ...fresh.projects[key], ...(r.displayName ? { displayName: r.displayName } : {}) };
-              const next: Config = {
-                ...fresh,
-                projects: { ...fresh.projects, [key]: prefs },
-                categories: fresh.categories.map((cat) => {
+              setConfig(await api.getConfig());
+              await saveConfigChange((c) => ({
+                ...c,
+                projects: { ...c.projects, [key]: { ...c.projects[key], ...(r.displayName ? { displayName: r.displayName } : {}) } },
+                categories: c.categories.map((cat) => {
                   const keys = cat.projectKeys.filter((k) => k !== key);
                   return { ...cat, projectKeys: cat.id === r.categoryId ? [...keys, key] : keys };
                 }),
-              };
-              setConfig(await api.saveConfig(next));
+              }));
               await refresh();
               setSelection({ kind: "project", key });
               if (r.startConversation) newConversation(key, r.path, null);

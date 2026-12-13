@@ -1,6 +1,6 @@
 # updateConfig part d'une config périmée ; scans concurrents non ordonnés
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: moyenne — PLAUSIBLE (fenêtre courte)
 Lignes supprimables: ~6
 
