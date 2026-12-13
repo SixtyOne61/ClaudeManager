@@ -47,9 +47,16 @@ cargo check --manifest-path src-tauri/Cargo.toml  # met Cargo.lock à jour
 
 Commite ces quatre fichiers et les notes, message `Version <version>` (plus la ligne Co-Authored-By habituelle).
 
-Puis `npm ci` en local : le workflow le lance, et il échoue si le lock n'est pas synchronisé (npm retire parfois des dépendances optionnelles comme `@emnapi/*` lors d'un `npm install`). En cas d'échec, repars du `package-lock.json` du dernier tag et rajoute à la main les seules entrées des dépendances ajoutées depuis.
+Puis vérifie le lock : le workflow lance `npm ci`, qui échoue si le lock n'est pas synchronisé (npm retire parfois des dépendances optionnelles comme `@emnapi/*` lors d'un `npm install`). Un `npm ci` local qui réussit ne suffit pas : en v0.18.6 il passait alors que celui de la CI refusait des versions invalides de dépendances optionnelles (bindings `wasm32-wasi`). Lance donc aussi :
 
-Terminé quand : `npm ci` réussit, `git status` est propre et `git diff HEAD~1 --stat` montre exactement `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` et `docs/releases/v<version>.md`.
+```powershell
+npm ci
+npm ls --all --package-lock-only    # aucune ligne « invalid » ni « missing »
+```
+
+En cas d'échec, repars du `package-lock.json` du dernier tag et rajoute à la main les seules entrées des dépendances ajoutées depuis. Si deux paquets exigent des versions exactes différentes d'une même dépendance, la seconde version va dans une entrée imbriquée (`node_modules/<paquet>/node_modules/<dépendance>`, métadonnées via `npm view <dépendance>@<version> dist --json`).
+
+Terminé quand : `npm ci` réussit, `npm ls --all --package-lock-only` ne signale rien d'invalide ni de manquant, `git status` est propre et `git diff HEAD~1 --stat` montre exactement `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` et `docs/releases/v<version>.md`.
 
 ## 5. Tag et workflow
 
