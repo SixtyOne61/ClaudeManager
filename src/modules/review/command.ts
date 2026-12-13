@@ -6,7 +6,7 @@ import { api, reviewerAgentUsable, type ReviewerAgent } from "../../api";
 import { filterSlashCommands } from "../../slashCommands";
 
 /** Commande `/pair-review` reconnue. `agent` : nom du reviewer spécialisé, null : pitch de base. */
-export interface PairReviewCommand {
+interface PairReviewCommand {
   agent: string | null;
 }
 

@@ -5,7 +5,7 @@
 import type { Lot, Ticket } from "../../api";
 
 /** Avancement d'un lot : tickets faits sur le total, `wontfix` exclus des deux. */
-export interface Progress {
+interface Progress {
   done: number;
   total: number;
 }
@@ -20,7 +20,7 @@ export function lotProgress(lot: Lot): Progress {
  * terminé (tous ses tickets faits ou `wontfix`). Un lot sans ticket n'est qu'une spec (spec
  * globale découpée ailleurs, ou pas encore découpée) : ni avancement ni groupes de tickets.
  */
-export type LotState = "active" | "open" | "finished" | "spec";
+type LotState = "active" | "open" | "finished" | "spec";
 
 export function lotState(lot: Lot): LotState {
   if (lot.tickets.length === 0) return "spec";

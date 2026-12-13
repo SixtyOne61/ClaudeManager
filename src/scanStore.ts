@@ -6,7 +6,6 @@
 //
 // - rescan()            relance le scan ; une réponse dépassée n'est pas appliquée
 // - invalidateScans()   écarte les scans en cours (la config vient de changer ce qu'ils lisent)
-// - setScan(next)       remplace le résultat (en gardant les objets inchangés)
 // - getScan()           résultat courant (null avant le premier scan)
 // - useScan()           résultat courant (composants React)
 // - mergeScan(prev, next)  partage des objets inchangés (pur, testé)
@@ -22,7 +21,7 @@ let requested = 0;
 let settled = 0;
 
 /** Remplace le résultat du scan ; rien n'est notifié s'il n'a pas changé. */
-export function setScan(next: ScanResult) {
+function setScan(next: ScanResult) {
   const merged = mergeScan(current, next);
   if (merged === current) return;
   current = merged;

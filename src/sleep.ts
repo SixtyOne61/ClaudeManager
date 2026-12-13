@@ -22,13 +22,13 @@ export const SLEEP_MINUTES_MIN = 5;
 export const SLEEP_MINUTES_MAX = 24 * 60;
 
 /** Délai avant la mise en veille d'un onglet inactif, ou null si le réglage est coupé. */
-export function sleepDelayMs(config: Config | null | undefined): number | null {
+function sleepDelayMs(config: Config | null | undefined): number | null {
   if (!config?.sleepIdleTabs) return null;
   return Math.min(SLEEP_MINUTES_MAX, Math.max(SLEEP_MINUTES_MIN, config.sleepIdleMinutes)) * 60_000;
 }
 
 /** Membre d'un hub non archivé : les autres conversations lui écrivent, elle doit rester lancée. */
-export function inActiveHub(config: Config | null | undefined, sessionId: string): boolean {
+function inActiveHub(config: Config | null | undefined, sessionId: string): boolean {
   return !!config?.hubs.some((h) => !h.archived && h.members.some((m) => m.conversationId === sessionId));
 }
 

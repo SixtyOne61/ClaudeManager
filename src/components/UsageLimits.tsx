@@ -9,7 +9,7 @@ import { api, EVT_USAGE_LIMITS, type LimitWindow, type UsageLimits as Limits } f
 import { locale, t } from "../i18n";
 
 /** « 14:30 » le jour même, « lun. 11:00 » sinon (heure locale, langue de l'interface). */
-export function formatReset(epochS: number, now = new Date()): string {
+function formatReset(epochS: number, now = new Date()): string {
   const d = new Date(epochS * 1000);
   const time = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === now.toDateString()) return time;
@@ -18,7 +18,7 @@ export function formatReset(epochS: number, now = new Date()): string {
 }
 
 /** « à l'instant », « il y a 5 min », « il y a 2 h », « il y a 3 j ». */
-export function formatAge(atMs: number, nowMs = Date.now()): string {
+function formatAge(atMs: number, nowMs = Date.now()): string {
   const s = Math.max(0, (nowMs - atMs) / 1000);
   if (s < 60) return t("common.justNow");
   if (s < 3600) return t("app.limits.minutesAgo", { count: Math.floor(s / 60) });
@@ -27,14 +27,14 @@ export function formatAge(atMs: number, nowMs = Date.now()): string {
 }
 
 /** Couleur de la barre : vert sous 70 %, orange de 70 à 90 %, rouge à partir de 90 %. */
-export function level(pct: number): "ok" | "high" | "critical" {
+function level(pct: number): "ok" | "high" | "critical" {
   return pct >= 90 ? "critical" : pct >= 70 ? "high" : "ok";
 }
 
 const WEEK_S = 7 * 24 * 3600;
 
 /** Part théorique de la semaine écoulée (0-100) : consommation linéaire, « idéale ». */
-export function theoreticalPct(resetsAt: number, nowMs: number): number {
+function theoreticalPct(resetsAt: number, nowMs: number): number {
   const elapsed = nowMs / 1000 - (resetsAt - WEEK_S);
   return Math.min(100, Math.max(0, (elapsed / WEEK_S) * 100));
 }

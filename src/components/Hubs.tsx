@@ -18,7 +18,7 @@ import { ConversationSuggestionIcon, SuggestionIcon } from "./Suggestions";
 import { Modal } from "./Dialogs";
 
 /** Préfixe des zones de dépôt des hubs (glisser un membre sur un autre hub). */
-export const HUB_DROP_PREFIX = "hub:";
+const HUB_DROP_PREFIX = "hub:";
 
 /** Icône 🔗 d'une conversation membre d'un hub (info-bulle : nom du hub et rôle) ; rien sinon. */
 export function HubLinkIcon({ config, sessionId }: { config: Config; sessionId: string }) {
@@ -382,7 +382,7 @@ export function HubDialog(props: {
 // ---- « + Exécutant » ---------------------------------------------------------------------
 
 /** Bouton « + Exécutant », grisé (avec l'explication) si le hub n'a pas de coordinateur. */
-export function AddExecutorButton({ hub, onClick, compact }: { hub: Hub; onClick: () => void; compact?: boolean }) {
+function AddExecutorButton({ hub, onClick, compact }: { hub: Hub; onClick: () => void; compact?: boolean }) {
   const blocker = executorBlocker(hub);
   return compact ? (
     <button className="icon-btn" title={blocker ? t("hubs.executor.compactTitleBlocked", { reason: blocker }) : t("hubs.executor.compactTitle")} disabled={!!blocker} onClick={onClick}>

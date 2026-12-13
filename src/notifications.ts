@@ -17,7 +17,7 @@ import type { Config } from "./api";
 import { activityDisplay, type Activity } from "./activity";
 import type { MessageKey } from "./i18n";
 
-export interface NotificationSettings {
+interface NotificationSettings {
   /** Notifications système activées. */
   enabled: boolean;
   /** Fin de tour (état *à toi*). */
@@ -35,7 +35,7 @@ export function notificationSettings(cfg: Config | null | undefined): Notificati
 }
 
 /** Sorte de notification : fin de tour ou action requise. */
-export type NotificationKind = "turnEnd" | "action";
+type NotificationKind = "turnEnd" | "action";
 
 export interface NotifyContext {
   settings: NotificationSettings;

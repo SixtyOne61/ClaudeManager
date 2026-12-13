@@ -57,12 +57,12 @@ function waitIdle(sessionId: string): Promise<void> {
  * est relancé (`claude --resume`) et le message part dès que Claude Code a démarré.
  * `firstMessage` : terminal tout juste lancé par l'appelant.
  */
-export async function talk(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<boolean> {
+async function talk(sessionId: string, cwd: string, prompt: string, firstMessage = false): Promise<boolean> {
   return (await talkOutcome(sessionId, cwd, prompt, firstMessage)) === "done";
 }
 
 /** Issue d'un tour : fini, arrêté sur la limite d'utilisation (`rate_limit`), ou en échec. */
-export type TalkOutcome = "done" | "limit" | "failed";
+type TalkOutcome = "done" | "limit" | "failed";
 
 function outcomeOf(sessionId: string, end: Awaited<ReturnType<typeof waitForTurnEnd>>): TalkOutcome {
   if (end === "done") return "done";
@@ -102,7 +102,7 @@ export async function talkOutcome(sessionId: string, cwd: string, prompt: string
 /** Ce que demande un échange : la réponse à un fil, le message de commit, la correction d'un push refusé. */
 export type AuthorTask = { kind: "thread"; threadId: string } | { kind: "commitMessage" } | { kind: "pushError" };
 
-export interface AuthorJob {
+interface AuthorJob {
   /** Affichage : « l'auteur répond… » / « en attente » sur le fil, « l'auteur rédige… »… */
   task: AuthorTask;
   /** Message à taper. */

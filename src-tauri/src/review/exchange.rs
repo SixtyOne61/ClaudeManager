@@ -117,7 +117,7 @@ pub fn reviewer_followup(review: &Review, context: &[String], diff: &str) -> Str
 const FOLLOWUP_RULES: &str = "Ne rouvre pas un point que tu as déjà résolu. Maintiens une remarque seulement si l'argument de l'auteur est faux, et dis pourquoi.";
 
 /// Nombre maximum de remarques gardées par passage du reviewer.
-pub const MAX_REMARKS: usize = 10;
+const MAX_REMARKS: usize = 10;
 
 /// Taille maximale du diff tapé dans un message ; au-delà, la fin est remplacée par la liste
 /// des fichiers restants, que le reviewer lit lui-même dans le dépôt.

@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { hasKey, t } from "./i18n";
 
 /** `app` : commande de Claude Manager, interceptée avant d'arriver à Claude Code (ex. `/pair-review`). */
-export type SlashSource = "builtin" | "user" | "project" | "plugin" | "app";
+type SlashSource = "builtin" | "user" | "project" | "plugin" | "app";
 
 export interface SlashEntry {
   /** Sans la barre oblique : `compact`, `mon-plugin:revue`. */

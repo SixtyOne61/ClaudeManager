@@ -23,7 +23,7 @@ export function exportFileName(title: string): string {
   return name + ".md";
 }
 
-export interface ExportTarget {
+interface ExportTarget {
   sessionId: string;
   /** Répertoire de travail (aide à trouver le fichier ; chemins des actions écrits relativement). */
   cwd: string | null;

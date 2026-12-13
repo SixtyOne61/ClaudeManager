@@ -9,7 +9,7 @@ import { reviewEnabled, setReviewEnabled } from "./review/settings";
 import { setSkillsEnabled, skillsEnabled } from "./skills/settings";
 import { chantierEnabled, setChantierEnabled } from "./chantier/settings";
 
-export interface ModuleInfo {
+interface ModuleInfo {
   id: "review" | "skills" | "chantier";
   labelKey: MessageKey;
   descriptionKey: MessageKey;

@@ -2,7 +2,7 @@
 // fenêtre de diff : affichage unifié ou côte à côte, et ancrage des fils de commentaire sur les
 // lignes du nouveau fichier.
 
-export type RowKind = "hunk" | "ctx" | "add" | "del";
+type RowKind = "hunk" | "ctx" | "add" | "del";
 
 export interface DiffRow {
   kind: RowKind;
@@ -16,7 +16,7 @@ export interface DiffRow {
 }
 
 /** Morceau d'une ligne modifiée ; `changed` : absent de l'autre version de la ligne. */
-export interface Seg {
+interface Seg {
   text: string;
   changed: boolean;
 }
@@ -61,7 +61,7 @@ const MAX_TOKENS = 300;
 const MIN_COMMON = 0.3;
 
 /** Compare deux lignes mot à mot ; `null` si elles sont trop différentes (ou trop longues). */
-export function diffWords(a: string, b: string): [Seg[], Seg[]] | null {
+function diffWords(a: string, b: string): [Seg[], Seg[]] | null {
   const ta = a.match(TOKEN) ?? [];
   const tb = b.match(TOKEN) ?? [];
   if (!ta.length || !tb.length || ta.length > MAX_TOKENS || tb.length > MAX_TOKENS) return null;
@@ -117,7 +117,7 @@ function markWords(rows: DiffRow[]) {
 }
 
 /** Une ligne de l'affichage côte à côte. */
-export interface SplitRow {
+interface SplitRow {
   left: DiffRow | null;
   right: DiffRow | null;
   hunk?: DiffRow;

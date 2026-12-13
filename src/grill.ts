@@ -20,7 +20,7 @@
 
 import type { ConversationEntry } from "./conversation";
 
-export interface GrillQuestion {
+interface GrillQuestion {
   /** Numéro donné par Claude (Q3 → "3", Q1b → "1b"). */
   n: string;
   /** Titre, en Markdown (sans les `**` qui l'encadrent). */
@@ -31,7 +31,7 @@ export interface GrillQuestion {
   recommendation: string | null;
 }
 
-export interface GrillRound {
+interface GrillRound {
   /** Texte avant la première question. */
   intro: string;
   questions: GrillQuestion[];

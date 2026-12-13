@@ -10,7 +10,7 @@ import { newId } from "../../util";
 import { ticketNumber } from "./board";
 
 /** Variables du modèle du premier message. */
-export interface TemplateVars {
+interface TemplateVars {
   /** Chemin relatif du ticket. */
   ticket: string;
   /** Chemin relatif de la spec (dossier du lot s'il n'a pas de spec). */

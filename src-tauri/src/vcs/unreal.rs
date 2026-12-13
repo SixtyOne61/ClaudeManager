@@ -21,7 +21,7 @@ const GROUP: Ipv4Addr = Ipv4Addr::new(239, 0, 0, 1);
 const PORT: u16 = 6766;
 const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
 /// Temps laissé aux éditeurs pour répondre au `ping` (un éditeur occupé répond en retard).
-pub const DISCOVERY_WAIT: Duration = Duration::from_secs(2);
+const DISCOVERY_WAIT: Duration = Duration::from_secs(2);
 /// Temps laissé à l'éditeur pour rejoindre notre port TCP.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// Temps laissé au script pour charger l'ancienne version et ouvrir la fenêtre de diff.
@@ -31,7 +31,7 @@ const SCRIPT: &str = include_str!("unreal_diff.py");
 
 /// Un éditeur qui a répondu au `ping`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Editor {
+struct Editor {
     pub node_id: String,
     pub project_root: String,
 }

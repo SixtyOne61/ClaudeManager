@@ -5,7 +5,7 @@
 // favorise les lettres consécutives, les débuts de mot et le libellé ; à score égal, l'ordre
 // de la liste reçue est gardé (conversations ouvertes, actions, conversations récentes, projets).
 
-export type CommandKind = "conversation" | "project" | "action";
+type CommandKind = "conversation" | "project" | "action";
 
 export interface Command {
   id: string;

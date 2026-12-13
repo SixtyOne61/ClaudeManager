@@ -60,7 +60,7 @@ export const ptyApi = {
   quit: () => invoke<void>("pty_quit"),
 };
 
-export interface PtyHandlers {
+interface PtyHandlers {
   onData: (data: string) => void;
   onExit: (code: number | null) => void;
 }

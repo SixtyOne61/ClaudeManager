@@ -59,7 +59,7 @@ fn head(root: &Path) -> Result<String, String> {
 }
 
 /// Base de comparaison (voir l'en-tête du module).
-pub fn base(root: &Path) -> Result<String, String> {
+fn base(root: &Path) -> Result<String, String> {
     let head = head(root)?;
     if head == EMPTY_TREE {
         return Ok(head);

@@ -87,7 +87,7 @@ export type ConversationEntry =
     };
 
 /** Consommation de jetons d'une réponse de l'agent (`message.usage`). */
-export interface Usage {
+interface Usage {
   inputTokens: number;
   cacheCreationInputTokens: number;
   cacheReadInputTokens: number;
@@ -169,7 +169,7 @@ function mergeMeta(prev: ConversationMeta, m: ChunkMeta | undefined, outputs: Ma
   return same ? prev : next;
 }
 
-export const conversationApi = {
+const conversationApi = {
   read: (sessionId: string, cwd: string | null, offset: number, line: number) =>
     invoke<Chunk>("conversation_read", { sessionId, cwd, offset, line }),
   toolResult: (sessionId: string, cwd: string | null, r: ToolResultEntry) =>
@@ -387,7 +387,7 @@ export function useConversation(sessionId: string, cwd: string | null): Conversa
 
 // ---- Regroupement pour l'affichage -----------------------------------------------------
 
-export type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
+type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
 export type ToolResultEntry = Extract<ConversationEntry, { kind: "toolResult" }>;
 export type MessageEntry = Extract<ConversationEntry, { kind: "message" }>;
 export type ThinkingEntry = Extract<ConversationEntry, { kind: "thinking" }>;
@@ -561,7 +561,7 @@ export function regroup(prev: Grouping | null, entries: ConversationEntry[]): Gr
 // ---- Liste de tâches épinglée ----------------------------------------------------------
 
 /** Dernière liste `TodoWrite` de la conversation (panneau épinglé en haut de la vue). */
-export interface PinnedTodos {
+interface PinnedTodos {
   /** Appel `TodoWrite` d'où vient la liste (même objet d'une lecture à l'autre). */
   tool: ToolEntry;
   todos: Todo[];

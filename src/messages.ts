@@ -148,7 +148,7 @@ export function useHubThread(hub: Hub | null): HubMessage[] | null {
 // ---- Liens vers les conversations ----------------------------------------------------------
 
 /** Titres et ouverture des conversations, pour les bulles « Message de … » / « Message à … ». */
-export interface ConversationLinks {
+interface ConversationLinks {
   /** Titre d'une conversation (projet ou archives), null si inconnue. */
   titleOf: (id: string) => string | null;
   /** Ouvre une conversation (onglet, ou archives). */

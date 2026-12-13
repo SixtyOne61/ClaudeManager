@@ -31,7 +31,7 @@ export function grillHtml(text: string): string | null {
  * Fait défiler la conversation jusqu'à la carte de la question Qn : la plus proche au-dessus
  * de `from` (pastille d'une réponse), ou la dernière (formulaire, sous la conversation).
  */
-export function scrollToQuestion(from: HTMLElement, n: string) {
+function scrollToQuestion(from: HTMLElement, n: string) {
   const root = from.closest(".terminal-view")?.querySelector(".conversation") ?? document;
   const cards = [...root.querySelectorAll<HTMLElement>(`.grill-card[data-grill-n="${n}"]`)];
   const before = cards.filter((c) => c.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING);

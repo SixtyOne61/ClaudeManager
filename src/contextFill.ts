@@ -9,7 +9,7 @@
 
 import type { ContextInfo } from "./suggestions";
 
-export interface ContextFill {
+interface ContextFill {
   /** Part du contexte utilisée, de 0 à 100 (null : fenêtre inconnue). */
   percent: number | null;
   /** Fenêtre de contexte du modèle (relevée par la ligne d'état, sinon devinée par modèle). */

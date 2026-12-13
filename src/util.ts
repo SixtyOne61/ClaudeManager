@@ -42,7 +42,7 @@ function luminance(hex: string): number {
  * Couleur de texte lisible sur un fond donné : on garde celle (sombre ou claire)
  * qui offre le meilleur rapport de contraste.
  */
-export function textColorFor(bg: string): string {
+function textColorFor(bg: string): string {
   const l = luminance(bg);
   const contrastWithWhite = 1.05 / (l + 0.05);
   const contrastWithDark = (l + 0.05) / 0.06; // texte #111827 (luminance ≈ 0,01)

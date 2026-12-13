@@ -51,7 +51,7 @@ export function formatTokens(n: number): string {
   return new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 /** « 12,40 $ » / « $12.40 ». */
-export function formatUsd(n: number): string {
+function formatUsd(n: number): string {
   return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD", maximumFractionDigits: n < 10 ? 2 : 0 }).format(n);
 }
 const formatPct = (r: number) => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 0 }).format(r);

@@ -17,7 +17,7 @@
 import { reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type Ticket, type UsageLimits, type VcsKind } from "../../api";
 
 /** Où en est un ticket de la file. */
-export type ItemState =
+type ItemState =
   | "waiting" // pas encore lancé
   | "running" // conversation lancée, ticket pas fini
   | "reviewing" // passé à `done`, review avant le commit en cours (ou non approuvée)
@@ -52,7 +52,7 @@ export type QueueReason =
   | { code: "reviewerMissing"; agent: string };
 
 /** Review d'un ticket de la file. */
-export interface ItemReview {
+interface ItemReview {
   /** Reviewer spécialisé ; null : reviewer de base. */
   agent: string | null;
   /** Conversation du reviewer. */
@@ -103,7 +103,7 @@ export interface TicketQueue {
 export const DEFAULT_QUEUE_OPTIONS: QueueOptions = { commit: true, skipHuman: true, resumeAfterLimit: true, review: null };
 
 /** Statut `ready-for-human` (comparaison sans tenir compte de la casse). */
-export const isForHuman = (tk: Ticket) => tk.status?.trim().toLowerCase() === "ready-for-human";
+const isForHuman = (tk: Ticket) => tk.status?.trim().toLowerCase() === "ready-for-human";
 
 const isFinished = (tk: Ticket) => tk.group === "done" || tk.group === "wontfix";
 
@@ -185,7 +185,7 @@ export function setQueueOptions(q: TicketQueue, patch: Partial<QueueOptions>): T
 }
 
 /** Ce qui décide si l'option Review s'applique. */
-export interface ReviewContext {
+interface ReviewContext {
   /** Module Review activé. */
   reviewEnabled: boolean;
   /** Gestion de versions du projet (null : inconnue, traitée comme absente). */
@@ -232,7 +232,7 @@ export function blockWarning(q: TicketQueue, index: number, lots: Lot[]): number
 
 // ---- Avancer -------------------------------------------------------------------------------
 
-export type Step =
+type Step =
   /** Un ticket tourne : attendre sa fin. */
   | { kind: "wait" }
   | { kind: "launch"; index: number; lot: Lot; ticket: Ticket }
@@ -451,7 +451,7 @@ export const NO_COMMIT_NOTE = "Ne fais pas de commit : l'app s'en charge à la f
 export const RESUME_MESSAGE = "La limite d'utilisation est remise à zéro : reprends le ticket là où tu t'étais arrêté.";
 
 /** Nom du reviewer dans le message du commit. */
-export const BASE_REVIEWER_NAME = "reviewer de base";
+const BASE_REVIEWER_NAME = "reviewer de base";
 
 /**
  * Message du commit d'un ticket : « 04 Titre », ligne vide, chemin du ticket, puis l'issue de

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// Temps pendant lequel on surveille l'outil lancé : s'il s'arrête en erreur avant, on le dit ;
 /// au-delà, on le considère démarré (UnrealEditor met environ une minute à afficher le diff).
-pub const START_WAIT: Duration = Duration::from_secs(5);
+const START_WAIT: Duration = Duration::from_secs(5);
 /// Sortie gardée d'un outil (le reste est lu et jeté, pour ne jamais bloquer l'outil).
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 /// Temps laissé pour lire la fin de la sortie d'un outil qui s'est arrêté.

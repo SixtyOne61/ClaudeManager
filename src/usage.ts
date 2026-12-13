@@ -8,7 +8,7 @@ import type { ConversationUsage, DayUsage, Tokens } from "./api";
 export const PRICES_DATE = "2026-11-03";
 
 /** Tarif de l'API en dollars par million de jetons. */
-export interface Price {
+interface Price {
   input: number;
   output: number;
   /** Lecture du cache. */
@@ -28,7 +28,7 @@ const price = (input: number, output: number, cacheRead = input / 10): Price => 
  * Tarifs publics de l'API Anthropic, par préfixe d'identifiant de modèle (le plus long
  * l'emporte). Source : tarifs du 3 novembre 2026 ; un modèle absent n'a pas d'équivalent.
  */
-export const PRICES: [prefix: string, price: Price][] = [
+const PRICES: [prefix: string, price: Price][] = [
   ["claude-fable-5-2", price(8, 40, 0.2)],
   ["claude-mythos-5-2", price(8, 40, 0.2)],
   ["claude-fable-5", price(10, 50)],
@@ -63,9 +63,9 @@ export function costOfModels(models: { model: string; tokens: Tokens }[]): numbe
   return models.reduce((sum, m) => sum + (costOf(m.tokens, m.model) ?? 0), 0);
 }
 
-export const ZERO: Tokens = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+const ZERO: Tokens = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
 
-export function addTokens(a: Tokens, b: Tokens): Tokens {
+function addTokens(a: Tokens, b: Tokens): Tokens {
   return { input: a.input + b.input, cacheWrite: a.cacheWrite + b.cacheWrite, cacheRead: a.cacheRead + b.cacheRead, output: a.output + b.output };
 }
 
@@ -80,7 +80,7 @@ export function cacheRate(t: Tokens): number | null {
 }
 
 /** Date locale AAAA-MM-JJ (même format que le backend). */
-export function dayKey(d: Date): string {
+function dayKey(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }

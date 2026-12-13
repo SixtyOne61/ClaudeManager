@@ -30,7 +30,7 @@ export const DEFAULT_HANDOFF_PROMPT =
   "Rédige un résumé de passation pour une nouvelle conversation qui reprendra ce travail sans voir celle-ci : objectif, état actuel, décisions prises et pourquoi, fichiers touchés, points en suspens, prochaines étapes. Réponds uniquement par ce résumé, en Markdown.";
 
 /** Explication du bouton Hand off grisé. */
-export const handoffUnavailable = () => t("handoff.blocker.unavailable");
+const handoffUnavailable = () => t("handoff.blocker.unavailable");
 
 /** Consigne du résumé de passation : celle des réglages, sinon le texte par défaut. */
 export function handoffPrompt(cfg: Config): string {
@@ -63,7 +63,7 @@ export function parentOf(cfg: Config, successorId: string): string | null {
 // ---- Hand off en cours -----------------------------------------------------------------
 
 /** Étape d'un hand off en cours : rédaction du résumé (annulable), puis création de la suite. */
-export type HandoffPhase = "summary" | "creating";
+type HandoffPhase = "summary" | "creating";
 
 interface Running {
   phase: HandoffPhase;
@@ -98,7 +98,7 @@ export function isHandoffRunning(sessionId: string): boolean {
 }
 
 /** Passe le hand off à l'étape suivante (création de la suite : il n'est plus annulable). */
-export function markHandoffCreating(sessionId: string) {
+function markHandoffCreating(sessionId: string) {
   const r = running.get(sessionId);
   if (r) setRunning(sessionId, { ...r, phase: "creating" });
 }
@@ -131,7 +131,7 @@ export function useHandoffBlocker(sessionId: string): string | null {
 
 // ---- Étapes -------------------------------------------------------------------------------
 
-export type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };
+type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };
 
 /** Relectures du `.jsonl` après la fin du tour (la dernière ligne peut arriver juste après). */
 const READ_ATTEMPTS = 5;

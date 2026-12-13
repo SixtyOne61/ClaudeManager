@@ -33,7 +33,7 @@ import type { PermissionRequest } from "./permissionPrompt";
 
 // ---- Questions transmises par le hook ----------------------------------------------------
 
-export interface AskOption {
+interface AskOption {
   label: string;
   description: string;
 }
@@ -92,7 +92,7 @@ export function setOtherText(q: AskQuestion, a: QuestionAnswer, text: string): Q
 // ---- Lecture de l'écran ------------------------------------------------------------------
 
 /** Ligne numérotée de l'écran. */
-export interface ScreenRow {
+interface ScreenRow {
   num: number;
   /** Libellé sans numéro ni case. */
   label: string;
@@ -265,13 +265,13 @@ export const SPACE = " ";
 export const TAB = "\t";
 
 /** Ce que l'écran doit montrer après l'envoi (`index` -1 : écran de validation). */
-export type Expect =
+type Expect =
   | { type: "cursor"; index: number; row: number }
   | { type: "checked"; index: number; row: number; checked: boolean }
   | { type: "text"; index: number; row: number; text: string }
   | { type: "leave"; index: number };
 
-export type Step =
+type Step =
   | {
       keys: string;
       expect: Expect;
@@ -381,7 +381,7 @@ export function expectMet(e: Expect, s: QuestionScreen | null): boolean {
 
 // ---- Envoi des réponses --------------------------------------------------------------------
 
-export interface DriveIO {
+interface DriveIO {
   /** Lit l'écran (null : rien de reconnu). */
   read(): QuestionScreen | null;
   write(keys: string): Promise<void> | void;
@@ -390,10 +390,10 @@ export interface DriveIO {
   cancelled?(): boolean;
 }
 
-export type DriveResult = { ok: true } | { ok: false; reason: string };
+type DriveResult = { ok: true } | { ok: false; reason: string };
 
 /** Délai pour voir l'effet d'une touche à l'écran. */
-export const QUESTION_STEP_MS = 1500;
+const QUESTION_STEP_MS = 1500;
 const POLL_MS = 60;
 /** Lectures vides d'affilée qui valent « l'écran des questions est fermé ». */
 const EMPTY_READS_CLOSED = 4;

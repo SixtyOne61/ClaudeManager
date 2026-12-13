@@ -12,7 +12,7 @@ import { totalOf } from "../../usage";
 /** Relecture pendant la boucle : les réponses arrivent entre deux changements de la review. */
 const POLL_MS = 15_000;
 
-export function useReviewCost(review: Review | null): Cost | null {
+function useReviewCost(review: Review | null): Cost | null {
   const [cost, setCost] = useState<Cost | null>(null);
   const authorId = review?.authorId;
   const looping = review?.phase === "loop";

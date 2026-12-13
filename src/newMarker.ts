@@ -42,11 +42,11 @@ function save() {
   }, 500);
 }
 
-export function lastSeen(sessionId: string): number | null {
+function lastSeen(sessionId: string): number | null {
   return load().get(sessionId) ?? null;
 }
 
-export function markSeen(sessionId: string, line: number) {
+function markSeen(sessionId: string, line: number) {
   const m = load();
   if (m.get(sessionId) === line) return;
   m.delete(sessionId); // remis à la fin : ordre = vu le plus récemment
@@ -83,7 +83,7 @@ function blockLines(b: ConversationBlock): number[] {
 }
 
 /** Où dessiner la ligne : avant le bloc `block`, ou avant l'élément `item` de ce tour de Claude. */
-export interface MarkerPosition {
+interface MarkerPosition {
   block: number;
   item: number | null;
 }

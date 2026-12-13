@@ -24,7 +24,7 @@ import {
  * Zone de texte multi-lignes : Ctrl+Entrée (⌘+Entrée) valide, Échap annule. Un texte vide
  * ou blanc ne se valide pas.
  */
-export function PendingPromptEditor(props: { initial?: string; onSubmit: (text: string) => void; onCancel: () => void }) {
+function PendingPromptEditor(props: { initial?: string; onSubmit: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState(props.initial ?? "");
   const area = useRef<HTMLTextAreaElement>(null);
   const valid = text.trim().length > 0;

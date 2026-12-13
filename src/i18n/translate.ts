@@ -30,7 +30,7 @@ const MODEL = "sonnet";
 const BATCH_SIZE = 70;
 const PARALLEL = 3;
 
-export interface LanguageFile {
+interface LanguageFile {
   code: string;
   name: string;
   entries: Record<string, { text: string; hash: string }>;
@@ -47,15 +47,15 @@ export function hashText(s: string): string {
 }
 
 /** Code BCP 47 simple (mêmes règles que `valid_code` dans languages.rs). */
-export const validCode = (code: string) => /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(code);
+const validCode = (code: string) => /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(code);
 
 /** Clés à (re)traduire : absentes du fichier, ou traduites d'un texte français qui a changé. */
-export function pendingKeys(file: LanguageFile | null): MessageKey[] {
+function pendingKeys(file: LanguageFile | null): MessageKey[] {
   return (Object.keys(FR) as MessageKey[]).filter((k) => file?.entries[k]?.hash !== hashText(FR[k]));
 }
 
 /** Textes traduits à jour (les autres s'affichent en français). */
-export function upToDate(file: LanguageFile): Record<string, string> {
+function upToDate(file: LanguageFile): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, e] of Object.entries(file.entries)) if (k in FR && e.hash === hashText(FR[k as MessageKey])) out[k] = e.text;
   return out;
@@ -115,7 +115,7 @@ export async function pendingCount(code: string): Promise<number> {
 
 // ---- Identification de la langue -------------------------------------------------------
 
-export const IDENTIFY_SYSTEM = `You identify human languages for a translation tool. The user message is what someone typed to name a language (in any language, possibly a code or with typos). Answer with a single JSON object and nothing else:
+const IDENTIFY_SYSTEM = `You identify human languages for a translation tool. The user message is what someone typed to name a language (in any language, possibly a code or with typos). Answer with a single JSON object and nothing else:
 - if it names a real human language (or a regional variant) that a user interface can be written in: {"language": true, "code": "<BCP 47 code, e.g. en, pt-BR, zh-Hant>", "name": "<the language's name written in that language itself, e.g. English, Português (Brasil), 中文（繁體）>"}
 - otherwise: {"language": false}. This includes languages invented for fiction or games (Klingon, Elvish/Sindarin, Dothraki, Na'vi…) even if they have a code, unknown names, things that are not languages, and gibberish. Constructed languages with a real community of speakers (Esperanto) count as real.`;
 
@@ -136,7 +136,7 @@ const tUnknown = () => t("settings.language.unknown");
 
 // ---- Traduction ------------------------------------------------------------------------
 
-export function translateSystem(code: string, name: string): string {
+function translateSystem(code: string, name: string): string {
   return `You translate the user interface of Claude Manager, a desktop client for Claude Code (Anthropic's coding agent), from French into ${name} (${code}).
 
 The user message is a JSON object: interface text key → French text. Answer with a single JSON object with exactly the same keys, each mapped to its translation, and nothing else (no comments, no code block).
@@ -151,7 +151,7 @@ Glossary of the app (French):
 ${glossary}`;
 }
 
-export type TranslationJob = {
+type TranslationJob = {
   code: string;
   name: string;
   done: number;

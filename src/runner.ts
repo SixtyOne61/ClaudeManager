@@ -29,7 +29,7 @@ export function shellLabel(lang: string): string {
   return "Git Bash";
 }
 
-export type RunState =
+type RunState =
   | { kind: "pending" }
   | { kind: "running" }
   | { kind: "exited"; code: number | null }

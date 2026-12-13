@@ -203,7 +203,7 @@ export function interruptReview(authorId: string) {
   void api.reviewCancelCheck(authorId).catch(() => {});
 }
 
-export interface StartRequest {
+interface StartRequest {
   authorId: string;
   cwd: string;
   projectKey: string;
@@ -260,7 +260,7 @@ export interface QueueReviewStarted {
 const queueWaiters = new Map<string, (o: QueueReviewOutcome) => void>();
 
 /** Issue d'une boucle de file finie pour la raison `reason`. */
-export function queueOutcome(reason: ReviewStopReason, review: Review | null): QueueReviewOutcome {
+function queueOutcome(reason: ReviewStopReason, review: Review | null): QueueReviewOutcome {
   const iterations = (review?.iteration ?? 0) + 1;
   return reason === "approved" ? { kind: "approved", iterations } : { kind: "notApproved", reason, iterations };
 }

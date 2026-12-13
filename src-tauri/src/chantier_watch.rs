@@ -75,7 +75,7 @@ impl BoardWatches {
 }
 
 /// Le chemin d'un évènement concerne-t-il le chantier du projet (`.scratch` ou dessous) ?
-pub fn concerns_board(project: &Path, path: &Path) -> bool {
+fn concerns_board(project: &Path, path: &Path) -> bool {
     path.starts_with(project.join(crate::chantier::SCRATCH))
 }
 

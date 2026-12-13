@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Longueur minimale d'une requête (en caractères, après nettoyage).
-pub const MIN_QUERY_CHARS: usize = 2;
+const MIN_QUERY_CHARS: usize = 2;
 /// Nombre maximal de conversations renvoyées.
 const MAX_SESSIONS: usize = 300;
 /// Nombre maximal d'extraits gardés par conversation (les suivants sont seulement comptés).

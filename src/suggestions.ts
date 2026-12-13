@@ -33,7 +33,7 @@ import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning
 import { t } from "./i18n";
 
 /** Évènement émis par le backend (charge utile : SuggestionsSnapshot). */
-export const EVT_SUGGESTIONS = "suggestions";
+const EVT_SUGGESTIONS = "suggestions";
 
 /** Dernier remplissage connu du contexte d'une conversation (voir context.rs). */
 export interface ContextInfo {
@@ -73,7 +73,7 @@ interface Payload {
 }
 
 /** Contexte et suggestions, indexés par conversation. */
-export interface SuggestionsSnapshot {
+interface SuggestionsSnapshot {
   contexts: ReadonlyMap<string, ContextInfo>;
   bySession: ReadonlyMap<string, readonly Suggestion[]>;
 }
@@ -84,12 +84,12 @@ export interface SuggestionsSnapshot {
 const percentOf = (s: Suggestion) => Math.round(Number(s.data.percent ?? s.level));
 
 /** Ce dont un texte de bandeau peut avoir besoin en plus de la suggestion. */
-export interface SuggestionTextContext {
+interface SuggestionTextContext {
   /** Titre d'une conversation (projet ou archives), null si inconnue. */
   titleOf: (id: string) => string | null;
 }
 
-export interface SuggestionRuleUi {
+interface SuggestionRuleUi {
   /** Libellé dans les réglages (lu dans la langue courante). */
   readonly label: string;
   /** Explication dans les réglages (lue dans la langue courante). */
@@ -115,7 +115,7 @@ export const ACTION_HAND_OFF = "handoff";
 
 /** Règle « Perforce » : la changelist de conversation n'a pas pu ouvrir un fichier (voir
  *  src-tauri/src/vcs/changelist.rs). Donnée `message` : texte brut de p4. */
-export const RULE_P4 = "p4";
+const RULE_P4 = "p4";
 
 /** Règle « Cache expiré sur une grosse conversation » : le cache a probablement expiré et le
  *  contexte dépasse `cacheAlertPercent` %. Son seul réglage commande le bandeau RULE_COLD_RESUME
@@ -125,15 +125,15 @@ export const RULE_CACHE = "cache";
 /** Bandeau de la règle « cache expiré » : à la reprise (`claude --resume`, détecté par
  *  suggestions.rs) ou à la première frappe (ici, noteTyping). Données : `tokens` (contexte),
  *  `idleMs` (pause depuis la dernière réponse). « Ignorer » vaut jusqu'à la réponse suivante. */
-export const RULE_COLD_RESUME = "cold_resume";
+const RULE_COLD_RESUME = "cold_resume";
 
 /** Règle « Conversations qui ont échangé » : les regrouper dans un hub. */
-export const RULE_HUB = "hub";
+const RULE_HUB = "hub";
 /** Identifiant de l'action « Créer un hub » / « Ajouter au hub » (règle « hub »). */
 export const ACTION_HUB = "hub";
 
 /** Données de la règle « hub » (voir `detect_hub` dans suggestions.rs). */
-export interface HubSuggestionData {
+interface HubSuggestionData {
   /** L'autre conversation. */
   other: string;
   /** Expéditeur du premier message (futur coordinateur d'un nouveau hub). */
@@ -165,7 +165,7 @@ function hubText(s: Suggestion, ctx: SuggestionTextContext): string {
 }
 
 /** « 3 h », « 45 min », « 2 j » : ancienneté d'une conversation. */
-export function formatAge(ms: number): string {
+function formatAge(ms: number): string {
   const min = Math.max(1, Math.round(ms / 60_000));
   if (min < 60) return t("suggestions.age.minutes", { n: min });
   const h = Math.round(min / 60);

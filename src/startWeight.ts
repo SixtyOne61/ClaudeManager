@@ -7,7 +7,7 @@
 import type { SessionInfo } from "./api";
 
 /** Nombre de conversations récentes prises en compte. */
-export const START_WEIGHT_SAMPLE = 10;
+const START_WEIGHT_SAMPLE = 10;
 
 /**
  * Médiane (`tokens`) des poids de départ des `START_WEIGHT_SAMPLE` conversations les plus

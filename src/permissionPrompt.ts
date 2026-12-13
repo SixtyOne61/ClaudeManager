@@ -161,13 +161,13 @@ export function isNegativeOption(label: string): boolean {
 }
 
 /** Même boîte (titre, question et options), où que soit le curseur. */
-export function sameBox(a: PermissionPrompt | null, b: PermissionPrompt | null): boolean {
+function sameBox(a: PermissionPrompt | null, b: PermissionPrompt | null): boolean {
   if (!a || !b) return a === b;
   return a.title === b.title && a.question === b.question && JSON.stringify(a.options) === JSON.stringify(b.options);
 }
 
 /** Même lecture de l'écran, curseur compris. */
-export function samePermissionPrompt(a: PermissionPrompt | null, b: PermissionPrompt | null): boolean {
+function samePermissionPrompt(a: PermissionPrompt | null, b: PermissionPrompt | null): boolean {
   return sameBox(a, b) && a?.selected === b?.selected;
 }
 
@@ -179,7 +179,7 @@ export function asConfirm(p: PermissionPrompt): ConfirmPrompt {
 // ---- Contenu de la demande -------------------------------------------------------------
 
 /** Ce qui est demandé, lu dans `tool_input`. */
-export type PermissionContent =
+type PermissionContent =
   | { kind: "command"; command: string; description: string | null }
   | { kind: "file"; path: string; edit: boolean }
   | { kind: "web"; url: string; prompt: string | null }

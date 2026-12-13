@@ -21,7 +21,7 @@ export const CACHE_ALERT_PERCENT_MIN = 5;
 export const CACHE_ALERT_PERCENT_MAX = 95;
 /** Fenêtre supposée quand ni la ligne d'état ni le modèle ne la donnent (même valeur que
  *  `FALLBACK_CONTEXT_WINDOW` dans suggestions.rs). */
-export const FALLBACK_CONTEXT_WINDOW = 200_000;
+const FALLBACK_CONTEXT_WINDOW = 200_000;
 
 /** Seuil de l'alerte en jetons : `percent` % de la fenêtre de contexte (200 k si inconnue),
  *  comme `cache_alert_tokens` dans suggestions.rs. */
@@ -31,7 +31,7 @@ export function cacheAlertTokens(percent: number, window: number | null | undefi
 
 type CacheMeta = Pick<ConversationMeta, "usage" | "usageAt" | "cacheTtlMs">;
 
-export type CacheState = { warm: true; remainingMs: number } | { warm: false };
+type CacheState = { warm: true; remainingMs: number } | { warm: false };
 
 /** Contexte de la dernière réponse, en jetons (null sans réponse). */
 export function contextTokens(meta: Pick<ConversationMeta, "usage">): number | null {
@@ -47,7 +47,7 @@ export function cacheState(meta: CacheMeta, now: number): CacheState | null {
   return remainingMs >= 0 ? { warm: true, remainingMs } : { warm: false };
 }
 
-export interface CacheWarningInput {
+interface CacheWarningInput {
   meta: CacheMeta;
   now: number;
   /** Seuil en jetons ; null : alerte coupée (réglage, ou « Ne plus prévenir » pour la conversation). */

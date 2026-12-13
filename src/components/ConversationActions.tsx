@@ -34,7 +34,7 @@ const FOLD_LINES = 12;
 /** Au-delà de ces caractères, un résultat est aussi replié (lignes très longues). */
 const FOLD_CHARS = 1500;
 
-export interface ToolDisplay {
+interface ToolDisplay {
   /** Type d'action (« Commande », « Lecture »…) ou nom lisible de l'outil MCP. */
   label: string;
   Icon: LucideIcon;
@@ -51,7 +51,7 @@ function baseName(path: string): string {
 }
 
 /** Outil MCP (`mcp__serveur__outil`) : « serveur · outil ». */
-export function mcpName(name: string): string | null {
+function mcpName(name: string): string | null {
   if (!name.startsWith("mcp__")) return null;
   const rest = name.slice(5);
   const sep = rest.indexOf("__");

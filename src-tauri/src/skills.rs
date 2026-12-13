@@ -30,7 +30,7 @@ pub const MARKER: &str = "[Analyse de fin de conversation]";
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Confiance minimale (sur 5) pour enregistrer un verdict `nouveau`.
-pub const MIN_NEW_CONFIDENCE: u8 = 4;
+const MIN_NEW_CONFIDENCE: u8 = 4;
 /// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
 const DEFAULT_CONFIDENCE: u8 = 3;
 use crate::conversation::cache_ttl_ms;

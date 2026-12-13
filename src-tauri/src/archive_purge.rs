@@ -10,8 +10,8 @@ use crate::config::{ArchiveEntry, Config};
 use std::collections::HashSet;
 
 /// Bornes du nombre de jours (l'interface borne aussi le champ).
-pub const DAYS_MIN: u32 = 1;
-pub const DAYS_MAX: u32 = 3650;
+const DAYS_MIN: u32 = 1;
+const DAYS_MAX: u32 = 3650;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 

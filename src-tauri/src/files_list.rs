@@ -15,9 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Au-delà, le parcours s'arrête (liste marquée incomplète).
-pub const MAX_FILES: usize = 20_000;
+const MAX_FILES: usize = 20_000;
 /// Profondeur maximale sous le dossier de la conversation.
-pub const MAX_DEPTH: usize = 24;
+const MAX_DEPTH: usize = 24;
 /// Durée pendant laquelle une liste est resservie sans relire le disque.
 const CACHE_TTL: Duration = Duration::from_secs(5);
 

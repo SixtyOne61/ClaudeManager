@@ -11,7 +11,7 @@ import { useRef } from "react";
 
 type AnyFn = (...args: any[]) => any;
 
-export interface Stable {
+interface Stable {
   fn<F extends AnyFn>(key: string, f: F): F;
   group<T extends Record<string, AnyFn | undefined>>(key: string, obj: T): T;
 }

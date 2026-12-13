@@ -573,7 +573,7 @@ interface InputProps {
 }
 
 /** Alerte « cache expiré » de la zone de saisie : la décision vient de `cacheWarningTokens`. */
-export interface CacheGuard {
+interface CacheGuard {
   /** Jetons qui seraient relus sans cache si on envoyait maintenant, ou null (pas d'alerte). */
   tokens: () => number | null;
   /** Hand off de la conversation (action existante), absent s'il n'est pas proposé. */

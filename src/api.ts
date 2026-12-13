@@ -5,7 +5,7 @@
 import { hasKey, t, type Vars } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 
-export type TitleSource = "custom" | "ai" | "prompt" | "none";
+type TitleSource = "custom" | "ai" | "prompt" | "none";
 
 /** Worktree (`<projet>\.claude\worktrees\<nom>`) dans lequel tourne une conversation. */
 export interface WorktreeInfo {
@@ -74,7 +74,7 @@ export interface Category {
   projectKeys: string[];
 }
 
-export interface ProjectPrefs {
+interface ProjectPrefs {
   displayName?: string | null;
   color?: string | null;
   path?: string | null;
@@ -161,14 +161,14 @@ export interface OpenConversation {
 }
 
 /** Archivage d'un projet entier (le dossier n'est pas touché). */
-export interface ProjectArchive {
+interface ProjectArchive {
   archivedAt: number;
   /** Conversations archivées avec le projet, restaurées avec lui. */
   sessionIds: string[];
 }
 
 /** Résultat de la restauration d'un projet archivé. */
-export interface RestoreProjectResult {
+interface RestoreProjectResult {
   config: Config;
   restored: number;
   /** Conversations restées dans les archives, avec la raison. */
@@ -197,7 +197,7 @@ export interface ConversationPrefs {
 }
 
 /** « Ignorer » sur une suggestion : masquée jusqu'à un palier plus élevé (voir suggestions.rs). */
-export interface Dismissal {
+interface Dismissal {
   /** Palier ignoré. */
   level: number;
   /** Moment du clic (ms depuis 1970). */
@@ -215,7 +215,7 @@ export interface SkillSettings {
 }
 
 /** Demande repérée par une analyse de fin de conversation. */
-export interface SkillOccurrence {
+interface SkillOccurrence {
   at: number;
   /** Dossier du projet (le parent pour un worktree). */
   project: string;
@@ -258,7 +258,7 @@ export interface SuggestionSettings {
 }
 
 /** Lien d'un hand off, rangé sous l'identifiant de la parente (voir src/handoff.ts). */
-export interface HandoffLink {
+interface HandoffLink {
   /** Conversation qui a pris le relais. */
   successorId: string;
   /** Moment du hand off (ms depuis 1970). */
@@ -272,7 +272,7 @@ export interface HandoffSummary {
 }
 
 /** Fin d'un hand off : configuration à jour, et erreur si la parente n'a pas pu être archivée. */
-export interface HandoffFinish {
+interface HandoffFinish {
   config: Config;
   archiveError: string | null;
 }
@@ -287,7 +287,7 @@ export interface HubMember {
 }
 
 /** Archivage d'un hub : conversations archivées avec lui, restaurées avec lui. */
-export interface HubArchive {
+interface HubArchive {
   archivedAt: number;
   sessionIds: string[];
 }
@@ -306,13 +306,13 @@ export interface Hub {
 }
 
 /** Hub créé : configuration à jour et identifiant du nouveau hub. */
-export interface HubCreated {
+interface HubCreated {
   config: Config;
   hubId: string;
 }
 
 /** Résultat de la mise à la Corbeille automatique des archives anciennes. */
-export interface PurgeResult {
+interface PurgeResult {
   /** Configuration à jour, `null` si rien n'a changé. */
   config: Config | null;
   trashed: number;
@@ -395,7 +395,7 @@ export interface ReviewSettings {
   projects: Record<string, ReviewProjectSettings>;
 }
 
-export interface Modules {
+interface Modules {
   review: ReviewSettings;
   skills: SkillSettings;
   chantier: ChantierSettings;
@@ -432,7 +432,7 @@ export interface QueueReview {
 }
 
 /** Données du Chantier propres à un projet (`ProjectPrefs.chantier`). */
-export interface ProjectBoard {
+interface ProjectBoard {
   /** Section des conversations lancées depuis un lot : dossier du lot → identifiant de section. */
   sections?: Record<string, string>;
   /** Conversations lancées pour chaque ticket (chemin relatif), de la plus ancienne à la dernière (voir links.ts). */
@@ -440,7 +440,7 @@ export interface ProjectBoard {
 }
 
 /** Ticket d'où vient un futur prompt : son lancement range la conversation dans la section du lot. */
-export interface TicketRef {
+interface TicketRef {
   /** Dossier du lot sous `.scratch/`. */
   lot: string;
   /** Titre du lot : nom de la section créée pour lui. */
@@ -489,16 +489,16 @@ export interface Lot {
 }
 
 /** Où en est une review (voir src-tauri/src/review/state.rs). */
-export type ReviewPhase = "loop" | "diff" | "approved" | "cancelled";
+type ReviewPhase = "loop" | "diff" | "approved" | "cancelled";
 /** Pourquoi la boucle automatique s'est arrêtée. */
 export type ReviewStopReason = "approved" | "maxIterations" | "interrupted" | "invalidVerdict" | "reviewerStart" | "authorTurn" | "failed";
 /** Émetteur d'un message de fil. */
 export type ReviewSpeaker = "reviewer" | "author" | "user";
-export type ReviewThreadStatus = "open" | "resolved" | "obsolete";
+type ReviewThreadStatus = "open" | "resolved" | "obsolete";
 /** Gravité d'une remarque du reviewer. */
 export type ReviewSeverity = "blocking" | "suggestion" | "nit";
 
-export interface ReviewThreadMessage {
+interface ReviewThreadMessage {
   speaker: ReviewSpeaker;
   text: string;
   at: number;
@@ -546,7 +546,7 @@ export interface ReviewerAgentFields {
 }
 
 /** Fichier d'agent ouvert dans l'éditeur ; `fingerprint` est à renvoyer pour enregistrer. */
-export interface OpenedReviewerAgent {
+interface OpenedReviewerAgent {
   path: string;
   fields: ReviewerAgentFields;
   fingerprint: string;
@@ -616,7 +616,7 @@ export interface LanguageInfo {
 }
 
 /** Extrait d'un message découpé autour du mot trouvé. */
-export interface SearchExcerpt {
+interface SearchExcerpt {
   before: string;
   matched: string;
   after: string;
@@ -940,7 +940,7 @@ export function errorMessage(e: unknown): string {
 }
 
 /** Texte d'une erreur codée par le backend, ou null si `raw` n'en est pas une. */
-export function uiErrorText(raw: string): string | null {
+function uiErrorText(raw: string): string | null {
   if (!raw.startsWith('{"uiError"')) return null;
   try {
     const { uiError, params } = JSON.parse(raw) as { uiError: string; params?: Vars };
