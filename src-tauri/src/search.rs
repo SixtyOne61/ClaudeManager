@@ -10,14 +10,14 @@
 //! requête ; seules les lignes candidates sont décodées. Les fichiers sont lus en parallèle.
 
 use crate::config::ArchiveEntry;
+use crate::fsutil::one_line as collapse_ws;
 use crate::jsonl::Lines;
 use crate::scanner::ProjectInfo;
 use crate::sessions::{clean_prompt, content_text};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Longueur minimale d'une requête (en caractères, après nettoyage).
 const MIN_QUERY_CHARS: usize = 2;
@@ -181,11 +181,6 @@ fn fold_with_map(text: &str) -> (String, Vec<(usize, usize)>) {
         map.resize(out.len(), (i, i + c.len_utf8()));
     }
     (out, map)
-}
-
-/// Remplace toute suite d'espaces par un seul espace.
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 // ---------------------------------------------------------------------------
@@ -398,36 +393,25 @@ pub fn search(targets: &[Target], query: &str) -> SearchResult {
         .collect();
     order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
 
-    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(order.len()).max(1);
-    let next = AtomicUsize::new(0);
-    let found: Mutex<Vec<SessionHits>> = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                if cancelled() {
-                    break;
-                }
-                let n = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(_, i)) = order.get(n) else { break };
-                let t = &targets[i];
-                let (count, hits) = scan_file(&t.file, &q, MAX_HITS_PER_SESSION, &cancelled);
-                if count > 0 {
-                    found.lock().unwrap().push(SessionHits {
-                        project_key: t.project_key.clone(),
-                        project_path: t.project_path.clone(),
-                        session_id: t.session_id.clone(),
-                        title: t.title.clone(),
-                        updated_at: t.updated_at.clone(),
-                        archived: t.archived,
-                        match_count: count,
-                        hits,
-                    });
-                }
-            });
+    let found = crate::scanner::parallel_map(order.len(), |n| {
+        if cancelled() {
+            return None;
         }
+        let t = &targets[order[n].1];
+        let (count, hits) = scan_file(&t.file, &q, MAX_HITS_PER_SESSION, &cancelled);
+        (count > 0).then(|| SessionHits {
+            project_key: t.project_key.clone(),
+            project_path: t.project_path.clone(),
+            session_id: t.session_id.clone(),
+            title: t.title.clone(),
+            updated_at: t.updated_at.clone(),
+            archived: t.archived,
+            match_count: count,
+            hits,
+        })
     });
 
-    let mut sessions = found.into_inner().unwrap();
+    let mut sessions: Vec<SessionHits> = found.into_iter().filter_map(|(_, h)| h).collect();
     sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.session_id.cmp(&b.session_id)));
     let truncated = sessions.len() > MAX_SESSIONS;
     sessions.truncate(MAX_SESSIONS);

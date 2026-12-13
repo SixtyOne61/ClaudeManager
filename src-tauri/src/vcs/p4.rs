@@ -35,20 +35,31 @@ fn p4_text(dir: &Path, args: &[&str], stdin: Option<&str>) -> Result<String, Str
     Ok(out.stdout)
 }
 
-fn parse_records(stdout: &str) -> Result<Vec<Record>, String> {
+/// Sortie `-Mj` lue en une passe : enregistrements de données, et messages `(sévérité, texte)`.
+fn split_records(stdout: &str) -> (Vec<Record>, Vec<(u64, String)>) {
     let mut recs = Vec::new();
+    let mut messages = Vec::new();
     for line in stdout.lines().filter(|l| l.trim_start().starts_with('{')) {
         let Ok(Value::Object(rec)) = serde_json::from_str::<Value>(line) else { continue };
-        match rec.get("severity").and_then(Value::as_u64) {
-            Some(s) if s >= SEVERITY_ERROR => {
-                let data = rec.get("data").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                return Err(ui_err("vcs.commandFailed", json!({ "detail": data })));
-            }
-            Some(_) => {}
+        match rec.get("severity") {
+            Some(sev) => messages.push((sev.as_u64().unwrap_or(0), field(&rec, "data").trim().to_string())),
             None => recs.push(rec),
         }
     }
-    Ok(recs)
+    (recs, messages)
+}
+
+fn parse_records(stdout: &str) -> Result<Vec<Record>, String> {
+    let (recs, messages) = split_records(stdout);
+    match messages.into_iter().find(|(sev, _)| *sev >= SEVERITY_ERROR) {
+        Some((_, data)) => Err(ui_err("vcs.commandFailed", json!({ "detail": data }))),
+        None => Ok(recs),
+    }
+}
+
+/// Tout le dossier `dir`, en spécification de fichiers p4 (`<dossier>/...`).
+fn tree_spec(dir: &Path) -> String {
+    format!("{}{}...", dir.to_string_lossy().trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR)
 }
 
 fn field<'a>(rec: &'a Record, name: &str) -> &'a str {
@@ -64,8 +75,7 @@ pub fn detect(dir: &Path) -> Option<Repo> {
     if client.is_empty() || client == "*unknown*" {
         return None;
     }
-    let spec = format!("{}{}...", dir.to_string_lossy().trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
-    let mapped = p4(dir, &["where", &spec], None).ok()?;
+    let mapped = p4(dir, &["where", &tree_spec(dir)], None).ok()?;
     mapped.iter().any(|r| !field(r, "depotFile").is_empty()).then(|| Repo {
         kind: Kind::P4,
         root: dir.to_path_buf(),
@@ -231,8 +241,7 @@ fn split_diff(text: &str) -> HashMap<String, String> {
 /// Fichiers modifiés sur le disque dans le dossier du projet mais ouverts nulle part
 /// (`p4 reconcile -n`). Rien n'est ouvert.
 pub fn loose_files(repo: &Repo) -> Result<Vec<LooseFile>, String> {
-    let spec = format!("{}{}...", repo.root.to_string_lossy().trim_end_matches(['\\', '/']), std::path::MAIN_SEPARATOR);
-    let recs = p4(&repo.root, &["reconcile", "-n", &spec], None)?;
+    let recs = p4(&repo.root, &["reconcile", "-n", &tree_spec(&repo.root)], None)?;
     let depot: Vec<String> = recs.iter().map(|r| field(r, "depotFile").to_string()).collect();
     let locals = local_paths(repo, &depot)?;
     let mut out: Vec<LooseFile> = recs
@@ -308,14 +317,7 @@ pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
         return None;
     }
     let out = run("p4", &["-Mj", "-ztag", "-x", "-", "opened"], &repo.root, Some(&inside.join("\n"))).ok()?;
-    let recs: Vec<Record> = out
-        .stdout
-        .lines()
-        .filter_map(|l| match serde_json::from_str::<Value>(l) {
-            Ok(Value::Object(r)) if !r.contains_key("severity") => Some(r),
-            _ => None,
-        })
-        .collect();
+    let (recs, _) = split_records(&out.stdout);
     most_common_change(recs.iter().map(|r| field(r, "change")))
 }
 
@@ -372,20 +374,17 @@ pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, Strin
 /// `p4 <verb> -c <change> <fichier>` (`edit` ou `add`). Erreur : texte brut du serveur.
 pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<(), String> {
     let out = run("p4", &["-Mj", "-ztag", verb, "-c", change, path], &repo.root, None)?;
-    parse_records(&out.stdout).map_err(|e| raw_error(&e))?;
-    // Avertissements (`severity` 2) : sans enregistrement de fichier ouvert, on renvoie leur
-    // texte pour que l'appelant décide.
-    let warnings: Vec<String> = out
-        .stdout
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v.get("severity").is_some())
-        .filter_map(|v| v["data"].as_str().map(|s| s.trim().to_string()))
-        .collect();
+    let (recs, messages) = split_records(&out.stdout);
+    if let Some((_, data)) = messages.iter().find(|(sev, _)| *sev >= SEVERITY_ERROR) {
+        return Err(data.clone());
+    }
+    // Avertissements : sans enregistrement de fichier ouvert, on renvoie leur texte pour que
+    // l'appelant décide.
+    let warnings: Vec<String> = messages.into_iter().map(|(_, data)| data).collect();
     if !out.ok {
         return Err(if warnings.is_empty() { out.raw() } else { warnings.join("\n") });
     }
-    let opened = out.stdout.lines().any(|l| l.contains("\"depotFile\""));
+    let opened = recs.iter().any(|r| r.contains_key("depotFile"));
     if !opened && !warnings.is_empty() {
         return Err(warnings.join("\n"));
     }

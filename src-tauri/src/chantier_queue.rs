@@ -19,19 +19,13 @@ fn file(app_dir: &Path) -> PathBuf {
 
 /// Files enregistrées (null : aucune, ou fichier illisible).
 pub fn load(app_dir: &Path) -> serde_json::Value {
-    std::fs::read_to_string(file(app_dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(serde_json::Value::Null)
+    crate::fsutil::read_json(&file(app_dir)).unwrap_or(serde_json::Value::Null)
 }
 
-/// Enregistre les files (écriture dans un fichier temporaire puis renommage).
+/// Enregistre les files.
 pub fn save(app_dir: &Path, value: &serde_json::Value) -> Result<(), String> {
-    let path = file(app_dir);
-    let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    crate::fsutil::write_atomic(&file(app_dir), text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Ordinateur tenu éveillé (état géré par Tauri).

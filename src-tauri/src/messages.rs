@@ -18,7 +18,7 @@
 //!
 //! Formats non documentés : lecture tolérante, un format inattendu donne un fil vide.
 
-use crate::jsonl::Lines;
+use crate::jsonl::{str_at, Lines};
 use crate::sessions::content_text;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -70,10 +70,6 @@ pub struct Received {
     pub from: String,
     pub from_name: Option<String>,
     pub text: String,
-}
-
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
 }
 
 fn non_empty(s: Option<&str>) -> Option<String> {

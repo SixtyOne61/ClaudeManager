@@ -27,7 +27,13 @@ pub fn detect(dir: &Path) -> Option<Repo> {
 /// git accepte de travailler dans `root` (un `.git` présent ne suffit pas : propriétaire
 /// différent, `safe.directory`, worktree cassé, git absent).
 pub fn usable(root: &Path) -> bool {
-    git(root, &["rev-parse", "--git-dir"]).map(|o| o.ok).unwrap_or(false)
+    check_repo(root).is_ok()
+}
+
+/// Git accepte-t-il ce dossier comme dépôt ? Sinon, son message d'erreur.
+fn check_repo(root: &Path) -> Result<(), String> {
+    let repo = git(root, &["rev-parse", "--git-dir"])?;
+    if repo.ok { Ok(()) } else { Err(failed(&repo)) }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
@@ -50,10 +56,7 @@ fn head(root: &Path) -> Result<String, String> {
     // Un `.git` présent ne suffit pas : git peut refuser le dossier (propriétaire différent,
     // `safe.directory`, worktree cassé). Sans ce contrôle, `HEAD` paraîtrait absent et `git diff`
     // tournerait hors dépôt (aide de `--no-index` au lieu de la vraie erreur).
-    let repo = git(root, &["rev-parse", "--git-dir"])?;
-    if !repo.ok {
-        return Err(failed(&repo));
-    }
+    check_repo(root)?;
     Ok(if verify(root, "HEAD")? { "HEAD".to_string() } else { EMPTY_TREE.to_string() })
 }
 

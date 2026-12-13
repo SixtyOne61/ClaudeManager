@@ -25,7 +25,8 @@
 //!
 //! Les réglages de l'utilisateur sont seulement lus, jamais modifiés. Pas de réseau.
 
-use crate::config::AppPaths;
+use crate::config::{claude_dir, AppPaths};
+use crate::fsutil::read_json;
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -108,7 +109,7 @@ pub fn write_update(file: &Path, u: Update, at: u64) -> std::io::Result<Limits> 
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::activity::write_atomic(file, &serde_json::to_vec(&limits).map_err(std::io::Error::other)?)?;
+    crate::fsutil::write_atomic(file, &serde_json::to_vec(&limits).map_err(std::io::Error::other)?)?;
     Ok(limits)
 }
 
@@ -132,15 +133,6 @@ pub fn user_status_command(levels: &[Option<Value>]) -> Option<String> {
     }
     let cmd = sl.get("command")?.as_str()?.trim();
     (!cmd.is_empty() && !is_ours(cmd)).then(|| cmd.to_string())
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
-}
-
-/// Dossier des réglages de Claude Code (`~/.claude` ou `$CLAUDE_CONFIG_DIR`).
-fn claude_dir() -> PathBuf {
-    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".claude"))
 }
 
 /// Réglages pouvant déclarer une ligne d'état, du plus prioritaire au moins prioritaire.
@@ -248,7 +240,7 @@ pub fn run_statusline() {
     let parsed: Option<Value> = serde_json::from_str(input.trim_start_matches('\u{feff}')).ok();
     let app_dir = AppPaths::detect().app_dir;
     if let Some(u) = parsed.as_ref().and_then(parse_update) {
-        let _ = write_update(&limits_file(&app_dir), u, crate::activity::now_ms());
+        let _ = write_update(&limits_file(&app_dir), u, crate::fsutil::now_ms());
     }
     // Remplissage du contexte de la conversation (voir context.rs).
     if let Some(v) = parsed.as_ref() {

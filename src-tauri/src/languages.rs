@@ -106,19 +106,14 @@ pub mod commands {
     #[tauri::command]
     pub fn language_read(store: State<'_, LanguageStore>, code: String) -> Result<Option<Value>, String> {
         let file = store.file(&code)?;
-        Ok(std::fs::read_to_string(file).ok().and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(crate::fsutil::read_json(&file))
     }
 
     #[tauri::command]
     pub fn language_write(store: State<'_, LanguageStore>, code: String, data: Value) -> Result<(), String> {
         let file = store.file(&code)?;
-        let save = || -> std::io::Result<()> {
-            std::fs::create_dir_all(&store.dir)?;
-            let tmp = file.with_extension("json.tmp");
-            std::fs::write(&tmp, serde_json::to_vec_pretty(&data)?)?;
-            std::fs::rename(&tmp, &file)
-        };
-        save().map_err(|e| ui_err("languages.saveFailed", json!({ "detail": e.to_string() })))
+        let text = serde_json::to_vec_pretty(&data).map_err(std::io::Error::other);
+        text.and_then(|t| crate::fsutil::write_atomic(&file, &t)).map_err(|e| ui_err("languages.saveFailed", json!({ "detail": e.to_string() })))
     }
 
     #[tauri::command]

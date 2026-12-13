@@ -13,7 +13,7 @@ use std::collections::HashSet;
 const DAYS_MIN: u32 = 1;
 const DAYS_MAX: u32 = 3650;
 
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+use crate::fsutil::DAY_MS;
 
 /// Date avant laquelle une archive est expirée.
 pub fn cutoff(now: u64, days: u32) -> u64 {

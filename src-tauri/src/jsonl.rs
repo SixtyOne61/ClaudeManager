@@ -4,6 +4,11 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
+/// Champ texte `key` d'une ligne décodée.
+pub fn str_at<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(serde_json::Value::as_str)
+}
+
 /// Lit les lignes complètes d'un `.jsonl` en tenant la position et le numéro de la ligne.
 /// Une ligne en UTF-8 invalide est sautée (et comptée dans `invalid`) ; une dernière ligne
 /// sans retour à la ligne (en cours d'écriture) arrête la lecture sans être comptée : `pos`

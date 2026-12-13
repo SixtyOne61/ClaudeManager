@@ -191,7 +191,8 @@ pub fn author_message(review: &Review) -> Option<String> {
     Some(s)
 }
 
-fn quote(text: &str) -> String {
+/// Texte cité ligne à ligne (`> `), sans espaces autour.
+pub(super) fn quote(text: &str) -> String {
     text.trim().lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 

@@ -8,6 +8,7 @@
 //! Les libellés (« Projet », « Vous »…) viennent de l'interface, dans sa langue.
 
 use crate::conversation::Entry;
+use crate::fsutil::one_line;
 use serde::Deserialize;
 
 /// Libellés du fichier, traduits par l'interface.
@@ -113,11 +114,6 @@ fn format_date(iso: &str) -> Option<String> {
     let (date, time) = iso.split_once('T')?;
     let hm = time.get(..5)?;
     Some(format!("{date} {hm} UTC"))
-}
-
-/// Texte sur une seule ligne (retours à la ligne remplacés par des espaces).
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn shorten(s: &str) -> String {

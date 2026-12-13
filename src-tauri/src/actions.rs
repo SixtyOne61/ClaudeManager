@@ -4,12 +4,12 @@
 //! à la demande de l'utilisateur. Rien n'est jamais supprimé définitivement.
 
 use crate::config::ArchiveEntry;
+use crate::fsutil::now_ms;
 use crate::ui_error::ui_err;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Une conversation modifiée il y a moins de ce délai est peut-être encore ouverte dans Claude.
 const ACTIVE_WINDOW_MS: u64 = 120_000;
@@ -21,10 +21,6 @@ pub const ERR_ACTIVE: &str = "actions.sessionActive";
 use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-
-pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
 
 /// Un identifiant de session ne contient que des lettres, chiffres et tirets (UUID).
 /// Vérifié avant de le passer à une ligne de commande ou de construire un chemin.

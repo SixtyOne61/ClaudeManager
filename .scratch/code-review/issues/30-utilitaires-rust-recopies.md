@@ -1,6 +1,6 @@
 # Petits utilitaires Rust recopiés (avec des règles qui divergent)
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: basse — CONFIRMÉ
 Lignes supprimables: ~90
 

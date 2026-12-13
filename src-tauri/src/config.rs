@@ -8,7 +8,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Historique :
@@ -511,10 +510,15 @@ pub fn claude_dir_from(config_dir: Option<std::ffi::OsString>, home: PathBuf) ->
     config_dir.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".claude"))
 }
 
+/// Dossier de Claude Code de cette machine (voir [`claude_dir_from`]).
+pub fn claude_dir() -> PathBuf {
+    claude_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), dirs::home_dir().unwrap_or_default())
+}
+
 impl AppPaths {
     pub fn detect() -> Self {
         let app_dir = dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("claude-manager");
-        let claude_dir = claude_dir_from(std::env::var_os("CLAUDE_CONFIG_DIR"), dirs::home_dir().unwrap_or_default());
+        let claude_dir = claude_dir();
         Self {
             config_file: app_dir.join("config.json"),
             cache_file: app_dir.join("cache.json"),
@@ -662,21 +666,7 @@ pub fn detach_from_archived_project(cfg: &mut Config, session_id: &str, restored
 
 pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
-    write_atomic(path, text.as_bytes())
-}
-
-/// Écrit dans un fichier temporaire puis le renomme : jamais de fichier à moitié écrit.
-pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("tmp");
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, path)
+    crate::fsutil::write_atomic(path, text.as_bytes())
 }
 
 #[cfg(test)]

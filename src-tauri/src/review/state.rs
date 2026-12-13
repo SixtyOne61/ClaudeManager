@@ -262,7 +262,7 @@ pub fn save(app_dir: &Path, r: &Review) -> Result<(), String> {
     let path = file(app_dir, &r.author_id)?;
     std::fs::create_dir_all(reviews_dir(app_dir)).map_err(|e| e.to_string())?;
     let data = serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?;
-    crate::activity::write_atomic(&path, &data).map_err(|e| e.to_string())
+    crate::fsutil::write_atomic(&path, &data).map_err(|e| e.to_string())
 }
 
 /// Toutes les reviews enregistrées.

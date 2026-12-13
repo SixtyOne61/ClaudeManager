@@ -171,7 +171,7 @@ pub fn parse_frontmatter(text: &str) -> Frontmatter {
 
 /// Description sur une ligne, raccourcie.
 pub fn one_line(s: &str) -> String {
-    let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = crate::fsutil::one_line(s);
     if s.chars().count() > MAX_DESCRIPTION {
         let mut t: String = s.chars().take(MAX_DESCRIPTION - 1).collect();
         t.push('…');
@@ -295,7 +295,7 @@ pub fn project_dirs(cwd: &Path) -> Vec<PathBuf> {
 
 /// Lit un fichier JSON (absent ou illisible : `Null`).
 fn read_json(path: &Path) -> Value {
-    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)
+    crate::fsutil::read_json(path).unwrap_or(Value::Null)
 }
 
 /// `enabledPlugins` fusionné clé par clé : utilisateur, puis projet, puis local.
@@ -319,11 +319,6 @@ pub fn enabled_plugins(claude_dir: &Path, cwd: Option<&Path>) -> BTreeMap<String
     map
 }
 
-fn same_path(a: &str, b: &Path) -> bool {
-    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    norm(a) == norm(&b.to_string_lossy())
-}
-
 /// Dossiers des plugins installés et activés : `(identifiant, dossier)`.
 pub fn installed_enabled_plugins(claude_dir: &Path, cwd: Option<&Path>) -> Vec<(String, PathBuf)> {
     let enabled = enabled_plugins(claude_dir, cwd);
@@ -343,7 +338,7 @@ pub fn installed_enabled_plugins(claude_dir: &Path, cwd: Option<&Path>) -> Vec<(
         // Installation de portée utilisateur, ou du projet de la conversation.
         let pick = list.iter().find(|i| {
             let scope = i.get("scope").and_then(Value::as_str).unwrap_or("user");
-            scope == "user" || i.get("projectPath").and_then(Value::as_str).is_some_and(|p| cwd.is_some_and(|c| project_dirs(c).iter().any(|d| same_path(p, d))))
+            scope == "user" || i.get("projectPath").and_then(Value::as_str).is_some_and(|p| cwd.is_some_and(|c| project_dirs(c).iter().any(|d| crate::fsutil::same_path(p, &d.to_string_lossy()))))
         });
         if let Some(path) = pick.and_then(|i| i.get("installPath")).and_then(Value::as_str) {
             let p = PathBuf::from(path);

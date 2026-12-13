@@ -285,7 +285,7 @@ pub mod commands {
     }
 
     fn now() -> u64 {
-        crate::activity::now_ms()
+        crate::fsutil::now_ms()
     }
 
     fn load(app: &AppHandle, author_id: &str) -> Result<Review, String> {

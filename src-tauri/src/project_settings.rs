@@ -44,7 +44,7 @@ pub fn update_language(project_dir: &Path, language: Option<&str>) -> Result<(),
     }
     fs::create_dir_all(&dir).map_err(|e| failed("projectSettings.createDirFailed", &dir, e))?;
     let text = serde_json::to_string_pretty(&Value::Object(settings)).unwrap();
-    crate::config::write_atomic(&file, (text + "\n").as_bytes())
+    crate::fsutil::write_atomic(&file, (text + "\n").as_bytes())
         .map_err(|e| failed("projectSettings.writeFailed", &file, e))
 }
 

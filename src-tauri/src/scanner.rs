@@ -190,7 +190,7 @@ impl Scanner {
         let file = CacheFile { version: CACHE_VERSION, entries: cache.clone(), names };
         if let Ok(text) = serde_json::to_string(&file) {
             // Le cache n'est qu'une optimisation : une erreur d'écriture est sans conséquence.
-            let _ = crate::config::write_atomic(&self.cache_path, text.as_bytes());
+            let _ = crate::fsutil::write_atomic(&self.cache_path, text.as_bytes());
         }
     }
 

@@ -72,7 +72,7 @@ fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
     let Some(path) = file(app_dir, session_id) else { return };
     let _ = std::fs::create_dir_all(dir(app_dir));
     if let Ok(data) = serde_json::to_vec_pretty(s) {
-        let _ = crate::activity::write_atomic(&path, &data);
+        let _ = crate::fsutil::write_atomic(&path, &data);
     }
 }
 
@@ -265,11 +265,7 @@ struct HookInput {
 
 /// Gestionnaire de versions forcé dans les préférences du projet de `cwd`.
 fn forced_kind(cwd: &str) -> Option<Kind> {
-    let cfg = crate::config::load(&AppPaths::detect().config_file);
-    let key = crate::sessions::encode_project_path(cwd);
-    cfg.projects.get(&key).and_then(|p| p.vcs).or_else(|| {
-        crate::worktrees::detect(cwd).and_then(|(parent, _)| cfg.projects.get(&crate::sessions::encode_project_path(&parent)).and_then(|p| p.vcs))
-    })
+    super::project_pref(&crate::config::load(&AppPaths::detect().config_file), cwd, |p| p.vcs)
 }
 
 /// Sous-commande `hook` : ouvre dans la changelist de conversation le fichier que l'agent

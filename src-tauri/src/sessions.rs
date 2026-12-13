@@ -17,6 +17,7 @@
 //! dont le type nous intéresse (repérées par une simple recherche de sous-chaîne), et le
 //! contenu des messages de l'assistant n'est jamais décodé.
 
+use crate::fsutil::one_line as collapse_ws;
 use crate::jsonl::Lines;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -356,11 +357,6 @@ pub fn clean_prompt(raw: &str) -> Option<String> {
         UserKind::CommandOutput(_) | UserKind::Interrupted => return None,
     };
     Some(collapse_ws(&text)).filter(|s| !s.is_empty())
-}
-
-/// Remplace toute suite d'espaces / retours à la ligne par un seul espace.
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Tronque proprement (sur une frontière de caractère) avec une ellipse.

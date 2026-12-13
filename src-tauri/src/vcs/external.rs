@@ -29,9 +29,7 @@ const READER_GRACE: Duration = Duration::from_millis(500);
 /// [`super::unreal::open`]), la commande seulement si aucun ne répond.
 pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session_id: &str, file: &str) -> Result<(), String> {
     let tool = tool_for(tools, file).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
-    if !plain_id(session_id) {
-        return Err(ui_err("actions.invalidSessionId", json!({ "id": session_id })));
-    }
+    crate::actions::validate_session_id(session_id)?;
     let old = super::base_file(repo, file, &conversation_dir(session_id))?;
     let new = file.split('/').filter(|s| !s.is_empty()).fold(repo.root.clone(), |p, s| p.join(s));
     if opens_unreal_editor(&tool.command) {
@@ -78,12 +76,6 @@ pub fn launch(command: &str, env: &[(&str, &Path)], cwd: &Path, wait: Duration) 
     Err(ui_err("vcs.diffToolFailed", json!({ "code": code, "detail": text })))
 }
 
-/// Un identifiant de conversation utilisable comme nom de dossier sous [`temp_root`] : ni vide,
-/// ni `.`/`..`, ni séparateur.
-fn plain_id(session_id: &str) -> bool {
-    !session_id.is_empty() && session_id != "." && session_id != ".." && !session_id.contains(['/', '\\', ':'])
-}
-
 /// `%TEMP%\claude-manager\diff\` : racine de tous les fichiers « avant ».
 pub fn temp_root() -> PathBuf {
     std::env::temp_dir().join("claude-manager").join("diff")
@@ -108,7 +100,7 @@ pub fn clear_all() -> std::io::Result<()> {
 /// [`clear_conversation`] sous `root`. Un identifiant vide ou qui n'est pas un simple nom de
 /// dossier (`..`, séparateurs) est refusé : on ne supprime jamais `root` ni hors de `root`.
 fn clear_conversation_in(root: &Path, session_id: &str) -> std::io::Result<()> {
-    if !plain_id(session_id) {
+    if crate::actions::validate_session_id(session_id).is_err() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "identifiant de conversation invalide"));
     }
     remove_dir(&root.join(session_id))

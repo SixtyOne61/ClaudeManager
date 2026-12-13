@@ -173,18 +173,8 @@ pub fn new_session_launch_args(session_id: &str, file_exists: bool, worktree: Op
 /// Les retours à la ligne et caractères de contrôle deviennent des espaces.
 pub fn name_args(name: Option<&str>) -> Vec<String> {
     let clean: String = name.unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean = crate::fsutil::one_line(&clean);
     if clean.is_empty() { Vec::new() } else { vec!["--name".into(), clean] }
-}
-
-/// Vrai si `<id>.jsonl` existe dans l'un des dossiers de projets de Claude Code.
-pub fn session_file_exists(projects_root: &Path, session_id: &str) -> bool {
-    let name = format!("{session_id}.jsonl");
-    std::fs::read_dir(projects_root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|d| d.path().join(&name).is_file())
 }
 
 /// Écrit un dossier sous une forme unique, pour que Claude Code ne redemande pas sa
@@ -700,18 +690,6 @@ b	 c ")), ["--name", "a b c"]);
     }
 
     #[test]
-    fn finds_session_file_in_any_project() {
-        let tmp = tempfile::tempdir().unwrap();
-        let id = "28cde7fb-e61a-4bd9-a66f-10ba27d395a5";
-        std::fs::create_dir_all(tmp.path().join("C--a")).unwrap();
-        std::fs::create_dir_all(tmp.path().join("C--b")).unwrap();
-        assert!(!session_file_exists(tmp.path(), id));
-        std::fs::write(tmp.path().join("C--b").join(format!("{id}.jsonl")), "{}\n").unwrap();
-        assert!(session_file_exists(tmp.path(), id));
-        assert!(!session_file_exists(&tmp.path().join("absent"), id));
-    }
-
-    #[test]
     fn utf8_stream_handles_split_chars() {
         let mut s = Utf8Stream::default();
         let bytes = "é→ok".as_bytes();
@@ -750,7 +728,7 @@ b	 c ")), ["--name", "a b c"]);
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{name_args, new_session_launch_args, resume_args, session_file_exists, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use super::{name_args, new_session_launch_args, resume_args, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
     use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
@@ -803,7 +781,7 @@ pub mod commands {
         name: Option<String>,
         on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
-        let exists = session_file_exists(state.scanner.root(), &session_id);
+        let exists = crate::conversation::locate(state.scanner.root(), &session_id, None).is_some();
         let mut args = new_session_launch_args(&session_id, exists, worktree.as_deref(), fork_of.as_deref())?;
         if !exists {
             args.extend(name_args(name.as_deref()));

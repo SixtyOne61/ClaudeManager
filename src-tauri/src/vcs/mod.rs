@@ -355,6 +355,12 @@ pub fn strip_dir_prefix<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
 // Commandes Tauri
 // ---------------------------------------------------------------------------
 
+/// Préférence `get` du projet dont `path` est le dossier, sinon du projet parent d'un worktree.
+pub fn project_pref<T>(cfg: &crate::config::Config, path: &str, get: impl Fn(&crate::config::ProjectPrefs) -> Option<T>) -> Option<T> {
+    let of = |dir: &str| cfg.projects.get(&crate::sessions::encode_project_path(dir)).and_then(&get);
+    of(path).or_else(|| crate::worktrees::detect(path).and_then(|(parent, _)| of(&parent)))
+}
+
 pub mod commands {
     use super::*;
     use tauri::{AppHandle, Manager};
@@ -364,8 +370,7 @@ pub mod commands {
     fn project_pref<T>(app: &AppHandle, path: &str, get: impl Fn(&crate::config::ProjectPrefs) -> Option<T>) -> Option<T> {
         let state = app.state::<crate::AppState>();
         let cfg = state.config.lock().unwrap();
-        let of = |dir: &str| cfg.projects.get(&crate::sessions::encode_project_path(dir)).and_then(&get);
-        of(path).or_else(|| crate::worktrees::detect(path).and_then(|(parent, _)| of(&parent)))
+        super::project_pref(&cfg, path, get)
     }
 
     /// Choix forcé dans les préférences du projet dont `path` est le dossier.

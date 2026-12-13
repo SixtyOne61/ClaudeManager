@@ -21,6 +21,7 @@ mod context;
 mod conversation;
 mod export;
 mod files_list;
+mod fsutil;
 mod handoff;
 mod hubs;
 mod jsonl;
@@ -321,9 +322,8 @@ fn list_slash_commands(
     session_id: Option<String>,
 ) -> Vec<commands_list::SlashEntry> {
     let root = state.scanner.root();
-    let claude_dir = root.parent().unwrap_or(root);
     let cwd_path = cwd.as_deref().filter(|c| !c.is_empty()).map(Path::new).filter(|p| p.is_dir());
-    let disk = commands_list::discover(claude_dir, cwd_path);
+    let disk = commands_list::discover(claude_dir(&state), cwd_path);
     let listing = session_id
         .filter(|id| actions::validate_session_id(id).is_ok())
         .and_then(|id| conversation::locate(root, &id, cwd.as_deref()))
@@ -443,10 +443,7 @@ fn suggestions_list(app: AppHandle) -> suggestions::Snapshot {
 /// `language` : langue dans laquelle Claude répondra dans ce projet (rien = inchangée).
 #[tauri::command]
 fn add_project(state: State<AppState>, path: String, language: Option<String>) -> Result<String, String> {
-    let p = Path::new(&path);
-    if !p.is_absolute() || !p.is_dir() {
-        return Err(ui_err("projects.folderMissing", json!({ "path": path })));
-    }
+    let p = project_dir(&path)?;
     if let Some(lang) = language.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         project_settings::update_language(p, Some(lang))?;
     }
@@ -573,7 +570,7 @@ fn mark_project_archived(state: State<AppState>, project_key: String, session_id
     actions::validate_project_key(&project_key)?;
     let mut cfg = state.config.lock().unwrap();
     cfg.projects.entry(project_key).or_default().archived =
-        Some(config::ProjectArchive { archived_at: actions::now_ms(), session_ids });
+        Some(config::ProjectArchive { archived_at: fsutil::now_ms(), session_ids });
     state.save_config(&cfg)?;
     Ok(cfg.clone())
 }
@@ -682,7 +679,7 @@ struct PurgeResult {
 #[tauri::command(async)]
 fn purge_expired_archives(state: State<AppState>, days: u32) -> Result<PurgeResult, String> {
     let _io = state.archive_io.lock().unwrap();
-    let cutoff = archive_purge::cutoff(actions::now_ms(), days);
+    let cutoff = archive_purge::cutoff(fsutil::now_ms(), days);
     let expired = archive_purge::expired_conversations(&state.config.lock().unwrap(), cutoff);
     let (mut trashed, mut errors) = (0, Vec::new());
     // La Corbeille est lente : la config n'est verrouillée qu'entre deux conversations.
@@ -776,7 +773,7 @@ fn handoff_finish(app: AppHandle, state: State<AppState>, project_key: String, p
     }
     let config = {
         let mut cfg = state.config.lock().unwrap();
-        handoff::apply(&mut cfg, &parent_id, &successor_id, actions::now_ms());
+        handoff::apply(&mut cfg, &parent_id, &successor_id, fsutil::now_ms());
         state.save_config(&cfg)?;
         cfg.clone()
     };
@@ -803,18 +800,22 @@ fn skill_settings(state: &AppState) -> config::SkillSettings {
 fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillStore>, session_id: String, cwd: String) -> Result<String, String> {
     actions::validate_session_id(&session_id)?;
     let settings = skill_settings(&state);
-    let _ = skills.update(|s| skills::purge(s, actions::now_ms(), settings.window_days));
+    let _ = skills.update(|s| skills::purge(s, fsutil::now_ms(), settings.window_days));
     let used = conversation::locate(state.scanner.root(), &session_id, Some(&cwd))
         .map(|path| skills::skills_used_by_agent(&conversation::read_chunk(&path, 0, 0).entries))
         .unwrap_or_default();
     Ok(skills::analysis_prompt(&available_skills(&state, &cwd), &used, &skills.get()))
 }
 
+fn chantier_on(state: &AppState) -> bool {
+    state.config.lock().unwrap().modules.chantier.enabled
+}
+
 /// Lots et tickets du `.scratch/` du projet `project` (voir chantier.rs). Liste vide : module
 /// Chantier désactivé, ou pas de chantier.
 #[tauri::command(async)]
 fn chantier_read(state: State<AppState>, project: String) -> Vec<chantier::Lot> {
-    if !state.config.lock().unwrap().modules.chantier.enabled {
+    if !chantier_on(&state) {
         return Vec::new();
     }
     chantier::read(Path::new(&project))
@@ -824,7 +825,7 @@ fn chantier_read(state: State<AppState>, project: String) -> Vec<chantier::Lot> 
 /// proposés au nettoyage. Liste vide si le module Chantier est désactivé.
 #[tauri::command(async)]
 fn chantier_strays(state: State<AppState>, project: String) -> Vec<chantier::Stray> {
-    if !state.config.lock().unwrap().modules.chantier.enabled {
+    if !chantier_on(&state) {
         return Vec::new();
     }
     chantier::strays(Path::new(&project))
@@ -832,8 +833,9 @@ fn chantier_strays(state: State<AppState>, project: String) -> Vec<chantier::Str
 
 /// Met à la Corbeille le dossier `dir` du `.scratch/` de `project`, s'il n'est pas un lot.
 #[tauri::command(async)]
-fn chantier_trash_stray(project: String, dir: String) -> Result<(), String> {
-    let Some(path) = chantier::stray_path(Path::new(&project), &dir) else {
+fn chantier_trash_stray(state: State<AppState>, project: String, dir: String) -> Result<(), String> {
+    let path = chantier_on(&state).then(|| chantier::stray_path(Path::new(&project), &dir)).flatten();
+    let Some(path) = path else {
         return Err(ui_err("chantier.strayNotFound", json!({ "dir": dir })));
     };
     actions::to_trash(&[path])
@@ -843,7 +845,7 @@ fn chantier_trash_stray(project: String, dir: String) -> Result<(), String> {
 /// vide si le module Chantier est désactivé.
 #[tauri::command(async)]
 fn chantier_projects(state: State<AppState>, projects: Vec<String>) -> Vec<String> {
-    if !state.config.lock().unwrap().modules.chantier.enabled {
+    if !chantier_on(&state) {
         return Vec::new();
     }
     projects.into_iter().filter(|p| chantier::has_board(Path::new(p))).collect()
@@ -864,7 +866,7 @@ fn chantier_open(app: tauri::AppHandle, project: String, path: String) -> Result
 /// envoie `chantier-changed` (voir chantier_watch.rs). Rien si le module est désactivé.
 #[tauri::command]
 fn chantier_watch(app: AppHandle, state: State<AppState>, watches: State<chantier_watch::BoardWatches>, project: String) {
-    if !state.config.lock().unwrap().modules.chantier.enabled {
+    if !chantier_on(&state) {
         return;
     }
     watches.watch(&app, &project);
@@ -915,7 +917,7 @@ fn skills_should_analyse(state: State<AppState>, session_id: String, cwd: String
     actions::validate_session_id(&session_id)?;
     let Some(path) = conversation::locate(state.scanner.root(), &session_id, Some(&cwd)) else { return Ok(true) };
     let builtins = commands_list::builtins().into_iter().map(|e| e.name.to_lowercase()).collect();
-    Ok(skills::should_analyse(&path, &builtins, actions::now_ms()))
+    Ok(skills::should_analyse(&path, &builtins, fsutil::now_ms()))
 }
 
 /// Lit la réponse de l'analyse dans le `.jsonl` et la rattache. `false` : pas encore de
@@ -928,7 +930,7 @@ fn skills_record(state: State<AppState>, skills: State<skills::SkillStore>, sess
     let verdict = skills::screen(verdict, &available_skills(&state, &cwd));
     let project = skills::project_of(&cwd);
     let chain = handoff::chain_root(&state.config.lock().unwrap(), &session_id);
-    skills.update(|s| skills::record(s, verdict, &project, &session_id, &chain, actions::now_ms()))?;
+    skills.update(|s| skills::record(s, verdict, &project, &session_id, &chain, fsutil::now_ms()))?;
     Ok(true)
 }
 
@@ -936,7 +938,7 @@ fn skills_record(state: State<AppState>, skills: State<skills::SkillStore>, sess
 #[tauri::command]
 fn skills_list(state: State<AppState>, skills: State<skills::SkillStore>) -> Result<skills::Listing, String> {
     let settings = skill_settings(&state);
-    let now = actions::now_ms();
+    let now = fsutil::now_ms();
     skills.update(|s| skills::purge(s, now, settings.window_days))?;
     Ok(skills::listing(&skills.get(), now, &settings))
 }
@@ -944,7 +946,7 @@ fn skills_list(state: State<AppState>, skills: State<skills::SkillStore>) -> Res
 /// Ouverture de la fenêtre « Skills proposés » : date de la revue.
 #[tauri::command]
 fn skills_mark_reviewed(skills: State<skills::SkillStore>) -> Result<(), String> {
-    skills.update(|s| s.last_review = Some(actions::now_ms()))
+    skills.update(|s| s.last_review = Some(fsutil::now_ms()))
 }
 
 /// Refuse une proposition (`refused`) ou la marque créée (`created`).
@@ -995,7 +997,7 @@ struct HubCreated {
 fn hub_create(app: AppHandle, name: String, color: Option<String>) -> Result<HubCreated, String> {
     let mut hub_id = String::new();
     let config = change_hubs(&app, |cfg| {
-        hub_id = hubs::create(cfg, &name, color, actions::now_ms())?;
+        hub_id = hubs::create(cfg, &name, color, fsutil::now_ms())?;
         Ok(())
     })?;
     Ok(HubCreated { config, hub_id })
@@ -1031,7 +1033,7 @@ fn hub_remove_member(app: AppHandle, hub_id: String, conversation_id: String) ->
 /// une, avec la confirmation habituelle). `session_ids` : restaurées avec lui.
 #[tauri::command]
 fn hub_mark_archived(app: AppHandle, hub_id: String, session_ids: Vec<String>) -> Result<Config, String> {
-    change_hubs(&app, |cfg| hubs::mark_archived(cfg, &hub_id, session_ids, actions::now_ms()))
+    change_hubs(&app, |cfg| hubs::mark_archived(cfg, &hub_id, session_ids, fsutil::now_ms()))
 }
 
 /// Restaure un hub archivé : remet en place les conversations archivées avec lui (celles qui ne
@@ -1150,7 +1152,7 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
     let app_conv = app.clone();
     let app_exch = app.clone();
     std::thread::spawn(move || {
-        let since = actions::now_ms().saturating_sub(messages::EXCHANGE_RECENT_MS);
+        let since = fsutil::now_ms().saturating_sub(messages::EXCHANGE_RECENT_MS);
         update_exchanges(&app_exch, &messages::recent_conversation_files(&root, since));
         while let Ok(first) = rx_exch.recv() {
             // Regroupe les écritures d'une conversation active pendant ~2 s.

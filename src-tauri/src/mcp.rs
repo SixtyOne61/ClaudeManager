@@ -11,8 +11,8 @@
 //! `~/.claude.json` est dans `CLAUDE_CONFIG_DIR` quand cette variable est définie.
 
 use serde::Serialize;
+use crate::fsutil::{path_key as normalize, read_json};
 use serde_json::Value;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// D'où vient la déclaration d'un serveur MCP.
@@ -42,26 +42,11 @@ fn claude_json_path() -> Option<PathBuf> {
     }
 }
 
-fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
-}
-
 /// Noms des serveurs d'un objet `mcpServers` (triés).
 fn server_names(v: Option<&Value>) -> Vec<String> {
     let mut names: Vec<String> = v.and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
     names.sort();
     names
-}
-
-/// Chemin comparable : `/` partout, sans `/` final, insensible à la casse sous Windows.
-fn normalize(path: &str) -> String {
-    let p = path.replace('\\', "/");
-    let p = p.trim_end_matches('/');
-    if cfg!(windows) {
-        p.to_lowercase()
-    } else {
-        p.to_string()
-    }
 }
 
 /// Serveurs MCP du projet `project` d'après `claude_json` (contenu de `~/.claude.json`) et

@@ -12,7 +12,7 @@
 //! Les numéros de ligne sont ceux de la recherche globale (`search.rs`) : numéro de la
 //! ligne physique dans le fichier, en partant de 0.
 
-use crate::jsonl::Lines;
+use crate::jsonl::{str_at, Lines};
 use crate::sessions::{classify_user, tag_content, UserKind};
 use serde::Serialize;
 use serde_json::Value;
@@ -466,10 +466,6 @@ fn line_start_after(file: &mut File, start: u64) -> Option<(u64, u32)> {
 // ---------------------------------------------------------------------------
 // Décodage d'une ligne
 // ---------------------------------------------------------------------------
-
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
-}
 
 /// Ajoute à `out` les éléments affichables d'une ligne `.jsonl`. Ligne illisible, type
 /// inconnu, sous-agent, ligne technique : rien n'est ajouté. (Utilisée par les tests.)

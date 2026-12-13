@@ -304,7 +304,7 @@ pub fn note_resume(app: &tauri::AppHandle, session_id: String, cwd: String) {
     std::thread::spawn(move || {
         let root = app.state::<crate::AppState>().scanner.root().to_path_buf();
         let resume = crate::conversation::locate(&root, &session_id, Some(&cwd))
-            .and_then(|p| Resume::from_meta(&crate::conversation::read_chunk(&p, 0, 0).meta, crate::actions::now_ms()));
+            .and_then(|p| Resume::from_meta(&crate::conversation::read_chunk(&p, 0, 0).meta, crate::fsutil::now_ms()));
         app.state::<ResumeStore>().set(&session_id, resume);
         crate::emit_suggestions(&app);
     });

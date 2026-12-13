@@ -184,21 +184,21 @@ pub struct Lot {
 /// Lots du `.scratch/` de `project`, triés par dossier. Liste vide : pas de chantier (pas de
 /// `.scratch/`, ou aucun lot).
 pub fn read(project: &Path) -> Vec<Lot> {
-    let mut dirs = lot_dirs(project);
+    let mut dirs = scratch_dirs(project, true);
     dirs.sort_by_key(|d| d.to_lowercase());
     dirs.into_iter().map(|dir| read_lot(project, dir)).collect()
 }
 
-/// Sous-dossiers de lots de `.scratch/` : ceux qui ont une `spec.md` ou au moins un ticket.
-/// Les dossiers cachés et ceux sans l'un ni l'autre (notes, audits…) sont ignorés.
-fn lot_dirs(project: &Path) -> Vec<String> {
+/// Sous-dossiers non cachés de `.scratch/` qui sont des lots (`lots` : une `spec.md` ou au
+/// moins un ticket), ou ceux qui n'en sont pas (notes, audits…).
+fn scratch_dirs(project: &Path, lots: bool) -> Vec<String> {
     let scratch = project.join(SCRATCH);
     let Ok(entries) = std::fs::read_dir(&scratch) else { return Vec::new() };
     entries
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.') && is_lot(&scratch.join(name)))
+        .filter(|name| !name.starts_with('.') && is_lot(&scratch.join(name)) == lots)
         .collect()
 }
 
@@ -216,12 +216,8 @@ pub struct Stray {
 /// Dossiers de `.scratch/` qui ne sont pas des lots (les dossiers cachés sont ignorés), triés.
 pub fn strays(project: &Path) -> Vec<Stray> {
     let scratch = project.join(SCRATCH);
-    let Ok(entries) = std::fs::read_dir(&scratch) else { return Vec::new() };
-    let mut out: Vec<Stray> = entries
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.') && !is_lot(&scratch.join(name)))
+    let mut out: Vec<Stray> = scratch_dirs(project, false)
+        .into_iter()
         .map(|dir| {
             let mut files = Vec::new();
             list_files(&scratch.join(&dir), "", &mut files);
@@ -266,7 +262,7 @@ fn is_lot(root: &Path) -> bool {
 
 /// Le projet a-t-il un chantier (un `.scratch/` avec au moins un lot) ? Sans lire les tickets.
 pub fn has_board(project: &Path) -> bool {
-    !lot_dirs(project).is_empty()
+    !scratch_dirs(project, true).is_empty()
 }
 
 /// Chemin absolu d'un fichier du chantier, à partir de son chemin relatif au projet (tel que

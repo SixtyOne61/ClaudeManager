@@ -15,7 +15,8 @@
 //! lieu) et qu'une proposition en attente compte au moins `threshold` occurrences dans les
 //! `window_days` derniers jours ([`listing`]).
 
-use crate::config::{write_atomic, SkillSettings};
+use crate::config::SkillSettings;
+use crate::fsutil::{same_path, write_atomic, DAY_MS};
 use crate::conversation::{read_chunk, Entry, Meta};
 use crate::handoff::last_reply;
 use serde::{Deserialize, Serialize};
@@ -26,8 +27,6 @@ use std::sync::Mutex;
 
 /// Marqueur en tête de la question : explique ce message si la conversation est reprise.
 pub const MARKER: &str = "[Analyse de fin de conversation]";
-
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Confiance minimale (sur 5) pour enregistrer un verdict `nouveau`.
 const MIN_NEW_CONFIDENCE: u8 = 4;
@@ -240,11 +239,6 @@ pub fn reminder_due(store: &Store, now: u64, settings: &SkillSettings) -> bool {
 pub fn proposed_scope(p: &Proposal) -> Option<String> {
     let first = p.occurrences.first()?.project.clone();
     p.occurrences.iter().all(|o| same_path(&o.project, &first)).then_some(first)
-}
-
-fn same_path(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
-    norm(a) == norm(b)
 }
 
 /// Projet d'une conversation : le dossier parent pour un worktree, sinon `cwd`.

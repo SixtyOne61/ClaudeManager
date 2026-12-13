@@ -13,7 +13,7 @@
 //! normalement. L'écriture (éditeur des reviewers, ADR 0010) ne touche qu'aux fichiers `*.md`
 //! d'un dossier d'agents et ne réécrit que les champs modifiés (voir [`AgentDoc`]).
 
-use crate::commands_list::{self, parse_frontmatter};
+use crate::commands_list;
 use crate::ui_error::ui_err;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -102,12 +102,16 @@ pub fn read_agent(path: &Path, location: Location) -> ReviewerAgent {
         agent.error = Some(e);
         return agent;
     }
-    let fm = parse_frontmatter(&text);
-    if let Some(n) = fm.name {
-        agent.name = n;
+    // Même lecture que l'éditeur : la liste et l'éditeur voient les mêmes champs.
+    match AgentDoc::parse(&text, &agent.name) {
+        Ok(doc) => {
+            let f = doc.fields();
+            agent.name = f.name;
+            agent.description = commands_list::one_line(&f.description);
+            agent.model = f.model;
+        }
+        Err(e) => agent.error = Some(e),
     }
-    agent.description = fm.description.as_deref().map(commands_list::one_line).unwrap_or_default();
-    agent.model = fm.model;
     agent
 }
 

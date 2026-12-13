@@ -3,6 +3,7 @@
 //! d'agent). Sans elle, le reviewer ne peut pas voir le défaut le plus courant du code écrit
 //! par un agent : faire autre chose que ce qui était demandé.
 
+use super::exchange::quote;
 use crate::conversation::Entry;
 
 /// Longueur maximale d'un message (en caractères) ; au-delà, il est coupé avec « … ».
@@ -113,10 +114,6 @@ pub fn section(parts: &[Part]) -> String {
     }
     s.push_str("\nVérifie que le changement répond à cette demande, sans plus ni moins : un oubli, un périmètre dépassé ou une mauvaise interprétation est une remarque `blocking`.");
     s
-}
-
-fn quote(text: &str) -> String {
-    text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]

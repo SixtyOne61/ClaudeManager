@@ -126,14 +126,14 @@ pub fn record(dir: &Path, r: &Reading, at: u64) -> std::io::Result<Option<Contex
     let info = merge(prev.as_ref(), r, at);
     std::fs::create_dir_all(dir)?;
     let data = serde_json::to_vec(&info).map_err(std::io::Error::other)?;
-    crate::activity::write_atomic(&dir.join(format!("{}.json", r.session_id)), &data)?;
+    crate::fsutil::write_atomic(&dir.join(format!("{}.json", r.session_id)), &data)?;
     Ok(Some(info))
 }
 
 /// Appelé par la sous-commande `statusline` avec son entrée. Toute erreur est ignorée.
 pub fn record_from_statusline(app_dir: &Path, input: &Value) {
     if let Some(r) = parse_input(input) {
-        let _ = record(&context_dir(app_dir), &r, crate::activity::now_ms());
+        let _ = record(&context_dir(app_dir), &r, crate::fsutil::now_ms());
     }
 }
 

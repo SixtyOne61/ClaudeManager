@@ -44,13 +44,13 @@
 //! Pas de réseau, pas de port local.
 
 use crate::config::AppPaths;
+use crate::fsutil::{now_ms, write_atomic};
 use crate::pty::PtyManager;
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Sous-commande de l'exécutable appelée par les hooks.
@@ -240,10 +240,6 @@ struct HookInput {
     reason: Option<String>,
 }
 
-pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 /// Traduit l'entrée JSON d'un hook en état. `None` : évènement sans effet sur l'état
 /// (ou entrée illisible).
 pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
@@ -331,16 +327,6 @@ pub fn exe_for_hook(exe: &Path) -> String {
 
 pub fn state_dir(app_dir: &Path) -> PathBuf {
     app_dir.join("state")
-}
-
-/// Écrit un fichier d'un coup (fichier temporaire puis renommage) : l'app ne lit jamais
-/// un fichier à moitié écrit.
-pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
 }
 
 pub fn write_activity(dir: &Path, a: &Activity) -> std::io::Result<()> {
