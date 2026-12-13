@@ -73,6 +73,7 @@ import { upReducer, type TerminalUp } from "../terminalUp";
 import { useConfirmWatch, usePermissionCard, useQuestionCard, useReadMiss, useTrustWatch, type ReadMiss } from "./terminalWatches";
 import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
+import type { OpenTerminal } from "./TerminalTabs";
 import { tSplit } from "../i18n/rich";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
@@ -80,57 +81,68 @@ import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
 import { registerScreen } from "../modules/chantier/queueRunner";
 
 
-interface Props {
-  sessionId: string;
-  cwd: string;
-  /** Nouvelle conversation : `claude --session-id` au lieu de `--resume`. */
-  isNew?: boolean;
-  active: boolean;
-  onClose: () => void;
+/**
+ * Actions de la conversation, déjà liées à elle par TerminalSlot (TerminalTabs.tsx). Une action
+ * absente est une fonction désactivée.
+ */
+export interface TerminalActions {
+  close: () => void;
   /** Appelé après chaque lancement réussi de `claude`. */
-  onStarted?: () => void;
-  /** Résultat de la recherche globale à montrer dans la conversation. */
-  focus?: SearchFocus | null;
+  started: () => void;
   /** « Ignorer » sur une suggestion de cette conversation. */
-  onDismissSuggestion?: (s: Suggestion) => void;
+  dismissSuggestion: (s: Suggestion) => void;
   /** Gestionnaires des actions des suggestions (voir SuggestionBanners). */
-  suggestionActions?: Partial<Record<string, SuggestionActionHandler>>;
+  suggestionActions: Partial<Record<string, SuggestionActionHandler>>;
   /** Hand off de cette conversation (barre d'outils, bandeau « Contexte rempli »). */
-  onHandoff?: () => void;
+  handoff: () => void;
   /** Module Skills activé : `/kill-and-check-skill` tapé dans la zone de saisie ferme l'onglet et
    *  lance l'analyse de fin de conversation (Terminer). */
-  onCheckSkill?: () => void;
-  /** Parente et suite de cette conversation : liens « ← Suite de … » et « Suite : … → ». */
-  lineage?: HandoffLineage;
+  checkSkill?: () => void;
   /** Ouvre une conversation par son identifiant (onglet, ou archives). */
-  onOpenConversation?: (sessionId: string) => void;
+  openConversation: (sessionId: string) => void;
   /** L'utilisateur tape dans le terminal ou la zone de saisie ; `cold` : cache expiré sur un
    *  contexte au-dessus du seuil (bandeau « cache expiré », voir noteTyping). */
-  onTyping?: (cold: ColdInfo | null) => void;
+  typing: (cold: ColdInfo | null) => void;
   /** Module Review activé : `/pair-review [reviewer]` tapé dans la zone de saisie lance une
    *  review au lieu d'être envoyé à Claude Code. `agent` : reviewer spécialisé, null : pitch de
    *  base. Rejetée avec une `InputError` (reviewer inconnu) : le message s'affiche sous la zone
    *  de saisie et le texte y reste. */
-  onReview?: (agent: string | null) => Promise<void>;
-  /** Module Review activé : « Gérer les reviewers… » du menu après `/pair-review ` (onglet
-   *  Review des réglages) ; `create` : « Créer un reviewer… ». */
-  onManageReviewers?: (create: boolean) => void;
+  review?: (agent: string | null) => Promise<void>;
+  /** « Gérer les reviewers… » du menu après `/pair-review ` (onglet Review des réglages) ;
+   *  `create` : « Créer un reviewer… ». */
+  manageReviewers: (create: boolean) => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
-  onOpenReview?: (authorId: string) => void;
+  openReview: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
-  onOpenReviewer?: (reviewerId: string, cwd: string) => void;
+  openReviewer: (reviewerId: string, cwd: string) => void;
   /** Pied de conversation : « Préparer un prompt » dans le projet de cette conversation. */
-  onAddPrompt?: () => void;
+  addPrompt: () => void;
   /** Barre d'outils : « Chantier », ouvre la vue Chantier du projet (absent : module inactif ou pas de chantier). */
-  onBoard?: () => void;
-  /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
-  sleepAfterMs?: number | null;
-  /** Alerte « cache expiré » avant envoi : seuil en % du contexte (null : coupée), voir src/cacheWarning.ts. */
-  cacheAlertPercent?: number | null;
+  board?: () => void;
   /** « Ne plus prévenir pour cette conversation » (alerte « cache expiré »). */
-  onMuteCacheAlert?: () => void;
+  muteCacheAlert: () => void;
+}
+
+/** Réglages qui s'appliquent à la conversation. */
+export interface TerminalOptions {
+  /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
+  sleepAfterMs: number | null;
+  /** Alerte « cache expiré » avant envoi : seuil en % du contexte (null : coupée), voir src/cacheWarning.ts. */
+  cacheAlertPercent: number | null;
   /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
-  permissionCards?: boolean;
+  permissionCards: boolean;
+}
+
+interface Props {
+  /** `isNew` : nouvelle conversation, `claude --session-id` au lieu de `--resume`. */
+  term: OpenTerminal;
+  active: boolean;
+  /** Résultat de la recherche globale à montrer dans la conversation. */
+  focus: SearchFocus | null;
+  /** Parente et suite de cette conversation : liens « ← Suite de … » et « Suite : … → ». */
+  lineage: HandoffLineage;
+  on: TerminalActions;
+  options: TerminalOptions;
 }
 
 type RunState =
@@ -180,32 +192,26 @@ function upReason(up: TerminalUp): string | null {
   }
 }
 
-export function TerminalView({
-  sessionId,
-  cwd,
-  isNew,
-  active,
-  onClose,
-  onStarted,
-  focus,
-  onDismissSuggestion,
-  suggestionActions,
-  onHandoff,
-  onCheckSkill,
-  lineage,
-  onOpenConversation,
-  onTyping,
-  onReview,
-  onManageReviewers,
-  onOpenReview,
-  onOpenReviewer,
-  onAddPrompt,
-  onBoard,
-  sleepAfterMs = null,
-  cacheAlertPercent = null,
-  onMuteCacheAlert,
-  permissionCards = true,
-}: Props) {
+export function TerminalView({ term, active, focus, lineage, on, options }: Props) {
+  const { sessionId, cwd, isNew } = term;
+  const {
+    close: onClose,
+    started: onStarted,
+    dismissSuggestion: onDismissSuggestion,
+    suggestionActions,
+    handoff: onHandoff,
+    checkSkill: onCheckSkill,
+    openConversation: onOpenConversation,
+    typing: onTyping,
+    review: onReview,
+    manageReviewers: onManageReviewers,
+    openReview: onOpenReview,
+    openReviewer: onOpenReviewer,
+    addPrompt: onAddPrompt,
+    board: onBoard,
+    muteCacheAlert: onMuteCacheAlert,
+  } = on;
+  const { sleepAfterMs, cacheAlertPercent, permissionCards } = options;
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
   const reviewRun = useReviewRun(sessionId);
@@ -213,7 +219,7 @@ export function TerminalView({
   const reviewerOf = reviewOfReviewer(useReviews(), sessionId);
   const reviewerRun = useReviewRun(reviewerOf?.authorId ?? "");
   // Lu par le terminal (abonnement créé une fois) : toujours la version à jour.
-  const onTypingRef = useRef<(() => void) | undefined>(undefined);
+  const onTypingRef = useRef<() => void>(() => {});
   // Conversation fermée : le bandeau ajouté à la frappe disparaît.
   useEffect(() => () => forgetLocal(sessionId), [sessionId]);
 
@@ -222,19 +228,16 @@ export function TerminalView({
   const handoffPhase = useHandoffState(sessionId);
   /** Actions des bandeaux de suggestion, avec Hand off pour cette conversation. */
   const bannerActions = useMemo(
-    () =>
-      onHandoff
-        ? {
-            ...suggestionActions,
-            [ACTION_HAND_OFF]: {
-              run: () => {
-                dismissLocal(sessionId);
-                onHandoff();
-              },
-              disabledReason: handoffReason,
-            },
-          }
-        : suggestionActions,
+    () => ({
+      ...suggestionActions,
+      [ACTION_HAND_OFF]: {
+        run: () => {
+          dismissLocal(sessionId);
+          onHandoff();
+        },
+        disabledReason: handoffReason,
+      },
+    }),
     [suggestionActions, onHandoff, handoffReason, sessionId],
   );
   const termRef = useRef<Terminal | null>(null);
@@ -257,7 +260,7 @@ export function TerminalView({
     const tokens = cacheWarningTokens({ meta, now: Date.now(), threshold: cacheAlertTokens(cacheAlertPercent, window), busy: false });
     return tokens != null && meta.usageAt != null ? { tokens, replyAt: meta.usageAt } : null;
   };
-  onTypingRef.current = onTyping && (() => onTyping(coldInfo()));
+  onTypingRef.current = () => onTyping(coldInfo());
   // Nouvelle réponse : le bandeau de frappe n'a plus lieu d'être.
   useEffect(() => noteReply(sessionId, conversation.meta.usageAt), [sessionId, conversation.meta.usageAt]);
   /** Série de questions de Claude encore sans réponse : formulaire à la place de la zone de saisie. */
@@ -454,7 +457,7 @@ export function TerminalView({
     try {
       await (isNew ? newSessionInTerminal : resumeInTerminal)(sessionId, cwd, term.cols, term.rows);
       setState({ kind: "running" });
-      onStartedRef.current?.();
+      onStartedRef.current();
     } catch (e) {
       setState({ kind: "error", message: errorMessage(e) });
     }
@@ -645,31 +648,29 @@ export function TerminalView({
         >
           <FolderOpen size={13} /> {t("conversation.toolbar.openFolder")}
         </button>
-        {onHandoff && (
-          <button
-            className="btn small"
-            disabled={!!handoffReason}
-            onClick={onHandoff}
-            title={handoffReason ?? t("conversation.toolbar.handoffTitle")}
-          >
-            <Handshake size={13} /> {t("conversation.toolbar.handoff")}
-          </button>
-        )}
+        <button
+          className="btn small"
+          disabled={!!handoffReason}
+          onClick={onHandoff}
+          title={handoffReason ?? t("conversation.toolbar.handoffTitle")}
+        >
+          <Handshake size={13} /> {t("conversation.toolbar.handoff")}
+        </button>
         {onBoard && (
           <button className="btn small" onClick={onBoard} title={t("chantier.entry.openHint")}>
             <ClipboardList size={13} /> {t("chantier.entry.open")}
           </button>
         )}
         {upReason(up) && <span className="conv-toolbar-reason">{upReason(up)}</span>}
-        {(lineage?.parent || lineage?.successor) && (
+        {(lineage.parent || lineage.successor) && (
           <span className="conv-lineage">
             {lineage.parent && (
-              <button className="link-btn" onClick={() => onOpenConversation?.(lineage.parent!.id)} title={t("conversation.toolbar.parentTitle")}>
+              <button className="link-btn" onClick={() => onOpenConversation(lineage.parent!.id)} title={t("conversation.toolbar.parentTitle")}>
                 <ArrowLeft size={12} /> {parentText[0]}<em>{lineage.parent.title}</em>{parentText[1]}
               </button>
             )}
             {lineage.successor && (
-              <button className="link-btn" onClick={() => onOpenConversation?.(lineage.successor!.id)} title={t("conversation.toolbar.successorTitle")}>
+              <button className="link-btn" onClick={() => onOpenConversation(lineage.successor!.id)} title={t("conversation.toolbar.successorTitle")}>
                 {successorText[0]}<em>{lineage.successor.title}</em>{successorText[1]} <ArrowRight size={12} />
               </button>
             )}
@@ -706,7 +707,7 @@ export function TerminalView({
         </div>
       )}
       <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} onOpenReviewer={onOpenReviewer} />
-      {onDismissSuggestion && <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />}
+      <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />
       <div className={"conv-stage" + (formVisible ? " collapsed" : "")}>
         <div className="terminal-host" ref={hostRef} />
         <ConversationView
@@ -770,13 +771,13 @@ export function TerminalView({
         sessionId={sessionId}
         editing={editing}
         onCancelEdit={() => setEditing(null)}
-        onTyping={() => onTypingRef.current?.()}
+        onTyping={() => onTypingRef.current()}
         focusSignal={inputFocus}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
         onManageReviewers={onReview ? onManageReviewers : undefined}
         cacheGuard={
           // Jamais pendant un hand off ou une boucle de review (auteur ou reviewer).
-          cacheAlertPercent != null && onMuteCacheAlert && !handoffPhase && !reviewRun && !reviewerRun
+          cacheAlertPercent != null && !handoffPhase && !reviewRun && !reviewerRun
             ? {
                 // Dernier garde-fou : seulement si le bandeau n'a pas été vu pour cette pause.
                 tokens: () => {

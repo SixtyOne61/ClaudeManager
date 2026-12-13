@@ -13,7 +13,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
-import { TerminalView } from "./TerminalView";
+import { TerminalView, type TerminalActions } from "./TerminalView";
 import { ActivityDot } from "./Activity";
 import { awaitsBackground, useActivities } from "../activity";
 import { useAsleep } from "../sleep";
@@ -319,49 +319,31 @@ const TerminalSlot = memo(
   function TerminalSlot({ term, active, focus, host, review, checkSkill, permissionCards, parent, successor, sleepAfterMs, cacheAlertPercent, board }: SlotProps) {
     const id = term.sessionId;
     const lineage = useMemo(() => ({ parent, successor }), [parent, successor]);
-    const on = useMemo(
+    const on = useMemo<TerminalActions>(
       () => ({
         close: () => host.close(term),
         started: () => host.started(term),
+        dismissSuggestion: host.dismissSuggestion,
+        suggestionActions: host.suggestionActions,
         handoff: () => host.handoff(id),
-        checkSkill: () => host.checkSkill(term),
+        checkSkill: checkSkill ? () => host.checkSkill(term) : undefined,
+        openConversation: host.openConversation,
         typing: (cold: ColdInfo | null) => host.typing(id, cold),
-        review: (agent: string | null) => host.review(term, agent),
+        review: review ? (agent: string | null) => host.review(term, agent) : undefined,
         manageReviewers: (create: boolean) => host.manageReviewers(term, create),
+        openReview: host.openReview,
+        openReviewer: host.openReviewer,
         addPrompt: () => host.addPrompt(id),
-        board: () => host.openBoard(id),
+        board: board ? () => host.openBoard(id) : undefined,
         muteCacheAlert: () => host.muteCacheAlert(id),
       }),
-      [host, term, id],
+      [host, term, id, checkSkill, review, board],
     );
-    return (
-      <TerminalView
-        sessionId={id}
-        cwd={term.cwd}
-        isNew={term.isNew}
-        active={active}
-        onClose={on.close}
-        onStarted={on.started}
-        focus={focus}
-        onDismissSuggestion={host.dismissSuggestion}
-        suggestionActions={host.suggestionActions}
-        onHandoff={on.handoff}
-        onCheckSkill={checkSkill ? on.checkSkill : undefined}
-        lineage={lineage}
-        onOpenConversation={host.openConversation}
-        onTyping={on.typing}
-        onReview={review ? on.review : undefined}
-        onManageReviewers={on.manageReviewers}
-        onOpenReview={host.openReview}
-        onOpenReviewer={host.openReviewer}
-        onAddPrompt={on.addPrompt}
-        onBoard={board ? on.board : undefined}
-        sleepAfterMs={sleepAfterMs}
-        cacheAlertPercent={cacheAlertPercent}
-        onMuteCacheAlert={on.muteCacheAlert}
-        permissionCards={permissionCards}
-      />
+    const options = useMemo(
+      () => ({ sleepAfterMs, cacheAlertPercent, permissionCards }),
+      [sleepAfterMs, cacheAlertPercent, permissionCards],
     );
+    return <TerminalView term={term} active={active} focus={focus} lineage={lineage} on={on} options={options} />;
   },
   (a, b) => {
     const keys = Object.keys(a) as (keyof SlotProps)[];
