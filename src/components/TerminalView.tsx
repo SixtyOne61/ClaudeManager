@@ -124,7 +124,7 @@ export interface TerminalActions {
 }
 
 /** Réglages qui s'appliquent à la conversation. */
-export interface TerminalOptions {
+interface TerminalOptions {
   /** Délai avant la mise en veille quand l'onglet est inactif (null : jamais), voir src/sleep.ts. */
   sleepAfterMs: number | null;
   /** Alerte « cache expiré » avant envoi : seuil en % du contexte (null : coupée), voir src/cacheWarning.ts. */

@@ -3,7 +3,7 @@
 // (src/components/terminalWatches.ts) ne réécrivent pas chacune leur règle.
 
 /** Raisons pour lesquelles le terminal remonte tout seul. */
-export type AutoUp = "permission" | "question" | "command" | "launch";
+type AutoUp = "permission" | "question" | "command" | "launch";
 
 /**
  * Pourquoi le terminal est affiché par-dessus la conversation (null : conversation affichée).

@@ -25,7 +25,7 @@ interface ModuleInfo {
   SettingsPanel: ComponentType<ModuleSettingsProps>;
 }
 
-export interface ModuleSettingsProps {
+interface ModuleSettingsProps {
   config: Config;
   projects: ProjectInfo[];
   onChange: (change: (c: Config) => Config) => void;

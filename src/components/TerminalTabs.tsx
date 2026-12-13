@@ -261,7 +261,7 @@ export interface ConversationHost {
 }
 
 /** Ce qui change d'une conversation à l'autre (voir TerminalView.tsx). */
-export interface ConversationState {
+interface ConversationState {
   lineage: HandoffLineage;
   sleepAfterMs: number | null;
   cacheAlertPercent: number | null;

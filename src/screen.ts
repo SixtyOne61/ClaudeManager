@@ -11,8 +11,8 @@ export function unframe(line: string): string {
   return s;
 }
 
-export const UP = "\x1b[A";
-export const DOWN = "\x1b[B";
+const UP = "\x1b[A";
+const DOWN = "\x1b[B";
 export const ENTER = "\r";
 export const SPACE = " ";
 export const TAB = "\t";
