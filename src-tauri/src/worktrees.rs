@@ -187,21 +187,20 @@ pub fn storage_keys(projects_root: &Path, key: &str) -> Vec<String> {
 }
 
 /// Retire de la configuration les anciennes entrées qui traitaient un worktree comme un
-/// projet (rangement dans une catégorie, préférences). `absorbed` : clés de stockage dont
-/// les conversations ont été rattachées à un parent. Renvoie `true` si quelque chose a changé.
-pub fn clean_config(cfg: &mut Config, absorbed: &HashSet<String>) -> bool {
-    let is_wt = |key: &str, path: Option<&str>| {
-        absorbed.contains(key) || is_worktree_key(key) || path.is_some_and(|p| split_worktree_path(p).is_some())
-    };
+/// projet (rangement dans une catégorie, préférences). Appelée par `config::migrate`.
+/// Renvoie `true` si quelque chose a changé.
+pub fn clean_config(cfg: &mut Config) -> bool {
     let before: usize =
         cfg.projects.len() + cfg.categories.iter().map(|c| c.project_keys.len()).sum::<usize>();
-    let prefs_paths: Vec<(String, Option<String>)> =
-        cfg.projects.iter().map(|(k, p)| (k.clone(), p.path.clone())).collect();
-    let bad: HashSet<String> =
-        prefs_paths.into_iter().filter(|(k, p)| is_wt(k, p.as_deref())).map(|(k, _)| k).collect();
+    let bad: HashSet<String> = cfg
+        .projects
+        .iter()
+        .filter(|(k, p)| is_worktree_key(k) || p.path.as_deref().is_some_and(|p| split_worktree_path(p).is_some()))
+        .map(|(k, _)| k.clone())
+        .collect();
     cfg.projects.retain(|k, _| !bad.contains(k));
     for c in &mut cfg.categories {
-        c.project_keys.retain(|k| !bad.contains(k) && !is_wt(k, None));
+        c.project_keys.retain(|k| !bad.contains(k) && !is_worktree_key(k));
     }
     let after: usize = cfg.projects.len() + cfg.categories.iter().map(|c| c.project_keys.len()).sum::<usize>();
     before != after
@@ -321,9 +320,9 @@ mod tests {
             ProjectPrefs { path: Some(r"C:\Work\Foo\.claude\worktrees\autre".into()), ..Default::default() },
         );
         cfg.projects.insert(other.clone(), ProjectPrefs::default());
-        assert!(clean_config(&mut cfg, &HashSet::new()));
+        assert!(clean_config(&mut cfg));
         assert_eq!(cfg.categories[0].project_keys, vec![other.clone()]);
         assert_eq!(cfg.projects.keys().collect::<Vec<_>>(), vec![&other]);
-        assert!(!clean_config(&mut cfg, &HashSet::new()));
+        assert!(!clean_config(&mut cfg));
     }
 }

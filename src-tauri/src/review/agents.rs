@@ -755,10 +755,6 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    fn usable(a: &ReviewerAgent) -> bool {
-        !a.masked && a.error.is_none()
-    }
-
     fn find<'a>(list: &'a [ReviewerAgent], name: &str, loc: Location) -> &'a ReviewerAgent {
         list.iter().find(|a| a.name == name && a.location == loc).unwrap_or_else(|| panic!("{name} absent de {list:?}"))
     }
@@ -774,7 +770,7 @@ mod tests {
         assert_eq!(a.model.as_deref(), Some("opus"));
         assert_eq!(a.location, Location::Project);
         assert_eq!(a.path, f.to_string_lossy());
-        assert!(a.error.is_none() && !a.masked && usable(&a));
+        assert!(a.error.is_none() && !a.masked && a.usable());
     }
 
     #[test]
@@ -797,7 +793,7 @@ mod tests {
         let a = read_agent(&f, Location::Project);
         assert_eq!(a.error, Some(AgentError::InvalidHeader));
         assert_eq!(a.name, "ouvert");
-        assert!(!usable(&a));
+        assert!(!a.usable());
         let f = tmp.path().join("nu.md");
         write(&f, "Juste un prompt\n");
         assert_eq!(read_agent(&f, Location::Project).error, Some(AgentError::MissingHeader));
@@ -815,7 +811,7 @@ mod tests {
         let list = discover(&tmp.path().join("claude"), None);
         assert_eq!(list.len(), 2);
         assert_eq!(find(&list, "binaire", Location::Personal).error, Some(AgentError::Unreadable));
-        assert!(usable(find(&list, "bon", Location::Personal)));
+        assert!(find(&list, "bon", Location::Personal).usable());
     }
 
     #[test]
@@ -870,7 +866,7 @@ mod tests {
         let proj = tmp.path().join("proj");
         write(&proj.join(".claude/agents/securite.md"), "pas d'en-tête");
         let list = discover(&claude, Some(&proj));
-        assert!(usable(find(&list, "securite", Location::Personal)));
+        assert!(find(&list, "securite", Location::Personal).usable());
         assert_eq!(find(&list, "securite", Location::Project).error, Some(AgentError::MissingHeader));
     }
 

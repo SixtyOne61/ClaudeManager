@@ -586,6 +586,8 @@ pub fn migrate(mut cfg: Config) -> Config {
     if cfg.version < CONFIG_VERSION {
         cfg.version = CONFIG_VERSION;
     }
+    // Anciennes entrées qui rangeaient un worktree comme un projet : nettoyées en silence.
+    crate::worktrees::clean_config(&mut cfg);
     cfg
 }
 

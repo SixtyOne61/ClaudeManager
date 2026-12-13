@@ -33,9 +33,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MIN_NEW_CONFIDENCE: u8 = 4;
 /// Confiance retenue quand la réponse n'en donne pas (ou une invalide).
 const DEFAULT_CONFIDENCE: u8 = 3;
-/// Durée de vie du cache de prompt : définie avec la lecture du `.jsonl` (conversation.rs),
-/// partagée avec le pied de conversation.
-pub use crate::conversation::cache_ttl_ms;
+use crate::conversation::cache_ttl_ms;
 /// Taille de contexte (jetons) au-delà de laquelle une relecture sans cache coûte cher.
 pub const LARGE_CONTEXT_TOKENS: u64 = 60_000;
 

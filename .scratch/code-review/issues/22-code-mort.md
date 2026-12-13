@@ -1,6 +1,6 @@
 # Code mort prouvé
 
-Status: needs-triage
+Status: done
 Catégorie: code-mort — Gravité: basse — CONFIRMÉ (grep)
 Lignes supprimables: ~75
 
@@ -27,3 +27,12 @@ Lignes supprimables: ~75
 - `TerminalTabs.tsx:38` : `export type { TabGroup }` jamais importé d'ici. (~1)
 - `styles.css:148` `.checkbox.small`, `:237` `.section-header.static` (+ `:not(.static)` l.109). (~3)
 - `LanguageSettings.tsx:35` : `?? []` inutile.
+
+## Réalisé
+Tous les points traités, sauf écarts ci-dessous. `tsc` OK, `vitest` 326/326, `cargo test` 345 OK, aucun nouvel avertissement clippy.
+- `pty.rs` `read_loop` : 8 arguments, pas 7 → le `allow(clippy::too_many_arguments)` est nécessaire, gardé.
+- `skills.rs` : `cache_ttl_ms` est utilisé dans le module (et ses tests) → seul le `pub use` était en trop, devenu un `use` privé.
+- `prefs_paths` : se trouvait dans `worktrees::clean_config` (pas `review/mod.rs`), supprimé avec le paramètre `absorbed` ; `clean_config` est maintenant appelé par `config::migrate` au chargement.
+- Manifeste `.archive.json` : plus écrit ; sa suppression (restauration, corbeille) est gardée pour les archives des anciennes versions.
+- Commandes intégrées : Rust n'envoie plus que les noms ; `slashArgumentHint` lit l'indication du catalogue même sans `argumentHint` reçu (catalogue fr/en vérifié complet pour les 51 noms).
+- `usage::build` : tri supprimé, la liste n'a plus d'ordre garanti (l'interface classe par coût).

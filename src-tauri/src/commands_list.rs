@@ -54,69 +54,25 @@ pub struct SlashEntry {
 // Commandes intégrées
 // ---------------------------------------------------------------------------
 
-/// Principales commandes intégrées (noms vérifiés dans la référence des commandes).
-const BUILTINS: &[(&str, &str, Option<&str>)] = &[
-    ("add-dir", "Ajouter un dossier de travail à la session", Some("<chemin>")),
-    ("agents", "Gérer les sous-agents", None),
-    ("batch", "Orchestrer de gros changements en parallèle dans le code", Some("<instruction>")),
-    ("branch", "Créer une branche de la conversation à ce point", Some("[nom]")),
-    ("btw", "Poser une question annexe sans l'ajouter à la conversation", Some("[question]")),
-    ("cd", "Déplacer la session dans un autre dossier", Some("<chemin>")),
-    ("clear", "Nouvelle conversation, contexte vidé", Some("[nom]")),
-    ("code-review", "Relire les changements en cours ou une PR", Some("[niveau] [pr|branche|chemin]")),
-    ("compact", "Résumer la conversation pour libérer du contexte", Some("[instructions]")),
-    ("config", "Ouvrir les réglages", Some("[clé=valeur]")),
-    ("context", "Visualiser l'occupation du contexte", None),
-    ("copy", "Copier la dernière réponse dans le presse-papiers", Some("[N]")),
-    ("cost", "Alias de /usage", None),
-    ("debug", "Activer les journaux de débogage et diagnostiquer", Some("[description]")),
-    ("diff", "Voir les changements du dossier de travail", None),
-    ("doctor", "Vérifier l'installation et proposer des corrections", None),
-    ("effort", "Régler le niveau d'effort", Some("[niveau]")),
-    ("exit", "Quitter Claude Code", None),
-    ("export", "Exporter la conversation en texte", Some("[fichier]")),
-    ("fast", "Activer ou couper le mode rapide", Some("[on|off]")),
-    ("fewer-permission-prompts", "Ajouter une liste d'autorisations d'après l'historique", None),
-    ("help", "Afficher l'aide et les commandes disponibles", None),
-    ("hooks", "Voir la configuration des hooks", None),
-    ("init", "Créer un guide CLAUDE.md pour le projet", None),
-    ("login", "Se connecter à son compte Anthropic", None),
-    ("logout", "Se déconnecter de son compte Anthropic", None),
-    ("loop", "Relancer une consigne à intervalle régulier", Some("[intervalle] [consigne]")),
-    ("mcp", "Gérer les serveurs MCP", None),
-    ("memory", "Modifier les fichiers CLAUDE.md et la mémoire", None),
-    ("model", "Changer de modèle", Some("[modèle]")),
-    ("output-style", "Changer de style de réponse", Some("[style]")),
-    ("permissions", "Gérer les règles de permission des outils", None),
-    ("plan", "Passer en mode plan", Some("[description]")),
-    ("plugin", "Gérer les plugins", Some("[sous-commande]")),
-    ("reload-plugins", "Recharger les plugins", None),
-    ("reload-skills", "Recharger les skills et commandes du disque", None),
-    ("rename", "Renommer la session", Some("[nom]")),
-    ("resume", "Reprendre une conversation", Some("[session]")),
-    ("review", "Alias de /code-review", Some("[pr|branche|chemin]")),
-    ("rewind", "Revenir à un point antérieur (conversation ou code)", None),
-    ("run", "Lancer l'application pour voir un changement fonctionner", None),
-    ("security-review", "Revue de sécurité des changements de la branche", None),
-    ("simplify", "Relire le code modifié et le simplifier", Some("[cible]")),
-    ("skills", "Lister les skills disponibles", None),
-    ("status", "Version, modèle, compte et connexion", None),
-    ("statusline", "Configurer la ligne d'état", None),
-    ("tasks", "Voir les tâches en arrière-plan", None),
-    ("theme", "Changer le thème de couleurs", None),
-    ("update-config", "Modifier les réglages de Claude Code en le décrivant", Some("[demande]")),
-    ("usage", "Coût de la session et limites d'utilisation", None),
-    ("verify", "Construire et lancer l'application pour vérifier un changement", None),
+/// Principales commandes intégrées (noms vérifiés dans la référence des commandes). Leurs
+/// descriptions et indications d'arguments sont dans le catalogue i18n (`slash.builtin.*`).
+const BUILTINS: &[&str] = &[
+    "add-dir", "agents", "batch", "branch", "btw", "cd", "clear", "code-review", "compact",
+    "config", "context", "copy", "cost", "debug", "diff", "doctor", "effort", "exit", "export",
+    "fast", "fewer-permission-prompts", "help", "hooks", "init", "login", "logout", "loop", "mcp",
+    "memory", "model", "output-style", "permissions", "plan", "plugin", "reload-plugins",
+    "reload-skills", "rename", "resume", "review", "rewind", "run", "security-review", "simplify",
+    "skills", "status", "statusline", "tasks", "theme", "update-config", "usage", "verify",
 ];
 
 pub fn builtins() -> Vec<SlashEntry> {
     BUILTINS
         .iter()
-        .map(|(name, desc, hint)| SlashEntry {
+        .map(|name| SlashEntry {
             name: name.to_string(),
-            description: desc.to_string(),
+            description: String::new(),
             source: Source::Builtin,
-            argument_hint: hint.map(str::to_string),
+            argument_hint: None,
         })
         .collect()
 }
@@ -611,7 +567,7 @@ fn memfind(hay: &[u8], needle: &[u8]) -> bool {
 
 /// Fusion : intégrées, puis disque, puis skills annoncés par Claude Code absents du disque.
 /// Un skill personnel/projet/plugin remplace l'intégrée du même nom ; un skill annoncé sans
-/// fichier connu et portant le nom d'une intégrée garde la description française.
+/// fichier connu et portant le nom d'une intégrée reste l'intégrée (textes du catalogue i18n).
 pub fn merge(disk: Vec<SlashEntry>, listing: Option<&Listing>) -> Vec<SlashEntry> {
     let mut by_name: BTreeMap<String, SlashEntry> = builtins().into_iter().map(|e| (e.name.clone(), e)).collect();
     for e in disk {
@@ -820,13 +776,14 @@ mod tests {
     }
 
     #[test]
-    fn merge_prefers_disk_and_french_builtins() {
+    fn merge_prefers_disk_then_builtins() {
         let disk = vec![SlashEntry { name: "compact".into(), description: "Le mien".into(), source: Source::User, argument_hint: None }];
         let listing = Listing { offset: 0, found: true, skills: vec![("init".into(), "Initialize".into()), ("dataviz".into(), "Charts".into()), ("p:x".into(), "X".into())] };
         let list = merge(disk, Some(&listing));
         let get = |n: &str| list.iter().find(|e| e.name == n).unwrap();
         assert_eq!(get("compact").source, Source::User);
-        assert_eq!(get("init").description, "Créer un guide CLAUDE.md pour le projet");
+        assert_eq!(get("init").source, Source::Builtin);
+        assert!(get("init").description.is_empty());
         assert_eq!(get("dataviz").source, Source::Builtin);
         assert_eq!(get("p:x").source, Source::Plugin);
         assert!(list.windows(2).all(|w| w[0].name < w[1].name));

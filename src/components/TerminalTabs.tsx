@@ -35,7 +35,6 @@ export interface OpenTerminal {
 
 /** Onglet de la barre, avec son groupe quand les onglets sont regroupés (voir les réglages). */
 export type TabInfo = OpenTerminal & { group?: TabGroup };
-export type { TabGroup };
 
 /** Glissement d'un groupe limité à l'axe horizontal de la barre. */
 const horizontalOnly: Modifier = ({ transform }) => ({ ...transform, y: 0 });

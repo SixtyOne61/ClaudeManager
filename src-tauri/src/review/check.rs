@@ -196,9 +196,8 @@ mod tests {
     #[test]
     fn background_process_holding_the_pipe_does_not_block() {
         let dir = tempfile::tempdir().unwrap();
-        let cmd = if cfg!(windows) { "start /b ping -n 30 127.0.0.1 > nul & echo ok" } else { "(sleep 30 &) ; echo ok" };
         // Le processus de fond garde stdout/stderr ouverts : la fin du shell suffit.
-        let cmd = if cfg!(windows) { "start /b ping -n 30 127.0.0.1 & echo ok" } else { cmd };
+        let cmd = if cfg!(windows) { "start /b ping -n 30 127.0.0.1 & echo ok" } else { "(sleep 30 &) ; echo ok" };
         let start = Instant::now();
         assert_eq!(run("t4", cmd, dir.path(), TIMEOUT), Outcome::Passed);
         assert!(start.elapsed() < READER_GRACE + Duration::from_secs(8));

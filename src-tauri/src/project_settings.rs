@@ -25,13 +25,8 @@ pub fn language(project_dir: &Path) -> Result<Option<String>, String> {
     Ok(settings.get("language").and_then(Value::as_str).map(str::to_string).filter(|l| !l.trim().is_empty()))
 }
 
-/// Fixe la langue dans laquelle Claude répond dans ce projet (réglage `language` de
-/// Claude Code). Les autres réglages déjà présents dans le fichier sont conservés.
-pub fn set_language(project_dir: &Path, language: &str) -> Result<(), String> {
-    update_language(project_dir, Some(language))
-}
-
-/// Fixe (`Some`) ou retire (`None`) la langue du projet, sans toucher aux autres réglages.
+/// Fixe (`Some`) ou retire (`None`) la langue dans laquelle Claude répond dans ce projet
+/// (réglage `language` de Claude Code), sans toucher aux autres réglages.
 /// Retirer une langue d'un projet qui n'a pas de fichier de réglages ne crée rien.
 pub fn update_language(project_dir: &Path, language: Option<&str>) -> Result<(), String> {
     let dir = project_dir.join(".claude");
@@ -69,7 +64,7 @@ mod tests {
     #[test]
     fn cree_le_fichier_si_absent() {
         let tmp = tempfile::tempdir().unwrap();
-        set_language(tmp.path(), "french").unwrap();
+        update_language(tmp.path(), Some("french")).unwrap();
         assert_eq!(read(tmp.path()), serde_json::json!({ "language": "french" }));
     }
 
@@ -82,7 +77,7 @@ mod tests {
             r#"{ "permissions": { "allow": ["Bash(ls)"] }, "language": "english" }"#,
         )
         .unwrap();
-        set_language(tmp.path(), "spanish").unwrap();
+        update_language(tmp.path(), Some("spanish")).unwrap();
         assert_eq!(
             read(tmp.path()),
             serde_json::json!({ "permissions": { "allow": ["Bash(ls)"] }, "language": "spanish" })
@@ -93,7 +88,7 @@ mod tests {
     fn lit_la_langue_du_projet() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(language(tmp.path()).unwrap(), None);
-        set_language(tmp.path(), "french").unwrap();
+        update_language(tmp.path(), Some("french")).unwrap();
         assert_eq!(language(tmp.path()).unwrap().as_deref(), Some("french"));
     }
 
@@ -124,7 +119,7 @@ mod tests {
         fs::create_dir_all(tmp.path().join(".claude")).unwrap();
         let file = tmp.path().join(".claude/settings.local.json");
         fs::write(&file, "{ pas du json").unwrap();
-        assert!(set_language(tmp.path(), "french").is_err());
+        assert!(update_language(tmp.path(), Some("french")).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ pas du json");
     }
 
@@ -140,7 +135,7 @@ mod tests {
             .collect();
         fs::write(&file, &utf16).unwrap();
         assert!(language(tmp.path()).is_err());
-        assert!(set_language(tmp.path(), "french").is_err());
+        assert!(update_language(tmp.path(), Some("french")).is_err());
         assert_eq!(fs::read(&file).unwrap(), utf16);
     }
 }

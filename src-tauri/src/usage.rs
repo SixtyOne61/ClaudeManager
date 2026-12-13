@@ -213,7 +213,7 @@ pub struct ConversationUsage {
 pub struct UsageReport {
     /// Un par jour demandé (`day_starts`), dans le même ordre.
     pub days: Vec<DayUsage>,
-    /// Conversations, de la plus consommatrice (entrée + cache écrit + cache lu + sortie) à la moins.
+    /// Conversations, sans ordre particulier (l'interface les classe par coût).
     pub conversations: Vec<ConversationUsage>,
     /// Fichiers relus (absents du cache ou modifiés).
     pub files_read: u32,
@@ -296,7 +296,7 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
         }
     }
 
-    let mut conversations: Vec<ConversationUsage> = convs
+    let conversations: Vec<ConversationUsage> = convs
         .into_iter()
         .map(|(id, c)| {
             let f = &files[c.file].0;
@@ -317,8 +317,6 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
             }
         })
         .collect();
-    let weight = |t: &Tokens| t.input + t.cache_write + t.cache_read + t.output;
-    conversations.sort_by(|a, b| weight(&b.tokens).cmp(&weight(&a.tokens)).then_with(|| a.session_id.cmp(&b.session_id)));
 
     UsageReport {
         days,
@@ -530,7 +528,6 @@ mod tests {
         let s2 = r.conversations.iter().find(|c| c.session_id == "s2").unwrap();
         assert_eq!(s2.tokens, t(0, 0, 500, 1));
         assert_eq!(s2.title, "Session s2");
-        assert_eq!(r.conversations[0].session_id, "s1", "la plus consommatrice d'abord");
 
         assert_eq!(r.days.len(), 7, "un par jour demandé, même vide");
         assert_eq!(r.days[0].tokens, Tokens::default());

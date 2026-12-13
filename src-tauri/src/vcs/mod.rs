@@ -469,12 +469,6 @@ pub mod commands {
         }
         p4::add_to_changelist(&r, &change, &files)
     }
-
-    /// Changelist de conversation (p4), si elle existe.
-    #[tauri::command]
-    pub fn vcs_conversation_changelist(app: AppHandle, session_id: String) -> Option<String> {
-        changelist::changelist_of(&app.state::<crate::AppState>().paths.app_dir, &session_id)
-    }
 }
 
 #[cfg(test)]

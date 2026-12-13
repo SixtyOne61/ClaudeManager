@@ -282,7 +282,6 @@ export type Step =
       /** Dernière étape : les réponses sont envoyées. */
       final?: boolean;
     }
-  | { done: true }
   | { fail: string };
 
 /** Texte libre tel qu'il est tapé : une seule ligne, sans caractères de contrôle. */
@@ -451,7 +450,6 @@ export async function driveQuestionAnswers(
           : { ok: false, reason: committed.every(Boolean) ? "écran de validation introuvable" : "écran des questions introuvable" };
     }
     const step = planStep(screen, questions, answers, committed);
-    if ("done" in step) return { ok: true };
     if ("fail" in step) return { ok: false, reason: step.fail };
     await io.write(step.keys);
     let r = await waitFor(step.expect);

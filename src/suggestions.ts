@@ -12,7 +12,7 @@
 // - dismissSuggestion(cfg, s)         « Ignorer » (jusqu'au palier suivant), à enregistrer
 // - hubSuggestionData(s)              données de la règle « hub » (deux conversations qui ont échangé)
 // - noteTyping(id, cfg, cold)         frappe : bandeau « cache expiré » s'il n'est pas déjà venu
-// - dismissLocal / forgetLocal        bandeau de frappe retiré (hand off, Ignorer, fermeture)
+// - dismissLocal                      bandeau de frappe retiré (hand off, Ignorer, fermeture)
 // - noteReply(id, at)                 nouvelle réponse : le bandeau de frappe n'a plus lieu d'être
 // - cacheBannerSeen(id, replyAt)      bandeau « cache expiré » déjà vu pour cette pause
 // - suggestionSettings(cfg)           réglages, avec leurs valeurs par défaut
@@ -455,14 +455,9 @@ export function cacheBannerSeen(sessionId: string, replyAt: number): boolean {
   return (seen.get(sessionId) ?? -1) >= replyAt;
 }
 
-/** Hand off lancé ou « Ignorer » : le bandeau de frappe disparaît. */
+/** Hand off lancé, « Ignorer » ou conversation fermée : le bandeau de frappe disparaît. */
 export function dismissLocal(sessionId: string) {
   if (typed.delete(sessionId)) rebuild();
-}
-
-/** Conversation fermée. */
-export function forgetLocal(sessionId: string) {
-  dismissLocal(sessionId);
 }
 
 /** Nouvelle réponse : le prix est payé, le cache est chaud ; le bandeau de frappe disparaît. */

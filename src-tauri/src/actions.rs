@@ -335,8 +335,7 @@ pub fn may_be_open_elsewhere(mtime: u64, now: u64, released_at: Option<u64>) -> 
 }
 
 /// Archive une conversation : déplace le `.jsonl` (et son dossier) vers
-/// `<archive_dir>/<projet>/` et écrit à côté un manifeste `<id>.archive.json` (copie de
-/// l'entrée d'archive ; l'app ne le relit pas, la restauration passe par `config.json`).
+/// `<archive_dir>/<projet>/`. La restauration passe par l'entrée d'archive de `config.json`.
 pub fn archive(
     files: &SessionFiles,
     archive_dir: &Path,
@@ -363,8 +362,6 @@ pub fn archive(
             return Err(move_failed("actions.archiveFailed", e));
         }
     }
-    let manifest = serde_json::to_string_pretty(&entry).unwrap_or_default();
-    let _ = crate::config::write_atomic(&dest_base.join(format!("{}.archive.json", entry.session_id)), manifest.as_bytes());
     Ok(entry)
 }
 
@@ -394,6 +391,8 @@ pub fn restore(entry: &ArchiveEntry) -> Result<(), String> {
     Ok(())
 }
 
+/// Manifeste `<id>.archive.json` écrit à côté des archives par les anciennes versions : plus
+/// écrit ni relu, seulement supprimé avec l'archive pour ne pas le laisser traîner.
 fn manifest_path(entry: &ArchiveEntry) -> PathBuf {
     PathBuf::from(&entry.archived_file).with_extension("archive.json")
 }
@@ -407,7 +406,7 @@ pub fn to_trash(paths: &[PathBuf]) -> Result<(), String> {
     trash::delete_all(existing).map_err(|e| ui_err("actions.trashFailed", json!({ "detail": e.to_string() })))
 }
 
-/// Met à la Corbeille une session archivée (fichier, dossier et manifeste).
+/// Met à la Corbeille une session archivée (fichier, dossier et ancien manifeste).
 pub fn trash_archive(entry: &ArchiveEntry) -> Result<(), String> {
     let mut paths = vec![PathBuf::from(&entry.archived_file), manifest_path(entry)];
     if let Some(d) = &entry.archived_dir {
@@ -460,13 +459,11 @@ mod tests {
         assert!(!proj.join("s1.jsonl").exists() && !proj.join("s1").exists());
         assert!(archive_dir.join("C--p").join("s1.jsonl").exists());
         assert!(archive_dir.join("C--p").join("s1").join("subagents").join("a.jsonl").exists());
-        assert!(archive_dir.join("C--p").join("s1.archive.json").exists());
 
         restore(&e).unwrap();
         assert!(proj.join("s1.jsonl").exists());
         assert!(proj.join("s1").join("subagents").join("a.jsonl").exists());
         assert!(!archive_dir.join("C--p").join("s1.jsonl").exists());
-        assert!(!archive_dir.join("C--p").join("s1.archive.json").exists());
     }
 
     #[test]
@@ -522,7 +519,6 @@ mod tests {
         assert!(err.contains(r#""uiError":"actions.sessionDirNotRestored""#));
         assert!(!proj.join("s.jsonl").exists());
         assert!(Path::new(&e.archived_file).is_file());
-        assert!(manifest_path(&e).is_file());
         // L'archive reste restaurable une fois l'obstacle levé.
         e.original_dir = Some(proj.join("s").to_string_lossy().to_string());
         restore(&e).unwrap();

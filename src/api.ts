@@ -829,8 +829,6 @@ export const api = {
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */
   vcsAddToChangelist: (path: string, change: string, files: string[]) =>
     invoke<void>("vcs_add_to_changelist", { path, change, files }),
-  /** Changelist de conversation (p4), si elle existe. */
-  vcsConversationChangelist: (sessionId: string) => invoke<string | null>("vcs_conversation_changelist", { sessionId }),
   /** « Ouvrir le diff » d'un fichier modifié avec l'outil externe du projet (`file` : relatif à la
    * racine). `sessionId` : conversation de l'auteur (ses fichiers « avant » sont vidés à la clôture).
    * Rend la main quand l'outil a démarré (~5 s au plus), ou en erreur s'il s'est arrêté en échec. */

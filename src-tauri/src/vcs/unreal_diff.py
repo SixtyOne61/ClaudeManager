@@ -5,16 +5,15 @@ def _cm_diff(old_src, new_file):
     import os
     import re
     import shutil
-    import time
 
     import unreal
 
     stem, ext = os.path.splitext(os.path.basename(old_src))
+    # `rev` jamais vide : vcs::base_name écrit toujours `nom#rev`.
     name, _, rev = stem.partition("#")
     # L'éditeur ne charge pas un nom avec '#' ni hors des dossiers montés : copie sous
     # Saved/Diff/ (monté en /Temp/Diff/), comme le fait `UnrealEditor -diff`.
-    tag = re.sub(r"[^A-Za-z0-9_]", "_", rev) if rev else str(int(time.time()))
-    copy = "%s-%s" % (name, tag)
+    copy = "%s-%s" % (name, re.sub(r"[^A-Za-z0-9_]", "_", rev))
     old_pkg = unreal.find_package("/Temp/Diff/" + copy)
     if old_pkg is None:
         saved = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())
@@ -37,8 +36,7 @@ def _cm_diff(old_src, new_file):
         raise RuntimeError("No asset found in " + new_file)
 
     old_rev = unreal.RevisionInfo()
-    if rev:
-        old_rev.set_editor_property("revision", rev)
+    old_rev.set_editor_property("revision", rev)
     unreal.AssetToolsHelpers.get_asset_tools().diff_assets(old_asset, new_asset, old_rev, unreal.RevisionInfo())
 
 

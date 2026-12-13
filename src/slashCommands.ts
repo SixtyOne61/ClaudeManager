@@ -39,7 +39,6 @@ export function slashDescription(e: SlashEntry): string {
 
 /** Indication d'arguments affichée : celle du catalogue pour une commande intégrée connue, sinon celle reçue. */
 export function slashArgumentHint(e: SlashEntry): string | null {
-  if (e.argumentHint == null) return null;
   const key = "slash.builtin." + e.name + ".hint";
   return e.source === "builtin" && hasKey(key) ? t(key) : e.argumentHint;
 }

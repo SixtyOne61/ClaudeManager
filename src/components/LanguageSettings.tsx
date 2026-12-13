@@ -32,7 +32,7 @@ export function LanguageSettings(props: { config: Config; onChange: (change: (c:
   // Liste et textes à traduire, relus quand une traduction avance ou se termine.
   const progress = job ? `${job.code}:${job.done}:${job.finished ? 1 : 0}` : "";
   useEffect(() => {
-    api.languagesList().then((l) => setLanguages(l ?? [])).catch(() => {});
+    api.languagesList().then(setLanguages).catch(() => {});
     if (isBuiltIn(current)) setPending(0);
     else pendingCount(current).then(setPending).catch(() => setPending(0));
   }, [current, progress]);

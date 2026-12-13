@@ -41,8 +41,7 @@ import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
 import { chantierTemplate, queueDefaults } from "./settings";
 import { addLot, addTicket, canAdd, lotCandidates, newQueue, type TicketQueue } from "./queue";
-import { isQueueConversation, useQueue } from "./queueStore";
-import { editQueue } from "./queueRunner";
+import { isQueueConversation, updateQueue, useQueue } from "./queueStore";
 import { QueuePanel } from "./QueuePanel";
 import { reviewEnabled } from "../review/settings";
 
@@ -186,7 +185,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   // File de tickets du projet.
   const queue = useQueue(project.key);
   const queueOptions = queue?.options ?? newQueue(queueDefaults(config)).options;
-  const queueLot = (lot: Lot) => editQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
+  const queueLot = (lot: Lot) => updateQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
   const otherLiveConversations = () =>
     project.sessions.filter((s) => !s.worktree && activities.has(s.id) && !isQueueConversation(s.id)).length;
   const launch = async (lot: Lot, ticket: Ticket, mode: LaunchMode) => {
@@ -195,7 +194,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       return;
     }
     if (mode === "addToQueue") {
-      editQueue(project.key, (q) => addTicket(q ?? newQueue(queueDefaults(config)), lot, ticket));
+      updateQueue(project.key, (q) => addTicket(q ?? newQueue(queueDefaults(config)), lot, ticket));
       return;
     }
     if (isBlocked(ticket)) {

@@ -624,11 +624,6 @@ export function keepQueueGoing(key: string) {
   dispatch(key, { type: "keepGoing" });
 }
 
-/** Change la file d'un projet depuis le bloc File (composer, options). */
-export function editQueue(key: string, change: (q: TicketQueue | undefined) => TicketQueue | undefined) {
-  updateQueue(key, change);
-}
-
 /** Démarre le suivi des files ; renvoie l'arrêt. */
 export function startQueueRunner(h: QueueHost): () => void {
   host = h;

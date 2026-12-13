@@ -13,7 +13,8 @@ import { ActivityDot } from "../../components/Activity";
 import type { Activity } from "../../activity";
 import { cachedReviewerAgents, loadReviewerAgents } from "../review/command";
 import { activeReview, blockWarning, missingReviewer, reviewOffered, waitsForUser, canClear, clearQueue, isQueueActive, moveItem, removeItem, runningItem, setQueueOptions, type QueueItem, type TicketQueue } from "./queue";
-import { editQueue, keepQueueGoing, pauseQueue, reasonText, startQueue, stopQueue } from "./queueRunner";
+import { keepQueueGoing, pauseQueue, reasonText, startQueue, stopQueue } from "./queueRunner";
+import { updateQueue } from "./queueStore";
 
 interface Props {
   projectKey: string;
@@ -45,7 +46,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
   const git = vcs === "git";
   const reviewCtx = { reviewEnabled, vcs };
 
-  const edit = (f: (q: TicketQueue) => TicketQueue) => editQueue(projectKey, (q) => (q ? f(q) : q));
+  const edit = (f: (q: TicketQueue) => TicketQueue) => updateQueue(projectKey, (q) => (q ? f(q) : q));
   const setOption = (patch: Partial<QueueOptions>) => edit((q) => setQueueOptions(q, patch));
   const status = queue.status;
   const active = isQueueActive(queue);

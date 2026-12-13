@@ -163,12 +163,6 @@ pub fn apply(cfg: &mut Config, parent: &str, successor: &str, at: u64) {
     cfg.handoff_links.insert(parent.to_string(), HandoffLink { successor_id: successor.to_string(), at });
 }
 
-/// Suite d'une conversation, si elle a passé le relais.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn successor_of<'a>(cfg: &'a Config, parent: &str) -> Option<&'a str> {
-    cfg.handoff_links.get(parent).map(|l| l.successor_id.as_str())
-}
-
 /// Parente d'une conversation, si elle est la suite d'un hand off.
 pub fn parent_of<'a>(cfg: &'a Config, successor: &str) -> Option<&'a str> {
     cfg.handoff_links.iter().find(|(_, l)| l.successor_id == successor).map(|(p, _)| p.as_str())
@@ -195,6 +189,10 @@ mod tests {
     use crate::config::{prune_conversations, ArchiveEntry, ConversationPrefs, Section};
     use crate::conversation::parse_line;
     use std::collections::HashSet;
+
+    fn successor_of<'a>(cfg: &'a Config, parent: &str) -> Option<&'a str> {
+        cfg.handoff_links.get(parent).map(|l| l.successor_id.as_str())
+    }
 
     const PROMPT: &str = "Rédige un résumé de passation pour une nouvelle conversation. Réponds uniquement par ce résumé, en Markdown.";
 

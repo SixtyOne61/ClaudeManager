@@ -183,10 +183,6 @@ export function isTerminalRunning(key: string): boolean {
   return running.has(key);
 }
 
-export function anyTerminalRunning(): boolean {
-  return running.size > 0;
-}
-
 /** Envoie du texte au terminal d'une conversation. */
 export function writeToTerminal(key: string, text: string): Promise<void> {
   return ptyApi.write(key, text);

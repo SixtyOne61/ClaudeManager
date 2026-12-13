@@ -127,14 +127,7 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
     // sa place dans une section est gardée tant que son terminal est ouvert.
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
     prune_config(&state, &projects, &open);
-    let cfg = {
-        let mut cfg = state.config.lock().unwrap();
-        // Anciennes entrées qui rangeaient un worktree comme un projet : nettoyées en silence.
-        if worktrees::clean_config(&mut cfg, &HashSet::new()) {
-            let _ = state.save_config(&cfg);
-        }
-        cfg.clone()
-    };
+    let cfg = state.config.lock().unwrap().clone();
     let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
 
     let mut known: Vec<String> = cfg.categories.iter().flat_map(|c| c.project_keys.clone()).collect();
@@ -454,7 +447,7 @@ fn add_project(state: State<AppState>, path: String, language: Option<String>) -
         return Err(ui_err("projects.folderMissing", json!({ "path": path })));
     }
     if let Some(lang) = language.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-        project_settings::set_language(p, lang)?;
+        project_settings::update_language(p, Some(lang))?;
     }
     let key = sessions::encode_project_path(&path);
     let mut cfg = state.config.lock().unwrap();
@@ -1240,45 +1233,15 @@ mod tests {
     }
 }
 
-/// Évènement `second-instance` : arguments d'une seconde ouverture de l'app (sans le chemin
-/// de l'exécutable), émis vers la fenêtre principale seulement s'il y en a. Sans usage côté
-/// interface pour l'instant (prévu : ouvrir une conversation depuis la ligne de commande).
-const SECOND_INSTANCE_EVENT: &str = "second-instance";
-
-/// Arguments utiles d'une seconde ouverture : `argv` sans l'exécutable (premier élément).
-fn second_instance_args(argv: Vec<String>) -> Vec<String> {
-    argv.into_iter().skip(1).collect()
-}
-
 /// Seconde ouverture de l'app (clic sur une notification qui relance l'exécutable, raccourci,
 /// menu Démarrer) : elle se termine (plugin `single-instance`) et la fenêtre déjà ouverte
 /// revient au premier plan, restaurée si elle était réduite. Ce retour du focus est aussi ce
 /// qui fait afficher l'onglet signalé par une notification (src/notify.ts).
-fn on_second_instance(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+fn on_second_instance(app: &AppHandle, _argv: Vec<String>, _cwd: String) {
     let Some(win) = app.get_webview_window("main") else { return };
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
-    let args = second_instance_args(argv);
-    if !args.is_empty() {
-        let _ = win.emit(SECOND_INSTANCE_EVENT, args);
-    }
-}
-
-#[cfg(test)]
-mod second_instance_tests {
-    use super::second_instance_args;
-
-    #[test]
-    fn retire_l_executable_des_arguments() {
-        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(second_instance_args(argv(&["claude-manager.exe"])).is_empty());
-        assert!(second_instance_args(Vec::new()).is_empty());
-        assert_eq!(
-            second_instance_args(argv(&["claude-manager.exe", "--session", "abc"])),
-            argv(&["--session", "abc"])
-        );
-    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1442,7 +1405,6 @@ pub fn run() {
             vcs::commands::vcs_pending_changelists,
             vcs::commands::vcs_out_of_changelist,
             vcs::commands::vcs_add_to_changelist,
-            vcs::commands::vcs_conversation_changelist,
             vcs::commands::vcs_open_external_diff,
             review::commands::review_default_pitch,
             review::commands::review_default_model,
