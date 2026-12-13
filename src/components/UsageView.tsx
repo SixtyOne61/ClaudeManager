@@ -5,12 +5,12 @@
 
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, type Config, type ConversationUsage, type DayUsage, type ProjectInfo, type Tokens, type UsageReport } from "../api";
+import { api, type Config, type ConversationUsage, type ProjectInfo, type Tokens, type UsageReport } from "../api";
 import { locale, t } from "../i18n";
 import { projectName } from "../util";
 import {
   byModel, byProject, cacheRate, costOfModels, fillDays, periodBounds, periodTotals, PRICES_DATE, rereadOf, topConversations, totalOf,
-  type UsageRow,
+  type KeyedDay, type UsageRow,
 } from "../usage";
 
 interface Props {
@@ -71,18 +71,17 @@ export function tokensTitle(tk: Tokens, sub?: Tokens): string {
 export function UsageView({ config, projects, onOpenConversation, onError }: Props) {
   const [period, setPeriod] = useState<Period>(loadPeriod);
   const [showCost, setShowCost] = useState(loadShowCost);
-  const [report, setReport] = useState<UsageReport | null>(null);
+  const [report, setReport] = useState<(UsageReport & { keys: string[] }) | null>(null);
   const [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const bounds = periodBounds(period);
 
   useEffect(() => {
     let alive = true;
     const b = periodBounds(period);
     setLoading(true);
     api
-      .usageReport(b.from, b.to, b.offsetMin)
-      .then((r) => alive && setReport(r), onError)
+      .usageReport(b.starts, b.to)
+      .then((r) => alive && setReport({ ...r, keys: b.keys }), onError)
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -106,7 +105,7 @@ export function UsageView({ config, projects, onOpenConversation, onError }: Pro
     return config.projects[key]?.displayName?.trim() || path?.split(/[\\/]/).filter(Boolean).pop() || key;
   };
 
-  const days = report ? fillDays(report.days, bounds.keys) : [];
+  const days = report ? fillDays(report.days, report.keys) : [];
   const totals = periodTotals(days);
   const rate = cacheRate(totals.tokens);
   const conversations = report?.conversations ?? [];
@@ -212,7 +211,7 @@ function Tile({ label, value, hint, kind }: { label: string; value: string; hint
 const CHART_H = 140;
 
 /** Barres empilées par jour : relus sans cache, cache lu, sortie. */
-function DayChart({ days }: { days: DayUsage[] }) {
+function DayChart({ days }: { days: KeyedDay[] }) {
   const max = Math.max(1, ...days.map((d) => totalOf(d.tokens)));
   const slot = 100 / Math.max(1, days.length);
   const barW = slot * 0.7;

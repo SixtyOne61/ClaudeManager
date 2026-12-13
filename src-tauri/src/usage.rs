@@ -174,12 +174,10 @@ fn list_files(root: &Path, archives: &[ArchiveEntry], from_ms: u64) -> Vec<Usage
 // Rapport envoyé à l'interface
 // ---------------------------------------------------------------------------
 
-/// Jetons d'un jour (date locale `AAAA-MM-JJ`) : `tokens` comprend les sous-agents, `subagents`
-/// en est la part.
-#[derive(Debug, Clone, Serialize)]
+/// Jetons d'un jour : `tokens` comprend les sous-agents, `subagents` en est la part.
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DayUsage {
-    pub day: String,
     pub tokens: Tokens,
     pub subagents: Tokens,
 }
@@ -213,29 +211,13 @@ pub struct ConversationUsage {
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
-    /// Jours où il y a eu des réponses, dans l'ordre.
+    /// Un par jour demandé (`day_starts`), dans le même ordre.
     pub days: Vec<DayUsage>,
     /// Conversations, de la plus consommatrice (jetons lus + sortie) à la moins.
     pub conversations: Vec<ConversationUsage>,
     /// Fichiers relus (absents du cache ou modifiés).
     pub files_read: u32,
     pub elapsed_ms: u64,
-}
-
-/// Date civile (`AAAA-MM-JJ`) d'un instant, décalé de `offset_min` minutes (fuseau local).
-fn local_day(at_ms: u64, offset_min: i32) -> String {
-    let ms = at_ms as i64 + offset_min as i64 * 60_000;
-    let z = ms.div_euclid(86_400_000) + 719_468;
-    // Algorithme « civil from days » (inverse de messages::iso_ms).
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Ce que l'interface sait d'une conversation : projet affiché, chemin, titre.
@@ -264,14 +246,16 @@ pub fn known_sessions(projects: &[ProjectInfo], archives: &[ArchiveEntry]) -> Ha
     out
 }
 
-/// Additionne les réponses de la période `[from_ms, to_ms[`. Les fichiers sont pris du plus
-/// ancien au plus récent : une réponse recopiée ailleurs reste comptée dans l'original.
-fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>, from_ms: u64, to_ms: u64, offset_min: i32) -> UsageReport {
+/// Additionne les réponses de la période `[day_starts[0], to_ms[`, rangées dans le jour dont
+/// elles suivent le début. Les fichiers sont pris du plus ancien au plus récent : une réponse
+/// recopiée ailleurs reste comptée dans l'original.
+fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>, day_starts: &[u64], to_ms: u64) -> UsageReport {
+    let Some(&from_ms) = day_starts.first() else { return UsageReport::default() };
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by_key(|&i| (files[i].0.mtime, files[i].0.path.clone()));
 
     let mut seen: HashSet<&str> = HashSet::new();
-    let mut days: BTreeMap<String, (Tokens, Tokens)> = BTreeMap::new();
+    let mut days = vec![DayUsage::default(); day_starts.len()];
     struct Conv {
         file: usize,
         tokens: Tokens,
@@ -290,8 +274,9 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
                     continue;
                 }
             }
-            let day = days.entry(local_day(r.at_ms, offset_min)).or_default();
-            day.0.add(&r.tokens);
+            // `at_ms >= day_starts[0]` : au moins un début de jour le précède.
+            let day = &mut days[day_starts.partition_point(|&s| s <= r.at_ms) - 1];
+            day.tokens.add(&r.tokens);
             let c = convs.entry(f.session_id.as_str()).or_insert_with(|| Conv {
                 file: i,
                 tokens: Tokens::default(),
@@ -305,7 +290,7 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
             c.tokens.add(&r.tokens);
             c.models.entry(r.model.clone()).or_default().add(&r.tokens);
             if r.subagent {
-                day.1.add(&r.tokens);
+                day.subagents.add(&r.tokens);
                 c.subagents.add(&r.tokens);
             }
         }
@@ -336,7 +321,7 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
     conversations.sort_by(|a, b| weight(&b.tokens).cmp(&weight(&a.tokens)).then_with(|| a.session_id.cmp(&b.session_id)));
 
     UsageReport {
-        days: days.into_iter().map(|(day, (tokens, subagents))| DayUsage { day, tokens, subagents }).collect(),
+        days,
         conversations,
         files_read: 0,
         elapsed_ms: 0,
@@ -350,18 +335,11 @@ pub struct UsageCache {
 }
 
 impl UsageCache {
-    /// Rapport de la période `[from_ms, to_ms[` ; `offset_min` : décalage du fuseau local
-    /// (minutes à ajouter à l'heure UTC) pour ranger les réponses par jour.
-    pub fn report(
-        &self,
-        root: &Path,
-        archives: &[ArchiveEntry],
-        known: &HashMap<String, Known>,
-        from_ms: u64,
-        to_ms: u64,
-        offset_min: i32,
-    ) -> UsageReport {
+    /// Rapport de la période `[day_starts[0], to_ms[` ; `day_starts` : début (ms) de chaque jour
+    /// local, croissants. Les donner un par un suit les changements d'heure.
+    pub fn report(&self, root: &Path, archives: &[ArchiveEntry], known: &HashMap<String, Known>, day_starts: &[u64], to_ms: u64) -> UsageReport {
         let started = std::time::Instant::now();
+        let Some(&from_ms) = day_starts.first() else { return UsageReport::default() };
         let files = list_files(root, archives, from_ms);
         let mut loaded: Vec<Option<Arc<Vec<Reply>>>> = vec![None; files.len()];
         let mut todo: Vec<usize> = Vec::new();
@@ -388,7 +366,7 @@ impl UsageCache {
         }
         let pairs: Vec<(UsageFile, Arc<Vec<Reply>>)> =
             files.into_iter().zip(loaded).map(|(f, r)| (f, r.unwrap_or_default())).collect();
-        let mut report = build(&pairs, known, from_ms, to_ms, offset_min);
+        let mut report = build(&pairs, known, day_starts, to_ms);
         report.files_read = todo.len() as u32;
         report.elapsed_ms = started.elapsed().as_millis() as u64;
         report
@@ -461,6 +439,11 @@ mod tests {
     const FROM: u64 = 1_796_083_200_000;
     const TO: u64 = FROM + 7 * 86_400_000;
 
+    /// Débuts de `n` jours de 24 h à partir de `from`.
+    fn starts(from: u64, n: u64) -> Vec<u64> {
+        (0..n).map(|i| from + i * 86_400_000).collect()
+    }
+
     fn t(i: u64, w: u64, r: u64, o: u64) -> Tokens {
         Tokens { input: i, cache_write: w, cache_read: r, output: o }
     }
@@ -472,23 +455,37 @@ mod tests {
         let root = dirs::home_dir().unwrap().join(".claude").join("projects");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let cache = UsageCache::default();
-        let from = now - 30 * 86_400_000;
-        let r = cache.report(&root, &[], &HashMap::new(), from, now + 1, 60);
+        let days = starts(now - 30 * 86_400_000, 31);
+        let r = cache.report(&root, &[], &HashMap::new(), &days, now + 1);
         println!("{} fichiers lus en {} ms, {} conversations", r.files_read, r.elapsed_ms, r.conversations.len());
-        let again = cache.report(&root, &[], &HashMap::new(), from, now + 1, 60);
+        let again = cache.report(&root, &[], &HashMap::new(), &days, now + 1);
         println!("avec cache : {} fichiers relus en {} ms", again.files_read, again.elapsed_ms);
-        for d in &r.days {
-            println!("  {} {:?} (sous-agents {:?})", d.day, d.tokens, d.subagents);
+        for (i, d) in r.days.iter().enumerate() {
+            println!("  J-{} {:?} (sous-agents {:?})", 30 - i, d.tokens, d.subagents);
         }
     }
 
     #[test]
-    fn local_days_follow_the_offset() {
-        assert_eq!(local_day(FROM, 0), "2026-12-01");
-        assert_eq!(local_day(FROM - 1, 0), "2026-11-30");
-        // 23 h 30 UTC le 30 novembre = 0 h 30 à Paris (UTC+1) le 1er décembre.
-        assert_eq!(local_day(FROM - 30 * 60_000, 60), "2026-12-01");
-        assert_eq!(local_day(iso_ms("2024-02-29T12:00:00Z").unwrap(), 0), "2024-02-29");
+    fn days_follow_the_given_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("projects");
+        // Paris, 29 mars 2026 (passage à l'heure d'été) : jour de 23 h, de 2026-03-28T23:00Z à
+        // 2026-03-29T22:00Z ; le jour suivant commence à 22 h UTC.
+        let d29 = iso_ms("2026-03-28T23:00:00Z").unwrap();
+        let d30 = iso_ms("2026-03-29T22:00:00Z").unwrap();
+        let d31 = iso_ms("2026-03-30T22:00:00Z").unwrap();
+        write(
+            &root.join("C--p").join("s.jsonl"),
+            &[
+                reply("a", "2026-03-28T23:30:00Z", OPUS, false, (1, 0, 0, 0)),
+                // 0 h 30 le 30 mars à Paris : un décalage fixe d'une heure le rangerait le 29.
+                reply("b", "2026-03-29T22:30:00Z", OPUS, false, (0, 0, 0, 1)),
+                reply("c", "2026-03-31T10:00:00Z", OPUS, false, (0, 1, 0, 0)),
+            ],
+        );
+        let r = UsageCache::default().report(&root, &[], &HashMap::new(), &[d29, d30, d31], d31 + 86_400_000);
+        assert_eq!(r.days.iter().map(|d| d.tokens).collect::<Vec<_>>(), vec![t(1, 0, 0, 0), t(0, 0, 0, 1), t(0, 1, 0, 0)]);
+        assert!(UsageCache::default().report(&root, &[], &HashMap::new(), &[], u64::MAX).days.is_empty());
     }
 
     #[test]
@@ -522,7 +519,7 @@ mod tests {
 
         let cache = UsageCache::default();
         let known = HashMap::from([("s1".to_string(), Known { project_key: "C--p".into(), project_path: Some("C:/p".into()), title: "Un".into() })]);
-        let r = cache.report(&root, &[], &known, FROM, TO, 0);
+        let r = cache.report(&root, &[], &known, &starts(FROM, 7), TO);
         assert_eq!(r.files_read, 3);
 
         let s1 = r.conversations.iter().find(|c| c.session_id == "s1").unwrap();
@@ -535,13 +532,14 @@ mod tests {
         assert_eq!(s2.title, "Session s2");
         assert_eq!(r.conversations[0].session_id, "s1", "la plus consommatrice d'abord");
 
-        let days: Vec<&str> = r.days.iter().map(|d| d.day.as_str()).collect();
-        assert_eq!(days, vec!["2026-12-02", "2026-12-03", "2026-12-04"]);
-        assert_eq!(r.days[0].tokens, t(3, 1000, 0, 10));
-        assert_eq!(r.days[1].subagents, t(7, 100, 0, 12));
+        assert_eq!(r.days.len(), 7, "un par jour demandé, même vide");
+        assert_eq!(r.days[0].tokens, Tokens::default());
+        assert_eq!(r.days[1].tokens, t(3, 1000, 0, 10));
+        assert_eq!(r.days[2].subagents, t(7, 100, 0, 12));
+        assert_eq!(r.days[3].tokens, t(0, 0, 500, 1));
 
         // Période plus courte : seulement le 4 décembre.
-        let r = cache.report(&root, &[], &known, FROM + 3 * 86_400_000, TO, 0);
+        let r = cache.report(&root, &[], &known, &starts(FROM + 3 * 86_400_000, 4), TO);
         assert_eq!(r.files_read, 0, "fichiers inchangés : relus depuis le cache");
         assert_eq!(r.conversations.len(), 1);
         assert_eq!(r.conversations[0].session_id, "s2");
@@ -597,7 +595,7 @@ mod tests {
         };
         let known = known_sessions(&[], std::slice::from_ref(&entry));
         let cache = UsageCache::default();
-        let r = cache.report(&root, std::slice::from_ref(&entry), &known, FROM, TO, 0);
+        let r = cache.report(&root, std::slice::from_ref(&entry), &known, &starts(FROM, 7), TO);
         assert_eq!(r.conversations.len(), 1);
         let c = &r.conversations[0];
         assert!(c.archived);
@@ -606,7 +604,7 @@ mod tests {
         assert_eq!(c.subagents, t(1, 0, 0, 1));
 
         // Fichiers modifiés avant la période : pas même ouverts.
-        let r = cache.report(&root, &[entry], &known, u64::MAX / 2, u64::MAX, 0);
+        let r = cache.report(&root, &[entry], &known, &[u64::MAX / 2], u64::MAX);
         assert!(r.conversations.is_empty());
         assert_eq!(r.files_read, 0);
     }

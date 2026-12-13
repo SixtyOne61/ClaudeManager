@@ -86,21 +86,22 @@ export function dayKey(d: Date): string {
 }
 
 /**
- * Période des `days` derniers jours, aujourd'hui compris : de minuit (heure locale) il y a
- * `days - 1` jours à minuit demain. `offsetMin` : décalage du fuseau à envoyer au backend.
+ * Période des `days` derniers jours, aujourd'hui compris : début (minuit local, ms) de chacun,
+ * pour le backend, sa clé AAAA-MM-JJ, et la fin de la période (minuit demain). Un jour n'a pas
+ * toujours 24 h (changement d'heure) : chaque minuit est calculé dans le calendrier local.
  */
-export function periodBounds(days: number, now = new Date()): { from: number; to: number; offsetMin: number; keys: string[] } {
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const keys: string[] = [];
-  for (let i = 0; i < days; i++) keys.push(dayKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)));
-  return { from: start.getTime(), to: end.getTime(), offsetMin: -now.getTimezoneOffset(), keys };
+export function periodBounds(days: number, now = new Date()): { starts: number[]; to: number; keys: string[] } {
+  const midnight = (i: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1) + i);
+  const dates = Array.from({ length: days }, (_, i) => midnight(i));
+  return { starts: dates.map((d) => d.getTime()), to: midnight(days).getTime(), keys: dates.map(dayKey) };
 }
 
-/** Un jour par clé de la période, à zéro quand le rapport n'en a pas. */
-export function fillDays(days: DayUsage[], keys: string[]): DayUsage[] {
-  const byDay = new Map(days.map((d) => [d.day, d]));
-  return keys.map((day) => byDay.get(day) ?? { day, tokens: ZERO, subagents: ZERO });
+/** Un jour du rapport avec sa clé AAAA-MM-JJ. */
+export type KeyedDay = DayUsage & { day: string };
+
+/** Associe à chaque clé de la période le jour du rapport de même rang (zéro s'il manque). */
+export function fillDays(days: DayUsage[], keys: string[]): KeyedDay[] {
+  return keys.map((day, i) => ({ day, ...(days[i] ?? { tokens: ZERO, subagents: ZERO }) }));
 }
 
 /** Une ligne de classement : jetons, part des sous-agents et équivalent au tarif de l'API. */

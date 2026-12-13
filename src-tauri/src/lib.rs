@@ -357,14 +357,14 @@ fn search_all(state: State<AppState>, query: String) -> search::SearchResult {
     search::search(&targets, &query)
 }
 
-/// Tableau de bord d'usage : jetons de la période `[from, to[` (ms depuis 1970), archives et
-/// sous-agents compris. `offset_min` : décalage du fuseau local, pour ranger par jour.
+/// Tableau de bord d'usage : jetons de la période `[day_starts[0], to[` (ms depuis 1970),
+/// archives et sous-agents compris, rangés par jour local (`day_starts` : début de chacun).
 #[tauri::command(async)]
-fn usage_report(state: State<AppState>, cache: State<usage::UsageCache>, from: u64, to: u64, offset_min: i32) -> usage::UsageReport {
+fn usage_report(state: State<AppState>, cache: State<usage::UsageCache>, day_starts: Vec<u64>, to: u64) -> usage::UsageReport {
     let projects = state.scanner.scan();
     let archives = state.config.lock().unwrap().archives.clone();
     let known = usage::known_sessions(&projects, &archives);
-    cache.report(state.scanner.root(), &archives, &known, from, to, offset_min)
+    cache.report(state.scanner.root(), &archives, &known, &day_starts, to)
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Tableau d'usage : jours décalés sur une période qui chevauche un changement d'heure
 
-Status: needs-triage
+Status: done
 Catégorie: bug — Gravité: basse — CONFIRMÉ
 Lignes supprimables: ~12
 

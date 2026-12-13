@@ -36,14 +36,20 @@ describe("période", () => {
     const now = new Date(2026, 11, 4, 15, 30);
     const p = periodBounds(7, now);
     expect(p.keys).toEqual(["2026-11-28", "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
-    expect(p.from).toBe(new Date(2026, 10, 28).getTime());
+    expect(p.starts[0]).toBe(new Date(2026, 10, 28).getTime());
+    expect(p.starts[6]).toBe(new Date(2026, 11, 4).getTime());
     expect(p.to).toBe(new Date(2026, 11, 5).getTime());
-    expect(p.offsetMin).toBe(-now.getTimezoneOffset());
   });
 
-  it("complète les jours sans réponse", () => {
-    const days = fillDays([{ day: "2026-12-02", tokens: tk(1, 2, 3, 4), subagents: tk(0, 0, 0, 0) }], ["2026-12-01", "2026-12-02"]);
-    expect(days.map((d) => d.tokens.input)).toEqual([0, 1]);
+  it("prend chaque minuit dans le calendrier local (changement d'heure compris)", () => {
+    const p = periodBounds(30, new Date(2026, 3, 10, 12));
+    p.starts.forEach((s, i) => expect(s).toBe(new Date(2026, 2, 12 + i).getTime()));
+    expect(p.keys[17]).toBe("2026-03-29");
+  });
+
+  it("associe les jours du rapport aux clés, par rang", () => {
+    const days = fillDays([{ tokens: tk(0, 0, 0, 0), subagents: tk(0, 0, 0, 0) }, { tokens: tk(1, 2, 3, 4), subagents: tk(0, 0, 0, 0) }], ["2026-12-01", "2026-12-02", "2026-12-03"]);
+    expect(days.map((d) => [d.day, d.tokens.input])).toEqual([["2026-12-01", 0], ["2026-12-02", 1], ["2026-12-03", 0]]);
   });
 });
 

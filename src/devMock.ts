@@ -692,13 +692,9 @@ function bumpUsage() {
 // aléatoire mais stable). « Refonte de la page d'accueil » relit beaucoup sans cache (taux de
 // cache bas) ; « Moteur de règles » lance des sous-agents sur Haiku.
 function fakeUsageReport(a: Record<string, unknown>): UsageReport {
-  const from = Number(a.from);
-  const to = Math.min(Number(a.to), Date.now());
+  const starts = a.dayStarts as number[];
+  const ends = [...starts.slice(1), Number(a.to)];
   const dayMs = 86_400_000;
-  const key = (ms: number) => {
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
   const zero = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
   const add = (x: Tokens, y: Tokens) => {
     x.input += y.input;
@@ -706,7 +702,7 @@ function fakeUsageReport(a: Record<string, unknown>): UsageReport {
     x.cacheRead += y.cacheRead;
     x.output += y.output;
   };
-  const days = new Map<string, DayUsage>();
+  const days: DayUsage[] = starts.map(() => ({ tokens: zero(), subagents: zero() }));
   const conversations: ConversationUsage[] = [];
   const sessions = scan.projects.flatMap((p) => p.sessions.map((s, i) => ({ p, s, n: i + 1 + p.sessions.length * 7 })));
   for (const { p, s, n } of sessions) {
@@ -718,10 +714,11 @@ function fakeUsageReport(a: Record<string, unknown>): UsageReport {
     const haiku = zero();
     const cold = s.title.startsWith("Refonte");
     const withAgents = s.title === "Moteur de règles";
-    for (let t = from; t < to; t += dayMs) {
+    for (const [i, t] of starts.entries()) {
+      if (t >= Date.now()) break;
       const seed = (n * 31 + Math.floor(t / dayMs) * 17) % 97;
       // Conversation active environ un jour sur trois (toujours le jour de sa dernière activité).
-      const last = s.modifiedMs >= t && s.modifiedMs < t + dayMs;
+      const last = s.modifiedMs >= t && s.modifiedMs < ends[i];
       if (!last && seed % 3 !== 0) continue;
       if (s.modifiedMs < t) continue;
       const scale = 1 + (seed % 7);
@@ -732,7 +729,7 @@ function fakeUsageReport(a: Record<string, unknown>): UsageReport {
         output: 9_000 * scale,
       };
       add(opus, main);
-      const day = days.get(key(t)) ?? { day: key(t), tokens: zero(), subagents: zero() };
+      const day = days[i];
       add(day.tokens, main);
       if (withAgents) {
         const sub: Tokens = { input: 50 * scale, cacheWrite: 20_000 * scale, cacheRead: 600_000 * scale, output: 4_000 * scale };
@@ -741,7 +738,6 @@ function fakeUsageReport(a: Record<string, unknown>): UsageReport {
         add(day.subagents, sub);
         add(conv.subagents, sub);
       }
-      days.set(day.day, day);
     }
     add(conv.tokens, opus);
     add(conv.tokens, haiku);
@@ -752,7 +748,7 @@ function fakeUsageReport(a: Record<string, unknown>): UsageReport {
   const weight = (t: Tokens) => t.input + t.cacheWrite + t.cacheRead + t.output;
   conversations.sort((x, y) => weight(y.tokens) - weight(x.tokens));
   return {
-    days: [...days.values()].sort((x, y) => x.day.localeCompare(y.day)),
+    days,
     conversations,
     filesRead: 0,
     elapsedMs: 12,

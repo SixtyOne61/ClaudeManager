@@ -678,9 +678,8 @@ export interface Tokens {
   output: number;
 }
 
-/** Jetons d'un jour (date locale AAAA-MM-JJ) ; `subagents` est la part des sous-agents. */
+/** Jetons d'un jour ; `subagents` est la part des sous-agents. */
 export interface DayUsage {
-  day: string;
   tokens: Tokens;
   subagents: Tokens;
 }
@@ -697,7 +696,7 @@ export interface ConversationUsage {
   models: { model: string; tokens: Tokens }[];
 }
 
-/** Tableau de bord d'usage : jours avec des réponses, conversations (la plus consommatrice d'abord). */
+/** Tableau de bord d'usage : un jour par début demandé, conversations (la plus consommatrice d'abord). */
 export interface UsageReport {
   days: DayUsage[];
   conversations: ConversationUsage[];
@@ -928,9 +927,8 @@ export const api = {
   claudeCancel: (job: string) => invoke<void>("claude_cancel", { job }),
   /** Dernières limites d'utilisation connues (null : aucune encore). */
   usageLimits: () => invoke<UsageLimits | null>("usage_limits"),
-  /** Jetons consommés sur `[from, to[` (ms) ; `offsetMin` : décalage du fuseau local (minutes). */
-  usageReport: (from: number, to: number, offsetMin: number) =>
-    invoke<UsageReport>("usage_report", { from, to, offsetMin }),
+  /** Jetons consommés sur `[dayStarts[0], to[` (ms), rangés par jour (`dayStarts` : début de chacun). */
+  usageReport: (dayStarts: number[], to: number) => invoke<UsageReport>("usage_report", { dayStarts, to }),
 };
 
 /** Convertit une erreur Tauri (chaîne) ou JS en message lisible. */
