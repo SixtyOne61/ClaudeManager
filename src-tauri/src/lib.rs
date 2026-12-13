@@ -118,43 +118,34 @@ struct ScanResult {
     config: Option<Config>,
 }
 
-/// Liste tous les projets et leurs conversations.
-/// Les projets connus de la configuration mais sans conversation (créés depuis l'appli,
-/// ou dont toutes les conversations sont archivées) sont ajoutés avec une liste vide.
+/// Liste tous les projets et leurs conversations, et accorde la config au scan
+/// (voir [`config::reconcile`]). Les projets connus de la configuration mais sans conversation
+/// (créés depuis l'appli, ou dont toutes les conversations sont archivées) sont ajoutés avec
+/// une liste vide.
 #[tauri::command(async)]
 fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
     let mut projects = state.scanner.scan();
     // Une nouvelle conversation lancée dans le terminal intégré n'a pas encore de fichier :
     // sa place dans une section est gardée tant que son terminal est ouvert.
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
-    let mut changed = prune_config(&state, &projects, &open);
-    let cfg = state.config.lock().unwrap().clone();
-    let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
+    let listed: Vec<(&str, Vec<&str>)> = projects.iter().map(|p| (p.key.as_str(), p.sessions.iter().map(|s| s.id.as_str()).collect())).collect();
+    let (cfg, changed) = {
+        let mut cfg = state.config.lock().unwrap();
+        let changed = config::reconcile(&mut cfg, &listed, &open, state.scanner.root().is_dir());
+        if changed {
+            let _ = state.save_config(&cfg);
+        }
+        (cfg.clone(), changed)
+    };
 
-    let mut known: Vec<String> = cfg.categories.iter().flat_map(|c| c.project_keys.clone()).collect();
-    known.extend(cfg.projects.iter().filter(|(_, p)| p.path.is_some()).map(|(k, _)| k.clone()));
+    let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
     let mut added = HashSet::new();
-    for key in known {
+    for key in config::known_projects(&cfg) {
         if found.contains(&key) || !added.insert(key.clone()) {
             continue;
         }
         let path = cfg.projects.get(&key).and_then(|p| p.path.clone());
         projects.push(Scanner::make_project(key, path, Vec::new()));
-    }
-
-    // Un projet disparu de Claude Code emporte ses futurs prompts. Un dossier de projets
-    // introuvable (scan vide) ne doit rien effacer.
-    {
-        let mut cfg = state.config.lock().unwrap();
-        let mut dirty = config::wake_archived_projects(&mut cfg, projects.iter().map(|p| (p.key.as_str(), p.sessions.iter().map(|s| s.id.as_str()).collect())));
-        if state.scanner.root().is_dir() {
-            let present: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
-            dirty |= config::prune_pending_prompts(&mut cfg, &present);
-        }
-        if dirty {
-            let _ = state.save_config(&cfg);
-        }
-        changed |= dirty;
     }
 
     // Pour les projets créés depuis l'appli, le chemin choisi fait foi.
@@ -169,26 +160,8 @@ fn scan(state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
         terminal: state.terminal.label(),
         claude_root: state.scanner.root().to_string_lossy().to_string(),
         app_dir: state.paths.app_dir.to_string_lossy().to_string(),
-        config: changed.then(|| state.config.lock().unwrap().clone()),
+        config: changed.then_some(cfg),
     }
-}
-
-/// Retire des sections et des préférences par conversation les conversations qui
-/// n'existent plus (ni sur le disque, ni dans les archives). Sans effet si le dossier
-/// des projets de Claude est introuvable : un scan vide ne doit rien effacer.
-/// `open` : conversations ouvertes dans le terminal intégré, conservées même sans fichier.
-fn prune_config(state: &AppState, projects: &[ProjectInfo], open: &[String]) -> bool {
-    if !state.scanner.root().is_dir() {
-        return false;
-    }
-    let mut existing: HashSet<String> = projects.iter().flat_map(|p| p.sessions.iter().map(|s| s.id.clone())).collect();
-    existing.extend(open.iter().cloned());
-    let mut cfg = state.config.lock().unwrap();
-    let changed = config::prune_conversations(&mut cfg, &existing);
-    if changed {
-        let _ = state.save_config(&cfg);
-    }
-    changed
 }
 
 /// Recherche plein texte dans les conversations d'un projet. Renvoie les ids trouvés.
@@ -375,25 +348,31 @@ fn get_config(state: State<AppState>) -> Config {
     state.config.lock().unwrap().clone()
 }
 
-/// Enregistre la configuration envoyée par l'interface. La liste des archives, les liens des
-/// hand off et les hubs sont gérés par le backend : ceux envoyés par l'interface sont ignorés. Les
-/// suggestions sont recalculées (réglages, « Ignorer »).
+/// Enregistre une modification de la configuration faite par l'interface : `cfg` est `base`
+/// (dernière config que l'interface a reçue) modifiée, et seuls les champs changés sont
+/// appliqués à la config courante (voir [`config::merge_edit`]) : une copie périmée n'écrase
+/// pas ce que le backend a changé entre-temps. La liste des archives, les liens des hand off
+/// et les hubs sont gérés par le backend : l'interface ne les change pas. Les suggestions
+/// sont recalculées (réglages, « Ignorer »).
 #[tauri::command]
-fn save_config(app: AppHandle, state: State<AppState>, mut cfg: Config) -> Result<Config, String> {
-    {
+fn save_config(app: AppHandle, state: State<AppState>, base: serde_json::Value, cfg: serde_json::Value) -> Result<Config, String> {
+    let saved = {
         let mut current = state.config.lock().unwrap();
-        cfg.archives = current.archives.clone();
-        cfg.handoff_links = current.handoff_links.clone();
-        cfg.hubs = current.hubs.clone();
-        cfg.version = config::CONFIG_VERSION;
-        state.save_config(&cfg)?;
-        *current = cfg.clone();
-    }
-    if !cfg.modules.chantier.enabled {
+        let now = serde_json::to_value(&*current).map_err(|e| e.to_string())?;
+        let mut next: Config = serde_json::from_value(config::merge_edit(&base, cfg, now)).map_err(|e| e.to_string())?;
+        next.archives = current.archives.clone();
+        next.handoff_links = current.handoff_links.clone();
+        next.hubs = current.hubs.clone();
+        next.version = config::CONFIG_VERSION;
+        state.save_config(&next)?;
+        *current = next.clone();
+        next
+    };
+    if !saved.modules.chantier.enabled {
         app.state::<chantier_watch::BoardWatches>().clear();
     }
     emit_suggestions(&app);
-    Ok(cfg)
+    Ok(saved)
 }
 
 /// Contexte de chaque conversation et suggestions à afficher (voir suggestions.rs).

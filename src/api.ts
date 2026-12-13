@@ -726,7 +726,8 @@ export const api = {
     invoke<string[]>("search_sessions", { projectKey, query }),
   searchAll: (query: string) => invoke<SearchResult>("search_all", { query }),
   getConfig: () => invoke<Config>("get_config"),
-  saveConfig: (cfg: Config) => invoke<Config>("save_config", { cfg }),
+  /** `cfg` : `base` (dernière config reçue du backend) modifiée ; seuls les champs changés sont appliqués. */
+  saveConfig: (base: Config, cfg: Config) => invoke<Config>("save_config", { base, cfg }),
   /** `language` : langue des réponses de Claude dans ce projet (null = inchangée). */
   addProject: (path: string, language: string | null) => invoke<string>("add_project", { path, language }),
   /** Langue des réponses de Claude dans le projet (`.claude/settings.local.json`) ; null : non réglée. */

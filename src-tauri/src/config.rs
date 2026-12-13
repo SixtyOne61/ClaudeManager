@@ -670,6 +670,64 @@ pub fn detach_from_archived_project(cfg: &mut Config, session_id: &str, restored
     true
 }
 
+/// Accorde la config à un scan, sous un seul verrou : conversations disparues retirées
+/// ([`prune_conversations`]), projets archivés réveillés ([`wake_archived_projects`]), futurs
+/// prompts des projets disparus vidés ([`prune_pending_prompts`]). `listed` : conversations de
+/// chaque projet trouvé sur le disque ; `open` : conversations ouvertes dans le terminal intégré,
+/// gardées même sans fichier. Dossier des projets introuvable (`root_found` faux) : un scan
+/// vide n'efface rien. Renvoie `true` si quelque chose a changé.
+pub fn reconcile(cfg: &mut Config, listed: &[(&str, Vec<&str>)], open: &[String], root_found: bool) -> bool {
+    let mut changed = false;
+    if root_found {
+        let existing: HashSet<String> = listed.iter().flat_map(|(_, ids)| ids.iter().map(|id| id.to_string())).chain(open.iter().cloned()).collect();
+        changed |= prune_conversations(cfg, &existing);
+    }
+    changed |= wake_archived_projects(cfg, listed.iter().map(|(k, ids)| (*k, ids.clone())));
+    if root_found {
+        let mut present: HashSet<String> = listed.iter().map(|(k, _)| k.to_string()).collect();
+        present.extend(known_projects(cfg));
+        changed |= prune_pending_prompts(cfg, &present);
+    }
+    changed
+}
+
+/// Projets connus de la config même sans conversation : rangés dans une catégorie, ou créés
+/// depuis l'appli (chemin renseigné).
+pub fn known_projects(cfg: &Config) -> Vec<String> {
+    let mut known: Vec<String> = cfg.categories.iter().flat_map(|c| c.project_keys.clone()).collect();
+    known.extend(cfg.projects.iter().filter(|(_, p)| p.path.is_some()).map(|(k, _)| k.clone()));
+    known
+}
+
+/// Applique à `current` (config du backend) la modification faite par l'interface : `mine` est
+/// `base` (dernière config reçue par l'interface) modifiée. Seuls les champs que l'interface a
+/// changés sont repris ; les autres gardent leur valeur courante, même si l'interface en avait
+/// une copie périmée. Les objets JSON sont fusionnés clé par clé, le reste (listes, valeurs)
+/// est remplacé en bloc.
+pub fn merge_edit(base: &serde_json::Value, mine: serde_json::Value, current: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    if *base == mine {
+        return current;
+    }
+    let (Value::Object(b), Value::Object(m), Value::Object(mut c)) = (base, &mine, current) else {
+        return mine;
+    };
+    for k in b.keys().filter(|k| !m.contains_key(*k)) {
+        c.remove(k);
+    }
+    for (k, mv) in m {
+        if b.get(k) == Some(mv) {
+            continue;
+        }
+        let merged = match (b.get(k), c.remove(k)) {
+            (Some(bv), Some(cv)) => merge_edit(bv, mv.clone(), cv),
+            _ => mv.clone(),
+        };
+        c.insert(k.clone(), merged);
+    }
+    Value::Object(c)
+}
+
 pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
     crate::fsutil::write_atomic(path, text.as_bytes())
@@ -887,6 +945,50 @@ mod tests {
         assert_eq!(s.parent_id, None);
         assert_eq!(back.projects["C--p"].sections[1].parent_id.as_deref(), Some("sec"));
         assert_eq!(back.conversations["a"].color.as_deref(), Some("#dc2626"));
+    }
+
+    #[test]
+    fn merge_edit_keeps_backend_changes_the_interface_did_not_make() {
+        use serde_json::json;
+        // L'interface a une copie d'avant le scan : la conversation « b » existait, le projet était archivé.
+        let base = json!({ "language": "fr", "conversations": { "a": { "color": "#000" }, "b": { "color": "#111" } }, "projects": { "p": { "archived": { "archivedAt": 1 }, "color": null } } });
+        let mine = json!({ "language": "en", "conversations": { "a": { "color": "#222" }, "b": { "color": "#111" } }, "projects": { "p": { "archived": { "archivedAt": 1 }, "color": "#333" } } });
+        // Entre-temps, le backend a retiré « b », réveillé « p » et ajouté une préférence à « c ».
+        let current = json!({ "language": "fr", "conversations": { "a": { "color": "#000" }, "c": { "color": "#444" } }, "projects": { "p": { "color": null } } });
+        let merged = merge_edit(&base, mine, current);
+        assert_eq!(
+            merged,
+            json!({ "language": "en", "conversations": { "a": { "color": "#222" }, "c": { "color": "#444" } }, "projects": { "p": { "color": "#333" } } })
+        );
+        // Une clé retirée par l'interface est retirée ; une liste est remplacée en bloc.
+        let base = json!({ "conversations": { "a": {} }, "categories": [1, 2] });
+        let mine = json!({ "conversations": {}, "categories": [2, 1] });
+        let current = json!({ "conversations": { "a": {}, "c": {} }, "categories": [1, 2, 3] });
+        assert_eq!(merge_edit(&base, mine, current), json!({ "conversations": { "c": {} }, "categories": [2, 1] }));
+    }
+
+    #[test]
+    fn reconcile_prunes_wakes_and_keeps_everything_without_projects_folder() {
+        let mut cfg = Config::default();
+        cfg.conversations.insert("disparue".into(), ConversationPrefs { color: Some("#000000".into()), ..Default::default() });
+        cfg.conversations.insert("ouverte".into(), ConversationPrefs { color: Some("#000000".into()), ..Default::default() });
+        cfg.projects.entry("archive".into()).or_default().archived = Some(ProjectArchive { archived_at: 1, session_ids: vec![] });
+        cfg.projects.entry("parti".into()).or_default().pending_prompts.push(PendingPrompt::default());
+        cfg.projects.entry("cree".into()).or_default().path = Some("C:\\cree".into());
+        cfg.projects.get_mut("cree").unwrap().pending_prompts.push(PendingPrompt::default());
+        let listed = [("archive", vec!["neuve"])];
+        let open = vec!["ouverte".to_string()];
+
+        let mut untouched = cfg.clone();
+        assert!(!reconcile(&mut untouched, &[], &open, false));
+        assert!(untouched.conversations.contains_key("disparue"));
+
+        assert!(reconcile(&mut cfg, &listed, &open, true));
+        assert!(!cfg.conversations.contains_key("disparue") && cfg.conversations.contains_key("ouverte"));
+        assert!(cfg.projects["archive"].archived.is_none());
+        assert!(cfg.projects["parti"].pending_prompts.is_empty());
+        assert_eq!(cfg.projects["cree"].pending_prompts.len(), 1);
+        assert!(!reconcile(&mut cfg, &listed, &open, true));
     }
 
     #[test]

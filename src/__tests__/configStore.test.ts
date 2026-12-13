@@ -31,7 +31,7 @@ describe("updateConfig", () => {
   });
 
   it("applique chaque modification à la valeur courante", async () => {
-    api.saveConfig.mockImplementation(async (c: Config) => c);
+    api.saveConfig.mockImplementation(async (_base: Config, c: Config) => c);
     const a = updateConfig((c) => ({ ...c, language: "en" }));
     const b = updateConfig((c) => ({ ...c, categories: [{ id: "x", name: "X", color: "", projectKeys: [] }] }));
     expect(getConfig()?.language).toBe("en");
@@ -45,7 +45,7 @@ describe("updateConfig", () => {
 
   it("enregistre l'un après l'autre, sans revenir en arrière sur une réponse en retard", async () => {
     const first = deferred<Config>();
-    api.saveConfig.mockReturnValueOnce(first.promise).mockImplementation(async (c: Config) => c);
+    api.saveConfig.mockReturnValueOnce(first.promise).mockImplementation(async (_base: Config, c: Config) => c);
     const a = updateConfig((c) => ({ ...c, language: "en" }));
     await flush();
     const b = updateConfig((c) => ({ ...c, categories: [{ id: "x", name: "X", color: "", projectKeys: [] }] }));
@@ -57,7 +57,7 @@ describe("updateConfig", () => {
     expect(getConfig()?.categories).toHaveLength(1);
     await b;
     expect(api.saveConfig).toHaveBeenCalledTimes(2);
-    expect(api.saveConfig.mock.calls[1][0].categories).toHaveLength(1);
+    expect(api.saveConfig.mock.calls[1][1].categories).toHaveLength(1);
     expect(getConfig()?.language).toBe("en");
   });
 
@@ -74,8 +74,16 @@ describe("updateConfig", () => {
     expect(getConfig()?.language).toBe("de");
   });
 
+  it("envoie la dernière config reçue du backend comme base", async () => {
+    api.saveConfig.mockImplementation(async (_base: Config, c: Config) => c);
+    setConfig(cfg("de"));
+    await updateConfig((c) => ({ ...c, language: "en" }));
+    expect(api.saveConfig.mock.calls[0][0].language).toBe("de");
+    expect(api.saveConfig.mock.calls[0][1].language).toBe("en");
+  });
+
   it("échec : l'appelant le reçoit et la config du backend est relue", async () => {
-    api.saveConfig.mockRejectedValueOnce(new Error("disque plein")).mockImplementation(async (c: Config) => c);
+    api.saveConfig.mockRejectedValueOnce(new Error("disque plein")).mockImplementation(async (_base: Config, c: Config) => c);
     api.getConfig.mockResolvedValue(cfg("fr"));
     await expect(updateConfig((c) => ({ ...c, language: "en" }))).rejects.toThrow("disque plein");
     await flush();

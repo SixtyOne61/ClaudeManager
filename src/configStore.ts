@@ -3,6 +3,8 @@
 // font l'un après l'autre. Tant qu'elle n'est pas confirmée, elle est rejouée sur toute config
 // reçue du backend (réponse d'une autre commande, d'un enregistrement précédent) : une réponse
 // en retard ne la fait ni disparaître de l'écran ni manquer au prochain enregistrement.
+// L'enregistrement envoie aussi la dernière config reçue du backend : il n'en applique que les
+// champs modifiés, une copie périmée n'écrase donc pas ce que le backend a changé entre-temps.
 //
 // - setConfig(cfg)       config reçue du backend (les modifications en attente y sont rejouées)
 // - updateConfig(change) modifie puis enregistre ; rejette si l'enregistrement échoue
@@ -15,6 +17,8 @@ import { api, type Config } from "./api";
 type Change = (c: Config) => Config;
 
 let current: Config | null = null;
+/** Dernière config reçue du backend, sans les modifications locales. */
+let base: Config | null = null;
 /** Modifications locales pas encore confirmées par un enregistrement, dans l'ordre. */
 let pending: Change[] = [];
 /** Dernier enregistrement mis en file : le suivant attend sa fin. */
@@ -29,6 +33,7 @@ function publish(next: Config) {
 
 /** Config reçue du backend, avec les modifications locales encore en attente. */
 export function setConfig(cfg: Config) {
+  base = cfg;
   publish(pending.reduce((c, f) => f(c), cfg));
 }
 
@@ -57,12 +62,12 @@ export function updateConfig(change: Change): Promise<void> {
   pending.push(change);
   publish(change(current));
   saving = saving.then(async () => {
-    if (!pending.includes(change) || !current) return;
+    if (!pending.includes(change) || !current || !base) return;
     const sent = [...pending];
     const done = () => (pending = pending.filter((f) => !sent.includes(f)));
     let saved: Config;
     try {
-      saved = await api.saveConfig(current);
+      saved = await api.saveConfig(base, current);
     } catch (e) {
       done();
       api.getConfig().then(setConfig).catch(() => {});
@@ -80,6 +85,7 @@ export function updateConfig(change: Change): Promise<void> {
 /** Pour les tests : état initial. */
 export function resetConfigStore(cfg: Config | null = null) {
   current = cfg;
+  base = cfg;
   pending = [];
   saving = Promise.resolve();
 }

@@ -1,6 +1,6 @@
 # save_config remplace toute la config ; scan modifie et enregistre la config
 
-Status: needs-triage
+Status: done
 Catégorie: feature-mal-gérée — Gravité: moyenne — À discuter
 Lignes supprimables: ~10
 
