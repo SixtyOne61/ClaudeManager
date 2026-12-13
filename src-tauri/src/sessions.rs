@@ -17,13 +17,13 @@
 //! dont le type nous intéresse (repérées par une simple recherche de sous-chaîne), et le
 //! contenu des messages de l'assistant n'est jamais décodé.
 
+use crate::jsonl::Lines;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -196,7 +196,7 @@ pub(crate) fn is_interesting(line: &str) -> bool {
 
 /// Extrait le texte d'un contenu de message (chaîne, ou blocs `{type:"text"}`).
 /// Les blocs `tool_result` / `image` sont ignorés.
-fn content_text(content: &Value) -> String {
+pub(crate) fn content_text(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
         Value::Array(blocks) => blocks
@@ -211,7 +211,7 @@ fn content_text(content: &Value) -> String {
 
 /// Sections injectées par Claude Code qui ne sont pas écrites par l'utilisateur :
 /// on les retire entièrement (balises + contenu).
-pub(crate) const NOISE_SECTIONS: [&str; 6] = [
+const NOISE_SECTIONS: [&str; 6] = [
     "system-reminder",
     "local-command-stdout",
     "local-command-stderr",
@@ -221,7 +221,7 @@ pub(crate) const NOISE_SECTIONS: [&str; 6] = [
 ];
 
 /// Retire `<tag ...>...</tag>` (toutes les occurrences) d'un texte.
-pub(crate) fn remove_section(text: &str, tag: &str) -> String {
+fn remove_section(text: &str, tag: &str) -> String {
     let open = format!("<{tag}");
     let close = format!("</{tag}>");
     let mut out = String::with_capacity(text.len());
@@ -276,24 +276,86 @@ fn strip_tags(text: &str) -> String {
     out
 }
 
-/// Transforme le texte brut d'un message utilisateur en texte lisible.
-/// Renvoie `None` si le message n'a rien d'humain (vide, interruption…).
-pub fn clean_prompt(raw: &str) -> Option<String> {
-    // Commande slash : "<command-name>/review</command-name><command-args>x</command-args>".
+/// Retire les balises ouvrantes et fermantes `<tag …>` / `</tag …>` en gardant leur contenu.
+fn unwrap_tag(text: &str, tag: &str) -> String {
+    let (open, close) = (format!("<{tag}"), format!("</{tag}"));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = [rest.find(&open), rest.find(&close)].into_iter().flatten().min();
+        let Some(start) = next else { break };
+        let len = if rest[start..].starts_with(&close) { close.len() } else { open.len() };
+        // Vraie balise : le nom est suivi de `>` ou d'un espace (attributs), puis d'un `>`.
+        let after = &rest[start + len..];
+        let end = match after.chars().next() {
+            Some('>') => Some(0),
+            Some(c) if c.is_whitespace() => after.find('>').filter(|&e| !after[..e].contains('\n')),
+            _ => None,
+        };
+        match end {
+            Some(e) => {
+                out.push_str(&rest[..start]);
+                rest = &after[e + 1..];
+            }
+            None => {
+                out.push_str(&rest[..start + len]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Ce qu'est un message utilisateur, d'après son texte brut : règles communes à la liste des
+/// conversations, à la recherche et à l'affichage d'une conversation.
+pub(crate) enum UserKind<'a> {
+    /// Commande `/…` : nom et arguments.
+    Command(&'a str, &'a str),
+    /// Sortie d'une commande `/…`.
+    CommandOutput(&'a str),
+    /// Interruption par l'utilisateur.
+    Interrupted,
+    /// Texte de l'utilisateur, sans les sections injectées par Claude Code ni l'enveloppe du
+    /// texte collé ; jamais vide.
+    Text(String),
+}
+
+/// Classe un message utilisateur. None : rien d'humain (vide, avertissement `Caveat:`…).
+pub(crate) fn classify_user(raw: &str) -> Option<UserKind<'_>> {
+    // Commande `/…` : "<command-name>/review</command-name><command-args>x</command-args>".
     if let Some(name) = tag_content(raw, "command-name") {
-        let args = tag_content(raw, "command-args").unwrap_or("");
-        let s = format!("{name} {args}");
-        return Some(collapse_ws(&s)).filter(|s| !s.is_empty());
+        return Some(UserKind::Command(name, tag_content(raw, "command-args").unwrap_or("")));
+    }
+    if let Some(stdout) = tag_content(raw, "local-command-stdout") {
+        return Some(UserKind::CommandOutput(stdout));
     }
     let mut text = raw.to_string();
-    for tag in NOISE_SECTIONS {
+    for tag in NOISE_SECTIONS.iter().copied().chain(["task-notification", "command-message"]) {
         text = remove_section(&text, tag);
     }
-    let text = collapse_ws(&strip_tags(&text));
-    if text.is_empty() || text.starts_with("[Request interrupted") || text.starts_with("Caveat:") {
+    // Texte collé (c'est ainsi que l'app envoie les messages) : Claude Code l'encadre de
+    // `<pasted_content id="…">…</pasted_content id="…">` ; on ne garde que le contenu.
+    let text = unwrap_tag(&text, "pasted_content");
+    let text = text.trim();
+    if text.is_empty() || text.starts_with("Caveat:") {
         return None;
     }
-    Some(text)
+    if text.starts_with("[Request interrupted") {
+        return Some(UserKind::Interrupted);
+    }
+    Some(UserKind::Text(text.to_string()))
+}
+
+/// Texte lisible d'un message utilisateur, sur une ligne, pour la liste des conversations et
+/// la recherche. None : rien d'humain (vide, interruption, sortie de commande…).
+pub fn clean_prompt(raw: &str) -> Option<String> {
+    let text = match classify_user(raw)? {
+        UserKind::Command(name, args) => format!("{name} {args}"),
+        UserKind::Text(text) => strip_tags(&text),
+        UserKind::CommandOutput(_) | UserKind::Interrupted => return None,
+    };
+    Some(collapse_ws(&text)).filter(|s| !s.is_empty())
 }
 
 /// Remplace toute suite d'espaces / retours à la ligne par un seul espace.
@@ -340,8 +402,7 @@ pub fn file_stamp(path: &Path) -> Option<(u64, u64)> {
 pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
     let id = path.file_stem()?.to_string_lossy().to_string();
     let (modified_ms, file_size) = file_stamp(path)?;
-    let file = File::open(path).ok()?;
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut lines = Lines::open(path)?;
 
     let mut cwd: Option<String> = None;
     let mut created_at: Option<String> = None;
@@ -355,23 +416,7 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
     let mut skipped_lines: u32 = 0;
     let mut start_tokens: Option<u64> = None;
 
-    // Lecture en octets : une ligne en UTF-8 invalide ne doit pas arrêter la lecture.
-    let mut buf: Vec<u8> = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => {
-                // Erreur d'E/S (fichier verrouillé, tronqué…) : on garde ce qu'on a lu.
-                skipped_lines += 1;
-                break;
-            }
-        }
-        let Ok(line) = std::str::from_utf8(&buf) else {
-            skipped_lines += 1;
-            continue;
-        };
+    while let Some((_, _, line)) = lines.next_line() {
         let line = line.trim();
         if line.is_empty() || !is_interesting(line) {
             continue;
@@ -487,7 +532,8 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
         message_count: user_messages + assistant_ids.len() as u32 + assistant_without_id,
         file_size,
         modified_ms,
-        skipped_lines,
+        // Erreur d'E/S (fichier verrouillé, tronqué…) : on garde ce qu'on a lu.
+        skipped_lines: skipped_lines + lines.invalid + u32::from(lines.io_error),
         worktree: None,
         start_tokens,
     })
@@ -500,6 +546,7 @@ pub fn read_session(path: &Path, project_key: &str) -> Option<SessionInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Write;
 
     fn write_jsonl(dir: &Path, name: &str, lines: &[&str]) -> std::path::PathBuf {
@@ -628,5 +675,6 @@ mod tests {
             Some("Je veux une appli")
         );
         assert_eq!(clean_prompt("a < b et c > d").as_deref(), Some("a < b et c > d"));
+        assert_eq!(unwrap_tag("a <pasted_content>b</pasted_content> c", "pasted_content"), "a b c");
     }
 }

@@ -10,12 +10,11 @@
 //! requête ; seules les lignes candidates sont décodées. Les fichiers sont lus en parallèle.
 
 use crate::config::ArchiveEntry;
+use crate::jsonl::Lines;
 use crate::scanner::ProjectInfo;
-use crate::sessions::clean_prompt;
+use crate::sessions::{clean_prompt, content_text};
 use serde::Serialize;
 use serde_json::Value;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -241,27 +240,13 @@ pub fn searchable_text(v: &Value) -> Option<(&'static str, String)> {
             if flag("isMeta") || flag("isCompactSummary") {
                 return None;
             }
-            clean_prompt(&text_blocks(content)).map(|t| ("user", t))
+            clean_prompt(&content_text(content)).map(|t| ("user", t))
         }
         "assistant" => {
-            let t = collapse_ws(&text_blocks(content));
+            let t = collapse_ws(&content_text(content));
             (!t.is_empty()).then_some(("assistant", t))
         }
         _ => None,
-    }
-}
-
-/// Texte d'un contenu de message : la chaîne, ou les blocs `{type:"text"}` réunis.
-fn text_blocks(content: &Value) -> String {
-    match content {
-        Value::String(s) => s.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|b| b.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
     }
 }
 
@@ -328,24 +313,12 @@ fn head_chars(s: &str, n: usize) -> &str {
 fn scan_file(path: &Path, q: &Query, max_hits: usize, cancelled: &dyn Fn() -> bool) -> (u32, Vec<Hit>) {
     let mut count = 0u32;
     let mut hits = Vec::new();
-    let Ok(file) = File::open(path) else { return (0, hits) };
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut buf: Vec<u8> = Vec::new();
+    let Some(mut lines) = Lines::open(path) else { return (0, hits) };
     let mut folded_line = String::new();
-    let mut line_no: u32 = 0;
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let n = line_no;
-        line_no += 1;
+    while let Some((_, n, line)) = lines.next_line() {
         if n % 2048 == 0 && cancelled() {
             break;
         }
-        // UTF-8 invalide : ligne ignorée (comme à la lecture des conversations).
-        let Ok(line) = std::str::from_utf8(&buf) else { continue };
         if let Some(filter) = &q.raw_filter {
             fold_into(line, &mut folded_line);
             if !folded_line.contains(filter.as_str()) {
@@ -472,7 +445,7 @@ mod tests {
 
     fn write_jsonl(dir: &Path, name: &str, lines: &[&str]) -> PathBuf {
         let p = dir.join(name);
-        let mut f = File::create(&p).unwrap();
+        let mut f = std::fs::File::create(&p).unwrap();
         for l in lines {
             writeln!(f, "{l}").unwrap();
         }

@@ -12,13 +12,13 @@
 //! taille (comme le cache du scanner) : un fichier inchangé n'est pas relu.
 
 use crate::config::ArchiveEntry;
+use crate::jsonl::Lines;
 use crate::messages::iso_ms;
 use crate::scanner::{parallel_map, ProjectInfo};
 use crate::sessions::{file_stamp, is_interesting, AssistantMessage, RawLine};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -54,18 +54,10 @@ struct Reply {
 /// Lit les réponses d'un fichier `.jsonl` (une seule par `message.id`). `subagent` : fichier
 /// d'un sous-agent (toutes ses réponses le sont).
 fn read_replies(path: &Path, subagent: bool) -> Vec<Reply> {
-    let Ok(file) = File::open(path) else { return Vec::new() };
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let Some(mut lines) = Lines::open(path) else { return Vec::new() };
     let mut out: Vec<Reply> = Vec::new();
     let mut by_id: HashMap<String, usize> = HashMap::new();
-    let mut buf: Vec<u8> = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(line) = std::str::from_utf8(&buf) else { continue };
+    while let Some((_, _, line)) = lines.next_line() {
         let line = line.trim();
         if line.is_empty() || !line.contains("\"usage\"") || !is_interesting(line) {
             continue;
@@ -415,6 +407,7 @@ impl UsageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Write;
 
     fn write(path: &Path, lines: &[String]) {

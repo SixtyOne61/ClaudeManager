@@ -23,6 +23,7 @@ mod export;
 mod files_list;
 mod handoff;
 mod hubs;
+mod jsonl;
 mod languages;
 mod limits;
 mod mcp;

@@ -1,6 +1,6 @@
 # Lecture d'un .jsonl ligne à ligne recopiée 8 fois côté Rust
 
-Status: needs-triage
+Status: done
 Catégorie: redondance — Gravité: moyenne — CONFIRMÉ
 Lignes supprimables: ~75
 

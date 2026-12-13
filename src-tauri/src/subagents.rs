@@ -12,12 +12,12 @@
 //!
 //! Lecture tolérante : rien de reconnu → `found: false` (« Fil du sous-agent indisponible »).
 
+use crate::jsonl::Lines;
+use crate::sessions::content_text;
 use crate::conversation::{parse_sidechain_line, preview_tool_results, Entry};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// Au-delà, seules les dernières entrées du fil sont envoyées (`head_skipped`).
@@ -83,22 +83,10 @@ fn valid_agent_id(id: &str) -> bool {
 
 /// Lignes complètes d'un fichier, avec leur numéro.
 fn read_lines(path: &Path) -> Vec<(u32, String)> {
-    let Ok(file) = File::open(path) else { return Vec::new() };
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let (mut out, mut buf, mut n) = (Vec::new(), Vec::new(), 0u32);
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        if buf.last() != Some(&b'\n') {
-            break; // ligne en cours d'écriture
-        }
-        if let Ok(text) = std::str::from_utf8(&buf) {
-            out.push((n, text.to_string()));
-        }
-        n += 1;
+    let Some(mut lines) = Lines::open(path) else { return Vec::new() };
+    let mut out = Vec::new();
+    while let Some((_, n, text)) = lines.next_line() {
+        out.push((n, text.to_string()));
     }
     out
 }
@@ -159,17 +147,6 @@ fn scan_main(main: &Path, tool_use_id: &str) -> MainInfo {
     info
 }
 
-/// Texte d'un message de l'utilisateur (chaîne ou blocs `text`).
-fn user_text(v: &Value) -> String {
-    match v.pointer("/message/content") {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(blocks)) => {
-            blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n")
-        }
-        _ => String::new(),
-    }
-}
-
 /// Ancien format : lignes du fil, dans le `.jsonl` principal. Par `agentId` s'il est écrit sur
 /// les lignes, sinon à partir du message qui porte la consigne, en suivant `parentUuid`.
 fn sidechain_thread(info: &MainInfo) -> Vec<(u32, String)> {
@@ -185,7 +162,7 @@ fn sidechain_thread(info: &MainInfo) -> Vec<(u32, String)> {
     let Some(root) = info
         .sidechain
         .iter()
-        .position(|(_, _, v)| str_at(v, "type").as_deref() == Some("user") && user_text(v).trim() == prompt)
+        .position(|(_, _, v)| str_at(v, "type").as_deref() == Some("user") && v.pointer("/message/content").map(content_text).unwrap_or_default().trim() == prompt)
     else {
         return Vec::new();
     };

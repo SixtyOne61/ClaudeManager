@@ -12,7 +12,8 @@
 //! Les numéros de ligne sont ceux de la recherche globale (`search.rs`) : numéro de la
 //! ligne physique dans le fichier, en partant de 0.
 
-use crate::sessions::{remove_section, tag_content, NOISE_SECTIONS};
+use crate::jsonl::Lines;
+use crate::sessions::{classify_user, tag_content, UserKind};
 use serde::Serialize;
 use serde_json::Value;
 use std::fs::File;
@@ -351,30 +352,14 @@ fn read_from(path: &Path, offset: u64, line: u32, tail: bool) -> Chunk {
         (pos, line_no) = (skip_to, skipped_lines);
         chunk.head_skipped = true;
     }
-    if file.seek(SeekFrom::Start(pos)).is_err() {
-        return chunk;
+    let Some(mut lines) = Lines::at(file, pos, line_no) else { return chunk };
+    while let Some((pos, line_no, text)) = lines.next_line() {
+        let first = chunk.entries.len();
+        parse_line_meta(text, line_no, &mut chunk.entries, &mut chunk.meta);
+        set_result_offsets(&mut chunk.entries[first..], pos);
     }
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut buf: Vec<u8> = Vec::new();
-    loop {
-        buf.clear();
-        let n = match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        if buf.last() != Some(&b'\n') {
-            break; // Ligne en cours d'écriture : relue la prochaine fois.
-        }
-        if let Ok(text) = std::str::from_utf8(&buf) {
-            let first = chunk.entries.len();
-            parse_line_meta(text, line_no, &mut chunk.entries, &mut chunk.meta);
-            set_result_offsets(&mut chunk.entries[first..], pos);
-        }
-        pos += n as u64;
-        line_no += 1;
-    }
-    chunk.offset = pos;
-    chunk.line = line_no;
+    chunk.offset = lines.pos;
+    chunk.line = lines.line;
     chunk
 }
 
@@ -441,24 +426,11 @@ pub fn read_tool_result(path: &Path, offset: u64, line: u32, tool_use_id: &str) 
 /// [`read_chunk`] n'a lu que la fin d'un gros fichier (`head_skipped`). Les numéros de ligne
 /// sont les mêmes que ceux de `read_chunk`.
 pub fn read_head(path: &Path, max_bytes: u64) -> Vec<Entry> {
-    let Ok(file) = File::open(path) else { return Vec::new() };
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let Some(mut lines) = Lines::open(path) else { return Vec::new() };
     let (mut entries, mut meta) = (Vec::new(), Meta::default());
-    let (mut read, mut line_no, mut buf) = (0u64, 0u32, Vec::new());
-    while read < max_bytes {
-        buf.clear();
-        let n = match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        if buf.last() != Some(&b'\n') {
-            break;
-        }
-        if let Ok(text) = std::str::from_utf8(&buf) {
-            parse_line_meta(text, line_no, &mut entries, &mut meta);
-        }
-        read += n as u64;
-        line_no += 1;
+    while lines.pos < max_bytes {
+        let Some((_, line_no, text)) = lines.next_line() else { break };
+        parse_line_meta(text, line_no, &mut entries, &mut meta);
     }
     entries
 }
@@ -678,64 +650,22 @@ fn parse_user(content: &Value, line: u32, uuid: Option<String>, out: &mut Vec<En
 
 /// Message utilisateur à afficher, à partir de son texte brut.
 fn user_entry(raw: &str, line: u32, uuid: Option<String>) -> Option<Entry> {
-    // Commande `/…` : "<command-name>/review</command-name><command-args>x</command-args>".
-    if let Some(name) = tag_content(raw, "command-name") {
-        let args = tag_content(raw, "command-args").unwrap_or("");
-        let text = format!("{name} {args}").trim().to_string();
-        return (!text.is_empty()).then_some(Entry::User { line, uuid, text, command: true });
-    }
-    // Sortie d'une commande `/…` (affichée discrètement, sans les codes de couleur).
-    if let Some(stdout) = tag_content(raw, "local-command-stdout") {
-        let text = strip_ansi(stdout).trim().to_string();
-        let (text, _) = truncate(&text);
-        return (!text.is_empty()).then_some(Entry::Notice { line, uuid, text, code: None });
-    }
-    let mut text = raw.to_string();
-    for tag in NOISE_SECTIONS.iter().copied().chain(["task-notification", "command-message"]) {
-        text = remove_section(&text, tag);
-    }
-    // Texte collé (c'est ainsi que l'app envoie les messages) : Claude Code l'encadre de
-    // `<pasted_content id="…">…</pasted_content id="…">` ; on ne garde que le contenu.
-    let text = unwrap_tag(&text, "pasted_content");
-    let text = text.trim();
-    if text.is_empty() || text.starts_with("Caveat:") {
-        return None;
-    }
-    if text.starts_with("[Request interrupted") {
-        return Some(Entry::Notice { line, uuid, text: "Interrompu par l'utilisateur".into(), code: Some("interrupted".into()) });
-    }
-    Some(Entry::User { line, uuid, text: text.to_string(), command: false })
-}
-
-/// Retire les balises ouvrantes et fermantes `<tag …>` / `</tag …>` en gardant leur contenu.
-fn unwrap_tag(text: &str, tag: &str) -> String {
-    let (open, close) = (format!("<{tag}"), format!("</{tag}"));
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let next = [rest.find(&open), rest.find(&close)].into_iter().flatten().min();
-        let Some(start) = next else { break };
-        let len = if rest[start..].starts_with(&close) { close.len() } else { open.len() };
-        // Vraie balise : le nom est suivi de `>` ou d'un espace (attributs), puis d'un `>`.
-        let after = &rest[start + len..];
-        let end = match after.chars().next() {
-            Some('>') => Some(0),
-            Some(c) if c.is_whitespace() => after.find('>').filter(|&e| !after[..e].contains('\n')),
-            _ => None,
-        };
-        match end {
-            Some(e) => {
-                out.push_str(&rest[..start]);
-                rest = &after[e + 1..];
-            }
-            None => {
-                out.push_str(&rest[..start + len]);
-                rest = after;
-            }
+    match classify_user(raw)? {
+        UserKind::Command(name, args) => {
+            let text = format!("{name} {args}").trim().to_string();
+            (!text.is_empty()).then_some(Entry::User { line, uuid, text, command: true })
         }
+        // Affichée discrètement, sans les codes de couleur.
+        UserKind::CommandOutput(stdout) => {
+            let text = strip_ansi(stdout).trim().to_string();
+            let (text, _) = truncate(&text);
+            (!text.is_empty()).then_some(Entry::Notice { line, uuid, text, code: None })
+        }
+        UserKind::Interrupted => {
+            Some(Entry::Notice { line, uuid, text: "Interrompu par l'utilisateur".into(), code: Some("interrupted".into()) })
+        }
+        UserKind::Text(text) => Some(Entry::User { line, uuid, text, command: false }),
     }
-    out.push_str(rest);
-    out
 }
 
 fn parse_assistant(content: &Value, line: u32, uuid: Option<String>, timestamp: Option<String>, out: &mut Vec<Entry>) {
@@ -985,7 +915,6 @@ Bonjour
 <b>gras</b> et <pasted_contentx>"),
             _ => panic!("message attendu"),
         }
-        assert_eq!(unwrap_tag("a <pasted_content>b</pasted_content> c", "pasted_content"), "a b c");
     }
 
     // Formes de lignes relevées dans de vrais fichiers de Claude Code (contenu inventé).

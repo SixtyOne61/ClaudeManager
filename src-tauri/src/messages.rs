@@ -18,11 +18,12 @@
 //!
 //! Formats non documentés : lecture tolérante, un format inattendu donne un fil vide.
 
+use crate::jsonl::Lines;
+use crate::sessions::content_text;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -91,20 +92,6 @@ pub fn sent_in_block(block: &Value) -> Option<Sent> {
     Some(Sent { to, summary: non_empty(str_at(input, "summary")), text })
 }
 
-/// Texte d'un message utilisateur : chaîne, ou blocs `text` mis bout à bout.
-fn user_text(content: &Value) -> String {
-    match content {
-        Value::String(s) => s.clone(),
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter(|b| str_at(b, "type") == Some("text"))
-            .filter_map(|b| str_at(b, "text"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
-}
-
 /// Messages reçus d'une ligne utilisateur déjà décodée (rien pour un sous-agent ou une autre
 /// ligne). À défaut de balise, le champ `origin` (`kind: "peer"`) est utilisé.
 pub fn received_in(v: &Value) -> Vec<Received> {
@@ -112,7 +99,7 @@ pub fn received_in(v: &Value) -> Vec<Received> {
         return Vec::new();
     }
     let Some(content) = v.pointer("/message/content") else { return Vec::new() };
-    let found = received_messages(&user_text(content));
+    let found = received_messages(&content_text(content));
     if !found.is_empty() {
         return found;
     }
@@ -206,30 +193,14 @@ pub fn parse_line(text: &str, line: u32) -> Vec<CrossMessage> {
 /// ligne où reprendre : une dernière ligne sans retour à la ligne (en cours d'écriture) n'est
 /// pas lue, elle le sera la fois suivante. Fichier illisible : aucun message.
 pub fn read_from(path: &Path, offset: u64, line: u32) -> (Vec<CrossMessage>, u64, u32) {
-    let Ok(mut file) = File::open(path) else { return (Vec::new(), offset, line) };
-    if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
+    let Some(mut lines) = File::open(path).ok().and_then(|f| Lines::at(f, offset, line)) else {
         return (Vec::new(), offset, line);
-    }
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut buf = Vec::new();
+    };
     let mut out = Vec::new();
-    let (mut pos, mut line) = (offset, line);
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        if !buf.ends_with(b"\n") {
-            break;
-        }
-        if let Ok(text) = std::str::from_utf8(&buf) {
-            out.extend(parse_line(text, line));
-        }
-        pos += buf.len() as u64;
-        line += 1;
+    while let Some((_, line, text)) = lines.next_line() {
+        out.extend(parse_line(text, line));
     }
-    (out, pos, line)
+    (out, lines.pos, lines.line)
 }
 
 /// Messages d'un fichier déjà lus : date et taille du fichier, position et numéro de ligne où

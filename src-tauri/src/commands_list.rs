@@ -15,11 +15,11 @@
 //!
 //! Lecture seule : rien n'est jamais écrit dans ces dossiers.
 
+use crate::jsonl::Lines;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -532,37 +532,19 @@ pub fn apply_listing_line(listing: &mut Listing, line: &str) {
 /// Lit la suite du fichier à partir de `listing.offset` (seules les lignes qui contiennent
 /// `skill_listing` sont décodées). Fichier raccourci : relu depuis le début.
 pub fn update_listing(path: &Path, listing: &mut Listing) {
-    let Ok(mut file) = File::open(path) else { return };
+    let Ok(file) = File::open(path) else { return };
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     if listing.offset > len {
         *listing = Listing::default();
     }
-    if file.seek(SeekFrom::Start(listing.offset)).is_err() {
-        return;
-    }
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut buf = Vec::new();
-    let mut pos = listing.offset;
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if buf.last() != Some(&b'\n') {
-                    break; // ligne en cours d'écriture : relue la prochaine fois
-                }
-                pos += n as u64;
-                if memfind(&buf, b"\"skill_listing\"") {
-                    apply_listing_line(listing, &String::from_utf8_lossy(&buf));
-                }
-            }
+    // Le numéro de ligne ne sert pas ici.
+    let Some(mut lines) = Lines::at(file, listing.offset, 0) else { return };
+    while let Some((_, _, text)) = lines.next_line() {
+        if text.contains("\"skill_listing\"") {
+            apply_listing_line(listing, text);
         }
     }
-    listing.offset = pos;
-}
-
-fn memfind(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+    listing.offset = lines.pos;
 }
 
 /// Fusion : intégrées, puis disque, puis skills annoncés par Claude Code absents du disque.
