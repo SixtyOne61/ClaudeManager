@@ -1137,7 +1137,7 @@ fn messaging_directory_inner(state: &AppState) -> Vec<messages::NameUse> {
 /// ([`messages::EXCHANGE_RECENT_MS`]) sont lues.
 fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
     let (tx, rx) = mpsc::channel::<()>();
-    let (tx_conv, rx_conv) = mpsc::channel::<String>();
+    let (tx_conv, rx_conv) = mpsc::channel::<(String, Option<PathBuf>)>();
     let (tx_exch, rx_exch) = mpsc::channel::<(String, PathBuf)>();
     let root_for_filter = root.clone();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -1151,7 +1151,7 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
             relevant |= (is_jsonl && depth == 2) || depth == 1 || (is_title && depth == 3);
             if is_jsonl && depth == 2 {
                 if let Some(stem) = p.file_stem() {
-                    let _ = tx_conv.send(stem.to_string_lossy().to_string());
+                    let _ = tx_conv.send((stem.to_string_lossy().to_string(), Some(p.clone())));
                     let _ = tx_exch.send((stem.to_string_lossy().to_string(), p.clone()));
                 }
             }
@@ -1160,7 +1160,7 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
             if is_jsonl && depth == 4 {
                 let session = p.parent().filter(|d| d.file_name().is_some_and(|n| n == "subagents")).and_then(Path::parent);
                 if let Some(name) = session.and_then(Path::file_name) {
-                    let _ = tx_conv.send(name.to_string_lossy().to_string());
+                    let _ = tx_conv.send((name.to_string_lossy().to_string(), None));
                 }
             }
         }
@@ -1213,18 +1213,26 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
     std::thread::spawn(move || {
         while let Ok(first) = rx_conv.recv() {
             // Regroupe les évènements reçus pendant 250 ms : une émission par conversation.
-            let mut ids = HashSet::from([first]);
+            // Le chemin n'est connu que pour le `.jsonl` de la conversation elle-même.
+            let mut ids: HashMap<String, Option<PathBuf>> = HashMap::from([first]);
             let until = Instant::now() + Duration::from_millis(250);
             while let Some(left) = until.checked_duration_since(Instant::now()) {
                 match rx_conv.recv_timeout(left) {
-                    Ok(id) => {
-                        ids.insert(id);
+                    Ok((id, path)) => {
+                        let slot = ids.entry(id).or_insert(None);
+                        if path.is_some() {
+                            *slot = path;
+                        }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => break,
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 }
             }
-            for id in ids {
+            for (id, path) in ids {
+                // Tour interrompu (Échap) : pas de hook `Stop`, l'état est corrigé ici.
+                if let Some(path) = path {
+                    activity::on_transcript_changed(&id, &path);
+                }
                 let _ = app_conv.emit("conversation-changed", id);
             }
         }

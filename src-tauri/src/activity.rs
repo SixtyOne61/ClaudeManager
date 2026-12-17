@@ -15,6 +15,7 @@
 //! | `Stop`, `Notification` idle_prompt             | waiting / turn        | à toi           |
 //! | `SessionStart`, lancement par l'app            | waiting / start       | à toi           |
 //! | `SessionEnd`, terminal intégré arrêté          | ended / end, ou aucun | fermée          |
+//! | interruption lue dans le `.jsonl` (Échap)      | waiting / turn        | à toi           |
 //!
 //! # Fonctionnement
 //!
@@ -40,6 +41,10 @@
 //! - Un travail lancé en arrière-plan pendant le tour (commande ou sous-agent en fond,
 //!   `Monitor`, `ScheduleWakeup`, `CronCreate`) marque l'état ([`Activity::background`]) :
 //!   l'agent « à toi » attend en fait ce travail, l'onglet n'est pas mis en veille.
+//! - Claude Code ne lance pas `Stop` quand l'utilisateur interrompt le tour (Échap, bouton
+//!   Arrêter) : l'état resterait « en cours ». L'app relit donc la fin du `.jsonl` à chaque
+//!   changement ([`on_transcript_changed`]) : une ligne `[Request interrupted…]` plus récente
+//!   que le dernier état le remplace par « à toi » (évènement `Interrupt`).
 //!
 //! Pas de réseau, pas de port local.
 
@@ -330,6 +335,76 @@ pub fn read_activity(dir: &Path, session_id: &str) -> Option<Activity> {
     serde_json::from_str(&text).ok()
 }
 
+/// Fin du `.jsonl` relue pour y trouver une interruption (elle est écrite en dernier).
+const TRANSCRIPT_TAIL_BYTES: u64 = 64 * 1024;
+
+/// Horodatage (ms) de la dernière interruption du tour par l'utilisateur dans `tail` (fin
+/// d'un `.jsonl`) : message utilisateur `[Request interrupted by user]` ou `[… for tool use]`
+/// de la conversation principale (pas d'un sous-agent).
+pub fn last_interrupt_ms(tail: &str) -> Option<u64> {
+    tail.lines().rev().filter(|l| l.contains("[Request interrupted")).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        if v.get("type")? != "user" || v.get("isSidechain") == Some(&json!(true)) {
+            return None;
+        }
+        let content = v.get("message")?.get("content")?;
+        let interrupted = |s: &str| s.trim_start().starts_with("[Request interrupted");
+        let is_interrupt = match content {
+            Value::String(s) => interrupted(s),
+            Value::Array(blocks) => blocks.iter().any(|b| b.get("type") == Some(&json!("text")) && b.get("text").and_then(Value::as_str).is_some_and(interrupted)),
+            _ => false,
+        };
+        if !is_interrupt {
+            return None;
+        }
+        crate::messages::iso_ms(v.get("timestamp")?.as_str()?)
+    })
+}
+
+/// État après une interruption lue à `interrupted` (ms), ou `None` s'il ne change pas :
+/// l'agent ne travaille plus et n'attend plus de réponse, il attend le prochain message.
+/// Un état plus récent que l'interruption (nouveau message envoyé depuis) est gardé.
+pub fn after_interrupt(prev: &Activity, interrupted: u64) -> Option<Activity> {
+    let stale = match prev.state {
+        State::Running => true,
+        State::Waiting => matches!(prev.kind, Kind::Permission | Kind::Question),
+        State::Ended => false,
+    };
+    if !stale || interrupted < prev.at {
+        return None;
+    }
+    let next = Activity { session_id: prev.session_id.clone(), state: State::Waiting, kind: Kind::Turn, event: "Interrupt".into(), detail: None, at: interrupted, request: None, background: false };
+    Some(carry_background(Some(prev), next))
+}
+
+/// Appelé quand le `.jsonl` d'une conversation change : si le tour vient d'être interrompu,
+/// écrit l'état « à toi » (le hook `Stop` ne vient pas dans ce cas). L'observateur des états
+/// ([`start_watcher`]) l'envoie ensuite à l'interface.
+pub fn on_transcript_changed(session_id: &str, transcript: &Path) {
+    let dir = state_dir(&AppPaths::detect().app_dir);
+    let Some(prev) = read_activity(&dir, session_id) else { return };
+    if prev.state == State::Ended || (prev.state == State::Waiting && !matches!(prev.kind, Kind::Permission | Kind::Question)) {
+        return;
+    }
+    let Some(tail) = read_tail(transcript, TRANSCRIPT_TAIL_BYTES) else { return };
+    if let Some(next) = last_interrupt_ms(&tail).and_then(|at| after_interrupt(&prev, at)) {
+        let _ = write_activity(&dir, &next);
+    }
+}
+
+/// Derniers `max` octets d'un fichier, sans la première ligne coupée.
+fn read_tail(path: &Path, max: u64) -> Option<String> {
+    use std::io::{Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let start = len.saturating_sub(max);
+    f.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Some(if start > 0 { text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string()) } else { text })
+}
+
 /// Sous-commande `hook` : lit l'entrée du hook et écrit l'état. Ne doit jamais bloquer
 /// ni faire échouer Claude Code : toute erreur est ignorée (l'appelant sort avec 0).
 pub fn run_hook() {
@@ -554,6 +629,54 @@ mod tests {
         assert_eq!(marks, vec![true, true, true, true, true]);
         // Relance de la conversation : le travail de l'ancien processus est perdu.
         assert_eq!(background_marks(&[("PostToolUse", bg), ("Stop", ""), ("SessionStart", "")]), vec![true, true, false]);
+    }
+
+    #[test]
+    fn reads_interrupt_in_transcript() {
+        // Ligne réelle écrite par Claude Code 2.1 après Échap.
+        let stop = r#"{"parentUuid":"d","isSidechain":false,"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"rowSource":"harness","uuid":"a","timestamp":"2026-12-17T22:16:16.190Z"}"#;
+        let tool = r#"{"type":"user","message":{"role":"user","content":"[Request interrupted by user for tool use]"},"timestamp":"2026-12-17T22:16:17.000Z"}"#;
+        let side = r#"{"type":"user","isSidechain":true,"message":{"role":"user","content":"[Request interrupted by user]"},"timestamp":"2026-12-17T22:16:18.000Z"}"#;
+        let quoted = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]},"timestamp":"2026-12-17T22:16:19.000Z"}"#;
+        let meta = r#"{"type":"mode","mode":"normal"}"#;
+        let at = crate::messages::iso_ms("2026-12-17T22:16:16.190Z").unwrap();
+        assert_eq!(last_interrupt_ms(&format!("{meta}\n{stop}\n{meta}\n")), Some(at));
+        assert_eq!(last_interrupt_ms(&format!("{stop}\n{tool}\n{side}\n{quoted}")), Some(at + 810));
+        assert_eq!(last_interrupt_ms(&format!("{side}\n{quoted}\n{meta}")), None);
+        assert_eq!(last_interrupt_ms("{\"type\":\"user\",\"message\":{\"content\":\"[Request interr"), None);
+    }
+
+    #[test]
+    fn interrupt_ends_the_turn() {
+        let with = |event: &str, extra: &str, at: u64| activity_from_hook(&format!(r#"{{"session_id":"{ID}","hook_event_name":"{event}"{extra}}}"#), at).unwrap();
+        let tool = r#","tool_name":"Bash","tool_input":{"command":"ls"}"#;
+        // En cours, puis interruption : à toi.
+        let next = after_interrupt(&with("PostToolUse", tool, 100), 150).unwrap();
+        assert_eq!((next.state, next.kind, next.event.as_str(), next.at), (State::Waiting, Kind::Turn, "Interrupt", 150));
+        // Permission refusée par Échap : plus d'action requise, plus de demande.
+        let perm = with("PermissionRequest", tool, 100);
+        let next = after_interrupt(&perm, 150).unwrap();
+        assert_eq!((next.kind, next.request), (Kind::Turn, None));
+        // Message envoyé après l'interruption : on garde « en cours ».
+        assert_eq!(after_interrupt(&with("UserPromptSubmit", "", 200), 150), None);
+        // Déjà « à toi », erreur ou terminée : rien à changer.
+        assert_eq!(after_interrupt(&with("Stop", "", 100), 150), None);
+        assert_eq!(after_interrupt(&with("StopFailure", r#","error":"x""#, 100), 150), None);
+        assert_eq!(after_interrupt(&with("SessionEnd", "", 100), 150), None);
+        // Travail en arrière-plan lancé pendant le tour : la marque reste.
+        let bg = with("PostToolUse", r#","tool_name":"Bash","tool_input":{"command":"x","run_in_background":true}"#, 100);
+        assert!(after_interrupt(&bg, 150).unwrap().background);
+    }
+
+    #[test]
+    fn reads_transcript_tail() {
+        let dir = std::env::temp_dir().join(format!("cm-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("t.jsonl");
+        std::fs::write(&f, "première ligne longue\nb\nc\n").unwrap();
+        assert_eq!(read_tail(&f, 1000).as_deref(), Some("première ligne longue\nb\nc\n"));
+        assert_eq!(read_tail(&f, 5).as_deref(), Some("b\nc\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
