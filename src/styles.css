@@ -1311,6 +1311,11 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-spec-head { width: 100%; border: none; background: none; color: var(--text-muted); font: inherit; text-align: left; padding: 7px 12px; }
 .chantier-spec-head .chantier-lot-title { font-weight: 500; font-size: 13px; }
 .chantier-spec-head:hover { color: var(--text); }
+.chantier-notice { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; }
+.chantier-notice-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chantier-notice-row > .btn { margin-left: auto; }
+.chantier-notice-icon { color: var(--activity-action); flex-shrink: 0; }
+.chantier-notice-tickets { display: flex; gap: 8px; flex-wrap: wrap; }
 .chantier-strays { margin-top: 18px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .chantier-strays-title { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin-bottom: 4px; }
 .chantier-strays-title .count { font-weight: 500; margin-left: 4px; padding: 0 6px; border-radius: 8px; background: var(--bg-hover); }

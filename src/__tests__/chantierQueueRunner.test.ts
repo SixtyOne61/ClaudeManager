@@ -235,6 +235,30 @@ describe("review avant le commit", () => {
   });
 });
 
+describe("fin de tour sans done", () => {
+  async function turnEndsWith(ticket: Ticket) {
+    let q: TicketQueue = reduce(addLot(newQueue(null), lot("ready-for-agent")), { type: "start" });
+    q = reduce(q, { type: "launched", ticket: P(1), sessionId: "s1" });
+    updateQueue(key, () => q);
+    api.chantierRead.mockResolvedValue([{ ...lot("ready-for-agent"), tickets: [ticket, tk(2, "ready-for-agent")] }]);
+    activity.current.set("s1", turn("s1"));
+    activity.listener?.("s1", null, turn("s1"));
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+
+  it("statut connu mais pas done : pause « pas passé à done »", async () => {
+    await turnEndsWith(tk(1, "claimed"));
+    expect(getQueue(key)?.status).toEqual({ kind: "paused", reason: { code: "notDone", ticket: 1 } });
+  });
+
+  it("statut illisible : pause qui cite la valeur brute, rien n'est commité", async () => {
+    const status = "done · Depends on: nothing";
+    await turnEndsWith({ ...tk(1, status), unknownStatus: true, group: "todo" });
+    expect(getQueue(key)?.status).toEqual({ kind: "paused", reason: { code: "unreadableStatus", ticket: 1, status } });
+    expect(api.vcsCommit).not.toHaveBeenCalled();
+  });
+});
+
 describe("limite d'utilisation pendant la review", () => {
   const limited = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "error", event: "StopFailure", detail: "rate_limit", at: 0 });
   const working = (id: string): Activity => ({ sessionId: id, state: "running", kind: "prompt", event: "UserPromptSubmit", at: 0 });

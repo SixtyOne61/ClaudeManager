@@ -32,7 +32,7 @@ describe("modèle du premier message", () => {
   });
   it("modèle par défaut de la spec", () => {
     expect(fillTemplate(DEFAULT_TEMPLATE, templateVars(lot, ticket))).toBe(
-      "Traite le ticket `.scratch/chantier/issues/04-lancer-un-ticket.md` (spec : `.scratch/chantier/spec.md`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini.",
+      "Traite le ticket `.scratch/chantier/issues/04-lancer-un-ticket.md` (spec : `.scratch/chantier/spec.md`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini (cette ligne ne contient que la valeur).",
     );
   });
   it("réglage : modèle personnalisé, retour au défaut", () => {

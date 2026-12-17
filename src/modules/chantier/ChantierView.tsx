@@ -25,8 +25,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { ArrowLeft, Ban, FolderX, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListOrdered, ListPlus, MessageSquare, Play } from "lucide-react";
-import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket } from "../../api";
+import { ArrowLeft, Ban, FolderX, TriangleAlert, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListOrdered, ListPlus, MessageSquare, Play } from "lucide-react";
+import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket, type TicketConvention } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
 import { confirmWarning } from "../../confirm";
@@ -75,6 +75,8 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   const [lots, setLots] = useState<Lot[] | null>(null);
   // Dossiers de `.scratch/` qui ne sont pas des lots.
   const [strays, setStrays] = useState<Stray[]>([]);
+  // Convention d'en-tête des tickets dans le projet (ADR 0011) ; null : inconnue.
+  const [convention, setConvention] = useState<TicketConvention | null>(null);
   // Lots dépliés ou repliés à la main (par dossier) ; sinon, seuls les lots terminés sont repliés.
   const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   // Groupes de tickets dépliés ou repliés à la main, par « dossier du lot + groupe ».
@@ -92,6 +94,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
       if (!path) {
         setLots([]);
         setStrays([]);
+        setConvention(null);
         return;
       }
       api
@@ -106,6 +109,10 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         .chantierStrays(path)
         .then((st) => alive() && setStrays(st))
         .catch(() => {});
+      api
+        .chantierConventionCheck(path)
+        .then((c) => alive() && setConvention(c))
+        .catch(() => {});
     },
     [path],
   );
@@ -113,6 +120,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   useEffect(() => {
     setLots(null);
     setStrays([]);
+    setConvention(null);
     setToggled(new Map());
     setGroupToggled(new Map());
     let alive = true;
@@ -174,6 +182,23 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
     }
   };
 
+  // Tickets dont la ligne `Status:` n'est pas comprise : jamais vus comme finis (la file s'arrête).
+  const unreadable = useMemo(() => (lots ?? []).flatMap((l) => l.tickets.filter((tk) => tk.unknownStatus)), [lots]);
+  const [installing, setInstalling] = useState(false);
+  const installConvention = async () => {
+    if (!path) return;
+    setInstalling(true);
+    try {
+      const done = await api.chantierConventionInstall(path);
+      if (done.vcs.error) onError(done.vcs.error);
+      setConvention(await api.chantierConventionCheck(path));
+    } catch (e) {
+      onError(e);
+    } finally {
+      setInstalling(false);
+    }
+  };
+
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
 
   const queue = useQueue(project.key);
@@ -221,6 +246,9 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         </div>
       </header>
       <div className="session-list chantier-body">
+        {((convention && convention.state !== "current") || unreadable.length > 0) && (
+          <ConventionNotice convention={convention} unreadable={unreadable} installing={installing} onInstall={() => void installConvention()} onOpenFile={openFile} />
+        )}
         {queue && queue.items.length > 0 && (
           <QueuePanel
             projectKey={project.key}
@@ -312,6 +340,52 @@ interface LotProps {
 }
 
 /** Dossiers sans spec ni ticket, à mettre à la Corbeille. */
+/**
+ * Convention d'en-tête des tickets absente ou ancienne (ADR 0011), et tickets au statut illisible :
+ * sans format commun, un ticket fini peut ne pas être reconnu et arrêter la file.
+ */
+function ConventionNotice({
+  convention,
+  unreadable,
+  installing,
+  onInstall,
+  onOpenFile,
+}: {
+  convention: TicketConvention | null;
+  unreadable: Ticket[];
+  installing: boolean;
+  onInstall: () => void;
+  onOpenFile: (rel: string) => void;
+}) {
+  const missing = convention && convention.state !== "current" ? convention : null;
+  return (
+    <section className="chantier-notice">
+      {missing && (
+        <div className="chantier-notice-row">
+          <TriangleAlert size={14} className="chantier-notice-icon" aria-hidden />
+          <span>{missing.state === "missing" ? t("chantier.convention.missing") : t("chantier.convention.outdated", { path: missing.path })}</span>
+          <button className="btn small" disabled={installing} onClick={onInstall} title={t("chantier.convention.installHint")}>
+            {missing.state === "missing" ? t("chantier.convention.install", { path: missing.path }) : t("chantier.convention.update")}
+          </button>
+        </div>
+      )}
+      {unreadable.length > 0 && (
+        <div className="chantier-notice-row">
+          <TriangleAlert size={14} className="chantier-notice-icon" aria-hidden />
+          <span>{t("chantier.convention.unreadable", { count: unreadable.length })}</span>
+          <span className="chantier-notice-tickets">
+            {unreadable.map((tk) => (
+              <button key={tk.path} className="link-btn" title={`Status: ${tk.status ?? ""}`} onClick={() => onOpenFile(tk.path)}>
+                {tk.path.split("/").pop()}
+              </button>
+            ))}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function StrayList({ strays, onTrash }: { strays: Stray[]; onTrash: (stray: Stray) => void }) {
   return (
     <section className="chantier-strays">

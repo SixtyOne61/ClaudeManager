@@ -10,6 +10,7 @@ Quand on mène une feature ou une phase avec Claude, le travail est découpé en
 
 - **Module** `chantier` (anglais : *Board*), **désactivé par défaut**, isolé comme Review et Skills (`src/modules/chantier/`, réglages dans `Config::modules.chantier`).
 - **L'app n'écrit jamais dans `.scratch`.** C'est Claude qui change `Status:` (sur consigne du prompt de lancement). L'app lit, surveille et rafraîchit.
+- **Convention d'en-tête** (ADR 0011) : tant que le projet n'a pas le bloc de convention de Claude Manager (dans `docs/agents/issue-tracker.md`, sinon `CLAUDE.md`), la vue propose « Installer » ; elle signale aussi les tickets au statut illisible.
 - **Détection automatique** : un projet a un chantier s'il contient un dossier `.scratch/` avec au moins un sous-dossier. Rien à configurer.
 - On ne lit **que** `.scratch/*/`. Pas de `ROADMAP.md`, pas de `docs/spikes/` (texte libre propre à un projet).
 
@@ -53,7 +54,7 @@ Un ticket est **bloqué** si un des tickets qu'il cite n'est pas *Fait* (ni `won
 ## Lancer un ticket
 
 - **Lancer** : nouvelle conversation dans le projet, réglages par défaut du projet (même chemin que « Nouvelle conversation », comme les futurs prompts), premier message tiré d'un **modèle** modifiable dans les réglages du module. Variables : `{ticket}` (chemin relatif du ticket), `{spec}` (chemin relatif de la spec), `{title}`, `{lot}`. Modèle par défaut :
-  > Traite le ticket `{ticket}` (spec : `{spec}`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini.
+  > Traite le ticket `{ticket}` (spec : `{spec}`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini (cette ligne ne contient que la valeur).
 - Ticket **bloqué** : confirmation avant de lancer (« Ce ticket est bloqué par 02, 03. Lancer quand même ? »).
 - Menu **▾** : « Lancer dans un worktree », « Mettre en futur prompt » (ajoute le texte aux futurs prompts du projet ; le lien ticket ↔ conversation est créé quand ce futur prompt est lancé).
 - La conversation prend le **nom du ticket** (« 04 Advisor… »).

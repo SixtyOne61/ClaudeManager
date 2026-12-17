@@ -13,6 +13,7 @@ mod archive_purge;
 mod actions;
 mod attachments;
 mod chantier;
+mod chantier_convention;
 mod chantier_queue;
 mod chantier_watch;
 mod commands_list;
@@ -854,6 +855,23 @@ fn chantier_trash_stray(state: State<AppState>, project: String, dir: String) ->
     actions::to_trash(&[path])
 }
 
+/// Convention d'en-tête des tickets dans le projet `project` (ADR 0011). `None` : module
+/// Chantier désactivé.
+#[tauri::command(async)]
+fn chantier_convention_check(state: State<AppState>, project: String) -> Option<chantier_convention::Convention> {
+    chantier_on(&state).then(|| chantier_convention::check(Path::new(&project)))
+}
+
+/// Installe ou met à jour la convention d'en-tête des tickets dans `project` (ADR 0011) ; en
+/// p4, fichier ouvert dans la changelist par défaut.
+#[tauri::command(async)]
+fn chantier_convention_install(app: AppHandle, project: String) -> Result<chantier_convention::Installed, String> {
+    let dir = Path::new(&project);
+    let repo = review::commands::p4_repo(&app, dir);
+    let p4 = repo.as_ref().map(review::agents::RepoP4);
+    chantier_convention::install(dir, p4.as_ref().map(|p| p as &dyn review::agents::P4))
+}
+
 /// Parmi les dossiers de projet `projects`, ceux qui ont un chantier (voir chantier.rs). Liste
 /// vide si le module Chantier est désactivé.
 #[tauri::command(async)]
@@ -1369,6 +1387,8 @@ pub fn run() {
             chantier_read,
             chantier_strays,
             chantier_trash_stray,
+            chantier_convention_check,
+            chantier_convention_install,
             chantier_projects,
             chantier_open,
             chantier_watch,

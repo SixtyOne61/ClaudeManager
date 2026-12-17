@@ -35,6 +35,8 @@ export type QueueReason =
   | { code: "blocked"; ticket: number; by: number[] }
   | { code: "missing"; ticket: number }
   | { code: "notDone"; ticket: number }
+  /** Fin de tour, ligne `Status:` non comprise (ADR 0011) : `status`, sa valeur brute. */
+  | { code: "unreadableStatus"; ticket: number; status: string }
   | { code: "waitingUser"; ticket: number }
   | { code: "turnError"; ticket: number }
   | { code: "closed"; ticket: number }
@@ -335,6 +337,7 @@ export const waitsForUser = (s: QueueStatus) =>
     s.reason.code === "limit" ||
     s.reason.code === "limitMenu" ||
     s.reason.code === "notDone" ||
+    s.reason.code === "unreadableStatus" ||
     s.reason.code === "reviewWaitingUser");
 
 export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {

@@ -22,7 +22,7 @@ export function setChantierEnabled(cfg: Config, enabled: boolean): Config {
  * textes envoyés aux conversations, il ne passe pas par la traduction.
  */
 export const DEFAULT_TEMPLATE =
-  "Traite le ticket `{ticket}` (spec : `{spec}`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini.";
+  "Traite le ticket `{ticket}` (spec : `{spec}`). Passe sa ligne `Status:` à `claimed` en commençant et à `done` quand il est fini (cette ligne ne contient que la valeur).";
 
 /** Modèle du premier message d'un ticket lancé : celui des réglages, sinon le modèle par défaut. */
 export function chantierTemplate(cfg: Config | null): string {

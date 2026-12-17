@@ -461,6 +461,13 @@ export interface Stray {
   files: string[];
 }
 
+/** Convention d'en-tête des tickets dans le projet (ADR 0011, voir src-tauri/src/chantier_convention.rs). */
+export interface TicketConvention {
+  /** Fichier où elle est (ou serait) écrite, relatif au projet. */
+  path: string;
+  state: "missing" | "outdated" | "current";
+}
+
 /** Ticket du Chantier : `.scratch/<lot>/issues/NN-<slug>.md` (voir src-tauri/src/chantier.rs). */
 export interface Ticket {
   number: number;
@@ -888,6 +895,10 @@ export const api = {
   chantierStrays: (project: string) => invoke<Stray[]>("chantier_strays", { project }),
   /** Met à la Corbeille un dossier du `.scratch/` qui n'est pas un lot. */
   chantierTrashStray: (project: string, dir: string) => invoke<void>("chantier_trash_stray", { project, dir }),
+  /** Convention d'en-tête des tickets dans le projet ; null : module désactivé. */
+  chantierConventionCheck: (project: string) => invoke<TicketConvention | null>("chantier_convention_check", { project }),
+  /** Installe ou met à jour la convention (p4 : fichier ouvert dans la changelist par défaut). */
+  chantierConventionInstall: (project: string) => invoke<{ path: string; vcs: ReviewerAgentVcs }>("chantier_convention_install", { project }),
   /** Parmi ces dossiers de projet, ceux qui ont un chantier ; liste vide : module désactivé. */
   chantierProjects: (projects: string[]) => invoke<string[]>("chantier_projects", { projects }),
   /** Ouvre un fichier du chantier (spec ou ticket, chemin relatif au projet) avec l'application par défaut. */

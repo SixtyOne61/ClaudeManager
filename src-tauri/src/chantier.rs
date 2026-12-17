@@ -5,7 +5,8 @@
 //! `Status:`. Seule exception, à la demande : un dossier qui n'est pas un lot (ni spec ni
 //! ticket, voir [`strays`]) peut être mis à la Corbeille depuis la vue. Chaque sous-dossier est un **lot** (une phase si son nom commence par `phase-`,
 //! sinon une feature) ; ses tickets sont les fichiers `issues/NN-*.md`. Seules les lignes
-//! d'en-tête d'un ticket (avant le premier `## `) sont lues : `Status:` et `Blocked by:`.
+//! d'en-tête d'un ticket (avant le premier `## `) sont lues : `Status:` et `Blocked by:` (ou
+//! `Depends on:`), une par ligne ou plusieurs sur la même ligne séparées par `·`.
 //!
 //! Lien ticket ↔ conversation (`ProjectBoard::conversations`) : ajouté par l'interface quand
 //! une conversation est lancée pour un ticket (src/modules/chantier/links.ts) ; ici, la suite
@@ -326,10 +327,12 @@ fn parse_ticket(number: u32, file: &str, path: String, text: &str) -> Ticket {
         .unwrap_or_else(|| slug_title(file));
     let mut status = None;
     let mut blocked_by = Vec::new();
-    for line in text.lines().take_while(|l| !l.starts_with("## ")) {
-        if let Some(v) = header_value(line, "status") {
+    // Plusieurs champs peuvent partager une ligne, séparés par `·` (`Status: done · Depends on: 02`).
+    let fields = text.lines().take_while(|l| !l.starts_with("## ")).flat_map(|l| l.split('·'));
+    for field in fields {
+        if let Some(v) = header_value(field, "status") {
             status = Some(v.to_string()).filter(|v| !v.is_empty());
-        } else if let Some(v) = header_value(line, "blocked by") {
+        } else if let Some(v) = header_value(field, "blocked by").or_else(|| header_value(field, "depends on")) {
             blocked_by = parse_blocked_by(v);
         }
     }
@@ -590,6 +593,14 @@ mod tests {
         // Seul l'en-tête compte : un `Status:` après le premier `## ` est ignoré.
         let t = parse_ticket(1, "01-t.md", String::new(), "# T\n\n## Notes\n\nStatus: done\n");
         assert_eq!((t.status, t.group), (None, TicketGroup::Todo));
+    }
+
+    #[test]
+    fn header_fields_on_one_line() {
+        let text = "# T\nStatus: done · Depends on: 02, 03 (start) · Spec: ../spec.md\n";
+        let t = parse_ticket(1, "01-t.md", String::new(), text);
+        assert_eq!((t.status.as_deref(), t.group, t.unknown_status), (Some("done"), TicketGroup::Done, false));
+        assert_eq!(t.blocked_by, [2, 3]);
     }
 
     #[test]

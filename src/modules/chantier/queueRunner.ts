@@ -123,6 +123,8 @@ export function reasonText(r: QueueReason): string {
       return t("chantier.queue.reason.missing", { ticket: n(r.ticket) });
     case "notDone":
       return t("chantier.queue.reason.notDone", { ticket: n(r.ticket) });
+    case "unreadableStatus":
+      return t("chantier.queue.reason.unreadableStatus", { ticket: n(r.ticket), status: r.status });
     case "waitingUser":
       return t("chantier.queue.reason.waitingUser", { ticket: n(r.ticket) });
     case "turnError":
@@ -396,6 +398,8 @@ function afterClosedSettle(fn: () => void) {
 async function checkTurn(key: string, it: QueueItem, sessionId: string) {
   const path = host?.projectPath(key);
   if (!path) return;
+  // Statut brut du ticket s'il n'est pas compris (ADR 0011) à la dernière relecture.
+  let unreadable: string | null = null;
   for (let i = 0; i < TURN_READS; i++) {
     if (i > 0) await sleep(TURN_SETTLE_MS);
     const a = getActivity(sessionId);
@@ -407,11 +411,14 @@ async function checkTurn(key: string, it: QueueItem, sessionId: string) {
       if (stillRunning(key, it.ticket, sessionId)) await ticketSucceeded(key, it);
       return;
     }
+    unreadable = tk?.unknownStatus ? (tk.status ?? "") : null;
   }
   // Pas un échec définitif : un tour peut finir avant le ticket (Claude attend une tâche de fond
   // qui le relancera, sans hook « message envoyé »). La file attend : la conversation qui
   // retravaille la relance, et sa prochaine fin de tour relit le ticket.
-  if (stillRunning(key, it.ticket, sessionId)) dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "notDone", ticket: it.number } });
+  if (!stillRunning(key, it.ticket, sessionId)) return;
+  const reason: QueueReason = unreadable !== null ? { code: "unreadableStatus", ticket: it.number, status: unreadable } : { code: "notDone", ticket: it.number };
+  dispatch(key, { type: "needsUser", ticket: it.ticket, reason });
 }
 
 async function rateLimited(key: string, it: QueueItem) {

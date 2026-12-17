@@ -195,7 +195,7 @@ pub mod commands {
     /// Workspace p4 du dossier `path` (préférences du projet de ce dossier comprises), sinon
     /// `None` : en git ou sans gestion de versions, un fichier d'agent est seulement écrit.
     /// Dossier absent (`.claude/agents` à créer) : son premier parent existant.
-    fn p4_repo(app: &AppHandle, path: &std::path::Path) -> Option<vcs::Repo> {
+    pub(crate) fn p4_repo(app: &AppHandle, path: &std::path::Path) -> Option<vcs::Repo> {
         let dir = std::iter::successors(Some(path), |d| d.parent()).find(|d| d.is_dir())?;
         let repo = vcs::commands::repo(app, &dir.to_string_lossy());
         (repo.kind == Kind::P4).then_some(repo)

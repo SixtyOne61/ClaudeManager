@@ -54,8 +54,8 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
   const current = runningItem(queue);
   const pending = queue.items.some((it) => it.state === "waiting" || it.state === "failed");
   const userTurn = waitsForUser(status);
-  // Fin de tour sans `done` : « Reprendre » relit le ticket (fini à la main entre-temps).
-  const recheck = status.kind === "paused" && status.reason.code === "notDone";
+  // Fin de tour sans `done` (ou statut illisible) : « Reprendre » relit le ticket (fini ou corrigé à la main entre-temps).
+  const recheck = status.kind === "paused" && (status.reason.code === "notDone" || status.reason.code === "unreadableStatus");
   const canStart = !active && (!userTurn || recheck) && (pending || !!current);
 
   const start = async () => {
