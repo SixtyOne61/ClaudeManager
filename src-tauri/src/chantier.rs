@@ -44,6 +44,8 @@ pub struct QueueOptions {
     pub skip_human: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_after_limit: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_by_step: Option<bool>,
     /// Review avant le commit ; absente : aucune.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<QueueReview>,

@@ -185,6 +185,28 @@ describe("pause, arrêt, attente de l'utilisateur", () => {
     expect(q.items[0].state).toBe("done");
   });
 
+  it("pas à pas : pause après chaque ticket réussi, Reprendre lance le suivant, pas de pause après le dernier", () => {
+    let q = reduce(reduce(reduce(addLot(newQueue({ stepByStep: true }), lot), { type: "start" }), { type: "launched", ticket: P(1), sessionId: "s1" }), {
+      type: "ticketDone",
+      ticket: P(1),
+      commit: "abc123",
+    });
+    expect(q.status).toEqual({ kind: "paused", reason: { code: "step", ticket: 1 } });
+    expect(waitsForUser(q.status)).toBe(false);
+    q = reduce(q, { type: "start" });
+    expect(q.status.kind).toBe("running");
+    expect(nextStep(q, [lot])).toMatchObject({ kind: "launch", index: 1 });
+    q = reduce(reduce(q, { type: "launched", ticket: P(2), sessionId: "s2" }), { type: "ticketDone", ticket: P(2) });
+    expect(q.status.kind).toBe("running");
+    expect(nextStep(q, [lot])).toEqual({ kind: "finish" });
+  });
+
+  it("pas à pas : Arrêter demandé l'emporte, un échec arrête toujours", () => {
+    const step = () => reduce(reduce(addLot(newQueue({ stepByStep: true }), lot), { type: "start" }), { type: "launched", ticket: P(1), sessionId: "s1" });
+    expect(reduce(reduce(step(), { type: "stop" }), { type: "ticketDone", ticket: P(1) }).status).toEqual({ kind: "stopped", reason: { code: "user" } });
+    expect(reduce(step(), { type: "ticketFailed", ticket: P(1), reason: { code: "notDone", ticket: 1 } }).status.kind).toBe("stopped");
+  });
+
   it("Annuler : la file continue après le ticket", () => {
     let q = reduce(reduce(running(), { type: "stop" }), { type: "keepGoing" });
     expect(q.then).toBeNull();

@@ -34,6 +34,7 @@ Réglées dans le bloc File, retenues avec elle. Valeurs par défaut reprises de
 | **Un commit par ticket** | oui | Après chaque ticket réussi, l'app commit tout le travail (git). Masquée hors git. |
 | **Ignorer les tickets `ready-for-human`** | oui | Ils ne sont pas ajoutés par « Mettre le lot en file » ; un ticket qui le devient avant son tour est **sauté** (marqué « Ignoré »). |
 | **Reprendre après la limite d'utilisation** | oui | Voir « Limite d'utilisation ». Sinon, la file se met en pause. |
+| **Pas à pas** | non | Après chaque ticket réussi (commit et review compris), la file passe **En pause** (« pas à pas : le ticket 04 est fini »), avec notification système, au lieu de lancer le suivant. « Reprendre » lance le suivant. Pas de pause après le dernier ticket (la file se termine), ni sur un ticket sauté. Modifiable pendant que la file tourne. |
 | **Review avant le commit** | Aucune | Voir « Review avant le commit ». Proposée seulement si le module Review est actif. |
 
 ## Déroulement

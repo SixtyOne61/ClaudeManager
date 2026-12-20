@@ -420,6 +420,8 @@ export interface QueueOptions {
   skipHuman: boolean;
   /** Reprendre la conversation quand la limite d'utilisation est remise à zéro. */
   resumeAfterLimit: boolean;
+  /** Pas à pas : la file se met en pause après chaque ticket réussi (absent : non). */
+  stepByStep?: boolean;
   /**
    * Review avant le commit : null (ou absente) : aucune ; `agent` null : reviewer de base ;
    * sinon nom du reviewer spécialisé. Ignorée sans module Review ni gestion de versions.

@@ -137,6 +137,8 @@ export function reasonText(r: QueueReason): string {
       return t("chantier.queue.reason.launchFailed", { ticket: n(r.ticket), error: r.error });
     case "commitFailed":
       return t("chantier.queue.reason.commitFailed", { ticket: n(r.ticket), error: r.error });
+    case "step":
+      return t("chantier.queue.reason.step", { ticket: n(r.ticket) });
     case "reviewNotApproved":
       return t("chantier.queue.reason.reviewNotApproved", { ticket: n(r.ticket) });
     case "reviewWaitingUser":
@@ -157,7 +159,7 @@ function announce(key: string, before: QueueStatus, after: QueueStatus) {
   if (after.kind === "finished") body = t("chantier.queue.notify.finished");
   else if (after.kind === "stopped" && after.reason.code !== "user") body = t("chantier.queue.notify.stopped", { reason: reasonText(after.reason) });
   else if (after.kind === "waitingLimit") body = t("chantier.queue.notify.waitingLimit", { time: new Date(after.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
-  else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu" || after.reason.code === "reviewNotApproved")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
+  else if (after.kind === "paused" && (after.reason.code === "limit" || after.reason.code === "limitMenu" || after.reason.code === "reviewNotApproved" || after.reason.code === "step")) body = t("chantier.queue.notify.paused", { reason: reasonText(after.reason) });
   if (body) notifySystem(host.config(), t("chantier.queue.notify.title", { project: host.projectName(key) }), body);
 }
 

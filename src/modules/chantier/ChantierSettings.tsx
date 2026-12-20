@@ -65,6 +65,12 @@ export function ChantierSettingsPanel(props: { config: Config; onChange: (change
           {t("chantier.queue.option.resumeAfterLimit")}
         </label>
       </div>
+      <div className="settings-rule">
+        <label className="checkbox">
+          <input type="checkbox" checked={!!defaults.stepByStep} onChange={(e) => onChange((c) => setQueueDefaults(c, { stepByStep: e.target.checked }))} />
+          {t("chantier.queue.option.stepByStep")}
+        </label>
+      </div>
       {reviewEnabled(config) && (
         <div className="settings-rule">
           <ReviewOption cwd={null} value={defaults.review ?? null} onChange={(review) => onChange((c) => setQueueDefaults(c, { review }))} />

@@ -147,6 +147,9 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
           <input type="checkbox" checked={queue.options.resumeAfterLimit} onChange={(e) => setOption({ resumeAfterLimit: e.target.checked })} />{" "}
           {t("chantier.queue.option.resumeAfterLimit")}
         </label>
+        <label title={t("chantier.queue.option.stepByStepHint")}>
+          <input type="checkbox" checked={!!queue.options.stepByStep} onChange={(e) => setOption({ stepByStep: e.target.checked })} /> {t("chantier.queue.option.stepByStep")}
+        </label>
         {reviewOffered(reviewCtx) && (
           <ReviewOption cwd={path} value={queue.options.review ?? null} needsCommit={git && !queue.options.commit} onChange={(review) => setOption({ review })} />
         )}

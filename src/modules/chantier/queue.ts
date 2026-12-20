@@ -32,6 +32,8 @@ export type QueueReason =
   | { code: "user" }
   | { code: "restarted" }
   | { code: "limit" }
+  /** Pas à pas : le ticket est fini, la file attend « Reprendre » pour lancer le suivant. */
+  | { code: "step"; ticket: number }
   | { code: "blocked"; ticket: number; by: number[] }
   | { code: "missing"; ticket: number }
   | { code: "notDone"; ticket: number }
@@ -103,7 +105,7 @@ export interface TicketQueue {
   then?: "pause" | "stop" | null;
 }
 
-export const DEFAULT_QUEUE_OPTIONS: QueueOptions = { commit: true, skipHuman: true, resumeAfterLimit: true, review: null };
+export const DEFAULT_QUEUE_OPTIONS: QueueOptions = { commit: true, skipHuman: true, resumeAfterLimit: true, stepByStep: false, review: null };
 
 /** Statut `ready-for-human` (comparaison sans tenir compte de la casse). */
 const isForHuman = (tk: Ticket) => tk.status?.trim().toLowerCase() === "ready-for-human";
@@ -380,7 +382,13 @@ export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {
     case "ticketDone": {
       const next = setItem(q, ev.ticket, { state: "done", commit: ev.commit, reason: undefined });
       const resumed = waitsForUser(next.status) || next.status.kind === "waitingLimit" ? { ...next, status: { kind: "running" } as QueueStatus } : next;
-      return afterTicket(resumed);
+      const after = afterTicket(resumed);
+      // Pas à pas : pause avant le ticket suivant (s'il en reste un ; sinon la file se termine).
+      const it = after.items.find((x) => x.ticket === ev.ticket);
+      if (after.options.stepByStep && it && after.status.kind === "running" && after.items.some((x) => x.state === "waiting")) {
+        return { ...after, status: { kind: "paused", reason: { code: "step", ticket: it.number } } };
+      }
+      return after;
     }
     case "reviewStarted":
       return setItem(q, ev.ticket, { state: "reviewing", review: { agent: ev.agent, reviewerId: ev.reviewerId, iteration: 1, max: ev.max } });
