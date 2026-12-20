@@ -26,7 +26,7 @@
 // Choix multiple : « 1. [ ] Vitest » / « 2. [✔] Playwright », puis une ligne « Next » ou
 // « Submit ». Écran final : « Review your answers », le rappel des réponses (« ● question »
 // « → réponse »), puis « ❯ 1. Submit answers  2. Cancel » (avant 2.1.3xx, une ligne « Ready to
-// submit your answers? » précédait les boutons). La ligne « Autre réponse » devient un champ de texte quand
+// submit your answers? » précédait les boutons ; depuis 2.1.353, plus aucun titre, les boutons seuls). La ligne « Autre réponse » devient un champ de texte quand
 // le curseur est dessus : on y tape la réponse.
 
 import type { PermissionRequest } from "./permissionPrompt";
@@ -137,6 +137,8 @@ const REVIEW = /submit|review|envoyer|valider/i;
 const SUBMIT = /^(submit|envoyer|valider)/i;
 /** Titre de l'écran final (Claude Code 2.1.3xx n'affiche plus « Ready to submit your answers? »). */
 const REVIEW_TITLE = /review your answers|vérifie[rz]? (vos|tes) réponses/i;
+/** Bouton de l'écran final, reconnu seul (Claude Code 2.1.353 n'affiche plus aucun titre). */
+const SUBMIT_ANSWERS = /^(submit answers|envoyer les réponses|valider les réponses)$/i;
 /** Lignes non numérotées permises entre deux options (descriptions sur plusieurs lignes). */
 const MAX_BETWEEN = 8;
 /** Lignes non vides permises sous la dernière option (pied). */
@@ -217,10 +219,12 @@ export function parseQuestionScreen(screen: string[], questions: AskQuestion[]):
   for (; q >= 0 && lines[q].trim() && !BOX_TOP.test(lines[q]) && !TABS.test(lines[q]) && text.length < MAX_QUESTION_LINES; q--) text.unshift(lines[q].trim());
   const rows: ScreenRow[] = found.map(({ num, label, checked, cursor }) => ({ num, label, checked, cursor }));
   const selected = rows.findIndex((r) => r.cursor);
-  // Écran final de validation : « Submit answers » sous « Review your answers » (ou une phrase
-  // « Ready to submit your answers? » juste au-dessus, dans les versions plus anciennes).
+  // Écran final de validation : le bouton « Submit answers » suffit (2.1.353 : plus de titre) ;
+  // sinon « Review your answers » ou « Ready to submit your answers? » au-dessus (versions plus anciennes).
   const submitRow = rows.findIndex((r) => SUBMIT.test(r.label));
-  const reviewShown = submitRow >= 0 && (REVIEW.test(text.join(" ")) || lines.slice(0, first).some((l) => REVIEW_TITLE.test(l)));
+  const reviewShown =
+    submitRow >= 0 &&
+    (SUBMIT_ANSWERS.test(rows[submitRow].label.trim()) || REVIEW.test(text.join(" ")) || lines.slice(0, first).some((l) => REVIEW_TITLE.test(l)));
   if (text.length === 0) return reviewShown ? { kind: "review", rows, selected, submitRow } : null;
   const shown = text.join(" ");
 

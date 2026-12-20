@@ -176,6 +176,13 @@ describe("parseQuestionScreen", () => {
     expect(parseQuestionScreen(tight, QUESTIONS)).toMatchObject({ kind: "review", submitRow: 0 });
   });
 
+  it("lit l'écran de validation sans aucun titre (Claude Code 2.1.353)", () => {
+    const screen = REVIEW_SCREEN.filter((l) => !l.includes("Ready to submit") && !l.includes("Review your answers"));
+    expect(parseQuestionScreen(screen, QUESTIONS)).toMatchObject({ kind: "review", selected: 0, submitRow: 0 });
+    // Boutons seuls sous les onglets.
+    expect(parseQuestionScreen([RULE, " ←  ☒ Cadre  ☒ Tests  ✔ Submit  →", "", " ❯ 1. Submit answers", "   2. Cancel"], QUESTIONS)).toMatchObject({ kind: "review", submitRow: 0 });
+  });
+
   it("refuse ce qui ne correspond pas à la demande", () => {
     // Options différentes.
     const other = FRAMEWORK_SCREEN.map((l) => l.replace("2. Vue", "2. Angular"));
@@ -250,7 +257,7 @@ interface FakeOpts {
   /** Lectures d'écran vide avant que l'écran de validation s'affiche (redessin lent). */
   slowReview?: number;
   /** Écran de validation : actuel (par défaut), ancien (« Ready to submit… ») ou illisible. */
-  reviewScreen?: "current" | "legacy" | "unreadable";
+  reviewScreen?: "current" | "legacy" | "untitled" | "unreadable";
 }
 
 function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
@@ -281,6 +288,7 @@ function fakeClaude(questions: AskQuestion[], opts: FakeOpts = {}) {
     if (st.tab === questions.length) {
       const buttons = ["Submit answers", "Cancel"].map((l, i) => `${i === st.cursor ? " ❯ " : "   "}${i + 1}. ${l}`);
       if (opts.reviewScreen === "unreadable") return [RULE, tabs, "", " Submit?", ""];
+      if (opts.reviewScreen === "untitled") return [RULE, tabs, "", ...buttons, "", " Enter to select · Esc to cancel"];
       if (opts.reviewScreen === "legacy") return [RULE, tabs, "", " Review your answers", "", " Ready to submit your answers?", "", ...buttons, ""];
       const summary = questions.flatMap((q, i) => [`  ● ${q.question}`, `    → ${(st.answers[i] ?? []).join(", ")}`]);
       return [RULE, tabs, "", " Review your answers", "", ...summary, "", ...buttons, "", " Enter to select · Esc to cancel"];
@@ -392,6 +400,13 @@ describe("driveQuestionAnswers", () => {
 
   it("valide avec l'ancien écran de validation", async () => {
     const fake = fakeClaude(QUESTIONS, { reviewScreen: "legacy" });
+    const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
+    expect(await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast)).toEqual({ ok: true });
+    expect(fake.st.closed).toBe(true);
+  });
+
+  it("valide avec l'écran de validation sans titre (Claude Code 2.1.353)", async () => {
+    const fake = fakeClaude(QUESTIONS, { reviewScreen: "untitled" });
     const answers = [{ choices: [1], other: "" }, { choices: [0], other: "" }];
     expect(await driveQuestionAnswers(io(fake, QUESTIONS), QUESTIONS, answers, fast)).toEqual({ ok: true });
     expect(fake.st.closed).toBe(true);
