@@ -1422,6 +1422,11 @@ export function installDevMock() {
     // File de tickets du Chantier : rien d'enregistré entre deux rechargements.
     if (cmd === "chantier_queues_load") return null;
     if (cmd === "chantier_queues_save" || cmd === "keep_awake") return null;
+    // Notifications système : écrites dans la console.
+    if (cmd === "notify_system") {
+      console.info("[mock] notification système :", a.title, "—", a.body);
+      return false;
+    }
     if (cmd === "vcs_commit") return "abc1234";
     if (cmd === "usage_report") return fakeUsageReport(a);
     if (cmd === "suggestions_list") return fakeSuggestions();
@@ -1738,21 +1743,5 @@ export function installDevMock() {
         return null;
     }
   }, { shouldMockEvents: true }); // `listen`/`emit` simulés : le faux terminal émet ses évènements.
-  mockNotifications();
   startDemoActivity();
-}
-
-/**
- * Notifications système simulées : `@tauri-apps/plugin-notification` passe par
- * `window.Notification`, que Tauri remplace ; dans le navigateur, on l'écrit dans la console.
- */
-function mockNotifications() {
-  class FakeNotification {
-    static permission: NotificationPermission = "granted";
-    static requestPermission = async (): Promise<NotificationPermission> => "granted";
-    constructor(title: string, options?: NotificationOptions) {
-      console.info("[mock] notification système :", title, "—", options?.body ?? "");
-    }
-  }
-  Object.defineProperty(window, "Notification", { value: FakeNotification, configurable: true, writable: true });
 }

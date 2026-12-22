@@ -29,17 +29,19 @@ dirs = "7.0.0"
 tauri-plugin-updater = "2"
 portable-pty = "0.9.0"
 tauri-plugin-opener = "2"
-# Notifications système (src/notify.ts), désactivables dans les réglages.
+# Notifications système hors Windows (system_notify.rs), désactivables dans les réglages.
 tauri-plugin-notification = "2"
 # Diff dans l'éditeur Unreal ouvert (vcs/unreal.rs) : socket multicast partagée (SO_REUSEADDR).
 socket2 = "0.6"
-# Instance unique : une seconde ouverture (clic sur une notification, raccourci) ramène la
+# Instance unique : une seconde ouverture (raccourci, menu Démarrer) ramène la
 # fenêtre ouverte au lieu d'en lancer une autre (lib.rs, `on_second_instance`).
 tauri-plugin-single-instance = "2"
 # Menu `@…` de la zone de saisie : parcours du dossier qui respecte .gitignore (files_list.rs).
 ignore = "0.4"
 
 [target.'cfg(windows)'.dependencies]
+# Notifications système avec retour du clic (system_notify.rs).
+tauri-winrt-notification = "0.8"
 # Sous-commande `statusline` : sortie standard non héritée par la ligne d'état de l'utilisateur.
 # `Win32_System_Power` : ordinateur tenu éveillé pendant une file de tickets (chantier_queue.rs).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power"] }

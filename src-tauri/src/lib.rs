@@ -45,6 +45,7 @@ mod shared_rules;
 mod skills;
 mod subagents;
 mod suggestions;
+mod system_notify;
 mod ui_error;
 mod usage;
 mod vcs;
@@ -1270,15 +1271,10 @@ mod tests {
     }
 }
 
-/// Seconde ouverture de l'app (clic sur une notification qui relance l'exécutable, raccourci,
-/// menu Démarrer) : elle se termine (plugin `single-instance`) et la fenêtre déjà ouverte
-/// revient au premier plan, restaurée si elle était réduite. Ce retour du focus est aussi ce
-/// qui fait afficher l'onglet signalé par une notification (src/notify.ts).
+/// Seconde ouverture de l'app (raccourci, menu Démarrer) : elle se termine (plugin
+/// `single-instance`) et la fenêtre déjà ouverte revient au premier plan.
 fn on_second_instance(app: &AppHandle, _argv: Vec<String>, _cwd: String) {
-    let Some(win) = app.get_webview_window("main") else { return };
-    let _ = win.unminimize();
-    let _ = win.show();
-    let _ = win.set_focus();
+    system_notify::focus_main_window(app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1445,6 +1441,7 @@ pub fn run() {
             chantier_queues_load,
             chantier_queues_save,
             keep_awake,
+            system_notify::notify_system,
             vcs::commands::vcs_files,
             vcs::commands::vcs_pending_changelists,
             vcs::commands::vcs_out_of_changelist,

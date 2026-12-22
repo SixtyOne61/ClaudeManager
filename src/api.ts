@@ -914,6 +914,8 @@ export const api = {
   chantierQueuesSave: (queues: unknown) => invoke<void>("chantier_queues_save", { queues }),
   /** Tient l'ordinateur éveillé tant qu'une file de tickets tourne, ou le relâche. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
+  /** Notification système ; `true` : un clic dessus émettra `system-notification-clicked` (Windows). */
+  notifySystem: (title: string, body: string, sessionId: string | null) => invoke<boolean>("notify_system", { title, body, sessionId }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.
   /** Crée un hub vide, placé en dernier. */
   hubCreate: (name: string, color: string | null) => invoke<HubCreated>("hub_create", { name, color }),
