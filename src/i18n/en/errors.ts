@@ -54,6 +54,8 @@ export default {
   "error.pty.claudeLaunchFailed": "Couldn't launch claude: {detail}",
   "error.pty.commandLaunchFailed": "Couldn't launch the command: {detail}",
   "error.pty.notOpen": "This terminal is not open.",
+  "error.auth.failed": "The \"claude auth\" command failed.\n{detail}",
+  "error.auth.unreadable": "Could not read the account status returned by Claude Code.\n{detail}",
   "error.run.bashMissing": "Git Bash can't be found: install Git for Windows (git-scm.com) to run bash commands, or ask Claude for the PowerShell version.",
   "error.run.cmdNotWindows": "cmd commands only run on Windows: ask Claude for the bash version.",
   "error.run.pwshMissing": "PowerShell (pwsh) can't be found: install it to run this block, or ask Claude for the bash version.",

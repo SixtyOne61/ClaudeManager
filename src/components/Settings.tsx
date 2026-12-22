@@ -26,6 +26,7 @@ import { NumberSetting } from "./NumberSetting";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
+import { AccountSettings } from "./Account";
 import { t, type MessageKey } from "../i18n";
 import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
 import { notificationSettings } from "../notifications";
@@ -37,6 +38,7 @@ const BASE_TABS = [
   { id: "suggestions", labelKey: "settings.tab.suggestions" },
   { id: "handoff", labelKey: "settings.tab.handoff" },
   { id: "language", labelKey: "settings.tab.language" },
+  { id: "account", labelKey: "settings.tab.account" },
   { id: "modules", labelKey: "settings.tab.modules" },
 ] as const;
 export type SettingsTab = (typeof BASE_TABS)[number]["id"] | ModuleId;
@@ -268,6 +270,7 @@ export function SettingsDialog(props: {
         })}
       </>
     ),
+    account: <AccountSettings />,
     handoff: (
       <>
         <h3 className="settings-heading">{t("settings.tab.handoff")}</h3>

@@ -17,6 +17,7 @@ import skills from "./fr/skills";
 import review from "./fr/review";
 import chantier from "./fr/chantier";
 import pendingPrompts from "./fr/pendingPrompts";
+import account from "./fr/account";
 import errors from "./fr/errors";
 
 export const FR = {
@@ -35,6 +36,7 @@ export const FR = {
   ...review,
   ...chantier,
   ...pendingPrompts,
+  ...account,
   ...errors,
 } as const;
 

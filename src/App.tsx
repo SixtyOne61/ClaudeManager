@@ -86,6 +86,8 @@ import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
 import { confirmWarning } from "./confirm";
+import { currentAccount, logout, openLogin, refreshAccount } from "./account";
+import { LoginHost } from "./components/Account";
 import { invalidateScans, rescan, useScan } from "./scanStore";
 import { getConfig, setConfig, updateConfig as saveConfigChange, useConfig } from "./configStore";
 import { useStable } from "./useStable";
@@ -261,6 +263,9 @@ export default function App() {
 
   // Fermeture de l'app alors qu'un terminal tourne : le backend suspend la fermeture
   // et demande confirmation ici.
+  // Compte Anthropic : lu au démarrage (bandeau « Non connecté » de la barre latérale).
+  useEffect(() => void refreshAccount(), []);
+
   useEffect(() => {
     const unlisten = listen("pty-close-requested", async () => {
       // Comme pour un onglet : on ne demande que si quitter interromprait un agent au travail
@@ -1435,6 +1440,9 @@ export default function App() {
           ]
         : []),
       action("settings", t("sidebar.header.settings"), openSettings),
+      currentAccount()?.loggedIn
+        ? action("logout", t("account.palette.logout"), () => void logout())
+        : action("login", t("account.palette.login"), openLogin),
       action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
       action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
       ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
@@ -1792,6 +1800,7 @@ export default function App() {
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
       {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
+      <LoginHost />
       <Toasts />
     </div>
     </ShowThinkingContext.Provider>

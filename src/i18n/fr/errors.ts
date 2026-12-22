@@ -54,6 +54,8 @@ export default {
   "error.pty.claudeLaunchFailed": "Lancement de claude impossible : {detail}",
   "error.pty.commandLaunchFailed": "Lancement de la commande impossible : {detail}",
   "error.pty.notOpen": "Ce terminal n'est pas ouvert.",
+  "error.auth.failed": "La commande « claude auth » a échoué.\n{detail}",
+  "error.auth.unreadable": "Impossible de lire l'état du compte renvoyé par Claude Code.\n{detail}",
   "error.run.bashMissing": "Git Bash est introuvable : installez Git pour Windows (git-scm.com) pour exécuter les commandes bash, ou demandez à Claude la version PowerShell.",
   "error.run.cmdNotWindows": "Les commandes cmd ne s'exécutent que sous Windows : demandez à Claude la version bash.",
   "error.run.pwshMissing": "PowerShell (pwsh) est introuvable : installez-le pour exécuter ce bloc, ou demandez à Claude la version bash.",

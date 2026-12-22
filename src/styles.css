@@ -1403,3 +1403,38 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-queue-row-actions { margin-left: auto; flex: none; display: inline-flex; gap: 2px; opacity: 0; }
 .chantier-queue-item:hover .chantier-queue-row-actions, .chantier-queue-row-actions:focus-within { opacity: 1; }
 .chantier-in-queue { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); }
+
+/* Compte Anthropic (src/components/Account.tsx) */
+.account-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev-2); padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+.account-state { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.account-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.account-state.in::before { background: var(--activity-running); }
+.account-state.out::before { background: var(--activity-action); }
+.account-row { display: flex; gap: 12px; font-size: 12.5px; }
+.account-row > span:first-child { width: 100px; color: var(--text-muted); }
+.account-error { margin-bottom: 10px; font-size: 12px; color: var(--danger); white-space: pre-wrap; }
+.settings-inline-actions.account-actions { justify-content: flex-start; gap: 8px; }
+.signed-out-banner {
+  display: flex; align-items: center; gap: 6px; width: 100%; margin: 4px 0; padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--activity-action) 50%, transparent); border-radius: 6px;
+  background: color-mix(in srgb, var(--activity-action) 12%, transparent); color: var(--text); font-size: 12.5px; cursor: pointer; text-align: left;
+}
+.signed-out-banner:hover { background: color-mix(in srgb, var(--activity-action) 20%, transparent); }
+.signed-out-banner svg { color: var(--activity-action); flex: none; }
+.modal.login-modal { width: 560px; }
+.login-methods { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.login-method { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.login-method.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.login-method input { margin-top: 3px; accent-color: var(--accent); }
+.login-method > span { display: flex; flex-direction: column; gap: 2px; }
+.login-method small { color: var(--text-muted); font-size: 11.5px; }
+.login-link { display: flex; gap: 8px; margin-bottom: 14px; }
+.login-link .btn, .login-toggle { display: inline-flex; align-items: center; gap: 5px; }
+.login-code { display: flex; align-items: flex-end; gap: 8px; }
+.login-code .field { flex: 1; margin-bottom: 0; }
+.login-code .btn { margin-bottom: 22px; }
+.login-done { color: var(--activity-running); }
+.login-failed { color: var(--danger); white-space: pre-wrap; }
+.login-terminal { height: 240px; margin-top: 10px; padding: 4px 0 0 6px; border: 1px solid var(--border); border-radius: 6px; background: #0b0d11; overflow: hidden; }
+.login-terminal.hidden { position: absolute; left: -10000px; top: 0; width: 600px; visibility: hidden; }
+.login-modal .modal-actions .login-toggle { margin-right: auto; }

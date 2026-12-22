@@ -57,6 +57,7 @@ import { ColorPicker } from "./ColorPicker";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { UpdateButton } from "./UpdateButton";
 import { UsageLimits } from "./UsageLimits";
+import { SignedOutBanner } from "./Account";
 import { ActivityCounts, ActivityDot } from "./Activity";
 import { countActivities, useActivities, type ActivityCount } from "../activity";
 import { hasSuggestion, useSuggestions } from "../suggestions";
@@ -488,6 +489,7 @@ function SidebarImpl(props: Props) {
             <Search size={15} /> {t("sidebar.footer.searchAll")}
           </button>
         )}
+        <SignedOutBanner />
         <UsageLimits />
         <button
           className={"nav-item small" + (props.selection?.kind === "usage" && !props.searchActive ? " selected" : "")}

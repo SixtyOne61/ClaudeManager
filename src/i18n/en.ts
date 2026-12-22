@@ -18,6 +18,7 @@ import skills from "./en/skills";
 import review from "./en/review";
 import chantier from "./en/chantier";
 import pendingPrompts from "./en/pendingPrompts";
+import account from "./en/account";
 import errors from "./en/errors";
 
 export const EN: Record<MessageKey, string> = {
@@ -36,5 +37,6 @@ export const EN: Record<MessageKey, string> = {
   ...review,
   ...chantier,
   ...pendingPrompts,
+  ...account,
   ...errors,
 };

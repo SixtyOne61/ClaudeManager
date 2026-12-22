@@ -12,6 +12,7 @@ mod activity;
 mod archive_purge;
 mod actions;
 mod attachments;
+mod auth;
 mod chantier;
 mod chantier_convention;
 mod chantier_queue;
@@ -1429,6 +1430,9 @@ pub fn run() {
             pty::commands::pty_quit,
             run::commands::run_integrated,
             run::commands::run_external,
+            auth::commands::auth_status,
+            auth::commands::auth_logout,
+            auth::commands::auth_login,
             activity::activity_list,
             limits::usage_limits,
             usage_report,

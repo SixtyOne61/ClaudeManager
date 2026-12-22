@@ -40,6 +40,8 @@ L'app lance le binaire `claude` officiel, tel qu'Anthropic le fournit, dans un t
 
 Il ne modifie ni vos réglages de Claude Code (`settings.json`) ni `~/.claude.json`.
 
+**Compte** (*Réglages › Compte*) : l'app affiche le compte avec lequel Claude Code est connecté (e-mail, organisation, offre), tel que `claude auth status` le donne. **Se connecter** ouvre une fenêtre qui lance `claude auth login` (abonnement Claude, Anthropic Console ou SSO) : elle propose d'ouvrir ou de copier le lien de connexion, et un champ pour coller le code si le navigateur en affiche un ; le vrai terminal reste accessible (**Afficher le terminal**). **Se déconnecter** lance `claude auth logout`, après confirmation : la déconnexion vaut pour Claude Code partout (terminal, Claude Desktop). Quand Claude Code n'est pas connecté, un bandeau **Non connecté · Se connecter** apparaît en bas de la barre latérale. Les deux actions sont aussi dans la palette de commandes. Les identifiants restent gérés par Claude Code seul.
+
 Tout est local. La seule connexion réseau de l'app est la vérification des mises à jour, et elle n'a lieu que si vous cliquez sur **Vérifier les mises à jour** (voir plus bas). La fenêtre elle-même n'a aucun accès réseau (sa politique de sécurité l'interdit). Claude Code, lui, se connecte à Anthropic comme d'habitude.
 
 Prérequis : Claude Code installé (`claude` dans le `PATH`).
