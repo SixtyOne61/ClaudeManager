@@ -8,7 +8,7 @@ Pousser un commit ou soumettre une changelist n'a aucune valeur ajoutée si c'es
   - Sinon, il n'y a pas de gestion de versions.
   - Le résultat est mis en cache et peut être corrigé dans les réglages.
 - **Changelist de conversation (p4).**
-  - À la première modification, l'app crée une changelist en attente `[Claude] <titre>`.
+  - Au premier fichier qui doit y entrer, l'app crée une changelist en attente `[Claude] <titre>`. Un fichier hors du workspace ou déjà ouvert dans une autre changelist n'en crée pas : l'app simule d'abord l'ouverture (`p4 edit -n`, `p4 add -n`).
   - Le hook `PreToolUse` (Edit, Write, MultiEdit) que l'app injecte déjà par `--settings` lance `p4 edit -c <CL>`. Pour un fichier créé, c'est un `p4 add` en `PostToolUse`.
   - L'agent ne lance jamais de commande p4.
 - **Ce qui est relu, c'est ce qui sera poussé.**

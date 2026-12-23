@@ -13,6 +13,9 @@
 //! dernière erreur p4 (montrée comme suggestion 💡, règle `p4`). Un fichier par conversation :
 //! deux hooks de conversations différentes n'écrivent jamais le même fichier.
 //!
+//! La changelist n'est créée que pour un fichier qui va vraiment y entrer (simulation `-n`
+//! d'abord) : ni fichier hors du workspace, ni fichier déjà ouvert ailleurs.
+//!
 //! Un échec ne bloque jamais l'outil : le hook se termine toujours avec succès.
 
 use super::{p4, Kind, Repo};
@@ -316,6 +319,20 @@ impl Drop for SessionLock {
     }
 }
 
+/// Changelist où ouvrir un fichier : celle de la conversation, sinon une nouvelle, créée
+/// seulement si le fichier va y entrer. `None` : rien à ouvrir.
+fn change_for(
+    current: Option<&str>,
+    would_open: impl FnOnce() -> Result<bool, String>,
+    create: impl FnOnce() -> Result<String, String>,
+) -> Result<Option<String>, String> {
+    match current {
+        Some(c) => Ok(Some(c.to_string())),
+        None if would_open()? => create().map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Cœur de [`on_hook`], avec la détection injectée (tests).
 fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Repo) {
     let mut state = match load(app_dir, session_id) {
@@ -337,20 +354,29 @@ fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, ac
     };
     let mut result = Err(String::new());
     for attempt in 0..2 {
-        let change = match &state.change {
-            Some(c) => c.clone(),
-            None => match p4::create_changelist(&repo, &format!("[Claude] {}", conversation_title(transcript, session_id))) {
-                Ok(c) => {
-                    state.change = Some(c.clone());
-                    c
-                }
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            },
+        let created = state.change.is_none();
+        let change = match change_for(
+            state.change.as_deref(),
+            || p4::would_open(&repo, verb, path),
+            || p4::create_changelist(&repo, &format!("[Claude] {}", conversation_title(transcript, session_id))),
+        ) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                result = Ok(());
+                break;
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
         };
+        state.change = Some(change.clone());
         result = p4::open_file(&repo, verb, &change, path);
+        // Le fichier n'y est finalement pas entré : pas de changelist vide.
+        if created && p4::has_opened(&repo, &change) == Some(false) && p4::delete_changelist(&repo, &change).is_ok() {
+            state.change = None;
+            break;
+        }
         match &result {
             Err(e) if attempt == 0 && change_gone(e) => state.change = None,
             _ => break,
@@ -401,6 +427,15 @@ mod tests {
         assert_eq!(s.kind, Kind::Git);
         assert!(s.change.is_none());
         assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn changelist_created_only_for_a_file_that_enters_it() {
+        let never = || -> Result<String, String> { panic!("changelist créée pour rien") };
+        assert_eq!(change_for(None, || Ok(false), never), Ok(None));
+        assert_eq!(change_for(None, || Err("not under client's root".into()), never), Err("not under client's root".into()));
+        assert_eq!(change_for(None, || Ok(true), || Ok("42".into())), Ok(Some("42".into())));
+        assert_eq!(change_for(Some("41"), || panic!("simulation inutile"), never), Ok(Some("41".into())));
     }
 
     #[test]

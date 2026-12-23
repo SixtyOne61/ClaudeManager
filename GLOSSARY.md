@@ -131,7 +131,7 @@ Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer 
 _Éviter_ : remarque (seul), thread, annotation
 
 **Changelist de conversation** :
-La changelist Perforce en attente que l'app crée pour une conversation, et dans laquelle elle ouvre d'elle-même chaque fichier que l'agent modifie. L'agent ne lance jamais de commande p4.
+La changelist Perforce en attente que l'app crée pour une conversation, et dans laquelle elle ouvre d'elle-même chaque fichier que l'agent modifie. Elle n'est créée que lorsqu'un premier fichier doit y entrer. L'agent ne lance jamais de commande p4.
 _Éviter_ : CL par défaut, changelist (seul, quand on parle de celle-ci)
 
 **Changelist cible** :

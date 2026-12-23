@@ -371,6 +371,28 @@ pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, Strin
         .ok_or_else(|| out.raw())
 }
 
+/// `p4 <verb> -n` (simulation) : le fichier serait-il ouvert ? Non s'il est déjà ouvert, déjà
+/// suivi (`add`) ou inconnu du serveur (`edit`). Erreur : texte brut du serveur.
+pub fn would_open(repo: &Repo, verb: &str, path: &str) -> Result<bool, String> {
+    let out = run("p4", &["-Mj", "-ztag", verb, "-n", path], &repo.root, None)?;
+    preview_opens(&out.stdout).unwrap_or_else(|| if out.ok { Ok(false) } else { Err(out.raw()) })
+}
+
+/// Lit la sortie d'une simulation : seul un fichier qui serait ouvert a un `depotFile`. `None` :
+/// ni fichier ni erreur.
+fn preview_opens(stdout: &str) -> Option<Result<bool, String>> {
+    let (recs, messages) = split_records(stdout);
+    if let Some((_, data)) = messages.into_iter().find(|(sev, _)| *sev >= SEVERITY_ERROR) {
+        return Some(Err(data));
+    }
+    recs.iter().any(|r| r.contains_key("depotFile")).then_some(Ok(true))
+}
+
+/// Supprime une changelist en attente ; p4 refuse si elle contient des fichiers.
+pub fn delete_changelist(repo: &Repo, change: &str) -> Result<(), String> {
+    p4(&repo.root, &["change", "-d", change], None).map(|_| ()).map_err(|e| raw_error(&e))
+}
+
 /// `p4 <verb> -c <change> <fichier>` (`edit` ou `add`). Erreur : texte brut du serveur.
 pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<(), String> {
     let out = run("p4", &["-Mj", "-ztag", verb, "-c", change, path], &repo.root, None)?;
@@ -479,6 +501,24 @@ mod tests {
         let err = "{\"data\":\"Client 'X' unknown\\n\",\"generic\":2,\"severity\":3}\n";
         let e = parse_records(err).unwrap_err();
         assert!(e.contains("vcs.commandFailed") && e.contains("Client 'X' unknown"));
+    }
+
+    /// Sorties relevées sur un serveur 2024.2.
+    #[test]
+    fn preview_tells_if_file_would_open() {
+        let edit = r#"{"action":"edit","clientFile":"C:\\w\\a","depotFile":"//depot/a","type":"utf8","workRev":"8"}"#;
+        assert_eq!(preview_opens(edit), Some(Ok(true)));
+        let add = "{\"data\":\"C:\\\\w\\\\b - missing, assuming text.\",\"level\":34}\n{\"action\":\"add\",\"depotFile\":\"//depot/b\"}";
+        assert_eq!(preview_opens(add), Some(Ok(true)));
+        for no in [
+            r#"{"data":"//depot/a - can't edit (already opened for add)","level":0}"#,
+            r#"{"data":"//depot/a - can't add existing file","level":0}"#,
+            r#"{"data":"C:\\w\\z - file(s) not on client.\n","generic":17,"severity":2}"#,
+        ] {
+            assert_eq!(preview_opens(no), None);
+        }
+        let outside = r#"{"data":"Path 'C:\\x' is not under client's root 'C:\\w'.\n","generic":3,"severity":3}"#;
+        assert!(preview_opens(outside).unwrap().unwrap_err().contains("not under client's root"));
     }
 
     #[test]
