@@ -17,6 +17,7 @@ import {
   nextStep,
   reduce,
   removeItem,
+  toggleTicket,
   reviewOffered,
   runningItem,
   waitsForUser,
@@ -54,6 +55,16 @@ describe("composer la file", () => {
     const q = addLot(newQueue(null), lot);
     expect(q.items.map((it) => it.number)).toEqual([2, 4]);
     expect(q.items[0]).toMatchObject({ ticket: P(2), lot: "lot", lotTitle: "Lot", title: "Ticket 2", state: "waiting" });
+  });
+
+  it("clic sur le rond : ajoute, puis retire tant que le ticket attend", () => {
+    const [done, todo] = lot.tickets;
+    const q = toggleTicket(newQueue(null), lot, todo);
+    expect(q.items.map((it) => it.number)).toEqual([2]);
+    expect(toggleTicket(q, lot, todo).items).toEqual([]);
+    expect(toggleTicket(q, lot, done)).toBe(q);
+    const running = reduce(q, { type: "launched", ticket: P(2), sessionId: "s" });
+    expect(toggleTicket(running, lot, todo)).toBe(running);
   });
 
   it("option inactive : ready-for-human compris", () => {

@@ -1347,6 +1347,11 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-ticket:hover { background: var(--bg-hover); }
 .chantier-ticket-icon { flex: none; }
 .chantier-ticket-icon.todo { color: var(--text-muted); }
+/* Rond d'un ticket cliquable : ajouté à la file (plein) ou retiré. Zone de clic plus large que l'icône. */
+.chantier-ticket-select { flex: none; display: inline-flex; margin: -4px; padding: 4px; border: none; border-radius: 6px; background: none; cursor: pointer; }
+.chantier-ticket-select:hover { background: rgba(127,127,127,.2); }
+.chantier-ticket-select:hover .chantier-ticket-icon, .chantier-ticket-select.on .chantier-ticket-icon { color: var(--accent); }
+.chantier-ticket-select.on .chantier-ticket-icon { fill: currentColor; }
 .chantier-ticket-icon.inProgress { color: var(--accent); }
 .chantier-ticket-icon.done { color: var(--activity-running); }
 .chantier-ticket-icon.wontfix { color: var(--text-muted); }

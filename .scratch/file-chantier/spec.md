@@ -19,6 +19,7 @@ Aujourd'hui on lance les tickets un par un, et il faut revenir à chaque fin de 
 
 - Un bloc **File** en haut de la vue Chantier, visible dès qu'elle contient un ticket.
 - Ajouter :
+  - clic sur le **rond** d'un ticket : l'ajoute à la file (rond plein) ; un second clic le retire tant qu'il n'est pas lancé ;
   - menu **▾** d'un ticket : « Ajouter à la file » ;
   - ligne d'un lot : « Mettre le lot en file » (tous ses tickets *À faire*, par numéro).
 - Un ticket déjà dans la file, *Fait* ou `wontfix` n'est pas ajouté.

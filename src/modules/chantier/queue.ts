@@ -2,7 +2,7 @@
 // ADR 0009) : calculs purs, sans React ni appel à l'app. La file d'un projet est une liste
 // ordonnée de tickets que l'app lance l'un après l'autre une fois démarrée.
 //
-// - composer : newQueue, addTicket, addLot, moveItem, removeItem, clearQueue, setQueueOptions
+// - composer : newQueue, addTicket, toggleTicket, addLot, moveItem, removeItem, clearQueue, setQueueOptions
 // - blockWarning(queue, index, lots)   blocages qui ne seront pas levés par la file
 // - nextStep(queue, lots)              ce qu'il faut faire ensuite (lancer, sauter, s'arrêter…)
 // - reduce(queue, event)               transitions (lancé, fini, échec, permission, limite…)
@@ -164,6 +164,16 @@ export function removeItem(q: TicketQueue, ticket: string): TicketQueue {
   const it = q.items.find((x) => x.ticket === ticket);
   if (!it || it === runningItem(q)) return q;
   return { ...q, items: q.items.filter((x) => x !== it) };
+}
+
+/** Ce ticket est-il dans la file, pas encore lancé ? */
+export function isWaiting(q: TicketQueue | undefined, tk: Ticket): boolean {
+  return !!q?.items.some((it) => it.ticket === tk.path && it.state === "waiting");
+}
+
+/** Clic sur le rond d'un ticket : le retire s'il attend dans la file, sinon l'ajoute. */
+export function toggleTicket(q: TicketQueue, lot: Lot, tk: Ticket): TicketQueue {
+  return isWaiting(q, tk) ? removeItem(q, tk.path) : addTicket(q, lot, tk);
 }
 
 /** La file est-elle en marche (un ticket tourne, ou elle enchaîne, ou elle attend la limite) ? */

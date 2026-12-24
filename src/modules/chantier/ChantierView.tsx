@@ -19,8 +19,8 @@
 // Tant que la vue est ouverte, le backend surveille `.scratch/` (voir chantier_watch.rs) et
 // l'évènement `chantier-changed` fait relire le chantier, sans replier ni déplier les lots.
 //
-// File de tickets (voir QueuePanel.tsx et .scratch/file-chantier/spec.md) : « Ajouter à la
-// file » (menu ▾ d'un ticket) et « Mettre le lot en file » (ligne d'un lot) ; le bloc File
+// File de tickets (voir QueuePanel.tsx et .scratch/file-chantier/spec.md) : clic sur le rond d'un
+// ticket (l'ajoute, ou le retire s'il attend), « Ajouter à la file » (menu ▾ d'un ticket) et « Mettre le lot en file » (ligne d'un lot) ; le bloc File
 // s'affiche en haut dès qu'elle contient un ticket.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +40,7 @@ import { groupOpenByDefault, lotProgress, lotState, sortLots, ticketGroups, tick
 import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
 import { chantierTemplate, queueDefaults } from "./settings";
-import { addLot, addTicket, canAdd, lotCandidates, newQueue, type TicketQueue } from "./queue";
+import { addLot, addTicket, canAdd, isWaiting, lotCandidates, newQueue, toggleTicket, type TicketQueue } from "./queue";
 import { isQueueConversation, updateQueue, useQueue } from "./queueStore";
 import { QueuePanel } from "./QueuePanel";
 import { reviewEnabled } from "../review/settings";
@@ -204,6 +204,18 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   const queue = useQueue(project.key);
   const queueOptions = queue?.options ?? newQueue(queueDefaults(config)).options;
   const queueLot = (lot: Lot) => updateQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
+  /**
+   * Clic sur le rond d'un ticket. Le bloc File, au-dessus, grandit ou rétrécit : on compense le
+   * défilement pour que les ronds restent sous la souris quand on en coche plusieurs.
+   */
+  const toggleQueued = (lot: Lot, ticket: Ticket, el: HTMLElement) => {
+    const before = el.getBoundingClientRect().top;
+    updateQueue(project.key, (q) => toggleTicket(q ?? newQueue(queueDefaults(config)), lot, ticket));
+    requestAnimationFrame(() => {
+      const list = el.closest(".chantier-body");
+      if (list) list.scrollTop += el.getBoundingClientRect().top - before;
+    });
+  };
   const otherLiveConversations = () =>
     project.sessions.filter((s) => !s.worktree && activities.has(s.id) && !isQueueConversation(s.id)).length;
   const launch = async (lot: Lot, ticket: Ticket, mode: LaunchMode) => {
@@ -285,6 +297,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
                 queueCount={lotCandidates(queue, lot, queueOptions).length}
                 onQueueLot={() => queueLot(lot)}
                 onLaunch={(ticket, mode) => void launch(lot, ticket, mode)}
+                onToggleQueued={(ticket, el) => toggleQueued(lot, ticket, el)}
                 conversationsOf={conversationsOf}
                 activities={activities}
                 titleOf={titleOf}
@@ -322,6 +335,8 @@ interface TicketActions {
   queue: TicketQueue | undefined;
   runOf: (ticket: Ticket) => PromptRun | undefined;
   onLaunch: (ticket: Ticket, mode: LaunchMode) => void;
+  /** Ajoute le ticket à la file, ou l'en retire ; `el` : le rond cliqué. */
+  onToggleQueued: (ticket: Ticket, el: HTMLElement) => void;
   conversationsOf: (ticketPath: string) => string[];
   activities: ReadonlyMap<string, Activity>;
   titleOf: (sessionId: string) => string | null;
@@ -512,18 +527,32 @@ function TicketIcon({ ticket: tk }: { ticket: Ticket }) {
   return <Circle size={14} className="chantier-ticket-icon todo" />;
 }
 
-function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, queue, ...conv }: { ticket: Ticket } & TicketActions) {
+function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, onToggleQueued, queue, ...conv }: { ticket: Ticket } & TicketActions) {
   const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
   const run = runOf(tk);
   const launching = run?.status === "launching";
   const inQueue = queue?.items.some((it) => it.ticket === tk.path && (it.state === "waiting" || it.state === "running"));
+  const waiting = isWaiting(queue, tk);
+  const toggleLabel = waiting ? t("chantier.queue.item.remove") : t("chantier.queue.addTicket");
   const pick = (mode: LaunchMode) => {
     setMenuAt(null);
     onLaunch(tk, mode);
   };
   return (
     <div className={"chantier-ticket " + tk.group + (launching || menuAt ? " active" : "")}>
-      <TicketIcon ticket={tk} />
+      {canLaunch && (waiting || canAdd(queue, tk)) ? (
+        <button
+          className={"chantier-ticket-select" + (waiting ? " on" : "")}
+          title={toggleLabel}
+          aria-label={toggleLabel}
+          aria-pressed={waiting}
+          onClick={(e) => onToggleQueued(tk, e.currentTarget)}
+        >
+          <TicketIcon ticket={tk} />
+        </button>
+      ) : (
+        <TicketIcon ticket={tk} />
+      )}
       <span className="chantier-ticket-number">{ticketNumber(tk.number)}</span>
       <button className="link-btn chantier-ticket-title" title={tk.path} onClick={() => onOpenFile(tk.path)}>
         {tk.title}
