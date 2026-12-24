@@ -39,6 +39,34 @@ fn whole(path: &str, content: &str, add: bool) -> String {
     s
 }
 
+/// Temps au plus pour comparer deux contenus ; au-delà, le diff est moins fin mais juste.
+const DIFF_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Diff unifié entre deux contenus (3 lignes de contexte), pour ce que le gestionnaire de versions
+/// ne sait pas comparer. `ignore_ws` : lignes qui ne diffèrent que par des blancs vues comme égales.
+pub fn unified(path: &str, old: &str, new: &str, ignore_ws: bool) -> String {
+    let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
+    let (old, new) = (lines(old), lines(new));
+    let keys = |l: &[String]| l.iter().map(|x| if ignore_ws { x.split_whitespace().collect() } else { x.clone() }).collect::<Vec<String>>();
+    let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &keys(&old), &keys(&new), Some(std::time::Instant::now() + DIFF_DEADLINE));
+    let mut s = format!("--- a/{path}\n+++ b/{path}\n");
+    // Un bloc sans ligne se place après la ligne qui le précède.
+    let range = |start: usize, end: usize| format!("{},{}", if start == end { start } else { start + 1 }, end - start);
+    for group in similar::group_diff_ops(ops, 3) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+        s.push_str(&format!("@@ -{} +{} @@\n", range(first.old_range().start, last.old_range().end), range(first.new_range().start, last.new_range().end)));
+        for op in &group {
+            let equal = matches!(op, similar::DiffOp::Equal { .. });
+            if !equal {
+                old[op.old_range()].iter().for_each(|l| s.push_str(&format!("-{l}\n")));
+            }
+            let sign = if equal { ' ' } else { '+' };
+            new[op.new_range()].iter().for_each(|l| s.push_str(&format!("{sign}{l}\n")));
+        }
+    }
+    s
+}
+
 /// Remplace l'en-tête d'un diff (tout ce qui précède le premier `@@`) par `--- a/<path>` /
 /// `+++ b/<path>`.
 pub fn with_header(path: &str, body: &str) -> String {
@@ -163,6 +191,17 @@ mod tests {
     fn added_file() {
         assert_eq!(added("x.txt", "a\r\nb\n"), "--- /dev/null\n+++ b/x.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n");
         assert_eq!(added("e", ""), "--- /dev/null\n+++ b/e\n");
+    }
+
+    #[test]
+    fn unified_between_contents() {
+        let old = "a\nb\nc\nd\ne\nf\ng\nh\ni\n";
+        let out = unified("f", old, &old.replace("b\n", "B\n").replace("i\n", "i\nj\n"), false);
+        assert_eq!(out, "--- a/f\n+++ b/f\n@@ -1,5 +1,5 @@\n a\n-b\n+B\n c\n d\n e\n@@ -7,3 +7,4 @@\n g\n h\n i\n+j\n");
+        assert_eq!(unified("f", "", "x\n", false), "--- a/f\n+++ b/f\n@@ -0,0 +1,1 @@\n+x\n");
+        assert!(!has_hunks(&unified("f", "a\r\nb\r\n", "a\nb\n", false)));
+        assert!(has_hunks(&unified("f", "a b\n", "a  b\n", false)));
+        assert!(!has_hunks(&unified("f", "a b\n", "a  b\n", true)));
     }
 
     #[test]

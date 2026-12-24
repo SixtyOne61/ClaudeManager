@@ -1428,6 +1428,7 @@ export function installDevMock() {
       return false;
     }
     if (cmd === "vcs_commit") return "abc1234";
+    if (cmd === "vcs_prepare_ticket" || cmd === "vcs_inherit_changelist") return null;
     if (cmd === "usage_report") return fakeUsageReport(a);
     if (cmd === "suggestions_list") return fakeSuggestions();
     if (cmd === "conversation_read") return fakeConversationRead(a);

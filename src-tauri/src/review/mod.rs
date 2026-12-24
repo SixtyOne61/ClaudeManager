@@ -300,7 +300,11 @@ pub mod commands {
     /// le nombre de fichiers.
     fn write_diff(app: &AppHandle, r: &mut Review) -> Result<(String, usize), String> {
         let repo = vcs::commands::repo(app, &r.cwd);
-        let files = vcs::files(&repo, r.change.as_deref(), r.queue)?;
+        let files = match r.ticket_only {
+            Some(true) => vcs::files(&repo, r.change.as_deref(), &vcs::commands::ticket_scope(app, &r.author_id, &r.cwd)),
+            _ if r.queue => vcs::files(&repo, r.change.as_deref(), &vcs::Scope::Uncommitted),
+            _ => vcs::files(&repo, r.change.as_deref(), &vcs::Scope::All),
+        }?;
         let dir = state::work_dir(&app_dir(app), &r.author_id)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         r.snapshot += 1;
@@ -413,6 +417,15 @@ pub mod commands {
         }
         let repo = vcs::commands::repo(&app, &cwd);
         let change = (repo.kind == Kind::P4).then(|| target_changelist(&app, &author_id, &cwd, &repo));
+        let queue = queue.unwrap_or(false);
+        // Changelist partagée entre tickets : seul le travail de celui-ci est relu. Lancé dans une
+        // changelist encore vide, le ticket y est seul : la review reste celle de la changelist,
+        // et peut être approuvée.
+        let ticket_only = change
+            .as_deref()
+            .and_then(|c| Some((c, vcs::ticket::base_of(&app_dir(&app), &author_id)?)))
+            .filter(|(c, base)| queue || base.had_files_in(c))
+            .map(|_| true);
         let mut review = Review {
             author_id: author_id.clone(),
             reviewer_id: reviewer_id.clone(),
@@ -420,7 +433,8 @@ pub mod commands {
             project_key: project_key.clone(),
             agent,
             change,
-            queue: queue.unwrap_or(false),
+            queue,
+            ticket_only,
             phase: Phase::Loop,
             max_iterations: settings.max_iterations.max(1),
             started_at: now(),
@@ -604,11 +618,13 @@ pub mod commands {
         save(&app, r)
     }
 
-    /// Change la changelist relue (p4).
+    /// Change la changelist relue (p4). `ticket_only` : seulement le travail du ticket (ignoré si
+    /// la review n'est pas celle d'un ticket, voir [`Review::ticket_only`]).
     #[tauri::command]
-    pub fn review_set_change(app: AppHandle, author_id: String, change: String) -> Result<Review, String> {
+    pub fn review_set_change(app: AppHandle, author_id: String, change: String, ticket_only: bool) -> Result<Review, String> {
         let mut r = load(&app, &author_id)?;
         r.change = Some(change);
+        r.ticket_only = r.ticket_only.map(|_| ticket_only);
         save(&app, r)
     }
 
@@ -775,6 +791,10 @@ pub mod commands {
         // Review de la file du Chantier : c'est la file qui commit, rien n'est poussé ni soumis.
         if r.queue {
             return Err(ui_err("review.queueNoApprove", json!({})));
+        }
+        // Ce qui est soumis doit être ce qui est affiché (ADR 0005).
+        if r.ticket_only == Some(true) {
+            return Err(ui_err("review.ticketNoApprove", json!({})));
         }
         let repo = vcs::commands::repo(&app, &r.cwd);
         let output = vcs::approve(&repo, r.change.as_deref(), &message)?;

@@ -84,6 +84,7 @@ export default {
   "error.review.notFound": "Review not found.",
   "error.review.threadNotFound": "Comment thread not found.",
   "error.review.notInDiff": "The review is not awaiting your read-through: the loop is already running, or the review is closed.",
+  "error.review.ticketNoApprove": "Only the ticket's work is shown: pick the whole changelist to submit it.",
   "error.review.queueNoApprove": "Chantier queue review: nothing is pushed or submitted here, the queue commits the work.",
   "error.vcs.launchFailed": "Couldn't launch “{program}”: {detail}",
   "error.vcs.commandFailed": "{detail}",

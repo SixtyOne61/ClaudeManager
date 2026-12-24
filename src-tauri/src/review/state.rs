@@ -201,6 +201,11 @@ pub struct Review {
     /// la fin de la boucle, pas d'« Approuver » (rien n'est poussé ni soumis : la file commit).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+    /// Ticket du Chantier en p4, dont la changelist est partagée avec les autres tickets du lot :
+    /// `true`, seul le travail du ticket est relu (pas d'« Approuver », qui soumettrait le reste) ;
+    /// `false`, toute la changelist. `None` : ne s'applique pas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket_only: Option<bool>,
     pub phase: Phase,
     pub stop_reason: Option<StopReason>,
     /// Itérations reviewer → auteur → reviewer déjà faites.

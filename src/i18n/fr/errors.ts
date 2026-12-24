@@ -84,6 +84,7 @@ export default {
   "error.review.notFound": "Review introuvable.",
   "error.review.threadNotFound": "Fil de commentaire introuvable.",
   "error.review.notInDiff": "La review n'est pas en relecture : la boucle tourne déjà, ou la review est close.",
+  "error.review.ticketNoApprove": "Seul le travail du ticket est affiché : choisis toute la changelist pour la soumettre.",
   "error.review.queueNoApprove": "Review de la file du Chantier : rien n'est poussé ni soumis ici, c'est la file qui commit.",
   "error.vcs.launchFailed": "Lancement de « {program} » impossible : {detail}",
   "error.vcs.commandFailed": "{detail}",

@@ -131,8 +131,12 @@ Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer 
 _Éviter_ : remarque (seul), thread, annotation
 
 **Changelist de conversation** :
-La changelist Perforce en attente que l'app crée pour une conversation, et dans laquelle elle ouvre d'elle-même chaque fichier que l'agent modifie. Elle n'est créée que lorsqu'un premier fichier doit y entrer. L'agent ne lance jamais de commande p4.
+La changelist Perforce en attente que l'app crée pour une conversation, et dans laquelle elle ouvre d'elle-même chaque fichier que l'agent modifie. Elle n'est créée que lorsqu'un premier fichier doit y entrer. L'agent ne lance jamais de commande p4. Une conversation lancée pour un ticket du Chantier utilise à la place la *changelist de lot*.
 _Éviter_ : CL par défaut, changelist (seul, quand on parle de celle-ci)
+
+**Changelist de lot** :
+La changelist Perforce `[Claude] <lot>` que partagent les conversations lancées pour les tickets d'un même lot, jusqu'à sa soumission. La review d'un ticket n'en montre que son travail, comparé à sa **photo de départ** (les fichiers déjà ouverts à son lancement). Voir ADR 0012.
+_Éviter_ : changelist de ticket, changelist de file, changelist partagée
 
 **Changelist cible** :
 Ce que relit une review et ce que pousse **Approuver**. En p4, c'est une changelist en attente (par défaut, la changelist de conversation). En git, c'est tout le travail non poussé de la branche.

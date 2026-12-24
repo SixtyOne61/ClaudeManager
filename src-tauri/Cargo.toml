@@ -38,6 +38,8 @@ socket2 = "0.6"
 tauri-plugin-single-instance = "2"
 # Menu `@…` de la zone de saisie : parcours du dossier qui respecte .gitignore (files_list.rs).
 ignore = "0.4"
+# Diff du travail d'un seul ticket en Perforce (vcs/ticket.rs) : p4 ne compare qu'au dépôt.
+similar = "2"
 
 [target.'cfg(windows)'.dependencies]
 # Notifications système avec retour du clic (system_notify.rs).

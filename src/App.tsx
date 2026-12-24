@@ -80,7 +80,7 @@ import { skillSettings, skillsEnabled } from "./modules/skills/settings";
 import { chantierEnabled } from "./modules/chantier/settings";
 import { ChantierView } from "./modules/chantier/ChantierView";
 import { lotSection } from "./modules/chantier/launch";
-import { linkConversation, unlinkConversation } from "./modules/chantier/links";
+import { linkConversation, ticketConversations, unlinkConversation } from "./modules/chantier/links";
 import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner";
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
@@ -701,7 +701,8 @@ export default function App() {
   const startAndSend = (projectKey: string, path: string, sectionId: string | null, worktree: string | undefined, prompt?: PendingPrompt) => {
     const id = startNewConversation(projectKey, path, sectionId, worktree, { name: prompt?.name || undefined, ticket: prompt?.chantier?.ticket });
     if (!prompt) return;
-    if (id) sendPendingPrompt(id, projectKey, prompt);
+    // Un nouveau worktree est toujours en git : rien à préparer.
+    if (id) (worktree === undefined ? prepareTicket(id, projectKey, path, prompt) : Promise.resolve()).then(() => sendPendingPrompt(id, projectKey, prompt));
     else setPromptRun(prompt.id, { status: "error", error: t("pendingPrompts.error.noFolder") });
   };
 
@@ -726,6 +727,16 @@ export default function App() {
   };
 
   /**
+   * Avant le premier message d'un ticket du Chantier, en Perforce : changelist partagée de son lot
+   * et photo de départ (ADR 0012). Un échec n'empêche pas le lancement.
+   */
+  const prepareTicket = async (sessionId: string, projectKey: string, path: string, { chantier }: PendingPrompt) => {
+    if (!chantier) return;
+    const previous = ticketConversations(getConfig(), projectKey, chantier.ticket).filter((x) => x !== sessionId).pop() ?? null;
+    await api.vcsPrepareTicket(path, sessionId, chantier.lot, chantier.lotTitle, previous).catch((e) => console.warn("[ClaudeManager] Préparation du ticket en Perforce :", e));
+  };
+
+  /**
    * Ticket lancé par une file du Chantier : comme « Lancer » (nom, section du lot, lien
    * ticket ↔ conversation), mais sans fenêtre de worktree (la file tourne sans surveillance)
    * et sans passer par les futurs prompts. Renvoie null une fois le premier message envoyé,
@@ -742,6 +753,7 @@ export default function App() {
     const id = startNewConversation(projectKey, path, sectionId, undefined, { name: prompt.name || undefined, background: true, ticket: chantier?.ticket });
     if (!id) return t("pendingPrompts.error.noFolder");
     started(id);
+    await prepareTicket(id, projectKey, path, prompt);
     return (await sendWhenReady(id, prompt.text)) ? null : t("pendingPrompts.error.notStarted");
   };
   stable.fn("queue.launch", launchQueuedTicket);
@@ -929,6 +941,7 @@ export default function App() {
       // Même dossier (même worktree le cas échéant), même projet affiché.
       const successorId = startNewConversation(p.key, cwd, null, undefined, { title: t("app.handoff.successorTitle", { title: parent.title }), inWorktree: parent.worktree });
       if (!successorId) return;
+      await api.vcsInheritChangelist(sessionId, successorId).catch(() => {});
       if (!(await sendWhenReady(successorId, r.summary.firstMessage))) {
         toast(t("app.handoff.notStarted"), true);
         return;

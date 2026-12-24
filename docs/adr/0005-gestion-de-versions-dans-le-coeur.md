@@ -11,6 +11,7 @@ Pousser un commit ou soumettre une changelist n'a aucune valeur ajoutée si c'es
   - Au premier fichier qui doit y entrer, l'app crée une changelist en attente `[Claude] <titre>`. Un fichier hors du workspace ou déjà ouvert dans une autre changelist n'en crée pas : l'app simule d'abord l'ouverture (`p4 edit -n`, `p4 add -n`).
   - Le hook `PreToolUse` (Edit, Write, MultiEdit) que l'app injecte déjà par `--settings` lance `p4 edit -c <CL>`. Pour un fichier créé, c'est un `p4 add` en `PostToolUse`.
   - L'agent ne lance jamais de commande p4.
+  - Les tickets d'un même lot du Chantier partagent une changelist (ADR 0012).
 - **Ce qui est relu, c'est ce qui sera poussé.**
   - En git, c'est tout le travail non poussé de la branche : les modifications non commitées, les fichiers non suivis et non ignorés, et les commits en avance sur le distant.
   - En p4, c'est la changelist cible.

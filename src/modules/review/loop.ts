@@ -263,8 +263,8 @@ function queueOutcome(reason: ReviewStopReason, review: Review | null): QueueRev
 /**
  * Review de la file du Chantier, lancée par l'app quand un ticket passe à `done` (voir
  * .scratch/file-chantier/spec.md, « Review avant le commit ») : même boucle que `/pair-review`,
- * mais elle relit le travail du ticket seul (git : changements non commités ; p4 : changelist de
- * conversation), le reviewer tourne sans prendre le focus, et à la fin aucune fenêtre de diff ne
+ * mais elle relit le travail du ticket seul (git : changements non commités ; p4 : changements
+ * depuis son lancement, ADR 0012), le reviewer tourne sans prendre le focus, et à la fin aucune fenêtre de diff ne
  * s'ouvre (la review reste enregistrée et ouvrable depuis la conversation). Rien n'est poussé ni
  * soumis. Erreur autre qu'un reviewer introuvable (rien à relire, review déjà en cours…) : rejetée.
  */

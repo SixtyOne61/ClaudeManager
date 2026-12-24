@@ -14,6 +14,7 @@ pub mod diff;
 pub mod external;
 pub mod git;
 pub mod p4;
+pub mod ticket;
 pub mod unreal;
 
 use crate::ui_error::ui_err;
@@ -186,30 +187,43 @@ impl VcsCache {
     }
 }
 
-/// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
-/// `uncommitted` : en git, seulement les changements non commités au lieu de tout le travail non
-/// poussé (review de la file du Chantier) ; sans effet en p4.
-pub fn files(repo: &Repo, change: Option<&str>, uncommitted: bool) -> Result<Vec<FileDiff>, String> {
-    files_with(repo, change, uncommitted, false)
+/// Part du travail à relire.
+pub enum Scope {
+    /// Toute la changelist cible.
+    All,
+    /// En git, seulement les changements non commités au lieu de tout le travail non poussé
+    /// (review de la file du Chantier) ; sans effet en p4.
+    Uncommitted,
+    /// En p4, seulement le travail d'un ticket du Chantier, depuis sa photo de départ.
+    /// `edited` : fichiers modifiés par sa conversation. Sans effet en git.
+    Ticket { base: ticket::Base, edited: Vec<String> },
 }
 
-fn files_with(repo: &Repo, change: Option<&str>, uncommitted: bool, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+/// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
+pub fn files(repo: &Repo, change: Option<&str>, scope: &Scope) -> Result<Vec<FileDiff>, String> {
+    files_with(repo, change, scope, false)
+}
+
+fn files_with(repo: &Repo, change: Option<&str>, scope: &Scope, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     match repo.kind {
-        Kind::Git if uncommitted => git::uncommitted_files(&repo.root, ignore_ws),
+        Kind::Git if matches!(scope, Scope::Uncommitted) => git::uncommitted_files(&repo.root, ignore_ws),
         Kind::Git => git::files(&repo.root, ignore_ws),
-        Kind::P4 => p4::files(repo, change.unwrap_or("default"), ignore_ws),
+        Kind::P4 => match scope {
+            Scope::Ticket { base, edited } => p4::ticket_files(repo, change.unwrap_or("default"), base, edited, ignore_ws),
+            _ => p4::files(repo, change.unwrap_or("default"), ignore_ws),
+        },
         Kind::None => Ok(Vec::new()),
     }
 }
 
 /// Comme [`files`], avec en plus le diff à afficher (`view`) : blancs ignorés et/ou fichiers de
 /// `full` étendus à tout leur contenu. Le diff brut (`diff`) n'est jamais modifié.
-pub fn files_view(repo: &Repo, change: Option<&str>, uncommitted: bool, ignore_ws: bool, full: &[String]) -> Result<Vec<FileDiff>, String> {
-    let mut raw = files(repo, change, uncommitted)?;
+pub fn files_view(repo: &Repo, change: Option<&str>, scope: &Scope, ignore_ws: bool, full: &[String]) -> Result<Vec<FileDiff>, String> {
+    let mut raw = files(repo, change, scope)?;
     if !ignore_ws && full.is_empty() {
         return Ok(raw);
     }
-    let filtered = if ignore_ws { Some(files_with(repo, change, uncommitted, true)?) } else { None };
+    let filtered = if ignore_ws { Some(files_with(repo, change, scope, true)?) } else { None };
     for f in raw.iter_mut().filter(|f| !f.binary) {
         let mut view = match &filtered {
             Some(list) => list.iter().find(|g| g.path == f.path).and_then(|g| g.diff.clone()).unwrap_or_default(),
@@ -384,18 +398,53 @@ pub mod commands {
         commit(&repo(&app, &path), &message)
     }
 
+    /// Travail du ticket de la conversation `author_id` (toute la changelist si elle n'a pas de
+    /// photo de départ).
+    pub fn ticket_scope(app: &AppHandle, author_id: &str, cwd: &str) -> Scope {
+        let state = app.state::<crate::AppState>();
+        match ticket::base_of(&state.paths.app_dir, author_id) {
+            Some(base) => {
+                let edited = crate::conversation::locate(state.scanner.root(), author_id, Some(cwd)).map(|t| changelist::edited_files(&t)).unwrap_or_default();
+                Scope::Ticket { base, edited }
+            }
+            None => Scope::All,
+        }
+    }
+
+    /// Avant le premier message d'une conversation lancée pour un ticket du Chantier : changelist
+    /// du lot et photo de départ (voir [`ticket::prepare`]). `previous` : conversation précédente
+    /// du même ticket.
+    #[tauri::command(async)]
+    pub fn vcs_prepare_ticket(app: AppHandle, path: String, session_id: String, lot: String, lot_title: String, previous: Option<String>) -> Result<(), String> {
+        let r = repo(&app, &path);
+        ticket::prepare(&app.state::<crate::AppState>().paths.app_dir, &r, &session_id, &path, &lot, &lot_title, previous.as_deref(), crate::fsutil::now_ms())
+    }
+
+    /// Hand off : voir [`changelist::inherit`].
+    #[tauri::command(async)]
+    pub fn vcs_inherit_changelist(app: AppHandle, parent_id: String, successor_id: String) {
+        changelist::inherit(&app.state::<crate::AppState>().paths.app_dir, &parent_id, &successor_id);
+    }
+
     /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul). `uncommitted` : voir
-    /// [`files`] (absent : tout le travail non poussé).
+    /// [`Scope`] (absent : tout le travail non poussé). `ticket` : conversation dont on ne veut
+    /// que le travail du ticket (p4).
     #[tauri::command(async)]
     pub fn vcs_files(
         app: AppHandle,
         path: String,
         change: Option<String>,
         uncommitted: Option<bool>,
+        ticket: Option<String>,
         ignore_ws: Option<bool>,
         full: Option<Vec<String>>,
     ) -> Result<Vec<FileDiff>, String> {
-        let mut list = files_view(&repo(&app, &path), change.as_deref(), uncommitted.unwrap_or(false), ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
+        let scope = match ticket {
+            Some(author) => ticket_scope(&app, &author, &path),
+            None if uncommitted.unwrap_or(false) => Scope::Uncommitted,
+            None => Scope::All,
+        };
+        let mut list = files_view(&repo(&app, &path), change.as_deref(), &scope, ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
         let tools = diff_tools(&app, &path);
         for f in list.iter_mut() {
             f.external_diff = f.status == Status::Modified && crate::config::tool_for(&tools, &f.path).is_some();
@@ -408,7 +457,13 @@ pub mod commands {
     /// conversation de l'auteur, dont le dossier temporaire reçoit la version de base.
     #[tauri::command(async)]
     pub fn vcs_open_external_diff(app: AppHandle, path: String, session_id: String, file: String) -> Result<(), String> {
-        external::open(&diff_tools(&app, &path), &repo(&app, &path), Path::new(&path), &session_id, &file)
+        let r = repo(&app, &path);
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        // Review du ticket seul : comparé à son départ, comme le diff affiché.
+        let before = crate::review::state::load(app_dir, &session_id)
+            .filter(|rv| rv.ticket_only == Some(true))
+            .and_then(|_| ticket::base_of(app_dir, &session_id)?.copy_of(&r.root.join(&file).to_string_lossy()));
+        external::open(&diff_tools(&app, &path), &r, Path::new(&path), &session_id, &file, before.as_deref())
     }
 
     #[tauri::command(async)]

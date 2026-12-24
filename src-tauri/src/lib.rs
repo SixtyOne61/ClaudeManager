@@ -191,6 +191,7 @@ fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet
     for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir)] {
         fsutil::remove_stale_session_files(&dir, kept, fsutil::DAY_MS);
     }
+    vcs::ticket::purge(app_dir);
     app.state::<context::ContextStore>().retain(kept, now.saturating_sub(fsutil::DAY_MS));
     app.state::<messages::MessageStore>().retain(kept);
 }
@@ -1443,6 +1444,8 @@ pub fn run() {
             keep_awake,
             system_notify::notify_system,
             vcs::commands::vcs_files,
+            vcs::commands::vcs_prepare_ticket,
+            vcs::commands::vcs_inherit_changelist,
             vcs::commands::vcs_pending_changelists,
             vcs::commands::vcs_out_of_changelist,
             vcs::commands::vcs_add_to_changelist,

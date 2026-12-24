@@ -89,7 +89,7 @@ function ReviewScreen({ review }: { review: Review }) {
     const latest = () => gen === reloadGen.current;
     setLoading(true);
     api
-      .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[], review.queue ?? false)
+      .vcsFiles(cwd, review.change, ignoreWs, fullFiles as string[], review.queue ?? false, review.ticketOnly ? authorId : null)
       .then((f) => {
         if (!latest()) return;
         setFiles(f);
@@ -99,7 +99,7 @@ function ReviewScreen({ review }: { review: Review }) {
       })
       .catch((e) => latest() && setError(errorMessage(e)))
       .finally(() => latest() && setLoading(false));
-  }, [cwd, review.change, review.queue, authorId, ignoreWs, fullFiles]);
+  }, [cwd, review.change, review.queue, review.ticketOnly, authorId, ignoreWs, fullFiles]);
   useEffect(reload, [reload]);
   useEffect(() => () => void ++reloadGen.current, []);
   const reloadRef = useRef(reload);
@@ -535,6 +535,9 @@ function SplitDiff({ rows, after, selected, gutter }: TableProps) {
   );
 }
 
+/** Choix « ce ticket seulement » de la liste des changelists (les autres sont des numéros). */
+const TICKET_ONLY = "ticket";
+
 function ChangelistPicker({ review }: { review: Review }) {
   const [lists, setLists] = useState<VcsChangelist[]>([]);
   useEffect(() => {
@@ -545,10 +548,14 @@ function ChangelistPicker({ review }: { review: Review }) {
   return (
     <select
       className="select review-cl"
-      value={current}
-      onChange={(e) => api.reviewSetChange(review.authorId, e.target.value).catch(() => {})}
+      value={review.ticketOnly ? TICKET_ONLY : current}
+      onChange={(e) => {
+        const ticketOnly = e.target.value === TICKET_ONLY;
+        api.reviewSetChange(review.authorId, ticketOnly ? current : e.target.value, ticketOnly).catch(() => {});
+      }}
       aria-label={t("review.window.changelist")}
     >
+      {review.ticketOnly !== undefined && <option value={TICKET_ONLY}>{t("review.window.ticketOnly", { change: current })}</option>}
       {options.map((l) => (
         <option key={l.change} value={l.change}>
           {l.change === "default" ? t("review.window.defaultChangelist") : `${l.change} — ${l.description.split("\n")[0].slice(0, 60)}`}

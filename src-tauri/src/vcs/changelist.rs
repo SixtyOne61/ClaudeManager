@@ -16,8 +16,12 @@
 //! La changelist n'est créée que pour un fichier qui va vraiment y entrer (simulation `-n`
 //! d'abord) : ni fichier hors du workspace, ni fichier déjà ouvert ailleurs.
 //!
+//! Une conversation lancée pour un ticket du Chantier n'a pas sa propre changelist : elle
+//! partage celle de son lot (`ConvState::lot`, voir ticket.rs).
+//!
 //! Un échec ne bloque jamais l'outil : le hook se termine toujours avec succès.
 
+use super::ticket::{self, LotRef};
 use super::{p4, Kind, Repo};
 use crate::config::AppPaths;
 use serde::{Deserialize, Serialize};
@@ -47,11 +51,36 @@ pub struct ConvState {
     /// Changelist de conversation (numéro), une fois créée.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
+    /// Ticket du Chantier : lot dont la conversation partage la changelist (`change` reste vide).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lot: Option<LotRef>,
+    /// Ticket du Chantier : conversation dont le lancement a pris la photo de départ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<VcsError>,
 }
 
 impl ConvState {
+    pub fn new(cwd: &str, repo: &Repo) -> Self {
+        Self { cwd: cwd.to_string(), kind: repo.kind, client: repo.client.clone(), user: repo.user.clone(), change: None, lot: None, base: None, last_error: None }
+    }
+
+    /// Changelist de la conversation : celle de son lot pour un ticket du Chantier.
+    fn current(&self, app_dir: &Path) -> Option<String> {
+        match &self.lot {
+            Some(lot) => ticket::lot_change(app_dir, lot),
+            None => self.change.clone(),
+        }
+    }
+
+    fn set_current(&mut self, app_dir: &Path, change: Option<&str>) {
+        match &self.lot {
+            Some(lot) => ticket::set_lot_change(app_dir, lot, change),
+            None => self.change = change.map(str::to_string),
+        }
+    }
+
     fn repo(&self) -> Repo {
         Repo { kind: self.kind, root: PathBuf::from(&self.cwd), client: self.client.clone(), user: self.user.clone() }
     }
@@ -71,7 +100,7 @@ pub fn load(app_dir: &Path, session_id: &str) -> Option<ConvState> {
     serde_json::from_str(&text).ok()
 }
 
-fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
+pub(super) fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
     let Some(path) = file(app_dir, session_id) else { return };
     let _ = std::fs::create_dir_all(dir(app_dir));
     if let Ok(data) = serde_json::to_vec_pretty(s) {
@@ -82,16 +111,12 @@ fn save(app_dir: &Path, session_id: &str, s: &ConvState) {
 /// Rattache une changelist existante à la conversation (retrouvée par les fichiers qu'elle a
 /// modifiés, voir [`edited_files`]) : le hook y ouvrira les prochaines modifications. Un état
 /// détecté autrement que p4 (ex. `.git` égaré, détecté par une version précédente) est remplacé.
+/// Un ticket du Chantier garde la changelist de son lot.
 pub fn adopt(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, change: &str) {
-    let fresh = ConvState {
-        cwd: cwd.to_string(),
-        kind: Kind::P4,
-        client: repo.client.clone(),
-        user: repo.user.clone(),
-        change: None,
-        last_error: None,
-    };
-    let mut s = load(app_dir, session_id).filter(|s| s.kind == Kind::P4).unwrap_or(fresh);
+    let mut s = load(app_dir, session_id).filter(|s| s.kind == Kind::P4).unwrap_or_else(|| ConvState::new(cwd, repo));
+    if s.lot.is_some() {
+        return;
+    }
     s.change = Some(change.to_string());
     save(app_dir, session_id, &s);
 }
@@ -116,30 +141,39 @@ pub fn edited_files(transcript: &Path) -> Vec<String> {
 }
 
 pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
-    load(app_dir, session_id).and_then(|s| s.change)
+    load(app_dir, session_id)?.current(app_dir)
+}
+
+/// Hand off : la suite continue dans la changelist de la parente (et garde le lot et la photo de
+/// départ de son ticket). Sinon, les fichiers déjà ouverts manqueraient à sa changelist.
+pub fn inherit(app_dir: &Path, parent: &str, successor: &str) {
+    if let Some(s) = load(app_dir, parent).filter(|s| s.kind == Kind::P4) {
+        save(app_dir, successor, &ConvState { last_error: None, ..s });
+    }
 }
 
 /// Oublie la changelist d'une conversation (soumise) : la modification suivante en crée une
-/// nouvelle.
+/// nouvelle. Pour un ticket du Chantier, c'est celle du lot, pour toutes ses conversations.
 pub fn forget(app_dir: &Path, session_id: &str) {
     if let Some(mut s) = load(app_dir, session_id) {
-        s.change = None;
+        s.set_current(app_dir, None);
         s.last_error = None;
         save(app_dir, session_id, &s);
     }
 }
 
+/// État de chaque conversation : `(conversation, état)`.
+pub(super) fn states(app_dir: &Path) -> impl Iterator<Item = (String, ConvState)> + '_ {
+    std::fs::read_dir(dir(app_dir)).into_iter().flatten().flatten().filter_map(|e| {
+        let id = e.path().file_stem()?.to_string_lossy().to_string();
+        let s = load(app_dir, &id)?;
+        Some((id, s))
+    })
+}
+
 /// Dernière erreur p4 de chaque conversation : `(conversation, erreur)`.
 pub fn errors(app_dir: &Path) -> Vec<(String, VcsError)> {
-    let Ok(entries) = std::fs::read_dir(dir(app_dir)) else { return Vec::new() };
-    entries
-        .flatten()
-        .filter_map(|e| {
-            let id = e.path().file_stem()?.to_string_lossy().to_string();
-            let s = load(app_dir, &id)?;
-            Some((id, s.last_error?))
-        })
-        .collect()
+    states(app_dir).filter_map(|(id, s)| Some((id, s.last_error?))).collect()
 }
 
 /// Observe le dossier des états et appelle `on_change` quand l'un d'eux change (les
@@ -220,7 +254,7 @@ fn ignorable(message: &str) -> bool {
 /// La changelist n'existe plus (soumise ou supprimée) ?
 fn change_gone(message: &str) -> bool {
     let m = message.to_lowercase();
-    m.contains("unknown") && m.contains("change") || m.contains("submitted") || m.contains("doesn't exist")
+    m.contains("unknown") && m.contains("change") || m.contains("submitted") || m.contains("already committed") || m.contains("doesn't exist")
 }
 
 /// Titre de la conversation pour la description de la changelist : début du premier message de
@@ -278,20 +312,19 @@ pub fn on_hook(input: &str, now: u64) {
     let Some(act) = action(&event, &tool, &h.tool_input, |p| Path::new(p).is_file()) else { return };
     let app_dir = AppPaths::detect().app_dir;
     // Hooks parallèles d'une même conversation (sous-agents) : un seul crée la changelist.
-    let _lock = SessionLock::acquire(&app_dir, &session_id);
+    let _lock = file(&app_dir, &session_id).and_then(|p| Lock::acquire(p.with_extension("lock")));
     run(&app_dir, &session_id, &cwd, h.transcript_path.as_deref(), act, now, |cwd| super::detect(Path::new(cwd), forced_kind(cwd)));
 }
 
-/// Verrou de l'état d'une conversation entre processus de hook : fichier `<session>.lock`
-/// créé en exclusif, supprimé à la fin. Un verrou de plus de 30 s est abandonné (hook tué).
-struct SessionLock(PathBuf);
+/// Verrou entre processus de hook (état d'une conversation, changelist d'un lot) : fichier
+/// `.lock` créé en exclusif, supprimé à la fin. Un verrou de plus de 30 s est abandonné (hook tué).
+pub struct Lock(PathBuf);
 
-impl SessionLock {
+impl Lock {
     /// Attend le verrou au plus 15 s ; au-delà, le hook continue sans (mieux vaut un doublon
     /// de changelist qu'un fichier non ouvert).
-    fn acquire(app_dir: &Path, session_id: &str) -> Option<Self> {
-        let path = file(app_dir, session_id)?.with_extension("lock");
-        let _ = std::fs::create_dir_all(dir(app_dir));
+    pub fn acquire(path: PathBuf) -> Option<Self> {
+        let _ = std::fs::create_dir_all(path.parent()?);
         let start = std::time::Instant::now();
         while start.elapsed() < std::time::Duration::from_secs(15) {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -313,7 +346,7 @@ impl SessionLock {
     }
 }
 
-impl Drop for SessionLock {
+impl Drop for Lock {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
@@ -334,12 +367,16 @@ fn change_for(
 }
 
 /// Cœur de [`on_hook`], avec la détection injectée (tests).
-fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Repo) {
+pub(super) fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Repo) {
     let mut state = match load(app_dir, session_id) {
         Some(s) if s.cwd == cwd => s,
-        _ => {
+        previous => {
             let repo = detect(cwd);
-            let s = ConvState { cwd: cwd.to_string(), kind: repo.kind, client: repo.client, user: repo.user, change: None, last_error: None };
+            let mut s = ConvState::new(cwd, &repo);
+            // L'agent a changé de dossier : son ticket reste le même.
+            if let Some(p) = previous.filter(|p| p.lot.is_some()) {
+                (s.lot, s.base) = (p.lot, p.base);
+            }
             save(app_dir, session_id, &s);
             s
         }
@@ -352,13 +389,21 @@ fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, ac
         Action::Edit(p) => ("edit", p.as_str()),
         Action::Add(p) => ("add", p.as_str()),
     };
+    // Ticket du Chantier : une autre conversation du lot peut créer la changelist au même moment.
+    let _lot_lock = state.lot.as_ref().and_then(|l| ticket::lock_lot(app_dir, l));
+    let title = || match &state.lot {
+        Some(l) => l.title.clone(),
+        None => conversation_title(transcript, session_id),
+    };
+    let description = format!("[Claude] {}", title());
     let mut result = Err(String::new());
     for attempt in 0..2 {
-        let created = state.change.is_none();
+        let current = state.current(app_dir);
+        let created = current.is_none();
         let change = match change_for(
-            state.change.as_deref(),
+            current.as_deref(),
             || p4::would_open(&repo, verb, path),
-            || p4::create_changelist(&repo, &format!("[Claude] {}", conversation_title(transcript, session_id))),
+            || p4::create_changelist(&repo, &description),
         ) {
             Ok(Some(c)) => c,
             Ok(None) => {
@@ -370,15 +415,17 @@ fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, ac
                 break;
             }
         };
-        state.change = Some(change.clone());
+        if created {
+            state.set_current(app_dir, Some(&change));
+        }
         result = p4::open_file(&repo, verb, &change, path);
         // Le fichier n'y est finalement pas entré : pas de changelist vide.
         if created && p4::has_opened(&repo, &change) == Some(false) && p4::delete_changelist(&repo, &change).is_ok() {
-            state.change = None;
+            state.set_current(app_dir, None);
             break;
         }
         match &result {
-            Err(e) if attempt == 0 && change_gone(e) => state.change = None,
+            Err(e) if attempt == 0 && change_gone(e) => state.set_current(app_dir, None),
             _ => break,
         }
     }
@@ -441,7 +488,7 @@ mod tests {
     #[test]
     fn adopt_replaces_stale_git_state() {
         let tmp = tempfile::tempdir().unwrap();
-        let git = ConvState { cwd: "C:/w".into(), kind: Kind::Git, client: None, user: None, change: None, last_error: None };
+        let git = ConvState { kind: Kind::Git, ..ConvState::new("C:/w", &Repo::none(Path::new("C:/w"))) };
         save(tmp.path(), ID, &git);
         let repo = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: Some("u".into()) };
         adopt(tmp.path(), ID, "C:/w", &repo, "42");
@@ -458,6 +505,8 @@ mod tests {
             client: Some("ws".into()),
             user: None,
             change: Some("42".into()),
+            lot: None,
+            base: None,
             last_error: Some(VcsError { message: "session expired".into(), at: 5 }),
         };
         save(tmp.path(), ID, &s);
@@ -466,6 +515,28 @@ mod tests {
         forget(tmp.path(), ID);
         assert_eq!(changelist_of(tmp.path(), ID), None);
         assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn lot_changelist_is_shared_and_inherited() {
+        const ID2: &str = "223e4567-e89b-12d3-a456-426614174000";
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        let repo = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: None };
+        let lot = LotRef { key: "ws|c:/w|menu".into(), title: "Menu".into() };
+        let s = ConvState { lot: Some(lot.clone()), base: Some(ID.into()), ..ConvState::new("C:/w", &repo) };
+        save(app, ID, &s);
+        ticket::set_lot_change(app, &lot, Some("42"));
+        assert_eq!(changelist_of(app, ID).as_deref(), Some("42"));
+        // Une changelist trouvée par les fichiers ne remplace pas celle du lot.
+        adopt(app, ID, "C:/w", &repo, "7");
+        assert_eq!(changelist_of(app, ID).as_deref(), Some("42"));
+        inherit(app, ID, ID2);
+        assert_eq!(load(app, ID2), Some(s));
+        // Soumise depuis l'une : oubliée pour toutes.
+        forget(app, ID2);
+        assert_eq!(changelist_of(app, ID), None);
+        assert_eq!(ticket::lot_change(app, &LotRef { key: "ws|c:/w|autre".into(), title: String::new() }), None);
     }
 
     #[test]
@@ -492,6 +563,7 @@ mod tests {
         assert!(!ignorable("Your session has expired, please login again."));
         assert!(change_gone("Change 42 unknown."));
         assert!(change_gone("Change 42 has been submitted."));
+        assert!(change_gone("Change 42 is already committed."));
         assert!(!change_gone("Your session has expired"));
     }
 

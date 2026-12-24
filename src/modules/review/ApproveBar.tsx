@@ -54,7 +54,9 @@ export function ApproveBar({ review, message, onBeforeApprove }: { review: Revie
       ? t("review.approve.loopRunning")
       : authorBusy || queueBusy
         ? t("review.approve.authorBusy")
-        : null;
+        : review.ticketOnly
+          ? t("review.approve.ticketOnly")
+          : null;
 
   const approve = async () => {
     if (unresolved > 0 && !confirming) {

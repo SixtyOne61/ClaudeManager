@@ -27,10 +27,15 @@ const READER_GRACE: Duration = Duration::from_millis(500);
 /// qu'il est sur le disque, commande lancée dans `project_dir` (voir [`launch`]). Commande
 /// qui lance UnrealEditor : d'abord l'éditeur ouvert sur le projet du fichier (voir
 /// [`super::unreal::open`]), la commande seulement si aucun ne répond.
-pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session_id: &str, file: &str) -> Result<(), String> {
+/// `before` : contenu « avant » déjà connu (départ du ticket relu), à la place de la version de base.
+pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session_id: &str, file: &str, before: Option<&Path>) -> Result<(), String> {
     let tool = tool_for(tools, file).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
     crate::actions::validate_session_id(session_id)?;
-    let old = super::base_file(repo, file, &conversation_dir(session_id))?;
+    let dir = conversation_dir(session_id);
+    let old = match before.map(std::fs::read) {
+        Some(Ok(bytes)) => super::write_base(&dir.join(super::base_name(file, "ticket")), &bytes)?,
+        _ => super::base_file(repo, file, &dir)?,
+    };
     let new = file.split('/').filter(|s| !s.is_empty()).fold(repo.root.clone(), |p, s| p.join(s));
     if opens_unreal_editor(&tool.command) {
         if let super::unreal::Outcome::Opened = super::unreal::open(&old, &new)? {
@@ -186,11 +191,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repo::none(dir.path());
         let tools = vec![ExternalDiffTool { pattern: "*.uasset".into(), command: "x {old} {new}".into() }];
-        let err = open(&tools, &repo, dir.path(), "c1", "src/a.rs").unwrap_err();
+        let err = open(&tools, &repo, dir.path(), "c1", "src/a.rs", None).unwrap_err();
         assert!(err.contains("vcs.noDiffTool"), "{err}");
-        let err = open(&tools, &repo, dir.path(), "..", "a.uasset").unwrap_err();
+        let err = open(&tools, &repo, dir.path(), "..", "a.uasset", None).unwrap_err();
         assert!(err.contains("invalidSessionId"), "{err}");
-        let err = open(&tools, &repo, dir.path(), "c1", "a.uasset").unwrap_err();
+        let err = open(&tools, &repo, dir.path(), "c1", "a.uasset", None).unwrap_err();
         assert!(err.contains("vcs.noVcs"), "{err}");
     }
 

@@ -133,6 +133,32 @@ fn local_paths(repo: &Repo, depot: &[String]) -> Result<HashMap<String, String>,
 /// les lignes vides).
 pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     let opened = p4(&repo.root, &["opened", "-c", change], None)?;
+    Ok(diff_opened(repo, &opened, ignore_ws)?.into_iter().map(|(_, f)| f).collect())
+}
+
+/// Travail d'un seul ticket du Chantier : fichiers de `change`, et fichiers que sa conversation a
+/// modifiés (`edited`) restés ouverts dans une autre changelist ; seulement ce qui a changé
+/// depuis la photo de départ `base`.
+pub fn ticket_files(repo: &Repo, change: &str, base: &super::ticket::Base, edited: &[String], ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+    let mut opened = p4(&repo.root, &["opened", "-c", change], None)?;
+    for r in opened_among(repo, edited).unwrap_or_default() {
+        if !opened.iter().any(|o| field(o, "depotFile") == field(&r, "depotFile")) {
+            opened.push(r);
+        }
+    }
+    Ok(diff_opened(repo, &opened, ignore_ws)?.into_iter().filter_map(|(local, f)| base.narrow(&local, f, ignore_ws)).collect())
+}
+
+/// Fichiers ouverts du workspace : `(chemin local, changelist)`. Erreur : texte brut du serveur.
+pub fn opened_locals(repo: &Repo) -> Result<Vec<(String, String)>, String> {
+    let opened = p4(&repo.root, &["opened"], None).map_err(|e| raw_error(&e))?;
+    let depot: Vec<String> = opened.iter().map(|r| field(r, "depotFile").to_string()).collect();
+    let mut locals = local_paths(repo, &depot).map_err(|e| raw_error(&e))?;
+    Ok(opened.iter().filter_map(|r| Some((locals.remove(field(r, "depotFile"))?, field(r, "change").to_string()))).collect())
+}
+
+/// Diff des fichiers ouverts `opened` (enregistrements de `p4 opened`), avec leur chemin local.
+fn diff_opened(repo: &Repo, opened: &[Record], ignore_ws: bool) -> Result<Vec<(String, FileDiff)>, String> {
     let depot: Vec<String> = opened.iter().map(|r| field(r, "depotFile").to_string()).collect();
     let locals = local_paths(repo, &depot)?;
 
@@ -164,7 +190,7 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
         chunks = split_diff(&p4_text(&repo.root, &args, Some(&edited.join("\n")))?);
     }
 
-    let mut out: Vec<FileDiff> = items
+    let mut out: Vec<(String, FileDiff)> = items
         .iter()
         .map(|i| {
             let path = if i.local.is_empty() { i.depot.clone() } else { relative(&repo.root, Path::new(&i.local)) };
@@ -185,10 +211,10 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
                     }
                 }
             };
-            FileDiff { path, status: i.status, binary, diff, view: None, ws_only: false, external_diff: false }
+            (i.local.clone(), FileDiff { path, status: i.status, binary, diff, view: None, ws_only: false, external_diff: false })
         })
         .collect();
-    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.sort_by(|a, b| a.1.path.cmp(&b.1.path));
     Ok(out)
 }
 
@@ -309,6 +335,11 @@ pub fn has_opened(repo: &Repo, change: &str) -> Option<bool> {
 /// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux) : `default` si aucun
 /// n'est dans une changelist numérotée, `None` si aucun n'est ouvert.
 pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
+    most_common_change(opened_among(repo, files)?.iter().map(|r| field(r, "change")))
+}
+
+/// Enregistrements `p4 opened` de ceux de ces fichiers (chemins locaux) qui sont ouverts.
+fn opened_among(repo: &Repo, files: &[String]) -> Option<Vec<Record>> {
     // Seulement les fichiers du projet (pas les fichiers temporaires de l'agent) ; une erreur
     // sur un fichier n'empêche pas de lire les autres.
     let root = repo.root.to_string_lossy().replace('/', "\\").to_lowercase();
@@ -317,8 +348,7 @@ pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
         return None;
     }
     let out = run("p4", &["-Mj", "-ztag", "-x", "-", "opened"], &repo.root, Some(&inside.join("\n"))).ok()?;
-    let (recs, _) = split_records(&out.stdout);
-    most_common_change(recs.iter().map(|r| field(r, "change")))
+    Some(split_records(&out.stdout).0)
 }
 
 /// Changelist numérotée la plus fréquente, sinon `default` s'il y en a.

@@ -588,6 +588,11 @@ export interface Review {
    * fenêtre de diff en fin de boucle, pas d'« Approuver ». Absent : `/pair-review`.
    */
   queue?: boolean;
+  /**
+   * Ticket du Chantier en p4 : true, seul son travail est relu (pas d'« Approuver ») ; false,
+   * toute la changelist de son lot. Absent : ne s'applique pas.
+   */
+  ticketOnly?: boolean;
   phase: ReviewPhase;
   stopReason: ReviewStopReason | null;
   iteration: number;
@@ -809,7 +814,7 @@ export const api = {
   reviewStopLoop: (authorId: string, reason: ReviewStopReason) => invoke<Review>("review_stop_loop", { authorId, reason }),
   reviewCancel: (authorId: string) => invoke<Review>("review_cancel", { authorId }),
   reviewCost: (authorId: string) => invoke<ReviewCost>("review_cost", { authorId }),
-  reviewSetChange: (authorId: string, change: string) => invoke<Review>("review_set_change", { authorId, change }),
+  reviewSetChange: (authorId: string, change: string, ticketOnly = false) => invoke<Review>("review_set_change", { authorId, change, ticketOnly }),
   reviewSetCommitMessage: (authorId: string, message: string) => invoke<Review>("review_set_commit_message", { authorId, message }),
   reviewCommitRequest: (authorId: string) => invoke<string>("review_commit_request", { authorId }),
   /** Lit la réponse de l'auteur à la demande de message de commit (null : pas encore écrite). */
@@ -834,9 +839,21 @@ export const api = {
   vcsDetect: (path: string, refresh = false) => invoke<VcsRepo>("vcs_detect", { path, refresh }),
   /** Commit sans push de tout le travail du dossier (git) ; hash court, null s'il n'y avait rien à commiter. */
   vcsCommit: (path: string, message: string) => invoke<string | null>("vcs_commit", { path, message }),
-  /** Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git). */
-  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = [], uncommitted = false) =>
-    invoke<VcsFileDiff[]>("vcs_files", { path, change, uncommitted, ignoreWs, full }),
+  /**
+   * Avant le premier message d'une conversation lancée pour un ticket du Chantier (p4, sans effet
+   * sinon) : changelist partagée du lot, et photo des fichiers ouverts pour relire le ticket seul.
+   * `previous` : conversation précédente du même ticket.
+   */
+  vcsPrepareTicket: (path: string, sessionId: string, lot: string, lotTitle: string, previous: string | null) =>
+    invoke<void>("vcs_prepare_ticket", { path, sessionId, lot, lotTitle, previous }),
+  /** Hand off (p4) : la suite continue dans la changelist de la parente. */
+  vcsInheritChangelist: (parentId: string, successorId: string) => invoke<void>("vcs_inherit_changelist", { parentId, successorId }),
+  /**
+   * Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git) ;
+   * `ticket` : conversation dont on ne veut que le travail du ticket (p4).
+   */
+  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = [], uncommitted = false, ticket: string | null = null) =>
+    invoke<VcsFileDiff[]>("vcs_files", { path, change, uncommitted, ticket, ignoreWs, full }),
   vcsPendingChangelists: (path: string) => invoke<VcsChangelist[]>("vcs_pending_changelists", { path }),
   vcsOutOfChangelist: (path: string) => invoke<VcsLooseFile[]>("vcs_out_of_changelist", { path }),
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */
