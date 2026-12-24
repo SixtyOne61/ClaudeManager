@@ -31,7 +31,7 @@ jobs:
         include:
           - platform: windows-latest
             args: ""
-          - platform: macos-latest
+          - platform: macos-15-intel  # macos-latest (arm64) : machines saturées, jobs jamais attribués (déc. 2026)
             args: "--target universal-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
@@ -70,7 +70,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           # macOS : les deux architectures, réunies en un binaire universel.
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
         with:
