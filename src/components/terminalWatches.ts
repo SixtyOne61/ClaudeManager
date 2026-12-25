@@ -15,11 +15,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch } from "react";
 import { ptyApi } from "../pty";
 import { getActivity, subscribeActivity, type Activity } from "../activity";
-import { answerKeys, modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
+import { modelReplyShown, parseConfirmPrompt, samePrompt, type ConfirmPrompt } from "../terminalPrompt";
 import { ESC } from "../screen";
 import { sleep } from "../async";
 import { askQuestions, driveQuestionAnswers, parseQuestionScreen, stepQuestionWatch, type QuestionAnswer, type QuestionWatch } from "../questionPrompt";
-import { asConfirm, isNegativeOption, parsePermissionPrompt, stepPermissionWatch, type PermissionPrompt, type PermissionWatch } from "../permissionPrompt";
+import { answerPermissionWatch, parsePermissionPrompt, stepPermissionWatch, type PermissionPrompt, type PermissionWatch } from "../permissionPrompt";
 import type { UpAction } from "../terminalUp";
 
 /** Lignes visibles de l'écran du terminal. */
@@ -191,16 +191,19 @@ export function usePermissionCard(sessionId: string, waiting: boolean, screenLin
   useEffect(() => {
     if (fallback) dispatchUp({ type: "fallback", reason: "permission" });
   }, [fallback, dispatchUp]);
-  /** Clic sur une option (ou Échap : `index` null) : touches envoyées, carte en attente du hook suivant. */
+  /**
+   * Clic sur une option (ou Échap : `index` null) : l'écran est relu, et les touches ne partent
+   * que si la demande affichée y est toujours. La carte attend ensuite le hook suivant.
+   */
   const answerPermission = (index: number | null) => {
     const w = permRef.current;
     if (w?.phase !== "shown") return;
-    const negative = index === null || isNegativeOption(w.prompt.options[index]);
-    const next: PermissionWatch = { phase: "answered", prompt: w.prompt, at: Date.now(), negative, misses: 0 };
-    permRef.current = next; // un double clic n'envoie pas deux fois les touches
-    setPerm(next);
-    ptyApi.write(sessionId, index === null ? ESC : answerKeys(asConfirm(w.prompt), index)).catch(() => {});
-    if (negative) onDecline();
+    const { watch, keys } = answerPermissionWatch(w, parsePermissionPrompt(screenLines()), index, Date.now());
+    permRef.current = watch; // un double clic n'envoie pas deux fois les touches
+    setPerm(watch);
+    if (keys === null) return;
+    ptyApi.write(sessionId, keys).catch(() => {});
+    if (watch.phase === "answered" && watch.negative) onDecline();
   };
   /** Boîte relue à l'écran avant un envoi : la carte revient. */
   const showPermission = (prompt: PermissionPrompt) => setPerm({ phase: "shown", prompt, misses: 0 });

@@ -12,7 +12,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Loader2, ShieldQuestion } from "lucide-react";
 import type { ConversationEntry, DiffLine } from "../conversation";
 import { DiffView, toolDisplay } from "./ConversationActions";
-import { hasDiff, isNegativeOption, permissionContent, type PermissionPrompt, type PermissionRequest } from "../permissionPrompt";
+import { hasDiff, isNegativeOption, permissionContent, requestMatchesBox, type PermissionPrompt, type PermissionRequest } from "../permissionPrompt";
 import { t } from "../i18n";
 import { PromptCard } from "./PromptCard";
 
@@ -23,6 +23,8 @@ interface Props {
   request: PermissionRequest | null;
   /** Réponse envoyée, en attente de Claude Code : boutons grisés. */
   answered: boolean;
+  /** La demande vient d'en remplacer une autre : boutons grisés un court instant. */
+  locked: boolean;
   /** Clic sur une option (index à partir de 0). */
   onAnswer: (index: number) => void;
   /** Échap dans la carte : refus, comme au clavier. */
@@ -88,9 +90,11 @@ function Content({ request, prompt }: { request: PermissionRequest | null; promp
   }
 }
 
-export function PermissionCard({ prompt, request, answered, onAnswer, onCancel, onOpenTerminal }: Props) {
+export function PermissionCard({ prompt, request: hookRequest, answered, locked, onAnswer, onCancel, onOpenTerminal }: Props) {
+  // Le hook parle d'une autre demande que la boîte à l'écran : c'est à la boîte qu'on répond.
+  const request = hookRequest && prompt && !requestMatchesBox(hookRequest, prompt) ? null : hookRequest;
   const tool = request ? toolDisplay(request.toolName, "").label : prompt?.title || null;
-  const disabled = answered || !prompt;
+  const disabled = answered || locked || !prompt;
   return (
     <PromptCard
       className="permission-card"

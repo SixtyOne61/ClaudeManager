@@ -785,6 +785,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
           prompt={perm.phase === "shown" || perm.phase === "answered" ? perm.prompt : null}
           request={activity?.request ?? null}
           answered={perm.phase === "answered"}
+          locked={perm.phase === "shown" && perm.lockedUntil !== undefined}
           onAnswer={answerPermission}
           onCancel={() => answerPermission(null)}
           onOpenTerminal={() => dispatchUp({ type: "set", up: "permission" })}

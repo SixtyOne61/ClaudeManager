@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerPermissionWatch,
   asConfirm,
   hasDiff,
   isNegativeOption,
@@ -8,6 +9,8 @@ import {
   permissionContent,
   PERMISSION_APPEAR_MS,
   PERMISSION_RETRY_MS,
+  PERMISSION_SWAP_MS,
+  requestMatchesBox,
   stepPermissionWatch,
   type PermissionPrompt,
   type PermissionWatch,
@@ -282,7 +285,7 @@ describe("stepPermissionWatch", () => {
     expect(stepPermissionWatch(answered, moved, 2000)).toBe(answered);
     expect(stepPermissionWatch(answered, moved, 1000 + PERMISSION_RETRY_MS + 1)).toEqual({ phase: "shown", prompt: moved, misses: 0 });
     // Autre boîte : nouvelle demande.
-    expect(stepPermissionWatch(answered, other, 1500)).toEqual({ phase: "shown", prompt: other, misses: 0 });
+    expect(stepPermissionWatch(answered, other, 1500)).toEqual({ phase: "shown", prompt: other, misses: 0, lockedUntil: 1500 + PERMISSION_SWAP_MS });
     // Boîte fermée.
     let w: PermissionWatch = answered;
     for (let i = 0; i < 3; i++) w = stepPermissionWatch(w, null, 1200);
@@ -293,5 +296,69 @@ describe("stepPermissionWatch", () => {
     expect(permissionCardVisible({ phase: "answered", prompt: p, at: 0, negative: true, misses: 0 })).toBe(false);
     expect(permissionCardVisible({ phase: "closed" })).toBe(false);
     expect(permissionCardVisible(null)).toBe(false);
+  });
+});
+
+/** Même boîte que `lines`, mais pour une autre commande : titre, question et options identiques. */
+const withCommand = (lines: string[], command: string) => parsePermissionPrompt(lines.map((l) => (l === "   npm test" ? "   " + command : l)))!;
+
+describe("demande remplacée par une autre", () => {
+  const p = parsePermissionPrompt(BASH)!;
+  const next = withCommand(BASH, "git push");
+  const shown: PermissionWatch = { phase: "shown", prompt: p, misses: 0 };
+
+  it("clic : rien n'est envoyé si une autre commande aux mêmes options est à l'écran", () => {
+    expect(next.options).toEqual(p.options);
+    for (const index of [0, 2, null]) {
+      const r = answerPermissionWatch(shown, next, index, 1000);
+      expect(r.keys).toBeNull();
+      expect(r.watch).toEqual({ phase: "shown", prompt: next, misses: 0, lockedUntil: 1000 + PERMISSION_SWAP_MS });
+    }
+  });
+
+  it("clic : rien n'est envoyé si la boîte n'est plus à l'écran (Échap interromprait l'agent)", () => {
+    expect(answerPermissionWatch(shown, null, 0, 0).keys).toBeNull();
+    expect(answerPermissionWatch(shown, null, null, 0).keys).toBeNull();
+  });
+
+  it("clic : même demande, touches comptées depuis le curseur relu", () => {
+    const r = answerPermissionWatch(shown, { ...p, selected: 1 }, 0, 1000);
+    expect(r.keys).toBe("\x1b[A\r");
+    expect(r.watch).toMatchObject({ phase: "answered", negative: false, at: 1000 });
+    expect(answerPermissionWatch(shown, p, 2, 0).watch).toMatchObject({ phase: "answered", negative: true });
+    expect(answerPermissionWatch(shown, p, null, 0).keys).toBe("\x1b");
+    // Second clic : déjà répondu.
+    expect(answerPermissionWatch(r.watch, p, 0, 1001).keys).toBeNull();
+  });
+
+  it("nouvelle demande : boutons inactifs un court instant", () => {
+    const swap = stepPermissionWatch(shown, next, 1000);
+    expect(answerPermissionWatch(swap, next, 0, 1100).keys).toBeNull();
+    expect(stepPermissionWatch(swap, next, 1100)).toBe(swap);
+    const ready = stepPermissionWatch(swap, next, 1000 + PERMISSION_SWAP_MS);
+    expect(ready).toEqual({ phase: "shown", prompt: next, misses: 0 });
+    expect(answerPermissionWatch(ready, next, 0, 2000).keys).toBe("\r");
+  });
+
+  it("même contenu coupé autrement (terminal redimensionné) : même demande", () => {
+    const wrapped = { ...p, details: ["  npm", "  test", "  Run the test suite"] };
+    expect(answerPermissionWatch(shown, wrapped, 0, 0).keys).toBe("\r");
+  });
+});
+
+describe("requestMatchesBox", () => {
+  const box = (lines: string[]) => parsePermissionPrompt(lines)!;
+  it("reconnaît la demande affichée", () => {
+    expect(requestMatchesBox({ toolName: "Bash", toolInput: { command: "npm test" } }, box(BASH))).toBe(true);
+    expect(requestMatchesBox({ toolName: "Edit", toolInput: { file_path: "C:\\p\\src\\menu.js" } }, box(EDIT))).toBe(true);
+    expect(requestMatchesBox({ toolName: "WebFetch", toolInput: { url: "https://docs.example.com/guide" } }, box(WEBFETCH))).toBe(true);
+  });
+  it("repère une autre demande", () => {
+    expect(requestMatchesBox({ toolName: "Bash", toolInput: { command: "git push" } }, box(BASH))).toBe(false);
+    expect(requestMatchesBox({ toolName: "Edit", toolInput: { file_path: "src/autre.js" } }, box(EDIT))).toBe(false);
+  });
+  it("dans le doute, garde la demande du hook", () => {
+    expect(requestMatchesBox({ toolName: "mcp__x__y", toolInput: { a: 1 } }, box(MCP))).toBe(true);
+    expect(requestMatchesBox({ toolName: "Bash", toolInput: { command: "git push" } }, { ...box(BASH), title: "", details: [] })).toBe(true);
   });
 });
