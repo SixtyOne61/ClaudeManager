@@ -597,28 +597,56 @@ const ENTER_DELAY_MS = 60;
  * `/…` est tapée telle quelle (son menu ou son autocomplétion fonctionnent comme au clavier).
  */
 export async function sendMessage(key: string, text: string): Promise<void> {
+  await clearRestoredMessage(key);
   const isCommand = text.startsWith("/");
   await ptyApi.write(key, isCommand ? text : `\x1b[200~${text.replace(/\r\n?/g, "\n")}\x1b[201~`);
   await sleep(ENTER_DELAY_MS);
   await ptyApi.write(key, ENTER);
 }
 
+/** Conversations interrompues depuis le dernier envoi : voir `clearRestoredMessage`. */
+const interrupted = new Set<string>();
+
+/** À appeler après un Échap tapé dans le terminal (`sendInterrupt` le fait déjà). */
+export function markInterrupted(key: string): void {
+  interrupted.add(key);
+}
+
+/** Ctrl+U : efface jusqu'au début de la ligne, puis la ligne précédente… */
+const CLEAR_KEYS = "\x15".repeat(10);
+const CLEAR_GROUPS = 4;
+const CLEAR_DELAY_MS = 30;
+
 /**
- * Envoie la version modifiée d'un message, après l'interruption de l'agent (`sendInterrupt`).
- * Interrompu avant toute réponse, Claude Code remet le message d'origine dans sa propre zone
- * de saisie (v2.1.83) : elle est d'abord vidée, sinon le nouveau texte s'y ajouterait. Ctrl+U
- * efface jusqu'au début de la ligne, répété il efface ligne après ligne ; sur une zone vide il
- * ne fait rien (contrairement à Ctrl+C, qui quitterait Claude Code au second appui). Quelques
- * appuis de plus que de lignes couvrent une zone déjà vide ou un message réécrit entre-temps.
+ * Interrompu avant toute réponse, Claude Code remet le message dans sa propre zone de saisie :
+ * elle est vidée avant l'envoi suivant, sinon le nouveau texte s'y ajouterait. Sur une zone vide,
+ * Ctrl+U ne fait rien (contrairement à Ctrl+C, qui quitterait Claude Code au second appui).
+ * Constaté en v2.1.358 : trop d'appuis envoyés d'un bloc (86) sont pris pour du texte et
+ * n'effacent rien, d'où les petits groupes espacés ; un long message est restauré en un seul
+ * repère « [Pasted text] », donc 40 appuis suffisent.
  */
-export async function sendEditedMessage(key: string, text: string, original: string): Promise<void> {
-  const lines = original.split(/\r\n?|\n/).length;
-  await ptyApi.write(key, "\x15".repeat(lines * 2 + 4));
-  await sleep(ENTER_DELAY_MS);
-  await sendMessage(key, text);
+async function clearRestoredMessage(key: string): Promise<void> {
+  if (!interrupted.delete(key)) return;
+  for (let i = 0; i < CLEAR_GROUPS; i++) {
+    await ptyApi.write(key, CLEAR_KEYS);
+    await sleep(CLEAR_DELAY_MS);
+  }
+  await sleep(CLEAR_DELAY_MS);
 }
 
 /** Échap : interrompt l'agent (comme la touche Échap dans Claude Code). */
 export function sendInterrupt(key: string): Promise<void> {
+  markInterrupted(key);
+  interruptListeners.get(key)?.();
   return ptyApi.write(key, ESC);
+}
+
+const interruptListeners = new Map<string, () => void>();
+
+/** Appelle `f` à chaque interruption envoyée à cette conversation (TerminalView, voir interrupt.ts). */
+export function onInterrupt(key: string, f: () => void): () => void {
+  interruptListeners.set(key, f);
+  return () => {
+    if (interruptListeners.get(key) === f) interruptListeners.delete(key);
+  };
 }

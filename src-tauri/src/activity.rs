@@ -44,7 +44,9 @@
 //! - Claude Code ne lance pas `Stop` quand l'utilisateur interrompt le tour (Échap, bouton
 //!   Arrêter) : l'état resterait « en cours ». L'app relit donc la fin du `.jsonl` à chaque
 //!   changement ([`on_transcript_changed`]) : une ligne `[Request interrupted…]` plus récente
-//!   que le dernier état le remplace par « à toi » (évènement `Interrupt`).
+//!   que le dernier état le remplace par « à toi » (évènement `Interrupt`). Interrompu avant
+//!   toute réponse, Claude Code n'écrit même pas cette ligne : l'interface lit alors l'écran
+//!   du terminal et appelle [`activity_interrupted`] (voir src/interrupt.ts).
 //!
 //! Pas de réseau, pas de port local.
 
@@ -388,6 +390,16 @@ pub fn on_transcript_changed(session_id: &str, transcript: &Path) {
     }
     let Some(tail) = read_tail(transcript, TRANSCRIPT_TAIL_BYTES) else { return };
     if let Some(next) = last_interrupt_ms(&tail).and_then(|at| after_interrupt(&prev, at)) {
+        let _ = write_activity(&dir, &next);
+    }
+}
+
+/// Interruption lue à l'écran par l'interface (rien dans le `.jsonl`) ; `at` : moment de
+/// l'Échap. Un état plus récent est gardé, comme dans [`on_transcript_changed`].
+#[tauri::command]
+pub fn activity_interrupted(session_id: String, at: u64) {
+    let dir = state_dir(&AppPaths::detect().app_dir);
+    if let Some(next) = read_activity(&dir, &session_id).and_then(|prev| after_interrupt(&prev, at)) {
         let _ = write_activity(&dir, &next);
     }
 }

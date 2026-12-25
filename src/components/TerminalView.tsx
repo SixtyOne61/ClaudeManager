@@ -51,12 +51,14 @@ import { api, errorMessage } from "../api";
 import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
 import { activityDisplay, awaitsBackground, getActivity, isAgentBusy, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
 import { setAsleep } from "../sleep";
-import { editableMessage, messageKey, sendEditedMessage, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
+import { editableMessage, markInterrupted, messageKey, onInterrupt, sendInterrupt, sendMessage, useConversation, type EditableMessage } from "../conversation";
 import { ConversationInput, ConversationView } from "./ConversationView";
 import { parsePairReview } from "../modules/review/command";
 import { ConversationFooter, currentModel } from "./ConversationFooter";
 import { contextWindow } from "../models";
 import { ActivityBanner } from "./ActivityBanner";
+import { watchInterrupt } from "../interrupt";
+import { ESC } from "../screen";
 import { GrillBackBar, GrillForm, useGrillMode } from "./Grill";
 import { pendingRound } from "../grill";
 import type { SearchFocus } from "./GlobalSearch";
@@ -307,6 +309,23 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
   // à l'écran (voir src/modules/chantier/queueRunner.ts).
   useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
+
+  // Échap envoyé par l'app ou tapé dans le terminal : Claude Code ne signale pas toujours
+  // l'interruption, elle est alors lue à l'écran (voir src/interrupt.ts).
+  const interruptedRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    let stopWatch = () => {};
+    const watch = () => {
+      stopWatch();
+      stopWatch = watchInterrupt(sessionId, screenLines);
+    };
+    interruptedRef.current = watch;
+    const off = onInterrupt(sessionId, watch);
+    return () => {
+      off();
+      stopWatch();
+    };
+  }, [sessionId, screenLines]);
   const { confirm, watchConfirm, guardConfirm } = useConfirmWatch(screenLines, conversation.meta.modelSwitch?.line ?? null, reportReadMiss);
   /** Réponse à la boîte depuis la carte : touches envoyées au terminal, comme au clavier. */
   const answerConfirm = (keys: string) => {
@@ -418,7 +437,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       return;
     }
     if (editing) {
-      await sendEditedMessage(sessionId, text, editing.text);
+      await sendMessage(sessionId, text);
       setReplaced((r) => new Set(r).add(messageKey(editing)));
       setEditing(null);
       return;
@@ -504,6 +523,10 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     const dataSub = term.onData((d) => {
       // Les séquences d'échappement (flèches, réponses du terminal, focus) ne sont pas une frappe de message.
       if (!d.startsWith("\x1b")) onTypingRef.current?.();
+      if (d === ESC && getActivity(sessionId)?.state === "running") {
+        markInterrupted(sessionId);
+        interruptedRef.current();
+      }
       ptyApi.write(sessionId, d).catch(() => {});
     });
     const resizeSub = term.onResize(({ cols, rows }) => ptyApi.resize(sessionId, cols, rows).catch(() => {}));

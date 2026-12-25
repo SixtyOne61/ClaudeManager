@@ -1431,6 +1431,7 @@ pub fn run() {
             auth::commands::auth_logout,
             auth::commands::auth_login,
             activity::activity_list,
+            activity::activity_interrupted,
             limits::usage_limits,
             usage_report,
             suggestions_list,
