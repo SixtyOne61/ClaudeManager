@@ -6,6 +6,7 @@ export default {
   "settings.tab.display": "Display",
   "settings.tab.suggestions": "Suggestions",
   "settings.tab.handoff": "Hand off",
+  "settings.tab.checks": "Checks",
   "settings.tab.account": "Account",
   "settings.display.showTempProjects": "Show temporary projects",
   "settings.display.showTempProjectsHelp": "Projects located in a temporary folder, hidden by default in the sidebar.",

@@ -146,6 +146,12 @@ _Éviter_ : diff, modifications, scope
 Valider une review dans la fenêtre de diff. L'app commit et push (git) ou soumet (p4) la changelist cible, sans passer par l'agent.
 _Éviter_ : valider, merger, publier
 
+## Vérifications
+
+**Vérification** :
+Une commande du projet (tests, build, contrôle) que l'app lance elle-même à la fin d'un tour qui a modifié un fichier correspondant à ses motifs. Elle est validée d'avance par l'utilisateur, et son échec n'est envoyé à Claude que sur un clic. La commande lancée avant une review est un réglage distinct.
+_Éviter_ : check, contrôle, CI, test
+
 ## Hubs
 
 **Hub** :

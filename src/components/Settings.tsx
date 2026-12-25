@@ -2,7 +2,7 @@
 // réglages de Rider : affichage, suggestions (voir src/suggestions.ts : une case par règle
 // pour la couper, le seuil de la règle « Contexte rempli », le contexte minimal de la règle
 // « Cache expiré »), consigne du résumé de passation du hand off (voir src/handoff.ts),
-// langue, modules (voir src/modules/index.ts) et l'onglet de chaque module activé.
+// vérifications de fin de tour (voir ChecksSettings), langue, modules (voir src/modules/index.ts) et l'onglet de chaque module activé.
 // Chaque changement est enregistré tout de suite dans config.json.
 
 import { useState } from "react";
@@ -26,6 +26,7 @@ import { NumberSetting } from "./NumberSetting";
 import { DEFAULT_HANDOFF_PROMPT, handoffPrompt, setHandoffPrompt } from "../handoff";
 import { Modal } from "./Dialogs";
 import { LanguageSettings } from "./LanguageSettings";
+import { ChecksSettings } from "./ChecksSettings";
 import { AccountSettings } from "./Account";
 import { t, type MessageKey } from "../i18n";
 import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
@@ -37,6 +38,7 @@ const BASE_TABS = [
   { id: "display", labelKey: "settings.tab.display" },
   { id: "suggestions", labelKey: "settings.tab.suggestions" },
   { id: "handoff", labelKey: "settings.tab.handoff" },
+  { id: "checks", labelKey: "settings.tab.checks" },
   { id: "language", labelKey: "settings.tab.language" },
   { id: "account", labelKey: "settings.tab.account" },
   { id: "modules", labelKey: "settings.tab.modules" },
@@ -64,6 +66,8 @@ export function SettingsDialog(props: {
   initialTab?: SettingsTab;
   /** Ouvert depuis le menu de `/pair-review ` : section des reviewers spécialisés. */
   reviewers?: ReviewersFocus;
+  /** Projet affiché d'abord dans l'onglet « Vérifications ». */
+  project?: string;
 }) {
   const { config, onChange } = props;
 
@@ -107,6 +111,7 @@ export function SettingsDialog(props: {
         ))}
       </>
     ),
+    checks: <ChecksSettings config={config} projects={props.projects} onChange={onChange} initialProject={props.project} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>

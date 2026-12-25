@@ -94,6 +94,44 @@ interface ProjectPrefs {
   externalDiffTools?: ExternalDiffTool[];
   /** Module Chantier : section de chaque lot, conversations de chaque ticket (voir src/modules/chantier/). */
   chantier?: ProjectBoard;
+  /** Vérifications de fin de tour (absent : coupées, voir src/checks.ts). */
+  checks?: ProjectChecks;
+}
+
+export interface ProjectChecks {
+  enabled: boolean;
+  items: ProjectCheck[];
+}
+
+/** Commande lancée par l'app à la fin d'un tour qui a modifié un fichier correspondant. */
+export interface ProjectCheck {
+  command: string;
+  /** Dossier relatif à la racine du projet (vide : la racine). */
+  dir: string;
+  /** Globs sur le chemin relatif à la racine. */
+  patterns: string[];
+  /** Sans validation de l'utilisateur, jamais lancée. */
+  validated: boolean;
+}
+
+export type TurnCheckState = "pending" | "running" | "passed" | "failed" | "timedOut" | "notRunnable" | "cancelled";
+
+export interface TurnCheckResult {
+  command: string;
+  dir: string;
+  state: TurnCheckState;
+  code: number | null;
+  /** Fin de la sortie d'un échec. */
+  output: string;
+}
+
+/** Vérifications d'un tour (voir src-tauri/src/checks/mod.rs). */
+export interface TurnChecks {
+  sessionId: string;
+  at: number;
+  /** `waiting` : une autre conversation vérifie le même dossier. */
+  state: "waiting" | "running" | "passed" | "failed" | "cancelled";
+  results: TurnCheckResult[];
 }
 
 /** Outil de diff externe : glob sur le chemin relatif → commande avec `{old}` et `{new}`. */
@@ -806,6 +844,11 @@ export const api = {
   reviewFirstMessage: (authorId: string) => invoke<string>("review_first_message", { authorId }),
   /** Arrête la vérification en cours (« Interrompre »). */
   reviewCancelCheck: (authorId: string) => invoke<void>("review_cancel_check", { authorId }),
+  /** Vérifications de fin de tour à afficher (page rechargée) ; ensuite, évènement `turn-checks-changed`. */
+  turnChecksList: () => invoke<TurnChecks[]>("turn_checks_list"),
+  turnChecksCancel: (sessionId: string) => invoke<void>("turn_checks_cancel", { sessionId }),
+  /** Ferme le résultat affiché. `sent` : ses erreurs ont été envoyées à Claude, à relancer après sa correction. */
+  turnChecksDismiss: (sessionId: string, sent = false) => invoke<void>("turn_checks_dismiss", { sessionId, sent }),
   /** Fichiers dont le diff a changé depuis l'approbation du reviewer. */
   reviewChangedSinceApproval: (authorId: string, files: { path: string; diff?: string | null }[]) =>
     invoke<string[]>("review_changed_since_approval", { authorId, files }),

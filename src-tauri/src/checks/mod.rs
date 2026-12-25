@@ -1,0 +1,616 @@
+//! Vérifications de fin de tour (tests, build…) lancées par l'app à la place de l'agent : un
+//! succès ne coûte aucun jeton, un échec n'est envoyé à Claude que sur un clic (ADR 0013).
+//!
+//! 1. Hook, au début du tour : photo de l'arbre de travail (turn.rs).
+//! 2. Hook `Stop`, vu par l'app ([`on_activity`], appelé par l'observateur des états) : fichiers
+//!    modifiés pendant le tour → commandes **validées** dont un motif correspond ([`select`]) →
+//!    lancées l'une après l'autre dans le dossier de la conversation, une seule conversation à
+//!    la fois par dossier.
+//! 3. L'agent retravaille : les vérifications en cours sont arrêtées, et leurs fichiers
+//!    s'ajoutent à ceux de la fin de tour suivante (ils n'ont pas été vérifiés).
+//!
+//! Jamais pour une conversation de la file du Chantier, un reviewer, ni pendant une boucle de
+//! review. Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
+
+pub mod runner;
+pub mod turn;
+
+use crate::activity::{Activity, State};
+use crate::config::{glob_matches, Config};
+use runner::Outcome;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Évènement : les vérifications d'une conversation ont changé ([`TurnChecksEvent`]).
+const EVT_CHECKS: &str = "turn-checks-changed";
+
+/// Réglage d'un projet (`ProjectPrefs::checks`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectChecks {
+    pub enabled: bool,
+    pub items: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Check {
+    pub command: String,
+    /// Dossier relatif à la racine du projet (vide : la racine).
+    pub dir: String,
+    /// Globs sur le chemin relatif à la racine (voir [`glob_matches`]).
+    pub patterns: Vec<String>,
+    /// Validée par l'utilisateur : sans cela, jamais lancée.
+    pub validated: bool,
+}
+
+/// Commande et dossier : ce que l'utilisateur a validé.
+type CheckId = (String, String);
+
+impl Check {
+    fn id(&self) -> CheckId {
+        (self.command.clone(), self.dir.clone())
+    }
+}
+
+impl ProjectChecks {
+    pub fn is_empty(&self) -> bool {
+        !self.enabled && self.items.is_empty()
+    }
+
+    /// Vérifications actives du projet du dossier `root` (celles du projet parent pour un
+    /// worktree), réduites aux commandes validées qui ont un motif : la consigne n'annonce que
+    /// ce qui peut être lancé. `None` : coupées, ou rien à lancer.
+    pub fn of(cfg: &Config, root: &str) -> Option<Self> {
+        let mut checks = crate::vcs::project_pref(cfg, root, |p| Some(p.checks.clone()).filter(|c| !c.is_empty()))?;
+        checks.items.retain(|c| c.validated && !c.command.trim().is_empty() && c.patterns.iter().any(|p| !p.trim().is_empty()));
+        (checks.enabled && !checks.items.is_empty()).then_some(checks)
+    }
+}
+
+/// Commandes validées dont un motif correspond à l'un des fichiers modifiés, et celles de `retry`
+/// si un fichier quelconque a changé.
+fn select(checks: &ProjectChecks, files: &[String], retry: &[CheckId]) -> Vec<Check> {
+    let hit = |c: &Check| c.patterns.iter().any(|p| files.iter().any(|f| glob_matches(p, f, cfg!(windows))));
+    checks.items.iter().filter(|c| c.validated && (hit(c) || (!files.is_empty() && retry.contains(&c.id())))).cloned().collect()
+}
+
+/// Texte ajouté au contexte d'une nouvelle conversation.
+fn consigne(checks: &ProjectChecks) -> String {
+    let list: String = checks
+        .items
+        .iter()
+        .map(|c| {
+            let dir = c.dir.trim();
+            let place = if dir.is_empty() { String::new() } else { format!(" (dans `{dir}`)") };
+            format!("- `{}`{place}, si un fichier {} a changé\n", c.command.trim(), c.patterns.join(", "))
+        })
+        .collect();
+    format!(
+        "Claude Manager, l'application où tourne cette conversation, lance elle-même ces vérifications à la fin de chacun de tes tours, selon les fichiers que tu as modifiés :\n{list}\nNe les lance donc pas toi-même, même pour confirmer ton travail en fin de tâche. Exceptions : l'utilisateur te le demande, ou un test ciblé t'aide à déboguer. L'utilisateur voit le résultat et t'envoie les erreurs s'il y en a ; ne dis pas que ces vérifications passent, tu ne connais pas leur résultat."
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckState {
+    Pending,
+    Running,
+    Passed,
+    Failed,
+    TimedOut,
+    /// Programme, script ou dossier introuvable : le réglage est à corriger.
+    NotRunnable,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResult {
+    pub command: String,
+    pub dir: String,
+    pub state: CheckState,
+    pub code: Option<i32>,
+    /// Fin de la sortie d'un échec.
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunState {
+    /// Une autre conversation du même dossier vérifie.
+    Waiting,
+    Running,
+    Passed,
+    Failed,
+    Cancelled,
+}
+
+/// Vérifications d'un tour, telles que l'interface les affiche.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnChecks {
+    pub session_id: String,
+    /// Fin du tour vérifié (ms depuis 1970).
+    pub at: u64,
+    pub state: RunState,
+    pub results: Vec<CheckResult>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnChecksEvent {
+    session_id: String,
+    /// `None` : plus rien à afficher.
+    checks: Option<TurnChecks>,
+}
+
+/// Dossier d'une vérification sous `root`. `None` : absent, ou hors de `root`.
+fn resolve_dir(root: &Path, dir: &str) -> Option<PathBuf> {
+    let dir = dir.trim().replace('\\', "/");
+    let rel = Path::new(&dir);
+    let inside = rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let path = root.join(rel);
+    (inside && path.is_dir()).then_some(path)
+}
+
+fn run_check(root: &Path, check: &Check, cancelled: impl Fn() -> bool) -> CheckResult {
+    let result = |state, code, output: &str| CheckResult { command: check.command.clone(), dir: check.dir.clone(), state, code, output: runner::tail(output) };
+    let Some(cwd) = resolve_dir(root, &check.dir) else {
+        return result(CheckState::NotRunnable, None, "");
+    };
+    match runner::run(check.command.trim(), &cwd, runner::TIMEOUT, cancelled) {
+        Outcome::Passed => result(CheckState::Passed, Some(0), ""),
+        Outcome::Failed { code, output } if not_runnable(&check.command, &cwd, code, &output) => result(CheckState::NotRunnable, code, &output),
+        Outcome::Failed { code, output } => result(CheckState::Failed, code, &output),
+        Outcome::TimedOut { output } => result(CheckState::TimedOut, None, &output),
+        Outcome::Cancelled => result(CheckState::Cancelled, None, ""),
+        Outcome::NotStarted { error } => result(CheckState::NotRunnable, None, &error),
+        Outcome::Lost { error, output } => result(CheckState::Failed, None, &format!("{output}\n{error}")),
+    }
+}
+
+/// Cet échec vient-il d'un programme ou d'un script introuvable, et non des tests ? Le code de
+/// sortie ne suffit pas : `cmd` rend 1 dans les deux cas.
+fn not_runnable(command: &str, cwd: &Path, code: Option<i32>, output: &str) -> bool {
+    // `sh` et les fichiers de commandes Windows ont un code réservé.
+    if code == Some(127) || code == Some(9009) || !program_found(command, cwd) {
+        return true;
+    }
+    // Script absent de `package.json` (npm, pnpm, yarn, bun), sous-commande cargo inconnue.
+    let last: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(12).collect();
+    last.iter().any(|l| {
+        let l = l.to_lowercase();
+        l.contains("missing script:")
+            || l.contains("err_pnpm_no_script")
+            || l.contains("couldn't find a script named")
+            || l.contains("script not found \"")
+            || l.starts_with("error: no such command")
+            // Programme lancé par un script npm : `cmd` anglais et français.
+            || (l.starts_with('\'') && (l.contains("is not recognized as an internal or external command") || l.contains("n'est pas reconnu en tant que commande")))
+    })
+}
+
+/// Le programme en tête de `command` existe-t-il ? Vrai dans le doute (commande interne du shell,
+/// variable, syntaxe composée).
+fn program_found(command: &str, cwd: &Path) -> bool {
+    const BUILTINS: [&str; 24] = [
+        "cd", "chdir", "call", "set", "if", "for", "echo", "type", "exit", "start", "pushd", "popd", "del", "copy", "dir", "rem", "export", "test", "source", "exec",
+        "command", "true", "false", "time",
+    ];
+    let command = command.trim_start();
+    let program = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => command.split(|c: char| c.is_whitespace() || "&|;<>".contains(c)).next().unwrap_or(""),
+    };
+    if program.is_empty() || program.contains(['=', '%', '$', '(', '{', '[', '!', '@', '~', '\'']) || BUILTINS.contains(&program.to_lowercase().as_str()) {
+        return true;
+    }
+    let mut names = vec![program.to_string()];
+    if cfg!(windows) {
+        let ext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        names.extend(ext.split(';').filter(|e| !e.is_empty()).map(|e| format!("{program}{e}")));
+    }
+    let local = program.contains(['/', '\\']);
+    names.iter().any(|n| ((local || cfg!(windows)) && cwd.join(n).is_file()) || (!local && crate::process::in_path(n).is_some()))
+}
+
+/// Travail de fin de tour d'une conversation : annulation, et fichiers à vérifier une fois connus.
+#[derive(Default)]
+struct Job {
+    cancel: AtomicBool,
+    /// Arrêté parce que l'agent retravaille : ses fichiers restent à vérifier.
+    superseded: AtomicBool,
+    files: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    jobs: HashMap<String, Arc<Job>>,
+    views: HashMap<String, TurnChecks>,
+    /// Fichiers dont la vérification a été arrêtée par un nouveau tour.
+    pending: HashMap<String, Vec<String>>,
+    /// Échecs envoyés à Claude : relancés après sa correction, même si elle porte sur un fichier
+    /// hors de leurs motifs (`package.json`…). Gardés jusqu'à ce que la relance aille au bout.
+    retry: HashMap<String, Vec<CheckId>>,
+    /// Dernière fin de tour traitée (l'observateur peut signaler deux fois la même).
+    last_stop: HashMap<String, u64>,
+}
+
+impl Inner {
+    /// L'agent retravaille. Renvoie vrai si l'affichage a changé. Un échec reste affiché
+    /// jusqu'aux prochaines vérifications.
+    fn new_turn(&mut self, id: &str) -> bool {
+        if let Some(job) = self.jobs.remove(id) {
+            // Arrêt déjà demandé par l'utilisateur : ses fichiers ne reviennent pas.
+            if !job.cancel.swap(true, Ordering::Relaxed) {
+                job.superseded.store(true, Ordering::Relaxed);
+                let files = std::mem::take(&mut *job.files.lock().unwrap());
+                self.pending.entry(id.to_string()).or_default().extend(files);
+            }
+            return self.views.remove(id).is_some();
+        }
+        match self.views.get(id) {
+            Some(v) if v.state != RunState::Failed => self.views.remove(id).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Fin de tour à `at` : nouveau travail, ou `None` si elle est déjà traitée.
+    fn stop(&mut self, id: &str, at: u64) -> Option<Arc<Job>> {
+        if self.last_stop.insert(id.to_string(), at) == Some(at) {
+            return None;
+        }
+        let job = Arc::new(Job::default());
+        if let Some(old) = self.jobs.insert(id.to_string(), job.clone()) {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
+        Some(job)
+    }
+
+    /// Fichiers du tour connus : y ajoute ceux restés à vérifier. Si l'agent a retravaillé
+    /// entre-temps, ils attendent la fin de tour suivante.
+    fn files_known(&mut self, id: &str, job: &Job, mut files: Vec<String>) -> Vec<String> {
+        if job.superseded.load(Ordering::Relaxed) {
+            self.pending.entry(id.to_string()).or_default().extend(files);
+            return Vec::new();
+        }
+        files.extend(self.pending.remove(id).unwrap_or_default());
+        files.sort();
+        files.dedup();
+        *job.files.lock().unwrap() = files.clone();
+        files
+    }
+
+    /// Les erreurs affichées ont été envoyées à Claude.
+    fn sent(&mut self, id: &str) {
+        let Some(view) = self.views.get(id) else { return };
+        let failed = view.results.iter().filter(|r| matches!(r.state, CheckState::Failed | CheckState::TimedOut));
+        self.retry.insert(id.to_string(), failed.map(|r| (r.command.clone(), r.dir.clone())).collect());
+    }
+
+    /// Vérifications finies, ou arrêtées par l'utilisateur. Arrêtées par un nouveau tour, elles
+    /// restent à relancer.
+    fn finished(&mut self, id: &str, job: &Job) {
+        if !job.superseded.load(Ordering::Relaxed) {
+            self.retry.remove(id);
+        }
+    }
+
+    fn is_current(&self, id: &str, job: &Arc<Job>) -> bool {
+        self.jobs.get(id).is_some_and(|j| Arc::ptr_eq(j, job))
+    }
+}
+
+/// Vérifications de fin de tour de toutes les conversations (état géré par Tauri).
+#[derive(Default)]
+pub struct TurnChecksManager {
+    inner: Mutex<Inner>,
+    /// Dossiers où une conversation vérifie.
+    busy: Mutex<HashSet<String>>,
+}
+
+/// Dossier réservé, libéré à la fin.
+struct Folder<'a> {
+    busy: &'a Mutex<HashSet<String>>,
+    key: String,
+}
+
+impl Drop for Folder<'_> {
+    fn drop(&mut self) {
+        self.busy.lock().unwrap().remove(&self.key);
+    }
+}
+
+impl TurnChecksManager {
+    fn try_folder(&self, root: &str) -> Option<Folder<'_>> {
+        let key = crate::fsutil::path_key(root);
+        let free = self.busy.lock().unwrap().insert(key.clone());
+        // Pas `then_some` : un `Folder` construit pour rien libérerait le dossier en disparaissant.
+        if free { Some(Folder { busy: &self.busy, key }) } else { None }
+    }
+
+    /// Fermeture de l'app : arrête les commandes et attend un instant leur fin.
+    pub fn stop_all(&self) {
+        for job in self.inner.lock().unwrap().jobs.values() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        let start = Instant::now();
+        while !self.busy.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn emit(app: &AppHandle, session_id: &str, checks: Option<TurnChecks>) {
+    let _ = app.emit(EVT_CHECKS, TurnChecksEvent { session_id: session_id.into(), checks });
+}
+
+/// L'état d'une conversation ouverte dans l'app a changé.
+pub fn on_activity(app: &AppHandle, a: &Activity) {
+    let manager = app.state::<TurnChecksManager>();
+    if a.state == State::Running {
+        if manager.inner.lock().unwrap().new_turn(&a.session_id) {
+            emit(app, &a.session_id, None);
+        }
+    } else if a.event == "Stop" {
+        let Some(job) = manager.inner.lock().unwrap().stop(&a.session_id, a.at) else { return };
+        let (app, id, at) = (app.clone(), a.session_id.clone(), a.at);
+        std::thread::spawn(move || {
+            run_turn(&app, &id, at, &job);
+            let manager = app.state::<TurnChecksManager>();
+            let mut inner = manager.inner.lock().unwrap();
+            if inner.is_current(&id, &job) {
+                inner.jobs.remove(&id);
+            }
+        });
+    }
+}
+
+fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
+    let manager = app.state::<TurnChecksManager>();
+    let state = app.state::<crate::AppState>();
+    let app_dir = &state.paths.app_dir;
+    let Some(turn) = turn::load(app_dir, id).filter(|t| !t.excluded && t.started_at < at) else { return };
+    let Some(checks) = ProjectChecks::of(&state.config.lock().unwrap(), &turn.root) else { return };
+    let in_loop = crate::review::state::load(app_dir, id).is_some_and(|r| r.phase == crate::review::state::Phase::Loop);
+    if in_loop || turn::is_excluded(app_dir, id) {
+        return;
+    }
+    let files = turn.changed_files();
+    let files = manager.inner.lock().unwrap().files_known(id, job, files);
+    let retry = manager.inner.lock().unwrap().retry.get(id).cloned().unwrap_or_default();
+    let selected = select(&checks, &files, &retry);
+    if selected.is_empty() {
+        return;
+    }
+    let results = selected.iter().map(|c| CheckResult { command: c.command.clone(), dir: c.dir.clone(), state: CheckState::Pending, code: None, output: String::new() });
+    let mut view = TurnChecks { session_id: id.into(), at, state: RunState::Waiting, results: results.collect() };
+    // Affiche l'avancement, sauf si un nouveau tour a pris la suite.
+    let show = |view: &TurnChecks| {
+        let mut inner = manager.inner.lock().unwrap();
+        if inner.is_current(id, job) {
+            inner.views.insert(id.to_string(), view.clone());
+            emit(app, id, Some(view.clone()));
+        }
+    };
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    let mut folder = manager.try_folder(&turn.root);
+    if folder.is_none() {
+        show(&view);
+    }
+    while folder.is_none() && !cancelled() {
+        std::thread::sleep(Duration::from_millis(200));
+        folder = manager.try_folder(&turn.root);
+    }
+    view.state = RunState::Running;
+    for (i, check) in selected.iter().enumerate() {
+        if cancelled() {
+            break;
+        }
+        view.results[i].state = CheckState::Running;
+        show(&view);
+        view.results[i] = run_check(Path::new(&turn.root), check, cancelled);
+    }
+    drop(folder);
+    manager.inner.lock().unwrap().finished(id, job);
+    view.state = finish(&mut view.results);
+    show(&view);
+}
+
+/// Bilan : une commande qui n'a pas tourné est notée interrompue.
+fn finish(results: &mut [CheckResult]) -> RunState {
+    for r in results.iter_mut().filter(|r| r.state == CheckState::Pending) {
+        r.state = CheckState::Cancelled;
+    }
+    let any = |states: &[CheckState]| results.iter().any(|r| states.contains(&r.state));
+    if any(&[CheckState::Failed, CheckState::TimedOut, CheckState::NotRunnable]) {
+        RunState::Failed
+    } else if any(&[CheckState::Cancelled]) {
+        RunState::Cancelled
+    } else {
+        RunState::Passed
+    }
+}
+
+pub mod commands {
+    use super::*;
+
+    #[tauri::command]
+    pub fn turn_checks_list(manager: tauri::State<TurnChecksManager>) -> Vec<TurnChecks> {
+        manager.inner.lock().unwrap().views.values().cloned().collect()
+    }
+
+    /// « Interrompre », ou onglet fermé.
+    #[tauri::command]
+    pub fn turn_checks_cancel(manager: tauri::State<TurnChecksManager>, session_id: String) {
+        if let Some(job) = manager.inner.lock().unwrap().jobs.get(&session_id) {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Ferme le résultat affiché (sans effet pendant les vérifications). `sent` : ses erreurs
+    /// viennent d'être envoyées à Claude.
+    #[tauri::command]
+    pub fn turn_checks_dismiss(app: AppHandle, manager: tauri::State<TurnChecksManager>, session_id: String, sent: bool) {
+        let mut inner = manager.inner.lock().unwrap();
+        if sent {
+            inner.sent(&session_id);
+        }
+        if !inner.jobs.contains_key(&session_id) && inner.views.remove(&session_id).is_some() {
+            emit(&app, &session_id, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(command: &str, patterns: &[&str], validated: bool) -> Check {
+        Check { command: command.into(), dir: String::new(), patterns: patterns.iter().map(|p| p.to_string()).collect(), validated }
+    }
+
+    fn files(list: &[&str]) -> Vec<String> {
+        list.iter().map(|f| f.to_string()).collect()
+    }
+
+    #[test]
+    fn selects_by_changed_files() {
+        let checks = ProjectChecks {
+            enabled: true,
+            items: vec![check("npm test", &["*.ts", "*.tsx"], true), check("cargo test", &["src-tauri/**/*.rs"], true), check("rm -rf x", &["*"], false), check("vide", &[], true)],
+        };
+        let commands = |f: &[&str]| select(&checks, &files(f), &[]).into_iter().map(|c| c.command).collect::<Vec<_>>();
+        assert_eq!(commands(&["src/a/b.tsx"]), ["npm test"]);
+        assert_eq!(commands(&["src-tauri/src/vcs/git.rs", "x.ts"]), ["npm test", "cargo test"]);
+        assert!(commands(&["README.md"]).is_empty());
+        assert!(commands(&["other/x.rs"]).is_empty());
+        assert!(commands(&[]).is_empty());
+        // Échec envoyé à Claude : relancé si un fichier quelconque a changé, toujours s'il est validé.
+        let retry = [("npm test".to_string(), String::new()), ("rm -rf x".to_string(), String::new())];
+        let again = |f: &[&str]| select(&checks, &files(f), &retry).into_iter().map(|c| c.command).collect::<Vec<_>>();
+        assert_eq!(again(&["package.json"]), ["npm test"]);
+        assert!(again(&[]).is_empty());
+    }
+
+    #[test]
+    fn sent_failures_are_retried_until_checked() {
+        let r = |command: &str, state| CheckResult { command: command.into(), dir: String::new(), state, code: None, output: String::new() };
+        let results = vec![r("a", CheckState::Failed), r("b", CheckState::Passed), r("c", CheckState::NotRunnable)];
+        let mut inner = Inner::default();
+        inner.views.insert("s".into(), TurnChecks { session_id: "s".into(), at: 1, state: RunState::Failed, results });
+        inner.sent("s");
+        assert_eq!(inner.retry["s"], [("a".to_string(), String::new())]);
+        // Relance arrêtée par un nouveau tour : encore à faire.
+        let job = inner.stop("s", 2).unwrap();
+        inner.new_turn("s");
+        inner.finished("s", &job);
+        assert!(inner.retry.contains_key("s"));
+        let job = inner.stop("s", 3).unwrap();
+        inner.finished("s", &job);
+        assert!(inner.retry.is_empty());
+    }
+
+    #[test]
+    fn check_without_pattern_is_not_announced() {
+        let root = if cfg!(windows) { r"C:\p" } else { "/p" };
+        let mut cfg = Config::default();
+        let items = vec![check("npm test", &["*.ts"], true), check("sans-motif", &[], true)];
+        let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled: true, items }, ..Default::default() };
+        cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
+        let text = consigne(&ProjectChecks::of(&cfg, root).unwrap());
+        assert!(text.contains("npm test") && !text.contains("sans-motif"));
+    }
+
+    #[test]
+    fn unvalidated_or_disabled_is_never_active() {
+        let root = if cfg!(windows) { r"C:\p" } else { "/p" };
+        let of = |enabled, validated| {
+            let mut cfg = Config::default();
+            let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check("npm test", &["*.ts"], validated)] }, ..Default::default() };
+            cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
+            let sep = std::path::MAIN_SEPARATOR;
+            // Un worktree prend le réglage de son projet.
+            let worktree = ProjectChecks::of(&cfg, &format!("{root}{sep}.claude{sep}worktrees{sep}w"));
+            let own = ProjectChecks::of(&cfg, root);
+            assert_eq!(own, worktree);
+            own.is_some()
+        };
+        assert!(of(true, true));
+        assert!(!of(true, false));
+        assert!(!of(false, true));
+    }
+
+    #[test]
+    fn missing_command_is_not_a_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run = |command: &str, dir: &str| run_check(tmp.path(), &Check { command: command.into(), dir: dir.into(), ..Default::default() }, || false);
+        assert_eq!(run("programme-introuvable-xyz --test", "").state, CheckState::NotRunnable);
+        let failed = run("echo boom&& exit 3", "");
+        assert_eq!((failed.state, failed.code), (CheckState::Failed, Some(3)));
+        assert!(failed.output.contains("boom"));
+        assert_eq!(run("echo ok", "").state, CheckState::Passed);
+        assert_eq!(run("echo ok", "absent").state, CheckState::NotRunnable);
+        assert_eq!(run("echo ok", "..").state, CheckState::NotRunnable);
+        // Script npm absent, ou dont le programme manque (dépendances pas installées).
+        assert!(not_runnable("git x", tmp.path(), Some(1), "npm error Missing script: \"nope\"\nnpm error\n"));
+        assert!(not_runnable("git x", tmp.path(), Some(1), "> vitest run\n\n'vitest' n'est pas reconnu en tant que commande interne\nou externe"));
+        assert!(!not_runnable("git x", tmp.path(), Some(1), "FAIL src/a.test.ts\nTests  1 failed"));
+    }
+
+    #[test]
+    fn interrupted_files_are_checked_after_the_next_turn() {
+        let mut inner = Inner::default();
+        let job = inner.stop("s", 1).unwrap();
+        assert!(inner.stop("s", 1).is_none(), "même fin de tour signalée deux fois");
+        assert_eq!(inner.files_known("s", &job, files(&["a.ts"])), ["a.ts"]);
+        inner.new_turn("s");
+        assert!(job.cancel.load(Ordering::Relaxed));
+        // Tour suivant interrompu avant que ses fichiers soient connus.
+        let job = inner.stop("s", 2).unwrap();
+        inner.new_turn("s");
+        assert!(inner.files_known("s", &job, files(&["b.ts"])).is_empty());
+        let job = inner.stop("s", 3).unwrap();
+        assert_eq!(inner.files_known("s", &job, files(&["b.ts", "c.ts"])), ["a.ts", "b.ts", "c.ts"]);
+        // « Interrompre » : l'utilisateur n'en veut pas, rien n'est repris.
+        job.cancel.store(true, Ordering::Relaxed);
+        inner.new_turn("s");
+        let job = inner.stop("s", 4).unwrap();
+        assert!(inner.files_known("s", &job, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn failure_stays_until_the_next_checks() {
+        let view = |state| TurnChecks { session_id: "s".into(), at: 1, state, results: Vec::new() };
+        let mut inner = Inner::default();
+        inner.views.insert("s".into(), view(RunState::Failed));
+        assert!(!inner.new_turn("s"));
+        inner.views.insert("s".into(), view(RunState::Passed));
+        assert!(inner.new_turn("s"));
+        assert!(inner.views.is_empty());
+    }
+
+    #[test]
+    fn one_conversation_per_folder() {
+        let m = TurnChecksManager::default();
+        let first = m.try_folder("C:/p").unwrap();
+        assert!(m.try_folder("C:/p/").is_none());
+        assert!(m.try_folder("C:/q").is_some());
+        drop(first);
+        assert!(m.try_folder("C:/p").is_some());
+    }
+
+    #[test]
+    fn summary_of_results() {
+        let r = |state| CheckResult { command: String::new(), dir: String::new(), state, code: None, output: String::new() };
+        assert_eq!(finish(&mut [r(CheckState::Passed), r(CheckState::Passed)]), RunState::Passed);
+        assert_eq!(finish(&mut [r(CheckState::Passed), r(CheckState::Pending)]), RunState::Cancelled);
+        assert_eq!(finish(&mut [r(CheckState::NotRunnable), r(CheckState::Passed)]), RunState::Failed);
+    }
+}

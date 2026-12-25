@@ -77,6 +77,7 @@ import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import type { OpenTerminal } from "./TerminalTabs";
 import { tSplit } from "../i18n/rich";
+import { ChecksBanner } from "./ChecksBanner";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
@@ -113,6 +114,8 @@ export interface TerminalActions {
   /** « Gérer les reviewers… » du menu après `/pair-review ` (onglet Review des réglages) ;
    *  `create` : « Créer un reviewer… ». */
   manageReviewers: (create: boolean) => void;
+  /** Réglage des vérifications de fin de tour du projet (commande « à corriger »). */
+  openChecksSettings: () => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   openReview: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -207,6 +210,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     typing: onTyping,
     review: onReview,
     manageReviewers: onManageReviewers,
+    openChecksSettings: onChecksSettings,
     openReview: onOpenReview,
     openReviewer: onOpenReviewer,
     addPrompt: onAddPrompt,
@@ -731,6 +735,9 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       )}
       <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} onOpenReviewer={onOpenReviewer} />
       <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />
+      {/* Envoi impossible pendant un tour, une boucle de review, ou la modification d'un message
+          (il remplacerait ce message). */}
+      <ChecksBanner sessionId={sessionId} canSend={state.kind === "running" && !editing && !agentBusy && !reviewRun} onSend={send} onSettings={onChecksSettings} />
       <div className={"conv-stage" + (formVisible ? " collapsed" : "")}>
         <div className="terminal-host" ref={hostRef} />
         <ConversationView

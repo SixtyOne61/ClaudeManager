@@ -420,10 +420,13 @@ pub mod commands {
         ticket::prepare(&app.state::<crate::AppState>().paths.app_dir, &r, &session_id, &path, &lot, &lot_title, previous.as_deref(), crate::fsutil::now_ms())
     }
 
-    /// Hand off : voir [`changelist::inherit`].
+    /// Hand off, avant le lancement de la suite : voir [`changelist::inherit`] et
+    /// [`crate::checks::turn::inherit`].
     #[tauri::command(async)]
     pub fn vcs_inherit_changelist(app: AppHandle, parent_id: String, successor_id: String) {
-        changelist::inherit(&app.state::<crate::AppState>().paths.app_dir, &parent_id, &successor_id);
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        changelist::inherit(app_dir, &parent_id, &successor_id);
+        crate::checks::turn::inherit(app_dir, &parent_id, &successor_id);
     }
 
     /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul). `uncommitted` : voir

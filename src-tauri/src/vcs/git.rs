@@ -125,6 +125,24 @@ fn files_since(root: &Path, base: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
     Ok(out)
 }
 
+/// Commit de `HEAD` (`None` : dépôt sans commit, ou refusé par git).
+pub fn head_commit(root: &Path) -> Option<String> {
+    git_ok(root, &["rev-parse", "-q", "--verify", "HEAD"]).ok().map(|s| s.trim().to_string())
+}
+
+/// Fichiers modifiés, supprimés ou non suivis (non ignorés), relatifs à la racine. Sans prendre
+/// `index.lock` : ne gêne pas une commande git lancée au même moment.
+pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
+    let out = git_ok(root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
+    Ok(out.split('\0').filter_map(|e| e.get(3..)).filter(|p| !p.is_empty()).map(str::to_string).collect())
+}
+
+/// Fichiers qui diffèrent entre deux commits.
+pub fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let out = git_ok(root, &["diff", "--no-renames", "--name-only", "-z", from, to])?;
+    Ok(out.split('\0').filter(|p| !p.is_empty()).map(str::to_string).collect())
+}
+
 /// `git diff --name-status -z` : `M\0chemin\0A\0chemin\0…`.
 fn parse_name_status(s: &str) -> Vec<(Status, String)> {
     let parts: Vec<&str> = s.split('\0').collect();

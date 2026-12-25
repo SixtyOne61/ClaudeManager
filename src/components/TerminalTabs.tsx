@@ -252,6 +252,7 @@ export interface ConversationHost {
   typing: (sessionId: string, cold: ColdInfo | null) => void;
   review: (t: OpenTerminal, agent: string | null) => Promise<void>;
   manageReviewers: (t: OpenTerminal, create: boolean) => void;
+  openChecksSettings: (t: OpenTerminal) => void;
   openReview: (authorId: string) => void;
   openReviewer: (reviewerId: string, cwd: string) => void;
   addPrompt: (sessionId: string) => void;
@@ -331,6 +332,7 @@ const TerminalSlot = memo(
         typing: (cold: ColdInfo | null) => host.typing(id, cold),
         review: review ? (agent: string | null) => host.review(term, agent) : undefined,
         manageReviewers: (create: boolean) => host.manageReviewers(term, create),
+        openChecksSettings: () => host.openChecksSettings(term),
         openReview: host.openReview,
         openReviewer: host.openReviewer,
         addPrompt: () => host.addPrompt(id),

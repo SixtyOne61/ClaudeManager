@@ -14,6 +14,7 @@
 //! | `StopFailure`                                  | waiting / error       | action requise  |
 //! | `Stop`, `Notification` idle_prompt             | waiting / turn        | à toi           |
 //! | `SessionStart`, lancement par l'app            | waiting / start       | à toi           |
+//! | `SessionStart` de compaction, en plein tour    | inchangé (en cours)   | en cours        |
 //! | `SessionEnd`, terminal intégré arrêté          | ended / end, ou aucun | fermée          |
 //! | interruption lue dans le `.jsonl` (Échap)      | waiting / turn        | à toi           |
 //!
@@ -197,6 +198,12 @@ fn launches_background(tool_name: &str, tool_input: Option<&Value>) -> bool {
     }
 }
 
+/// Le tour précédent est fini (ou la conversation vient d'être lancée) : l'évènement suivant de
+/// l'agent ouvre un nouveau tour.
+pub fn turn_over(a: &Activity) -> bool {
+    a.state != State::Running && matches!(a.kind, Kind::Turn | Kind::Error | Kind::Start | Kind::End)
+}
+
 /// Reporte [`Activity::background`] d'un hook au suivant. Un tour commence au premier
 /// évènement de l'agent qui suit une fin de tour (`Stop`, `StopFailure`, lancement) : la
 /// marque repart alors de zéro, et seul un nouveau lancement en arrière-plan la remet. Les
@@ -209,7 +216,7 @@ pub fn carry_background(prev: Option<&Activity>, mut next: Activity) -> Activity
     let carried = match next.event.as_str() {
         "SessionStart" | "SessionEnd" => false,
         "Notification" => prev.is_some_and(|p| p.background),
-        _ => prev.is_some_and(|p| p.background && !(p.state != State::Running && matches!(p.kind, Kind::Turn | Kind::Error | Kind::Start | Kind::End))),
+        _ => prev.is_some_and(|p| p.background && !turn_over(p)),
     };
     next.background |= carried;
     next
@@ -428,11 +435,30 @@ pub fn run_hook() {
     if let Some(a) = activity_from_hook(&input, now_ms()) {
         let dir = state_dir(&AppPaths::detect().app_dir);
         let prev = read_activity(&dir, &a.session_id);
-        let a = carry_background(prev.as_ref(), carry_request(prev.as_ref(), a));
+        let a = next_activity(&input, prev.as_ref(), a);
         let _ = write_activity(&dir, &a);
+        // Vérifications de fin de tour : photo du début de tour, consigne à la création. Seule
+        // sortie du hook : Claude Code l'ajoute au contexte de la conversation.
+        if let Some(out) = crate::checks::turn::on_hook(&input, prev.as_ref(), &a) {
+            println!("{out}");
+        }
     }
     // Changelist de conversation (p4) : ouvre le fichier que l'agent modifie.
     crate::vcs::changelist::on_hook(&input, now_ms());
+}
+
+/// État après le hook `input`, lu dans `a`, compte tenu de l'état d'avant.
+///
+/// Compaction automatique en plein tour (`SessionStart`, source `compact`) : l'agent continue,
+/// la conversation reste « en cours » et le tour n'est pas fini.
+pub fn next_activity(input: &str, prev: Option<&Activity>, a: Activity) -> Activity {
+    if a.event == "SessionStart" {
+        let compact = serde_json::from_str::<Value>(input).is_ok_and(|v| v["source"] == "compact");
+        if let Some(p) = prev.filter(|p| compact && p.state == State::Running) {
+            return Activity { at: a.at, ..p.clone() };
+        }
+    }
+    carry_background(prev, carry_request(prev, a))
 }
 
 /// Prépare un lancement de `claude` dans le terminal intégré : écrit le fichier de
@@ -499,6 +525,9 @@ pub fn start_watcher(app: AppHandle, app_dir: &Path) {
                 continue;
             }
             let a = effective(&dir, &id);
+            if let Some(a) = &a {
+                crate::checks::on_activity(&app, a);
+            }
             emit(&app, &id, a);
         }
     });

@@ -11,6 +11,7 @@ import hubs from "./en/hubs";
 import conversation from "./en/conversation";
 import settings from "./en/settings";
 import suggestions from "./en/suggestions";
+import checks from "./en/checks";
 import slash from "./en/slash";
 import tools from "./en/tools";
 import handoff from "./en/handoff";
@@ -30,6 +31,7 @@ export const EN: Record<MessageKey, string> = {
   ...conversation,
   ...settings,
   ...suggestions,
+  ...checks,
   ...slash,
   ...tools,
   ...handoff,

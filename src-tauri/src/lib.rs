@@ -17,6 +17,7 @@ mod chantier;
 mod chantier_convention;
 mod chantier_queue;
 mod chantier_watch;
+mod checks;
 mod commands_list;
 mod config;
 mod context;
@@ -178,7 +179,7 @@ fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) ->
 static LAST_PURGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Oublie les conversations qui n'existent plus (ni sur le disque, ni ouvertes, ni archivées) :
-/// leurs fichiers d'état, de contexte et de changelist (inchangés depuis un jour) et leurs
+/// leurs fichiers d'état, de contexte, de changelist et de début de tour (inchangés depuis un jour) et leurs
 /// entrées en mémoire. Au plus une fois par heure.
 fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet<&str>) {
     use std::sync::atomic::Ordering;
@@ -188,7 +189,7 @@ fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet
         return;
     }
     let kept = |id: &str| keep.contains(id);
-    for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir)] {
+    for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir), checks::turn::dir(app_dir)] {
         fsutil::remove_stale_session_files(&dir, kept, fsutil::DAY_MS);
     }
     vcs::ticket::purge(app_dir);
@@ -1328,6 +1329,8 @@ pub fn run() {
         // Gestionnaires de versions détectés, par dossier (voir vcs/mod.rs).
         .manage(vcs::VcsCache::default())
         .manage(chantier_queue::KeepAwake::default())
+        // Vérifications de fin de tour (voir checks/mod.rs).
+        .manage(checks::TurnChecksManager::default())
         // Réponses déjà lues pour le tableau de bord d'usage (voir usage.rs).
         .manage(usage::UsageCache::default())
         .manage(archive_purge::PurgeWorker::default())
@@ -1432,6 +1435,9 @@ pub fn run() {
             auth::commands::auth_login,
             activity::activity_list,
             activity::activity_interrupted,
+            checks::commands::turn_checks_list,
+            checks::commands::turn_checks_cancel,
+            checks::commands::turn_checks_dismiss,
             limits::usage_limits,
             usage_report,
             suggestions_list,
@@ -1488,9 +1494,10 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, event| {
+        .run(|app, event| {
             // Les images collées sont des fichiers temporaires : supprimées à la fermeture.
             if let tauri::RunEvent::Exit = event {
+                app.state::<checks::TurnChecksManager>().stop_all();
                 attachments::clear();
             }
         });

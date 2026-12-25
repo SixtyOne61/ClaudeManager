@@ -132,7 +132,7 @@ type DialogState =
   | { kind: "renameCategory"; category: Category }
   | { kind: "renameProject"; project: ProjectInfo }
   | { kind: "newProject" }
-  | { kind: "settings"; tab?: SettingsTab; reviewers?: ReviewersFocus }
+  | { kind: "settings"; tab?: SettingsTab; reviewers?: ReviewersFocus; project?: string }
   | { kind: "skills" }
   | { kind: "newHub" }
   | { kind: "renameHub"; hub: Hub }
@@ -484,6 +484,7 @@ export default function App() {
       typing: get("host.typing"),
       review: async (term, agent) => get<ConversationHost["review"]>("host.review")(term, agent),
       manageReviewers: get("host.manageReviewers"),
+      openChecksSettings: get("host.openChecksSettings"),
       openReview: get("host.openReview"),
       openReviewer: get("host.openReviewer"),
       addPrompt: get("host.addPrompt"),
@@ -1495,6 +1496,9 @@ export default function App() {
   stable.fn("host.manageReviewers", (term: OpenTerminal, create: boolean) =>
     setDialog({ kind: "settings", tab: "review", reviewers: { projectKey: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key ?? null, create } }),
   );
+  stable.fn("host.openChecksSettings", (term: OpenTerminal) =>
+    setDialog({ kind: "settings", tab: "checks", project: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key }),
+  );
   stable.fn("host.openReview", (id: string) => void openReviewWindow(id).catch(showError));
   stable.fn("host.openReviewer", openReviewer);
   stable.fn("host.addPrompt", (id: string) => {
@@ -1811,7 +1815,7 @@ export default function App() {
         />
       )}
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} project={dialog.project} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
 
       <LoginHost />
       <Toasts />

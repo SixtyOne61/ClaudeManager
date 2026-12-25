@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { ERR_ACTIVE, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type UsageReport } from "./api";
+import { ERR_ACTIVE, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { FileList } from "./fileMentions";
@@ -95,6 +95,14 @@ let config: Config = {
     [site.key]: {
       color: "#fde68a",
       displayName: "Site vitrine",
+      // Vérifications de fin de tour : voir fakeTurnChecks.
+      checks: {
+        enabled: true,
+        items: [
+          { command: "npm test", dir: "", patterns: ["*.js", "*.ts"], validated: true },
+          { command: "npm run build", dir: "", patterns: ["*.js", "*.ts", "*.css"], validated: true },
+        ],
+      },
       sections: [
         { id: "sec-front", name: "Interface", color: "#2563eb", conversationIds: [site.sessions[0].id, site.sessions[2].id], collapsed: false },
         // « id-disparu » : conversation qui n'existe plus, ignorée à l'affichage.
@@ -864,7 +872,52 @@ function bumpContext(key: string) {
   emitSuggestions();
 }
 
+// ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
+// Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
+// en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
+const fakeChecks = new Map<string, TurnChecks>();
+const fakeChecksTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let fakeChecksRuns = 0;
+
+function setFakeChecks(key: string, c: TurnChecks | null) {
+  if (c) fakeChecks.set(key, c);
+  else fakeChecks.delete(key);
+  setTimeout(() => emit("turn-checks-changed", { sessionId: key, checks: c }), 0);
+}
+
+function stopFakeChecks(key: string) {
+  clearTimeout(fakeChecksTimers.get(key));
+  const c = fakeChecks.get(key);
+  if (c?.state === "running")
+    setFakeChecks(key, { ...c, state: "cancelled", results: c.results.map((r) => (r.state === "running" || r.state === "pending" ? { ...r, state: "cancelled" } : r)) });
+}
+
+function fakeTurnChecks(key: string, line: string) {
+  const prefs = config.projects[site.key]?.checks;
+  const items = prefs?.enabled ? prefs.items.filter((c) => c.validated) : [];
+  if (items.length === 0 || fakePtys.get(key)?.cwd !== site.path) return;
+  const fails = fakeChecksRuns++ % 2 === 0;
+  const missing = line.includes("introuvable");
+  const at = Date.now();
+  const results: TurnCheckResult[] = items.map((c) => ({ command: c.command, dir: c.dir, state: "pending", code: null, output: "" }));
+  const step = (i: number) => {
+    if (i > 0) {
+      const last = i === results.length;
+      if (last && missing) results[i - 1] = { ...results[i - 1], state: "notRunnable", code: 1, output: 'npm error Missing script: "build"' };
+      else if (i === 1 && fails) results[0] = { ...results[0], state: "failed", code: 1, output: "FAIL src/menu.test.js\n  × ouvre le menu\n    AssertionError: expected false to be true\n\nTests  1 failed | 11 passed (12)" };
+      else results[i - 1] = { ...results[i - 1], state: "passed", code: 0 };
+      if (last) return setFakeChecks(key, { sessionId: key, at, state: fails || missing ? "failed" : "passed", results: [...results] });
+    }
+    results[i] = { ...results[i], state: "running" };
+    setFakeChecks(key, { sessionId: key, at, state: "running", results: [...results] });
+    fakeChecksTimers.set(key, setTimeout(() => step(i + 1), 2500));
+  };
+  step(0);
+}
+
 function fakeTurn(key: string, line: string) {
+  stopFakeChecks(key);
+  if (fakeChecks.has(key) && fakeChecks.get(key)?.state !== "failed") setFakeChecks(key, null);
   bumpUsage();
   bumpContext(key);
   clearTimeout(activityTimers.get(key));
@@ -888,6 +941,7 @@ function fakeTurn(key: string, line: string) {
     if (line.includes("question")) return fakeQuestion(key, line);
     ptyOut(key, "\r\x1b[2K> ");
     setActivity(key, { state: "waiting", kind: "turn" });
+    fakeTurnChecks(key, line);
   }, 5000);
   activityTimers.set(key, turnTimer);
 }
@@ -1738,6 +1792,14 @@ export function installDevMock() {
         return "0.1.0";
       case "plugin:updater|check":
         return null; // « Vous utilisez la dernière version »
+      case "turn_checks_list":
+        return [...fakeChecks.values()];
+      case "turn_checks_cancel":
+        stopFakeChecks(String(a.sessionId));
+        return null;
+      case "turn_checks_dismiss":
+        setFakeChecks(String(a.sessionId), null);
+        return null;
       case "review_list":
         return []; // aucune review en cours (sinon `recoverOrphanLoops` échoue au démarrage)
       default:

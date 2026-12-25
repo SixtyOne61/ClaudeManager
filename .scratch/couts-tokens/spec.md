@@ -21,3 +21,15 @@ L'app ne dépense presque rien elle-même ; le levier est d'aider l'utilisateur 
 | 03 | Poids du contexte de départ par projet | resolved |
 | 04 | Suggestion « reprise sans cache » | resolved |
 | 05 | Coût d'une review | resolved |
+| 06 | Vérifications de fin de tour lancées par l'app | resolved |
+| 07 | Détection automatique des vérifications d'un projet | ready-for-agent |
+| 08 | Vérifications tenues à jour, et secours par Claude | ready-for-agent |
+
+## Vérifications lancées par l'app
+
+Tests, build et contrôles passent de Claude à l'app : un succès ne coûte aucun jeton, un échec n'envoie que la fin de la sortie, sur un clic (tickets 06 à 08).
+
+- La détection se fait sans modèle : fichiers du projet, puis commandes déjà lancées dans les conversations passées. Une conversation de recherche n'est qu'un secours, au clic.
+- Pas de skill : sa description pèserait sur chaque conversation, et son déclenchement dépendrait du modèle.
+- L'app ne lance que des commandes validées par l'utilisateur, une fois par projet, puis à chaque commande ajoutée ou changée.
+- La file du Chantier et les reviews ne sont pas concernées.

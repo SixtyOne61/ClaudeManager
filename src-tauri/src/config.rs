@@ -62,6 +62,9 @@ pub struct ProjectPrefs {
     /// Module Chantier : section de chaque lot, conversations de chaque ticket (voir chantier.rs).
     #[serde(skip_serializing_if = "crate::chantier::ProjectBoard::is_empty")]
     pub chantier: crate::chantier::ProjectBoard,
+    /// Vérifications lancées par l'app en fin de tour (voir checks/mod.rs, ADR 0013).
+    #[serde(skip_serializing_if = "crate::checks::ProjectChecks::is_empty")]
+    pub checks: crate::checks::ProjectChecks,
 }
 
 /// Un outil de diff externe : motif glob sur le chemin relatif → ligne de commande avec
@@ -111,7 +114,7 @@ pub fn expand(command: &str) -> String {
 
 /// Glob minimal : `*`, `?`, `**` (zéro ou plusieurs dossiers). Sans `/` dans le motif, on
 /// compare au nom du fichier seul (comme `*.uasset` dans un `.gitignore`).
-fn glob_matches(pattern: &str, path: &str, ignore_case: bool) -> bool {
+pub fn glob_matches(pattern: &str, path: &str, ignore_case: bool) -> bool {
     let norm = |s: &str| {
         let s = s.trim().replace('\\', "/");
         let s = s.trim_start_matches("./").trim_start_matches('/').to_string();

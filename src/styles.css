@@ -927,6 +927,32 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .suggestion-banner-text { flex: 1; min-width: 0; }
 .suggestion-banner .btn { height: 24px; padding: 0 8px; }
 
+/* ---------- Vérifications de fin de tour (ChecksBanner, ChecksSettings) ---------- */
+.checks-banner { flex: none; border-bottom: 1px solid var(--border); background: var(--bg-elev); font-size: 12.5px; }
+.checks-banner.failed { background: rgba(239,68,68,.10); }
+.checks-banner.passed { color: var(--activity-running); }
+.checks-banner-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 12px; }
+.checks-banner-head > svg { flex: none; }
+.checks-banner-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.checks-banner .btn { height: 24px; padding: 0 8px; }
+.checks-results { list-style: none; margin: 0; padding: 0 12px 8px 34px; display: flex; flex-direction: column; gap: 4px; }
+.checks-result-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.checks-result.failed .checks-result-head > svg, .checks-result.timedOut .checks-result-head > svg { color: var(--danger); }
+.checks-result.passed .checks-result-head > svg { color: var(--activity-running); }
+.checks-result.notRunnable .checks-result-head > svg { color: var(--warn); }
+.checks-result-dir, .checks-result-state { color: var(--text-muted); }
+.checks-result .link-btn { display: inline-flex; align-items: center; gap: 2px; }
+.checks-output {
+  margin: 4px 0 0; padding: 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-size: 11.5px;
+}
+.checks-settings-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.checks-settings-row input[type="text"] { min-width: 0; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-elev-2); outline: none; }
+.checks-settings-row input[type="text"]:focus { border-color: var(--accent); }
+.checks-settings-command { flex: 3; }
+.checks-settings-dir { flex: 1.3; }
+.checks-settings-patterns { flex: 2; }
+
 /* ---------- Réglages ---------- */
 .modal.settings-modal { width: 760px; height: min(560px, calc(100vh - 48px)); display: flex; flex-direction: column; padding: 0; }
 .settings-modal h2 { margin: 0; padding: 16px 20px; border-bottom: 1px solid var(--border); }

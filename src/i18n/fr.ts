@@ -10,6 +10,7 @@ import hubs from "./fr/hubs";
 import conversation from "./fr/conversation";
 import settings from "./fr/settings";
 import suggestions from "./fr/suggestions";
+import checks from "./fr/checks";
 import slash from "./fr/slash";
 import tools from "./fr/tools";
 import handoff from "./fr/handoff";
@@ -29,6 +30,7 @@ export const FR = {
   ...conversation,
   ...settings,
   ...suggestions,
+  ...checks,
   ...slash,
   ...tools,
   ...handoff,
