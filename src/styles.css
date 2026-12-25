@@ -1337,6 +1337,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .chantier-back { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
 .chantier-back:hover { color: var(--accent); }
 .chantier-toolbar { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.chantier-toolbar .muted, .chantier-stray .muted { margin: 0; }
 .chantier-toolbar .btn.small { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; font-size: 12px; }
 .chantier-lot { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; background: var(--bg-elev); }
 .chantier-lot.active { border-left: 3px solid var(--accent); }

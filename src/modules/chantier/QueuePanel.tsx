@@ -103,7 +103,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
         <span className="chantier-queue-status" title={statusLine}>
           {status.kind === "waitingLimit" && <Hourglass size={12} />} {statusLine}
           {queue.then && current && (
-            <span className="muted"> · {t(queue.then === "stop" ? "chantier.queue.status.stopAfter" : "chantier.queue.status.pauseAfter", { ticket: ticketNumber(current.number) })}</span>
+            <span>· {t(queue.then === "stop" ? "chantier.queue.status.stopAfter" : "chantier.queue.status.pauseAfter", { ticket: ticketNumber(current.number) })}</span>
           )}
         </span>
         <span className="chantier-queue-actions">
@@ -216,7 +216,7 @@ export function ReviewOption({
         ))}
         {missing && <option value={`a:${missing}`}>{t("chantier.queue.option.reviewMissing", { agent: missing })}</option>}
       </select>
-      {needsCommit && <span className="muted"> ({t("chantier.queue.option.reviewNeedsCommit")})</span>}
+      {needsCommit && <span> ({t("chantier.queue.option.reviewNeedsCommit")})</span>}
     </label>
   );
 }
