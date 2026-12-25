@@ -1,5 +1,5 @@
 // Onglet « Review » des réglages, visible quand le module est activé, en trois sous-onglets :
-// Général (pitch de base du reviewer, modèle, nombre maximum d'itérations), Reviewers (reviewers
+// Général (pitch de base du reviewer, modèle, effort, nombre maximum d'itérations), Reviewers (reviewers
 // spécialisés, voir ReviewerAgentsEditor) et Projets (projets ayant des réglages propres : ajout au
 // pitch, modèle, vérification, gestionnaire de versions, outils de diff ; bouton pour en ajouter un).
 // Les trois sous-onglets restent montés (les inactifs sont masqués) : un reviewer en cours de
@@ -7,7 +7,7 @@
 
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Config, type ExternalDiffTool, type ProjectInfo, type VcsKind, type VcsRepo } from "../../api";
+import { api, type Config, type ExternalDiffTool, type ProjectInfo, type ReviewEffort, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/NumberSetting";
 import { t } from "../../i18n";
 import { confirmWarning } from "../../confirm";
@@ -15,6 +15,7 @@ import { projectName } from "../../format";
 import { ReviewerAgentsEditor } from "./ReviewerAgentsEditor";
 import { loadPref, savePref } from "../../prefs";
 import {
+  REVIEW_EFFORTS,
   REVIEW_MAX_ITERATIONS_MAX,
   REVIEW_MAX_ITERATIONS_MIN,
   REVIEW_MODEL_ALIASES,
@@ -25,6 +26,7 @@ import {
   setProjectExternalDiffTools,
   setProjectVcs,
   setReviewBasePitch,
+  setReviewEffort,
   setReviewMaxIterations,
   setReviewModel,
   setReviewProject,
@@ -169,6 +171,21 @@ export function ReviewSettingsPanel(props: { config: Config; projects: ProjectIn
               {t("review.settings.resetModel")}
             </button>
           </div>
+        </div>
+
+        <div className="settings-rule">
+          <label className="settings-field">
+            {t("review.settings.effort")}
+            <select className="select" value={settings.effort ?? ""} onChange={(e) => onChange((c) => setReviewEffort(c, (e.target.value || null) as ReviewEffort | null))}>
+              <option value="">{t("review.settings.effortDefault")}</option>
+              {REVIEW_EFFORTS.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </label>
+          <small className="settings-rule-help">{t("review.settings.effortHelp")}</small>
         </div>
 
         <div className="settings-rule">

@@ -38,6 +38,9 @@ const PROJECT_HEADING: &str = "Propre à ce projet :";
 /// Itérations reviewer ↔ auteur par défaut.
 pub const DEFAULT_MAX_ITERATIONS: u32 = 3;
 
+/// Niveaux acceptés par `claude --effort`.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
 /// Réglages du module Review (`Config::modules.review`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -49,12 +52,14 @@ pub struct ReviewSettings {
     pub max_iterations: u32,
     /// Modèle du reviewer (`--model`) ; `None` : [`DEFAULT_REVIEWER_MODEL`].
     pub model: Option<String>,
+    /// Niveau d'effort du reviewer (`--effort`, voir [`EFFORTS`]) ; `None` : celui de Claude Code.
+    pub effort: Option<String>,
     pub projects: HashMap<String, ReviewProjectSettings>,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
-        Self { enabled: false, base_pitch: None, max_iterations: DEFAULT_MAX_ITERATIONS, model: None, projects: HashMap::new() }
+        Self { enabled: false, base_pitch: None, max_iterations: DEFAULT_MAX_ITERATIONS, model: None, effort: None, projects: HashMap::new() }
     }
 }
 
@@ -107,6 +112,12 @@ impl ReviewSettings {
             .or_else(|| clean(self.model.as_ref()))
             .unwrap_or_else(|| DEFAULT_REVIEWER_MODEL.to_string())
     }
+
+    /// Effort choisi, s'il est connu : une autre valeur (configuration modifiée à la main) est
+    /// ignorée.
+    fn effort(&self) -> Option<&str> {
+        self.effort.as_deref().map(str::trim).filter(|e| EFFORTS.contains(e))
+    }
 }
 
 /// Seuls outils intégrés donnés au reviewer (`claude --tools`) : une liste blanche de lecture.
@@ -120,18 +131,22 @@ pub const REVIEWER_TOOLS: &str = "Read,Grep,Glob";
 /// qui ferait poser à Claude Code une question de confiance à chaque lancement.
 ///
 /// Reviewer spécialisé (`review.agent`) : `--agent <nom>`, sans `--model` si l'agent déclare un
-/// modèle (`agent_model`, sinon `--model` le remplacerait). `--tools` et `--strict-mcp-config`
+/// modèle (`agent_model`, sinon `--model` le remplacerait) ; de même pour `--effort` et
+/// `agent_effort`. Sans effort choisi, pas de `--effort`. `--tools` et `--strict-mcp-config`
 /// restent : Claude Code ne garde que les outils présents dans les deux listes, quoi que
 /// déclare l'agent.
-pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review, agent_model: Option<&str>) -> Vec<String> {
+pub fn reviewer_args(settings: &ReviewSettings, review: &state::Review, agent_model: Option<&str>, agent_effort: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
     let agent = review.agent.as_deref().filter(|a| !a.is_empty());
     if let Some(agent) = agent {
         args.extend(["--agent".to_string(), agent.to_string()]);
     }
-    let agent_has_model = agent.is_some() && agent_model.is_some_and(|m| !m.trim().is_empty());
-    if !agent_has_model {
+    let declared = |v: Option<&str>| agent.is_some() && v.is_some_and(|v| !v.trim().is_empty());
+    if !declared(agent_model) {
         args.extend(["--model".to_string(), settings.model_for(&review.project_key)]);
+    }
+    if let Some(effort) = settings.effort().filter(|_| !declared(agent_effort)) {
+        args.extend(["--effort".to_string(), effort.to_string()]);
     }
     // Forme `--tools=…` : l'option accepte plusieurs valeurs et avalerait l'argument suivant.
     args.push(format!("--tools={REVIEWER_TOOLS}"));
@@ -825,8 +840,9 @@ pub mod commands {
         let r = load(app, author_id)?;
         // Agent introuvable depuis le lancement de la review : Claude Code refusera `--agent`,
         // l'erreur apparaît au démarrage du reviewer.
-        let model = r.agent.as_deref().and_then(|name| usable_agent(app, &r.cwd, name).ok()).and_then(|a| a.model);
-        Ok(super::reviewer_args(&settings(app), &r, model.as_deref()))
+        let agent = r.agent.as_deref().and_then(|name| usable_agent(app, &r.cwd, name).ok());
+        let (model, effort) = agent.map_or((None, None), |a| (a.model, a.effort));
+        Ok(super::reviewer_args(&settings(app), &r, model.as_deref(), effort.as_deref()))
     }
 }
 
@@ -848,7 +864,7 @@ mod tests {
     #[test]
     fn reviewer_is_read_only_without_mcp() {
         let r = state::Review { project_key: "p".into(), ..Default::default() };
-        let args = reviewer_args(&ReviewSettings::default(), &r, None);
+        let args = reviewer_args(&ReviewSettings::default(), &r, None, None);
         assert_eq!(args, ["--model", DEFAULT_REVIEWER_MODEL, "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
         assert!(!args.iter().any(|a| a.contains("disallowed") || a.contains("mcp-config=")));
     }
@@ -859,13 +875,32 @@ mod tests {
         s.model = Some("sonnet".into());
         let r = state::Review { project_key: "p".into(), agent: Some("securite".into()), ..Default::default() };
         // L'agent déclare un modèle : pas de `--model`, qui le remplacerait.
-        assert_eq!(reviewer_args(&s, &r, Some("haiku")), ["--agent", "securite", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        assert_eq!(reviewer_args(&s, &r, Some("haiku"), None), ["--agent", "securite", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
         // Sans modèle déclaré : celui des réglages.
-        assert_eq!(reviewer_args(&s, &r, None), ["--agent", "securite", "--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
-        assert_eq!(reviewer_args(&s, &r, Some(" ")), reviewer_args(&s, &r, None));
+        assert_eq!(reviewer_args(&s, &r, None, None), ["--agent", "securite", "--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        assert_eq!(reviewer_args(&s, &r, Some(" "), None), reviewer_args(&s, &r, None, None));
         // Sans agent : un modèle d'agent n'a pas de sens, rien ne change.
         let plain = state::Review { project_key: "p".into(), ..Default::default() };
-        assert_eq!(reviewer_args(&s, &plain, Some("haiku")), ["--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+        assert_eq!(reviewer_args(&s, &plain, Some("haiku"), None), ["--model", "sonnet", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);
+    }
+
+    #[test]
+    fn reviewer_effort() {
+        let effort_of = |s: &ReviewSettings, r: &state::Review, declared: Option<&str>| {
+            let args = reviewer_args(s, r, None, declared);
+            args.iter().position(|a| a == "--effort").map(|i| args[i + 1].clone())
+        };
+        let plain = state::Review::default();
+        let agent = state::Review { agent: Some("securite".into()), ..Default::default() };
+        let mut s = ReviewSettings::default();
+        assert_eq!(effort_of(&s, &plain, None), None);
+        s.effort = Some("medium".into());
+        assert_eq!(effort_of(&s, &plain, None).as_deref(), Some("medium"));
+        assert_eq!(effort_of(&s, &agent, None).as_deref(), Some("medium"));
+        // L'agent déclare son effort : pas de `--effort`.
+        assert_eq!(effort_of(&s, &agent, Some("high")), None);
+        s.effort = Some("inconnu".into());
+        assert_eq!(effort_of(&s, &plain, None), None);
     }
 
     #[test]

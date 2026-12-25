@@ -51,6 +51,9 @@ pub struct ReviewerAgent {
     pub description: String,
     /// `model:` de l'en-tête ; `None` : modèle des réglages Review.
     pub model: Option<String>,
+    /// `effort:` de l'en-tête, prioritaire sur celui des réglages Review (inutile à l'interface).
+    #[serde(skip)]
+    pub effort: Option<String>,
     pub location: Location,
     pub path: String,
     /// Agent personnel masqué par un agent du projet de même nom.
@@ -86,6 +89,7 @@ pub fn read_agent(path: &Path, location: Location) -> ReviewerAgent {
         name: stem,
         description: String::new(),
         model: None,
+        effort: None,
         location,
         path: path.to_string_lossy().into_owned(),
         masked: false,
@@ -109,6 +113,7 @@ pub fn read_agent(path: &Path, location: Location) -> ReviewerAgent {
             agent.name = f.name;
             agent.description = commands_list::one_line(&f.description);
             agent.model = f.model;
+            agent.effort = doc.effort();
         }
         Err(e) => agent.error = Some(e),
     }
@@ -359,6 +364,11 @@ impl AgentDoc {
 
     fn entry(&self, key: &str) -> Option<Entry> {
         entries(&self.header).into_iter().find(|e| e.key == key)
+    }
+
+    /// `effort:` de l'en-tête, que l'éditeur ne montre pas.
+    pub fn effort(&self) -> Option<String> {
+        self.entry("effort").map(|e| e.value).filter(|v| !v.is_empty())
     }
 
     /// Champs tels que l'éditeur les montre.
@@ -766,11 +776,12 @@ mod tests {
     fn full_header() {
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("securite.md");
-        write(&f, "---\nname: securite\ndescription: >\n  Relit les failles\ntools: Read, Grep, Glob\nmodel: opus\ncolor: red\n---\n\nTu es un expert sécurité.\n");
+        write(&f, "---\nname: securite\ndescription: >\n  Relit les failles\ntools: Read, Grep, Glob\nmodel: opus\neffort: high\ncolor: red\n---\n\nTu es un expert sécurité.\n");
         let a = read_agent(&f, Location::Project);
         assert_eq!(a.name, "securite");
         assert_eq!(a.description, "Relit les failles");
         assert_eq!(a.model.as_deref(), Some("opus"));
+        assert_eq!(a.effort.as_deref(), Some("high"));
         assert_eq!(a.location, Location::Project);
         assert_eq!(a.path, f.to_string_lossy());
         assert!(a.error.is_none() && !a.masked && a.usable());
@@ -785,6 +796,7 @@ mod tests {
         assert_eq!(a.name, "perfs");
         assert_eq!(a.description, "Performances");
         assert_eq!(a.model, None);
+        assert_eq!(a.effort, None);
         assert!(a.error.is_none());
     }
 

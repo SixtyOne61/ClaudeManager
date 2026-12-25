@@ -25,6 +25,11 @@ const CONTRACT: &str = r#"Termine TOUJOURS ta réponse par un unique bloc ```jso
 - `threads` : pour chaque remarque déjà ouverte à laquelle l'auteur a répondu, dis si elle est résolue (`resolved`) ou maintenue (`kept`, avec `reply`).
 - `approved` seulement s'il ne reste rien de bloquant."#;
 
+/// Consigne de lecture : chaque appel d'outil isolé fait relire tout le contexte. Hors du pitch,
+/// pour valoir aussi avec un pitch personnalisé ou un reviewer spécialisé. Elle ne limite pas ce
+/// qui est lu.
+const READING: &str = "Lis tout ce qui t'est utile, mais groupe tes lectures : lance en parallèle, dans une même réponse, les appels Read, Grep et Glob qui ne dépendent pas les uns des autres.";
+
 /// Sections de contexte non vides (demande de l'utilisateur, résultat de la vérification…),
 /// séparées par une ligne vide et suivies d'une ligne vide.
 fn context_block(sections: &[String]) -> String {
@@ -39,7 +44,7 @@ pub fn reviewer_first(pitch: &str, root: &str, context: &[String], diff: &str, b
     let pitch = pitch.trim();
     let head = if pitch.is_empty() { String::new() } else { format!("{pitch}\n\n---\n\n") };
     let mut s = format!(
-        "[Review] {head}Le dépôt est dans `{root}` (chemins du diff relatifs à ce dossier). Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera.\n\n{}Voici le diff à relire, tout ce qui sera poussé ; lis le code autour dans le dépôt si besoin.\n\n{}",
+        "[Review] {head}Le dépôt est dans `{root}` (chemins du diff relatifs à ce dossier). Tu es en lecture seule : ne modifie aucun fichier, c'est l'auteur qui corrigera.\n\n{}Voici le diff à relire, tout ce qui sera poussé ; lis le code autour dans le dépôt si besoin. {READING}\n\n{}",
         context_block(context),
         inline_diff(diff)
     );
@@ -541,6 +546,7 @@ mod tests {
         assert_eq!(pitch, "");
         let m = reviewer_first(&pitch, "C:/w", &[], "--- a/x\n+++ b/x\n", &[]);
         assert!(m.starts_with("[Review] Le dépôt est dans `C:/w`"));
+        assert!(m.contains(READING));
         assert!(!m.contains(super::super::DEFAULT_PITCH) && !m.contains("\n---\n"));
         assert!(m.contains("Tu es en lecture seule") && m.contains("````diff\n--- a/x") && m.contains("\"verdict\""));
         // Avec l'ajout du projet : gardé, sous « Propre à ce projet : », sans le pitch de base.

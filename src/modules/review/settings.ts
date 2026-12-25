@@ -1,7 +1,7 @@
 // Réglages du module Review (voir src-tauri/src/review/mod.rs et .scratch/review/spec.md) :
 // lecture et modifications de la configuration.
 
-import type { Config, ExternalDiffTool, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
+import type { Config, ExternalDiffTool, ReviewEffort, ReviewProjectSettings, ReviewSettings, VcsKind } from "../../api";
 import { clampInt } from "../../util";
 
 export const REVIEW_MAX_ITERATIONS_MIN = 1;
@@ -9,6 +9,9 @@ export const REVIEW_MAX_ITERATIONS_MAX = 10;
 
 /** Alias de modèle proposés pour le reviewer (`claude --model`). */
 export const REVIEW_MODEL_ALIASES = ["opus", "sonnet", "haiku"];
+
+/** Niveaux d'effort proposés pour le reviewer (`claude --effort`). */
+export const REVIEW_EFFORTS: ReviewEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 export function reviewSettings(cfg: Config): ReviewSettings {
   return cfg.modules.review;
@@ -38,6 +41,11 @@ export function setReviewMaxIterations(cfg: Config, n: number): Config {
 
 export function setReviewModel(cfg: Config, model: string): Config {
   return withReview(cfg, (s) => ({ ...s, model: model.trim() || null }));
+}
+
+/** `null` : pas de `--effort`, celui de Claude Code. */
+export function setReviewEffort(cfg: Config, effort: ReviewEffort | null): Config {
+  return withReview(cfg, (s) => ({ ...s, effort }));
 }
 
 export function reviewProject(cfg: Config, projectKey: string): ReviewProjectSettings {

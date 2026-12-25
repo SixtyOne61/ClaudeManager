@@ -121,7 +121,7 @@ let config: Config = {
   handoffPrompt: null,
   language: null,
   modules: {
-    review: { enabled: false, basePitch: null, maxIterations: 3, model: null, projects: {} },
+    review: { enabled: false, basePitch: null, maxIterations: 3, model: null, effort: null, projects: {} },
     skills: { enabled: true, windowDays: 7, threshold: 3 },
     chantier: { enabled: false },
   },

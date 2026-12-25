@@ -386,6 +386,9 @@ export interface ReviewProjectSettings {
   checkCommand?: string | null;
 }
 
+/** Niveaux de `claude --effort`. */
+export type ReviewEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface ReviewSettings {
   enabled: boolean;
   /** Pitch de base (null : pitch par défaut). */
@@ -393,6 +396,8 @@ export interface ReviewSettings {
   maxIterations: number;
   /** Modèle du reviewer (null : modèle par défaut du reviewer, voir `reviewDefaultModel`). */
   model?: string | null;
+  /** Effort du reviewer (null : celui de Claude Code). */
+  effort?: ReviewEffort | null;
   projects: Record<string, ReviewProjectSettings>;
 }
 
