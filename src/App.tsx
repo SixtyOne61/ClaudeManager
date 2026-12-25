@@ -15,6 +15,7 @@ import {
   type ProjectInfo,
   type SessionInfo,
   type SearchHit,
+  type ProjectCheck,
   type SessionHits,
   type SkillListing,
   type SkillProposal,
@@ -41,6 +42,7 @@ import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
+import { setProjectChecks } from "./checks";
 import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
@@ -485,6 +487,7 @@ export default function App() {
       review: async (term, agent) => get<ConversationHost["review"]>("host.review")(term, agent),
       manageReviewers: get("host.manageReviewers"),
       openChecksSettings: get("host.openChecksSettings"),
+      activateChecks: get("host.activateChecks"),
       openReview: get("host.openReview"),
       openReviewer: get("host.openReviewer"),
       addPrompt: get("host.addPrompt"),
@@ -1499,6 +1502,7 @@ export default function App() {
   stable.fn("host.openChecksSettings", (term: OpenTerminal) =>
     setDialog({ kind: "settings", tab: "checks", project: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key }),
   );
+  stable.fn("host.activateChecks", (projectKey: string, items: ProjectCheck[]) => updateConfig((c) => setProjectChecks(c, projectKey, { enabled: true, items })));
   stable.fn("host.openReview", (id: string) => void openReviewWindow(id).catch(showError));
   stable.fn("host.openReviewer", openReviewer);
   stable.fn("host.addPrompt", (id: string) => {

@@ -22,7 +22,7 @@ L'app ne dépense presque rien elle-même ; le levier est d'aider l'utilisateur 
 | 04 | Suggestion « reprise sans cache » | resolved |
 | 05 | Coût d'une review | resolved |
 | 06 | Vérifications de fin de tour lancées par l'app | resolved |
-| 07 | Détection automatique des vérifications d'un projet | ready-for-agent |
+| 07 | Détection automatique des vérifications d'un projet | resolved |
 | 08 | Vérifications tenues à jour, et secours par Claude | ready-for-agent |
 
 ## Vérifications lancées par l'app

@@ -9,9 +9,13 @@
 //! 3. L'agent retravaille : les vérifications en cours sont arrêtées, et leurs fichiers
 //!    s'ajoutent à ceux de la fin de tour suivante (ils n'ont pas été vérifiés).
 //!
+//! Projet sans réglage : au premier tour qui modifie du code, une liste détectée (detect/) est
+//! proposée par le moteur de suggestions ([`propose`]) ; rien n'est lancé avant sa validation.
+//!
 //! Jamais pour une conversation de la file du Chantier, un reviewer, ni pendant une boucle de
 //! review. Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
 
+pub mod detect;
 pub mod runner;
 pub mod turn;
 
@@ -35,6 +39,9 @@ const EVT_CHECKS: &str = "turn-checks-changed";
 pub struct ProjectChecks {
     pub enabled: bool,
     pub items: Vec<Check>,
+    /// « Ignorer » sur la liste proposée : plus rien n'est proposé pour ce projet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dismissed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -56,11 +63,22 @@ impl Check {
     fn id(&self) -> CheckId {
         (self.command.clone(), self.dir.clone())
     }
+
+    fn triggered_by(&self, files: &[String]) -> bool {
+        self.patterns.iter().any(|p| files.iter().any(|f| glob_matches(p, f, cfg!(windows))))
+    }
 }
 
 impl ProjectChecks {
     pub fn is_empty(&self) -> bool {
-        !self.enabled && self.items.is_empty()
+        !self.enabled && self.items.is_empty() && !self.dismissed
+    }
+
+    /// Une liste peut être proposée au projet du dossier `root` : aucune commande, pas de refus,
+    /// et règle active.
+    pub fn undecided(cfg: &Config, root: &str) -> bool {
+        !cfg.suggestions.disabled.iter().any(|d| d == crate::suggestions::RULE_CHECKS)
+            && crate::vcs::project_pref(cfg, root, |p| Some(p.checks.clone()).filter(|c| !c.is_empty())).is_none_or(|c| c.items.is_empty() && !c.dismissed)
     }
 
     /// Vérifications actives du projet du dossier `root` (celles du projet parent pour un
@@ -76,8 +94,7 @@ impl ProjectChecks {
 /// Commandes validées dont un motif correspond à l'un des fichiers modifiés, et celles de `retry`
 /// si un fichier quelconque a changé.
 fn select(checks: &ProjectChecks, files: &[String], retry: &[CheckId]) -> Vec<Check> {
-    let hit = |c: &Check| c.patterns.iter().any(|p| files.iter().any(|f| glob_matches(p, f, cfg!(windows))));
-    checks.items.iter().filter(|c| c.validated && (hit(c) || (!files.is_empty() && retry.contains(&c.id())))).cloned().collect()
+    checks.items.iter().filter(|c| c.validated && (c.triggered_by(files) || (!files.is_empty() && retry.contains(&c.id())))).cloned().collect()
 }
 
 /// Texte ajouté au contexte d'une nouvelle conversation.
@@ -347,6 +364,42 @@ impl TurnChecksManager {
     }
 }
 
+/// Liste détectée, à proposer dans une conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    /// Dossier du projet (le parent pour un worktree).
+    pub root: String,
+    pub items: Vec<Check>,
+}
+
+/// Listes proposées, par conversation (en mémoire : redétectées au besoin après un redémarrage).
+#[derive(Default)]
+pub struct ProposalStore(Mutex<HashMap<String, Proposal>>);
+
+impl ProposalStore {
+    pub fn all(&self) -> HashMap<String, Proposal> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// Fin d'un tour dans un projet sans réglage : propose une liste si l'un de ses motifs
+/// correspond à un fichier modifié.
+fn propose(app: &AppHandle, id: &str, turn: &turn::TurnStart) {
+    let store = app.state::<ProposalStore>();
+    let files = turn.changed_files();
+    if files.is_empty() || store.0.lock().unwrap().contains_key(id) {
+        return;
+    }
+    let root = crate::worktrees::detect(&turn.root).map_or_else(|| turn.root.clone(), |(parent, _)| parent);
+    let state = app.state::<crate::AppState>();
+    let mut items = detect::detect(Path::new(&root), state.scanner.root(), &app.state::<detect::HistoryCache>(), crate::fsutil::now_ms());
+    items.retain(|c| resolve_dir(Path::new(&root), &c.dir).is_some_and(|d| program_found(&c.command, &d)));
+    if items.iter().any(|c| c.triggered_by(&files)) {
+        store.0.lock().unwrap().insert(id.to_string(), Proposal { root, items });
+        crate::emit_suggestions(app);
+    }
+}
+
 fn emit(app: &AppHandle, session_id: &str, checks: Option<TurnChecks>) {
     let _ = app.emit(EVT_CHECKS, TurnChecksEvent { session_id: session_id.into(), checks });
 }
@@ -377,11 +430,18 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     let state = app.state::<crate::AppState>();
     let app_dir = &state.paths.app_dir;
     let Some(turn) = turn::load(app_dir, id).filter(|t| !t.excluded && t.started_at < at) else { return };
-    let Some(checks) = ProjectChecks::of(&state.config.lock().unwrap(), &turn.root) else { return };
+    let (checks, undecided) = {
+        let cfg = state.config.lock().unwrap();
+        (ProjectChecks::of(&cfg, &turn.root), ProjectChecks::undecided(&cfg, &turn.root))
+    };
+    if checks.is_none() && !undecided {
+        return;
+    }
     let in_loop = crate::review::state::load(app_dir, id).is_some_and(|r| r.phase == crate::review::state::Phase::Loop);
     if in_loop || turn::is_excluded(app_dir, id) {
         return;
     }
+    let Some(checks) = checks else { return propose(app, id, &turn) };
     let files = turn.changed_files();
     let files = manager.inner.lock().unwrap().files_known(id, job, files);
     let retry = manager.inner.lock().unwrap().retry.get(id).cloned().unwrap_or_default();
@@ -485,6 +545,7 @@ mod tests {
         let checks = ProjectChecks {
             enabled: true,
             items: vec![check("npm test", &["*.ts", "*.tsx"], true), check("cargo test", &["src-tauri/**/*.rs"], true), check("rm -rf x", &["*"], false), check("vide", &[], true)],
+            dismissed: false,
         };
         let commands = |f: &[&str]| select(&checks, &files(f), &[]).into_iter().map(|c| c.command).collect::<Vec<_>>();
         assert_eq!(commands(&["src/a/b.tsx"]), ["npm test"]);
@@ -522,7 +583,7 @@ mod tests {
         let root = if cfg!(windows) { r"C:\p" } else { "/p" };
         let mut cfg = Config::default();
         let items = vec![check("npm test", &["*.ts"], true), check("sans-motif", &[], true)];
-        let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled: true, items }, ..Default::default() };
+        let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled: true, items, dismissed: false }, ..Default::default() };
         cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
         let text = consigne(&ProjectChecks::of(&cfg, root).unwrap());
         assert!(text.contains("npm test") && !text.contains("sans-motif"));
@@ -533,7 +594,7 @@ mod tests {
         let root = if cfg!(windows) { r"C:\p" } else { "/p" };
         let of = |enabled, validated| {
             let mut cfg = Config::default();
-            let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check("npm test", &["*.ts"], validated)] }, ..Default::default() };
+            let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check("npm test", &["*.ts"], validated)], dismissed: false }, ..Default::default() };
             cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
             let sep = std::path::MAIN_SEPARATOR;
             // Un worktree prend le réglage de son projet.
@@ -545,6 +606,28 @@ mod tests {
         assert!(of(true, true));
         assert!(!of(true, false));
         assert!(!of(false, true));
+    }
+
+    #[test]
+    fn a_list_is_proposed_only_without_setting() {
+        let root = if cfg!(windows) { r"C:\p" } else { "/p" };
+        let undecided = |checks: ProjectChecks| {
+            let mut cfg = Config::default();
+            cfg.projects.insert(crate::sessions::encode_project_path(root), crate::config::ProjectPrefs { checks, ..Default::default() });
+            let sep = std::path::MAIN_SEPARATOR;
+            let own = ProjectChecks::undecided(&cfg, root);
+            assert_eq!(own, ProjectChecks::undecided(&cfg, &format!("{root}{sep}.claude{sep}worktrees{sep}w")));
+            own
+        };
+        assert!(undecided(ProjectChecks::default()));
+        assert!(undecided(ProjectChecks { enabled: true, ..Default::default() }));
+        // Commandes saisies, même coupées ou pas encore validées ; ou liste ignorée.
+        assert!(!undecided(ProjectChecks { items: vec![check("npm test", &["*.ts"], false)], ..Default::default() }));
+        let refused = ProjectChecks { dismissed: true, ..Default::default() };
+        assert!(!refused.is_empty() && !undecided(refused));
+        let mut cfg = Config::default();
+        cfg.suggestions.disabled.push(crate::suggestions::RULE_CHECKS.into());
+        assert!(!ProjectChecks::undecided(&cfg, root));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Détection automatique des vérifications d'un projet
 
-Status: ready-for-agent
+Status: done
 Blocked by: 06
 
 Spec : [../spec.md](../spec.md), section « Vérifications lancées par l'app »

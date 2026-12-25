@@ -800,6 +800,7 @@ function fakeSuggestions() {
   }
   suggestions.push(...fakeHubSuggestions(archivedIds));
   suggestions.push(...fakeColdResumeSuggestions(archivedIds));
+  suggestions.push(...fakeChecksSuggestions(archivedIds));
   return { contexts: [...contexts.values()], suggestions };
 }
 
@@ -831,6 +832,23 @@ function fakeColdResumeSuggestions(archivedIds: Set<string>): Suggestion[] {
     out.push({ rule: "cold_resume", sessionId: id, key: "cold_resume", level: 1, since: r.replyAt, data: { tokens: r.tokens, idleMs: r.at - r.replyAt } });
   }
   return out;
+}
+
+/** Conversations où un tour a modifié du code dans un projet sans vérifications. */
+const fakeProposals = new Map<string, ProjectInfo>();
+
+/** Même règle que `detect_checks` (suggestions.rs) : liste fictive, au premier tour de toute
+ *  conversation d'un projet sans réglage (tous sauf « SiteVitrine »). */
+function fakeChecksSuggestions(archivedIds: Set<string>): Suggestion[] {
+  if (config.suggestions.disabled.includes("checks")) return [];
+  const items = [
+    { command: "npm test", dir: "", patterns: ["*.ts", "*.tsx"], validated: false },
+    { command: "npm run build", dir: "", patterns: ["*.ts", "*.tsx"], validated: false },
+    { command: "cargo test", dir: "src-tauri", patterns: ["src-tauri/**/*.rs", "src-tauri/**/Cargo.toml"], validated: false },
+  ];
+  return [...fakeProposals]
+    .filter(([id, p]) => !archivedIds.has(id) && !config.projects[p.key]?.checks?.items.length && !config.projects[p.key]?.checks?.dismissed)
+    .map(([id, p]) => ({ rule: "checks", sessionId: id, key: "checks", level: 1, since: null, data: { projectKey: p.key, items } }));
 }
 
 // Échanges fictifs entre conversations (règle « hub ») : deux conversations hors de tout hub
@@ -942,6 +960,9 @@ function fakeTurn(key: string, line: string) {
     ptyOut(key, "\r\x1b[2K> ");
     setActivity(key, { state: "waiting", kind: "turn" });
     fakeTurnChecks(key, line);
+    const owner = scan.projects.find((p) => p.path === fakePtys.get(key)?.cwd);
+    if (owner) fakeProposals.set(key, owner);
+    emitSuggestions();
   }, 5000);
   activityTimers.set(key, turnTimer);
 }

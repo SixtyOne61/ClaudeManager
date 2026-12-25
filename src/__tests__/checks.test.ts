@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Config, TurnCheckResult, TurnChecks } from "../api";
 import { MAX_SENT_OUTPUT, editCheck, errorsToSend, parsePatterns, projectChecks, setProjectChecks } from "../checks";
+import { checksProposal, dismissSuggestion, type Suggestion } from "../suggestions";
 import { checksSummary } from "../components/ChecksBanner";
 
 const result = (state: TurnCheckResult["state"], more: Partial<TurnCheckResult> = {}): TurnCheckResult => ({ command: "npm test", dir: "", state, code: null, output: "", ...more });
@@ -61,6 +62,17 @@ describe("réglage d'un projet", () => {
     expect(editCheck(c, { patterns: ["*.js"] }).validated).toBe(true);
     expect(editCheck(c, { patterns: [] }).validated).toBe(false);
     expect(editCheck({ ...c, command: " " }, { validated: true }).validated).toBe(false);
+  });
+
+  it("« Ignorer » la liste proposée vaut pour le projet, pas pour la conversation", () => {
+    const item = { command: "npm test", dir: "", patterns: ["*.ts"], validated: false };
+    const s: Suggestion = { rule: "checks", sessionId: "s", key: "checks", level: 1, since: null, data: { projectKey: "p", items: [item] } };
+    expect(checksProposal(s)).toEqual({ projectKey: "p", items: [item] });
+    const next = dismissSuggestion({ projects: {}, conversations: {} } as unknown as Config, s);
+    expect(next.projects.p.checks).toEqual({ enabled: false, items: [], dismissed: true });
+    expect(next.conversations).toEqual({});
+    // Des commandes ajoutées ensuite dans les réglages gardent le refus.
+    expect(setProjectChecks(next, "p", { items: [item] }).projects.p.checks?.dismissed).toBe(true);
   });
 
   it("motifs séparés par des virgules ou des espaces", () => {

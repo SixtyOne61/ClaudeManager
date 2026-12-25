@@ -63,6 +63,10 @@ pub const RULE_CACHE: &str = "cache";
 /// `cache` ignorée) le fait taire aussi.
 pub const RULE_COLD_RESUME: &str = "cold_resume";
 
+/// Règle « Vérifications du projet » : l'app a trouvé des commandes de vérification à lancer
+/// en fin de tour (voir checks/detect). « Ignorer » vaut pour le projet (`ProjectChecks::dismissed`).
+pub const RULE_CHECKS: &str = "checks";
+
 /// Données disponibles pour la détection.
 pub struct Inputs<'a> {
     pub config: &'a Config,
@@ -75,6 +79,8 @@ pub struct Inputs<'a> {
     pub vcs_errors: &'a [(String, crate::vcs::changelist::VcsError)],
     /// Dernière reprise de chaque conversation dans le terminal intégré ([`ResumeStore`]).
     pub resumes: &'a HashMap<String, Resume>,
+    /// Vérifications détectées, par conversation ([`crate::checks::ProposalStore`]).
+    pub proposals: &'a HashMap<String, crate::checks::Proposal>,
 }
 
 /// Une suggestion pour une conversation.
@@ -108,6 +114,7 @@ pub const RULES: &[Rule] = &[
     Rule { id: RULE_P4, detect: detect_p4 },
     // Réglage commun à la règle « cache expiré » : coupée par son identifiant.
     Rule { id: RULE_CACHE, detect: detect_cold_resume },
+    Rule { id: RULE_CHECKS, detect: detect_checks },
 ];
 
 /// Ce que l'interface reçoit : le contexte de chaque conversation et les suggestions à afficher.
@@ -324,6 +331,22 @@ fn detect_cold_resume(i: &Inputs) -> Vec<Suggestion> {
         .collect()
 }
 
+/// Vérifications trouvées dans un projet qui n'a toujours pas de réglage : les activer.
+fn detect_checks(i: &Inputs) -> Vec<Suggestion> {
+    i.proposals
+        .iter()
+        .filter(|(_, p)| crate::checks::ProjectChecks::undecided(i.config, &p.root))
+        .map(|(id, p)| Suggestion {
+            rule: RULE_CHECKS,
+            session_id: id.clone(),
+            key: RULE_CHECKS.into(),
+            level: 1,
+            since: None,
+            data: json!({ "projectKey": crate::sessions::encode_project_path(&p.root), "items": p.items }),
+        })
+        .collect()
+}
+
 /// La suggestion a été ignorée à un palier au moins aussi élevé, depuis le début de la
 /// situation.
 pub fn is_dismissed(cfg: &Config, s: &Suggestion) -> bool {
@@ -378,7 +401,7 @@ mod tests {
     }
 
     fn levels(cfg: &Config, ctxs: &HashMap<String, ContextInfo>) -> Vec<(String, u32)> {
-        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.level)).collect()
+        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.level)).collect()
     }
 
     #[test]
@@ -407,7 +430,7 @@ mod tests {
     fn context_rule_suggests_hand_off() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 72.4, 10), ctx("b", 12.0, 10), ctx("c", 91.0, 10)]);
-        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() });
+        let got = compute(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() });
         assert_eq!(got.len(), 2);
         assert_eq!(
             got[0],
@@ -479,7 +502,7 @@ mod tests {
         let mut cfg = Config::default();
         let none = HashMap::new();
         let keys = |cfg: &Config| -> Vec<(String, String)> {
-            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.key)).collect()
+            compute_with(&rules, &Inputs { config: cfg, contexts: &none, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() }).into_iter().map(|s| (s.session_id, s.key)).collect()
         };
         let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(keys(&cfg), vec![pair("a", "first"), pair("a", "second:x"), pair("a", "second:y"), pair("b", "first")]);
@@ -493,7 +516,7 @@ mod tests {
     fn snapshot_serializes_for_the_interface() {
         let cfg = Config::default();
         let c = contexts(&[ctx("a", 80.0, 3)]);
-        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new() })).unwrap();
+        let v = serde_json::to_value(snapshot(&Inputs { config: &cfg, contexts: &c, exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() })).unwrap();
         assert_eq!(
             v,
             json!({
@@ -512,7 +535,7 @@ mod tests {
 
     fn hub_suggestions(cfg: &Config, exchanges: &[Exchange]) -> Vec<HubSuggestion> {
         let none = HashMap::new();
-        compute(&Inputs { config: cfg, contexts: &none, exchanges, vcs_errors: &[], resumes: &HashMap::new() })
+        compute(&Inputs { config: cfg, contexts: &none, exchanges, vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() })
             .into_iter()
             .filter(|s| s.rule == RULE_HUB)
             .map(|s| {
@@ -538,7 +561,7 @@ mod tests {
         assert_eq!(hub_suggestions(&cfg, &ex), vec![s("a", "hub:b"), s("b", "hub:a")]);
         // Données : l'autre conversation, l'expéditeur et le destinataire du premier message.
         let none = HashMap::new();
-        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex, vcs_errors: &[], resumes: &HashMap::new() });
+        let all = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &ex, vcs_errors: &[], resumes: &HashMap::new(), proposals: &HashMap::new() });
         assert_eq!(
             all[1].data,
             json!({"other": "a", "from": "a", "to": "b", "hubId": null, "hubName": null, "joiner": null, "leaves": null})
@@ -592,18 +615,37 @@ mod tests {
         let mut cfg = Config::default();
         let none = HashMap::new();
         let errs = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "session expired".into(), at: 100 })];
-        let got = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new() });
+        let got = compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new(), proposals: &HashMap::new() });
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].rule, RULE_P4);
         assert_eq!(got[0].data["message"], "session expired");
         cfg.conversations.entry("s1".into()).or_default().dismissed_suggestions.insert(RULE_P4.into(), crate::config::Dismissal { level: 1, at: 150 });
-        assert!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new() }).is_empty());
+        assert!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &errs, resumes: &HashMap::new(), proposals: &HashMap::new() }).is_empty());
         let later = vec![("s1".to_string(), crate::vcs::changelist::VcsError { message: "x".into(), at: 200 })];
-        assert_eq!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &later, resumes: &HashMap::new() }).len(), 1);
+        assert_eq!(compute(&Inputs { config: &cfg, contexts: &none, exchanges: &[], vcs_errors: &later, resumes: &HashMap::new(), proposals: &HashMap::new() }).len(), 1);
+    }
+
+    #[test]
+    fn checks_proposed_until_the_project_decides() {
+        use crate::checks::{Check, ProjectChecks, Proposal};
+        let item = Check { command: "npm test".into(), patterns: vec!["*.ts".into()], ..Default::default() };
+        let proposal = Proposal { root: "/p".into(), items: vec![item.clone()] };
+        let proposals = HashMap::from([("a".to_string(), proposal.clone()), ("b".to_string(), proposal)]);
+        let got = |checks: ProjectChecks| {
+            let mut cfg = Config::default();
+            cfg.projects.insert("-p".into(), crate::config::ProjectPrefs { checks, ..Default::default() });
+            compute(&Inputs { config: &cfg, contexts: &HashMap::new(), exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &proposals })
+        };
+        let shown = got(ProjectChecks::default());
+        assert_eq!(shown.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(shown[0].data, json!({"projectKey": "-p", "items": [{"command": "npm test", "dir": "", "patterns": ["*.ts"], "validated": false}]}));
+        // « Activer » ou « Ignorer » valent pour toutes les conversations du projet.
+        assert!(got(ProjectChecks { enabled: true, items: vec![item], dismissed: false }).is_empty());
+        assert!(got(ProjectChecks { dismissed: true, ..Default::default() }).is_empty());
     }
 
     fn cold_suggestions(cfg: &Config, ctxs: &HashMap<String, ContextInfo>, resumes: &HashMap<String, Resume>) -> Vec<Suggestion> {
-        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes }).into_iter().filter(|s| s.rule == RULE_COLD_RESUME).collect()
+        compute(&Inputs { config: cfg, contexts: ctxs, exchanges: &[], vcs_errors: &[], resumes, proposals: &HashMap::new() }).into_iter().filter(|s| s.rule == RULE_COLD_RESUME).collect()
     }
 
     #[test]

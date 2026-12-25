@@ -419,7 +419,8 @@ fn suggestions_snapshot(app: &AppHandle) -> suggestions::Snapshot {
     let cfg = app.state::<AppState>().config.lock().unwrap().clone();
     let vcs_errors = vcs::changelist::errors(&app.state::<AppState>().paths.app_dir);
     let resumes = app.state::<suggestions::ResumeStore>().all();
-    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors, resumes: &resumes })
+    let proposals = app.state::<checks::ProposalStore>().all();
+    suggestions::snapshot(&suggestions::Inputs { config: &cfg, contexts: &contexts, exchanges: &exchanges, vcs_errors: &vcs_errors, resumes: &resumes, proposals: &proposals })
 }
 
 /// Prend en compte des `.jsonl` qui ont changé pour la règle « hub » (voir
@@ -1331,6 +1332,8 @@ pub fn run() {
         .manage(chantier_queue::KeepAwake::default())
         // Vérifications de fin de tour (voir checks/mod.rs).
         .manage(checks::TurnChecksManager::default())
+        .manage(checks::ProposalStore::default())
+        .manage(checks::detect::HistoryCache::default())
         // Réponses déjà lues pour le tableau de bord d'usage (voir usage.rs).
         .manage(usage::UsageCache::default())
         .manage(archive_purge::PurgeWorker::default())

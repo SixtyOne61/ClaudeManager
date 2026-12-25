@@ -10,6 +10,8 @@ L'app exécute donc des commandes à chaque tour sans qu'on le lui demande, alor
 
 Le déclenchement part des fichiers modifiés pendant le tour : outils d'édition lus dans le `.jsonl`, complétés en git par une photo de l'arbre de travail prise par le hook au début du tour. Claude est prévenu par le contexte du hook `SessionStart`, à la création de la conversation seulement.
 
+La liste est proposée une fois par projet, sans appel à un modèle : commandes que Claude a déjà lancées, puis fichiers du projet. La reconnaissance est une liste fermée : une commande, une option ou un script douteux n'est pas proposé. Tant que l'utilisateur n'a pas répondu, le début de chaque tour est noté sans photo git : seuls les fichiers modifiés par les outils d'édition déclenchent la proposition.
+
 ## Options écartées
 
 - **Un hook `Stop` qui lance les tests et renvoie l'erreur à Claude** : la correction part toute seule, et une boucle peut coûter cher sans que l'utilisateur l'ait voulue.

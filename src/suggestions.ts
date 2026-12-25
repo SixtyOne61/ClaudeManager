@@ -11,6 +11,7 @@
 // - SUGGESTION_RULES                  présentation de chaque règle : texte, action, réglage
 // - dismissSuggestion(cfg, s)         « Ignorer » (jusqu'au palier suivant), à enregistrer
 // - hubSuggestionData(s)              données de la règle « hub » (deux conversations qui ont échangé)
+// - checksProposal(s)               données de la règle « checks » (vérifications trouvées)
 // - noteTyping(id, cfg, cold)         frappe : bandeau « cache expiré » s'il n'est pas déjà venu
 // - dismissLocal                      bandeau de frappe retiré (hand off, Ignorer)
 // - forgetLocal                       conversation fermée : bandeau retiré, conversation oubliée
@@ -29,7 +30,8 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Config, SuggestionSettings } from "./api";
+import type { Config, ProjectCheck, SuggestionSettings } from "./api";
+import { setProjectChecks } from "./checks";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning";
 import rules from "./sharedRules.json";
 import { t } from "./i18n";
@@ -156,6 +158,15 @@ export function hubSuggestionData(s: Suggestion): HubSuggestionData {
   return { other: str("other") ?? "", from: str("from") ?? "", to: str("to") ?? "", hubId: str("hubId"), hubName: str("hubName"), joiner: str("joiner"), leaves: str("leaves") };
 }
 
+/** Règle « Vérifications du projet » : commandes trouvées, à lancer en fin de tour. Son bandeau, à
+ *  cases, est à part (components/ChecksProposal.tsx). */
+export const RULE_CHECKS = "checks";
+
+/** Données de la règle « checks » (voir `detect_checks` dans suggestions.rs). */
+export function checksProposal(s: Suggestion): { projectKey: string; items: ProjectCheck[] } {
+  return { projectKey: String(s.data.projectKey ?? ""), items: Array.isArray(s.data.items) ? (s.data.items as ProjectCheck[]) : [] };
+}
+
 /** Texte du bandeau de la règle « hub ». */
 function hubText(s: Suggestion, ctx: SuggestionTextContext): string {
   const d = hubSuggestionData(s);
@@ -243,6 +254,18 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
       return t("suggestions.coldResume.dismissHint");
     },
   },
+  [RULE_CHECKS]: {
+    get label() {
+      return t("suggestions.checks.label");
+    },
+    get description() {
+      return t("suggestions.checks.description");
+    },
+    hint: (s) => t("suggestions.checks.hint", { count: checksProposal(s).items.length }),
+    get dismissHint() {
+      return t("suggestions.checks.dismissHint");
+    },
+  },
   // Sans bandeau : fenêtre à la création d'une conversation (App.tsx, `newConversation`).
   [RULE_WORKTREE]: {
     get label() {
@@ -297,8 +320,10 @@ export function setContextThreshold(cfg: Config, pct: number): Config {
 /**
  * « Ignorer » : la suggestion est masquée pour cette conversation jusqu'au palier suivant.
  * Règle « hub » : pour la paire, définitivement, donc aussi dans l'autre conversation.
+ * Règle « checks » : pour le projet, définitivement.
  */
 export function dismissSuggestion(cfg: Config, s: Suggestion, at = Date.now()): Config {
+  if (s.rule === RULE_CHECKS) return setProjectChecks(cfg, checksProposal(s).projectKey, { dismissed: true });
   const one = (c: Config, sessionId: string, key: string): Config => {
     const prefs = c.conversations[sessionId] ?? {};
     return {

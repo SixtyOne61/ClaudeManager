@@ -927,6 +927,9 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .suggestion-banner-text { flex: 1; min-width: 0; }
 .suggestion-banner .btn { height: 24px; padding: 0 8px; }
 
+.checks-proposal-list { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 2px 22px; display: flex; flex-direction: column; gap: 4px; }
+.checks-proposal-list .checkbox { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
 /* ---------- Vérifications de fin de tour (ChecksBanner, ChecksSettings) ---------- */
 .checks-banner { flex: none; border-bottom: 1px solid var(--border); background: var(--bg-elev); font-size: 12.5px; }
 .checks-banner.failed { background: rgba(239,68,68,.10); }

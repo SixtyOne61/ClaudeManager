@@ -18,6 +18,7 @@ import { ActivityDot } from "./Activity";
 import { awaitsBackground, useActivities } from "../activity";
 import { useAsleep } from "../sleep";
 import type { SearchFocus } from "./GlobalSearch";
+import type { ProjectCheck } from "../api";
 import type { SuggestionActionHandler } from "./Suggestions";
 import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
@@ -253,6 +254,7 @@ export interface ConversationHost {
   review: (t: OpenTerminal, agent: string | null) => Promise<void>;
   manageReviewers: (t: OpenTerminal, create: boolean) => void;
   openChecksSettings: (t: OpenTerminal) => void;
+  activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
   openReview: (authorId: string) => void;
   openReviewer: (reviewerId: string, cwd: string) => void;
   addPrompt: (sessionId: string) => void;
@@ -333,6 +335,7 @@ const TerminalSlot = memo(
         review: review ? (agent: string | null) => host.review(term, agent) : undefined,
         manageReviewers: (create: boolean) => host.manageReviewers(term, create),
         openChecksSettings: () => host.openChecksSettings(term),
+        activateChecks: host.activateChecks,
         openReview: host.openReview,
         openReviewer: host.openReviewer,
         addPrompt: () => host.addPrompt(id),

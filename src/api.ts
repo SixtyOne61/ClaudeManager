@@ -101,6 +101,8 @@ interface ProjectPrefs {
 export interface ProjectChecks {
   enabled: boolean;
   items: ProjectCheck[];
+  /** « Ignorer » sur la liste proposée : plus rien n'est proposé pour ce projet. */
+  dismissed?: boolean;
 }
 
 /** Commande lancée par l'app à la fin d'un tour qui a modifié un fichier correspondant. */

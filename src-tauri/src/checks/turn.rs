@@ -3,7 +3,7 @@
 //! fichiers que l'agent a modifiés depuis.
 //!
 //! `%APPDATA%\claude-manager\checks\<conversation>.json` ([`TurnStart`]) n'est écrit que si les
-//! vérifications sont actives dans le projet. Un tour commence au premier évènement de l'agent
+//! vérifications sont actives dans le projet, ou sans photo si elles restent à proposer. Un tour commence au premier évènement de l'agent
 //! après une fin de tour ([`crate::activity::turn_over`]) : un message tapé pendant que l'agent
 //! travaille ne remet pas la photo à zéro.
 
@@ -143,17 +143,22 @@ fn session_context(app_dir: &Path, cfg: &Config, session_id: &str, root: &str) -
 }
 
 fn start_turn(app_dir: &Path, cfg: &Config, session_id: &str, root: &str, transcript: Option<PathBuf>, at: u64) {
-    let Some(_) = ProjectChecks::of(cfg, root) else {
+    let active = ProjectChecks::of(cfg, root).is_some();
+    if !active && !ProjectChecks::undecided(cfg, root) {
         // Réglage coupé depuis : la photo d'un ancien tour ne doit plus servir.
         if load(app_dir, session_id).is_some_and(|t| !t.excluded) {
             let _ = file(app_dir, session_id).map(std::fs::remove_file);
         }
         return;
-    };
+    }
     let mut turn = TurnStart { started_at: at, root: root.to_string(), transcript, snapshot: None, excluded: is_excluded(app_dir, session_id) };
     // Écrit avant la photo : si git est trop lent et que Claude Code arrête le hook, il reste les
     // fichiers du `.jsonl`.
     save(app_dir, session_id, &turn);
+    if !active {
+        // Liste à proposer : les fichiers du `.jsonl` suffisent, sans lancer git à chaque tour.
+        return;
+    }
     let forced = vcs::project_pref(cfg, root, |p| p.vcs);
     if !turn.excluded && !matches!(forced, Some(vcs::Kind::P4 | vcs::Kind::None)) {
         turn.snapshot = snapshot(Path::new(root));
@@ -278,7 +283,7 @@ mod tests {
 
     fn config(root: &Path, enabled: bool) -> Config {
         let check = Check { command: "npm test".into(), dir: String::new(), patterns: vec!["*.ts".into()], validated: true };
-        let prefs = ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check] }, ..Default::default() };
+        let prefs = ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check], dismissed: false }, ..Default::default() };
         let mut cfg = Config::default();
         cfg.projects.insert(crate::sessions::encode_project_path(&root.to_string_lossy()), prefs);
         cfg
@@ -345,6 +350,11 @@ mod tests {
         assert!(t.started_at == 42 && t.snapshot.is_some() && !t.excluded);
         start_turn(app.path(), &config(tmp.path(), false), ID, &root, None, 43);
         assert_eq!(load(app.path(), ID), None);
+        // Projet sans réglage : début du tour noté, sans photo, pour proposer une liste.
+        start_turn(app.path(), &Config::default(), ID, &root, None, 44);
+        let t = load(app.path(), ID).unwrap();
+        assert!(t.started_at == 44 && t.snapshot.is_none() && !t.excluded);
+        assert_eq!(session_context(app.path(), &Config::default(), ID, &root), None);
     }
 
     #[test]
