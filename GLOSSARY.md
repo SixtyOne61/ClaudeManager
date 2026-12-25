@@ -156,6 +156,16 @@ _Éviter_ : check, contrôle, CI, test
 Une différence entre les vérifications validées d'un projet et ce qu'il contient : commande nouvelle, script modifié, commande disparue ou impossible à lancer. L'app le propose dans un bandeau 💡 sans jamais l'appliquer seule ; refusé, il ne revient que s'il change.
 _Éviter_ : dérive, diff, mise à jour
 
+## Téléphone
+
+**Téléphone** :
+Le module (anglais : *Phone*) qui permet de suivre, débloquer et lancer des conversations depuis un téléphone, par une webapp que Claude Manager sert lui-même à travers Tailscale. Le PC doit être allumé et la fenêtre de l'app ouverte, même réduite. Prévu, pas encore construit : voir `.scratch/telephone/spec.md` et ADR 0014.
+_Éviter_ : Remote Control (la fonction de Claude Code), accès distant, mobile, application mobile
+
+**Téléphone appairé** :
+Un téléphone autorisé à utiliser la webapp, après avoir scanné le QR code affiché par le PC et été confirmé d'un clic au PC (**appairer**). Il le reste jusqu'à sa révocation depuis le PC, ou 30 jours sans utilisation.
+_Éviter_ : appareil connecté, appareil de confiance, client, session
+
 ## Hubs
 
 **Hub** :
