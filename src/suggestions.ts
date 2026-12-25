@@ -12,6 +12,7 @@
 // - dismissSuggestion(cfg, s)         « Ignorer » (jusqu'au palier suivant), à enregistrer
 // - hubSuggestionData(s)              données de la règle « hub » (deux conversations qui ont échangé)
 // - checksProposal(s)               données de la règle « checks » (vérifications trouvées)
+// - checksDrifts(s)                 données de la règle « checks_drift » (écarts avec la liste validée)
 // - noteTyping(id, cfg, cold)         frappe : bandeau « cache expiré » s'il n'est pas déjà venu
 // - dismissLocal                      bandeau de frappe retiré (hand off, Ignorer)
 // - forgetLocal                       conversation fermée : bandeau retiré, conversation oubliée
@@ -30,7 +31,7 @@
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Config, ProjectCheck, SuggestionSettings } from "./api";
+import type { CheckDrift, Config, ProjectCheck, SuggestionSettings } from "./api";
 import { setProjectChecks } from "./checks";
 import { CACHE_ALERT_PERCENT_MAX, CACHE_ALERT_PERCENT_MIN } from "./cacheWarning";
 import rules from "./sharedRules.json";
@@ -167,6 +168,15 @@ export function checksProposal(s: Suggestion): { projectKey: string; items: Proj
   return { projectKey: String(s.data.projectKey ?? ""), items: Array.isArray(s.data.items) ? (s.data.items as ProjectCheck[]) : [] };
 }
 
+/** Écarts entre les vérifications validées et le projet. Bandeau à part
+ *  (components/ChecksDrift.tsx), qui enregistre lui-même les refus. */
+export const RULE_CHECKS_DRIFT = "checks_drift";
+
+/** Données de la règle « checks_drift » ; `asked` : trouvées par Claude, à la demande de l'utilisateur. */
+export function checksDrifts(s: Suggestion): { projectKey: string; drifts: CheckDrift[]; asked: boolean } {
+  return { projectKey: String(s.data.projectKey ?? ""), drifts: Array.isArray(s.data.drifts) ? (s.data.drifts as CheckDrift[]) : [], asked: s.data.asked === true };
+}
+
 /** Texte du bandeau de la règle « hub ». */
 function hubText(s: Suggestion, ctx: SuggestionTextContext): string {
   const d = hubSuggestionData(s);
@@ -264,6 +274,16 @@ export const SUGGESTION_RULES: Record<string, SuggestionRuleUi> = {
     hint: (s) => t("suggestions.checks.hint", { count: checksProposal(s).items.length }),
     get dismissHint() {
       return t("suggestions.checks.dismissHint");
+    },
+  },
+  // Pas de réglage : une commande suspendue doit être signalée.
+  [RULE_CHECKS_DRIFT]: {
+    inSettings: false,
+    get label() {
+      return t("checks.drift.label");
+    },
+    get description() {
+      return t("checks.drift.applyHint");
     },
   },
   // Sans bandeau : fenêtre à la création d'une conversation (App.tsx, `newConversation`).

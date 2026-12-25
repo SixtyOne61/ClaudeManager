@@ -47,7 +47,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { ArrowLeft, ArrowRight, ClipboardList, FolderOpen, Handshake, Loader2, MessagesSquare, RotateCcw, SquareTerminal, TriangleAlert, X } from "lucide-react";
-import { api, errorMessage, type ProjectCheck } from "../api";
+import { api, errorMessage, type CheckDrift, type ProjectCheck } from "../api";
 import { killTerminal, newSessionInTerminal, ptyApi, resumeInTerminal, subscribePty } from "../pty";
 import { activityDisplay, awaitsBackground, getActivity, isAgentBusy, isAwaitingPermission, subscribeActivity, type Activity } from "../activity";
 import { setAsleep } from "../sleep";
@@ -78,6 +78,7 @@ import type { SlashEntry } from "../slashCommands";
 import type { OpenTerminal } from "./TerminalTabs";
 import { tSplit } from "../i18n/rich";
 import { ChecksBanner } from "./ChecksBanner";
+import { ChecksDrift } from "./ChecksDrift";
 import { ChecksProposal } from "./ChecksProposal";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
@@ -119,6 +120,10 @@ export interface TerminalActions {
   openChecksSettings: () => void;
   /** Active les vérifications trouvées dans le projet (voir ChecksProposal). */
   activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
+  /** Répond aux écarts proposés (voir ChecksDrift). */
+  answerDrifts: (projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => void;
+  /** Fait chercher les vérifications du projet par Claude. */
+  askChecks: (projectKey: string) => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   openReview: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -215,6 +220,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     manageReviewers: onManageReviewers,
     openChecksSettings: onChecksSettings,
     activateChecks: onActivateChecks,
+    answerDrifts: onAnswerDrifts,
+    askChecks: onAskChecks,
     openReview: onOpenReview,
     openReviewer: onOpenReviewer,
     addPrompt: onAddPrompt,
@@ -739,7 +746,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       )}
       <ReviewBanner sessionId={sessionId} onOpenConversation={onOpenConversation} onOpenReview={onOpenReview} onOpenReviewer={onOpenReviewer} />
       <SuggestionBanners sessionId={sessionId} onDismiss={onDismissSuggestion} actions={bannerActions} />
-      <ChecksProposal sessionId={sessionId} onActivate={onActivateChecks} onDismiss={onDismissSuggestion} />
+      <ChecksProposal sessionId={sessionId} onActivate={onActivateChecks} onDismiss={onDismissSuggestion} onAsk={onAskChecks} />
+      <ChecksDrift sessionId={sessionId} onAnswer={onAnswerDrifts} />
       {/* Envoi impossible pendant un tour, une boucle de review, ou la modification d'un message
           (il remplacerait ce message). */}
       <ChecksBanner sessionId={sessionId} canSend={state.kind === "running" && !editing && !agentBusy && !reviewRun} onSend={send} onSettings={onChecksSettings} />

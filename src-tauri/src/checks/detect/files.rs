@@ -35,7 +35,7 @@ fn watches_by_default(body: &str) -> bool {
 }
 
 /// Ce script ou cette recette peut-il tourner seul à chaque fin de tour ? Refusé dans le doute.
-fn is_safe(body: &str) -> bool {
+pub fn is_safe(body: &str) -> bool {
     const NO: [&str; 45] = [
         "dev", "watch", "watchall", "serve", "server", "start", "preview", "nodemon", "publish", "deploy", "release", "upload", "push", "commit", "git", "svn", "p4", "gh", "rm",
         "rmdir", "del", "rimraf", "remove", "unlink", "clean", "prune", "install", "uninstall", "upgrade", "update", "add", "fix", "write", "docker", "curl", "wget", "ssh", "scp",
@@ -52,14 +52,19 @@ fn is_safe(body: &str) -> bool {
         && !body.contains("no test specified")
 }
 
-struct Package {
-    scripts: BTreeMap<String, String>,
+pub struct Package {
+    pub scripts: BTreeMap<String, String>,
     deps: BTreeSet<String>,
     workspaces: bool,
 }
 
 impl Package {
-    fn read(dir: &Path) -> Option<Self> {
+    /// Scripts retenus à la validation d'une commande.
+    pub fn retained(scripts: &BTreeMap<String, String>) -> Self {
+        Self { scripts: scripts.clone(), deps: BTreeSet::new(), workspaces: false }
+    }
+
+    pub fn read(dir: &Path) -> Option<Self> {
         let v: Value = serde_json::from_str(read(&dir.join("package.json"))?.trim_start_matches('\u{feff}')).ok()?;
         let entries = |k: &str| v[k].as_object().into_iter().flatten();
         Some(Self {
@@ -70,7 +75,7 @@ impl Package {
     }
 
     /// Ce que vérifie un script, avec ceux qu'il lance. `None` : absent, ou pas sûr.
-    fn script_keys(&self, name: &str, depth: usize) -> Option<BTreeSet<String>> {
+    pub fn script_keys(&self, name: &str, depth: usize) -> Option<BTreeSet<String>> {
         if depth > 5 {
             return None;
         }
@@ -98,6 +103,11 @@ impl Package {
     }
 }
 
+/// Nom de script qui se tape sans guillemets.
+pub fn is_plain(name: &str) -> bool {
+    name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:/".contains(c))
+}
+
 /// Gestionnaire de paquets, d'après le fichier de verrouillage le plus proche.
 fn package_manager(root: &Path, dir: &str) -> &'static str {
     const LOCKS: [(&str, &str); 5] = [("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"), ("bun.lock", "bun"), ("bun.lockb", "bun"), ("package-lock.json", "npm")];
@@ -110,7 +120,7 @@ fn ancestors(dir: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Dossier le plus proche de `dir`, en remontant jusqu'à la racine, qui contient `file`.
-fn nearest<'a>(root: &Path, dir: &'a str, file: &str) -> Option<&'a str> {
+pub fn nearest<'a>(root: &Path, dir: &'a str, file: &str) -> Option<&'a str> {
     ancestors(dir).find(|d| root.join(d).join(file).is_file())
 }
 
@@ -184,7 +194,7 @@ pub fn confirm(root: &Path, dir: &str, cmd: &Cmd) -> Option<Candidate> {
 }
 
 /// Racine puis sous-dossiers proches, relatifs, dans l'ordre alphabétique à chaque niveau.
-fn project_dirs(root: &Path) -> Vec<String> {
+pub fn project_dirs(root: &Path) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut level = vec![String::new()];
     for _ in 0..MAX_DEPTH {
@@ -224,9 +234,8 @@ fn in_dir(root: &Path, dir: &str, covered: &mut Covered) -> Vec<Candidate> {
     let inside = |list: &[String]| list.iter().any(|p| p.is_empty() || dir.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/')));
     if let Some(p) = Package::read(&path).filter(|_| !inside(&covered.node)) {
         let pm = package_manager(root, dir);
-        let plain = |n: &str| n.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:/".contains(c));
         let kept: Vec<(&String, BTreeSet<String>)> =
-            p.scripts.keys().filter(|n| is_check_name(n) && plain(n)).filter_map(|n| Some((n, p.script_keys(n, 0)?))).collect();
+            p.scripts.keys().filter(|n| is_check_name(n) && is_plain(n)).filter_map(|n| Some((n, p.script_keys(n, 0)?))).collect();
         for (name, keys) in &kept {
             // `test:unit` est une partie de `test`, si `test` est lui-même proposable.
             if !kept.iter().any(|(n, _)| name.strip_prefix(n.as_str()).is_some_and(|r| r.starts_with(':'))) {

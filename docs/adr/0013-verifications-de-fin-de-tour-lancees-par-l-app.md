@@ -4,13 +4,15 @@ Claude lance souvent les tests, le build et les contrôles pour confirmer son tr
 
 L'app exécute donc des commandes à chaque tour sans qu'on le lui demande, alors que jusqu'ici elle n'agissait jamais d'elle-même. C'est accepté à ces conditions :
 
-- **Validation préalable.** Seule une commande que l'utilisateur a validée est lancée. Changer la commande ou son dossier retire la validation.
+- **Validation préalable.** Seule une commande que l'utilisateur a validée est lancée. Changer la commande ou son dossier retire la validation. Le texte des scripts npm qu'elle lance est retenu avec elle : s'il change, elle est suspendue jusqu'à une nouvelle validation.
 - **Réglage par projet**, coupé par défaut et gardé dans la configuration de l'app : un dépôt cloné n'apporte pas de commande à lancer.
 - **Aucun jeton sans clic.** Un échec s'affiche dans la conversation ; il n'est envoyé à Claude que par le bouton prévu.
 
 Le déclenchement part des fichiers modifiés pendant le tour : outils d'édition lus dans le `.jsonl`, complétés en git par une photo de l'arbre de travail prise par le hook au début du tour. Claude est prévenu par le contexte du hook `SessionStart`, à la création de la conversation seulement.
 
 La liste est proposée une fois par projet, sans appel à un modèle : commandes que Claude a déjà lancées, puis fichiers du projet. La reconnaissance est une liste fermée : une commande, une option ou un script douteux n'est pas proposé. Tant que l'utilisateur n'a pas répondu, le début de chaque tour est noté sans photo git : seuls les fichiers modifiés par les outils d'édition déclenchent la proposition.
+
+Ensuite, la liste est comparée au projet à chaque fin de tour, avant tout lancement. Une commande nouvelle, changée, disparue ou impossible à lancer est proposée, jamais appliquée seule ; un refus est retenu tant que l'écart ne change pas, et une commande suspendue le reste. Si rien n'est détecté, une conversation peut chercher les commandes, seulement sur un clic et après avoir annoncé qu'elle consomme des jetons ; sa réponse passe par la même validation.
 
 ## Options écartées
 
@@ -27,4 +29,7 @@ La liste est proposée une fois par projet, sans appel à un modèle : commandes
 - Un tour interrompu (Échap) ou arrêté par une erreur d'API n'est pas vérifié.
 - En Perforce, un fichier modifié par une commande shell n'est pas vu.
 - Dans un même dossier, les modifications d'une autre conversation ou de l'utilisateur pendant le tour comptent aussi : au pire, une vérification de trop.
+- L'état d'une commande est jugé dans le dossier de la conversation. Un script modifié dans un worktree, puis validé, suspend donc la commande dans le dossier principal jusqu'à la fusion, et inversement.
+- Les fichiers modifiés pendant qu'une commande est suspendue ne sont pas vérifiés après coup : elle reprend à la prochaine modification qui la concerne.
+- Seuls les scripts de `package.json` sont retenus : une recette de `Makefile` ou un fichier de script peut changer sans nouvelle validation.
 - Activé en cours de conversation, le réglage lance les vérifications, mais Claude n'est pas prévenu et peut les lancer aussi.

@@ -134,9 +134,14 @@ fn turn_start_at(prev: Option<&Activity>, next: &Activity) -> u64 {
 
 /// Sortie du hook `SessionStart` : consigne à la conversation, si les vérifications sont actives.
 fn session_context(app_dir: &Path, cfg: &Config, session_id: &str, root: &str) -> Option<String> {
-    let checks = ProjectChecks::of(cfg, root)?;
+    let mut checks = ProjectChecks::of(cfg, root)?;
     if is_excluded(app_dir, session_id) {
         save(app_dir, session_id, &TurnStart { excluded: true, ..Default::default() });
+        return None;
+    }
+    // Une commande suspendue n'est pas lancée : ne pas l'annoncer.
+    checks.items.retain(|c| super::drift::suspension(Path::new(root), c, &checks.refused, false).is_none());
+    if checks.items.is_empty() {
         return None;
     }
     Some(json!({ "hookSpecificOutput": { "hookEventName": "SessionStart", "additionalContext": consigne(&checks) } }).to_string())
@@ -282,8 +287,8 @@ mod tests {
     }
 
     fn config(root: &Path, enabled: bool) -> Config {
-        let check = Check { command: "npm test".into(), dir: String::new(), patterns: vec!["*.ts".into()], validated: true };
-        let prefs = ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check], dismissed: false }, ..Default::default() };
+        let check = Check { command: "npm test".into(), dir: String::new(), patterns: vec!["*.ts".into()], validated: true, ..Default::default() };
+        let prefs = ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check], ..Default::default() }, ..Default::default() };
         let mut cfg = Config::default();
         cfg.projects.insert(crate::sessions::encode_project_path(&root.to_string_lossy()), prefs);
         cfg

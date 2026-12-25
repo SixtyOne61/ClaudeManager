@@ -1,6 +1,6 @@
 # Vérifications tenues à jour, et secours par Claude
 
-Status: ready-for-agent
+Status: done
 Blocked by: 07
 
 Spec : [../spec.md](../spec.md), section « Vérifications lancées par l'app »

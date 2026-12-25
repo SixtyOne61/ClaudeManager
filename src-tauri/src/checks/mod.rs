@@ -9,13 +9,19 @@
 //! 3. L'agent retravaille : les vérifications en cours sont arrêtées, et leurs fichiers
 //!    s'ajoutent à ceux de la fin de tour suivante (ils n'ont pas été vérifiés).
 //!
+//! Avant chaque lancement, une commande dont un script npm a changé, ou qui a disparu, est
+//! suspendue ; ces écarts et les commandes nouvelles sont proposés, jamais appliqués seuls
+//! (drift.rs). Si rien n'est détecté, Claude peut chercher, sur un clic (ask.rs).
+//!
 //! Projet sans réglage : au premier tour qui modifie du code, une liste détectée (detect/) est
 //! proposée par le moteur de suggestions ([`propose`]) ; rien n'est lancé avant sa validation.
 //!
 //! Jamais pour une conversation de la file du Chantier, un reviewer, ni pendant une boucle de
 //! review. Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
 
+pub mod ask;
 pub mod detect;
+pub mod drift;
 pub mod runner;
 pub mod turn;
 
@@ -42,6 +48,9 @@ pub struct ProjectChecks {
     /// « Ignorer » sur la liste proposée : plus rien n'est proposé pour ce projet.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dismissed: bool,
+    /// Écarts refusés ([`drift::Drift::key`]) : pas reproposés tant qu'ils ne changent pas.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -54,6 +63,10 @@ pub struct Check {
     pub patterns: Vec<String>,
     /// Validée par l'utilisateur : sans cela, jamais lancée.
     pub validated: bool,
+    /// Scripts npm qu'elle lance, tels que validés (voir detect/scripts.rs). S'ils changent, elle
+    /// est suspendue.
+    #[serde(skip_serializing_if = "detect::Scripts::is_empty")]
+    pub scripts: detect::Scripts,
 }
 
 /// Commande et dossier : ce que l'utilisateur a validé.
@@ -61,7 +74,7 @@ type CheckId = (String, String);
 
 impl Check {
     fn id(&self) -> CheckId {
-        (self.command.clone(), self.dir.clone())
+        (self.command.trim().to_string(), self.dir.trim().to_string())
     }
 
     fn triggered_by(&self, files: &[String]) -> bool {
@@ -71,7 +84,7 @@ impl Check {
 
 impl ProjectChecks {
     pub fn is_empty(&self) -> bool {
-        !self.enabled && self.items.is_empty() && !self.dismissed
+        !self.enabled && self.items.is_empty() && !self.dismissed && self.refused.is_empty()
     }
 
     /// Une liste peut être proposée au projet du dossier `root` : aucune commande, pas de refus,
@@ -81,11 +94,16 @@ impl ProjectChecks {
             && crate::vcs::project_pref(cfg, root, |p| Some(p.checks.clone()).filter(|c| !c.is_empty())).is_none_or(|c| c.items.is_empty() && !c.dismissed)
     }
 
+    /// Réglage complet du projet du dossier `root`, commandes décochées comprises.
+    pub fn saved(cfg: &Config, root: &str) -> Option<Self> {
+        crate::vcs::project_pref(cfg, root, |p| Some(p.checks.clone()).filter(|c| !c.is_empty()))
+    }
+
     /// Vérifications actives du projet du dossier `root` (celles du projet parent pour un
     /// worktree), réduites aux commandes validées qui ont un motif : la consigne n'annonce que
     /// ce qui peut être lancé. `None` : coupées, ou rien à lancer.
     pub fn of(cfg: &Config, root: &str) -> Option<Self> {
-        let mut checks = crate::vcs::project_pref(cfg, root, |p| Some(p.checks.clone()).filter(|c| !c.is_empty()))?;
+        let mut checks = Self::saved(cfg, root)?;
         checks.items.retain(|c| c.validated && !c.command.trim().is_empty() && c.patterns.iter().any(|p| !p.trim().is_empty()));
         (checks.enabled && !checks.items.is_empty()).then_some(checks)
     }
@@ -330,6 +348,9 @@ pub struct TurnChecksManager {
     inner: Mutex<Inner>,
     /// Dossiers où une conversation vérifie.
     busy: Mutex<HashSet<String>>,
+    /// Commandes impossibles à lancer, avec leur dossier : suspendues jusqu'à une nouvelle
+    /// validation. Oubliées à la fermeture de l'app, sauf si l'écart a été refusé.
+    broken: Mutex<HashSet<(String, CheckId)>>,
 }
 
 /// Dossier réservé, libéré à la fin.
@@ -352,6 +373,10 @@ impl TurnChecksManager {
         if free { Some(Folder { busy: &self.busy, key }) } else { None }
     }
 
+    fn is_broken(&self, root: &str, check: &Check) -> bool {
+        self.broken.lock().unwrap().contains(&(crate::fsutil::path_key(root), check.id()))
+    }
+
     /// Fermeture de l'app : arrête les commandes et attend un instant leur fin.
     pub fn stop_all(&self) {
         for job in self.inner.lock().unwrap().jobs.values() {
@@ -364,12 +389,17 @@ impl TurnChecksManager {
     }
 }
 
-/// Liste détectée, à proposer dans une conversation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Ce qui est proposé dans une conversation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Proposal {
     /// Dossier du projet (le parent pour un worktree).
     pub root: String,
+    /// Projet sans réglage : liste détectée (vide : rien trouvé, Claude peut chercher).
     pub items: Vec<Check>,
+    /// Projet réglé : écarts avec sa liste.
+    pub drifts: Vec<drift::Drift>,
+    /// `drifts` vient d'une recherche demandée à Claude (ask.rs).
+    pub asked: bool,
 }
 
 /// Listes proposées, par conversation (en mémoire : redétectées au besoin après un redémarrage).
@@ -382,22 +412,68 @@ impl ProposalStore {
     }
 }
 
+/// Dossier du projet : le parent pour un worktree.
+fn project_root(root: &str) -> String {
+    crate::worktrees::detect(root).map_or_else(|| root.to_string(), |(parent, _)| parent)
+}
+
+fn launchable(root: &Path, c: &Check) -> bool {
+    resolve_dir(root, &c.dir).is_some_and(|d| program_found(&c.command, &d))
+}
+
+/// Fichier de code : sa modification justifie de chercher des vérifications.
+fn is_code(path: &str) -> bool {
+    const EXT: [&str; 40] = [
+        "rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "vue", "svelte", "py", "go", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "fs", "vb", "java", "kt", "scala", "swift",
+        "m", "mm", "rb", "php", "lua", "dart", "ex", "exs", "erl", "hs", "ml", "zig", "gd", "clj",
+    ];
+    Path::new(path).extension().is_some_and(|e| EXT.contains(&e.to_string_lossy().to_lowercase().as_str()))
+}
+
 /// Fin d'un tour dans un projet sans réglage : propose une liste si l'un de ses motifs
-/// correspond à un fichier modifié.
+/// correspond à un fichier modifié, ou une recherche par Claude si rien n'est détecté.
 fn propose(app: &AppHandle, id: &str, turn: &turn::TurnStart) {
     let store = app.state::<ProposalStore>();
     let files = turn.changed_files();
-    if files.is_empty() || store.0.lock().unwrap().contains_key(id) {
+    if files.is_empty() || store.0.lock().unwrap().get(id).is_some_and(|p| p.asked || !p.items.is_empty()) {
         return;
     }
-    let root = crate::worktrees::detect(&turn.root).map_or_else(|| turn.root.clone(), |(parent, _)| parent);
+    let root = project_root(&turn.root);
     let state = app.state::<crate::AppState>();
     let mut items = detect::detect(Path::new(&root), state.scanner.root(), &app.state::<detect::HistoryCache>(), crate::fsutil::now_ms());
-    items.retain(|c| resolve_dir(Path::new(&root), &c.dir).is_some_and(|d| program_found(&c.command, &d)));
-    if items.iter().any(|c| c.triggered_by(&files)) {
-        store.0.lock().unwrap().insert(id.to_string(), Proposal { root, items });
+    items.retain(|c| launchable(Path::new(&root), c));
+    if items.iter().any(|c| c.triggered_by(&files)) || (items.is_empty() && files.iter().any(|f| is_code(f))) {
+        store.0.lock().unwrap().insert(id.to_string(), Proposal { root, items, ..Default::default() });
         crate::emit_suggestions(app);
     }
+}
+
+/// Fin d'un tour dans un projet réglé : écarts entre sa liste et ce qu'il contient aujourd'hui.
+/// `checks` : réglage complet ([`ProjectChecks::saved`]).
+fn propose_drifts(app: &AppHandle, id: &str, root: &str, checks: &ProjectChecks) {
+    let store = app.state::<ProposalStore>();
+    let project = project_root(root);
+    let state = app.state::<crate::AppState>();
+    let known = detect::candidates(Path::new(&project), state.scanner.root(), &app.state::<detect::HistoryCache>(), crate::fsutil::now_ms(), false);
+    let manager = app.state::<TurnChecksManager>();
+    let drifts = drift::drifts(Path::new(root), Path::new(&project), checks, known, |c| manager.is_broken(root, c));
+    {
+        let mut all = store.0.lock().unwrap();
+        // La réponse de Claude attend toujours celle de l'utilisateur.
+        if all.get(id).is_some_and(|p| p.asked) {
+            return;
+        }
+        let changed = if drifts.is_empty() {
+            all.remove(id).is_some()
+        } else {
+            let next = Proposal { root: project, drifts, ..Default::default() };
+            all.insert(id.to_string(), next.clone()) != Some(next)
+        };
+        if !changed {
+            return;
+        }
+    }
+    crate::emit_suggestions(app);
 }
 
 fn emit(app: &AppHandle, session_id: &str, checks: Option<TurnChecks>) {
@@ -430,9 +506,11 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     let state = app.state::<crate::AppState>();
     let app_dir = &state.paths.app_dir;
     let Some(turn) = turn::load(app_dir, id).filter(|t| !t.excluded && t.started_at < at) else { return };
-    let (checks, undecided) = {
+    // `saved` : la liste entière, pour les écarts (une commande décochée n'est pas à reproposer) ;
+    // `checks` : seulement ce qui peut être lancé.
+    let (saved, checks, undecided) = {
         let cfg = state.config.lock().unwrap();
-        (ProjectChecks::of(&cfg, &turn.root), ProjectChecks::undecided(&cfg, &turn.root))
+        (ProjectChecks::saved(&cfg, &turn.root).unwrap_or_default(), ProjectChecks::of(&cfg, &turn.root), ProjectChecks::undecided(&cfg, &turn.root))
     };
     if checks.is_none() && !undecided {
         return;
@@ -445,7 +523,12 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     let files = turn.changed_files();
     let files = manager.inner.lock().unwrap().files_known(id, job, files);
     let retry = manager.inner.lock().unwrap().retry.get(id).cloned().unwrap_or_default();
-    let selected = select(&checks, &files, &retry);
+    let root = Path::new(&turn.root);
+    // Avant tout lancement : une commande qui a changé n'est plus celle qui a été validée.
+    propose_drifts(app, id, &turn.root, &saved);
+    let mut runnable = checks.clone();
+    runnable.items.retain(|c| drift::suspension(root, c, &checks.refused, manager.is_broken(&turn.root, c)).is_none());
+    let selected = select(&runnable, &files, &retry);
     if selected.is_empty() {
         return;
     }
@@ -469,15 +552,30 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
         folder = manager.try_folder(&turn.root);
     }
     view.state = RunState::Running;
+    // De nouveaux écarts sont à proposer.
+    let mut stale = false;
     for (i, check) in selected.iter().enumerate() {
         if cancelled() {
             break;
         }
+        // Script changé pendant les vérifications précédentes.
+        if drift::status(root, check) != drift::Status::Same {
+            view.results[i].state = CheckState::Cancelled;
+            stale = true;
+            continue;
+        }
         view.results[i].state = CheckState::Running;
         show(&view);
-        view.results[i] = run_check(Path::new(&turn.root), check, cancelled);
+        view.results[i] = run_check(root, check, cancelled);
+        if view.results[i].state == CheckState::NotRunnable {
+            manager.broken.lock().unwrap().insert((crate::fsutil::path_key(&turn.root), check.id()));
+            stale = true;
+        }
     }
     drop(folder);
+    if stale {
+        propose_drifts(app, id, &turn.root, &saved);
+    }
     manager.inner.lock().unwrap().finished(id, job);
     view.state = finish(&mut view.results);
     show(&view);
@@ -514,6 +612,67 @@ pub mod commands {
         }
     }
 
+    /// Pour chaque vérification de `items`, pourquoi elle est suspendue (`null` : elle ne l'est
+    /// pas). `project` : dossier du projet.
+    #[tauri::command(async)]
+    pub fn checks_suspensions(app: AppHandle, project: String, items: Vec<Check>) -> Vec<Option<drift::Suspension>> {
+        let refused = {
+            let state = app.state::<crate::AppState>();
+            let cfg = state.config.lock().unwrap();
+            crate::vcs::project_pref(&cfg, &project, |p| Some(p.checks.refused.clone())).unwrap_or_default()
+        };
+        let manager = app.state::<TurnChecksManager>();
+        items.iter().map(|c| drift::suspension(Path::new(&project), c, &refused, manager.is_broken(&project, c))).collect()
+    }
+
+    /// L'utilisateur valide cette commande : renvoie le texte des scripts à retenir avec elle, et
+    /// oublie qu'elle était impossible à lancer.
+    #[tauri::command(async)]
+    pub fn checks_retain(app: AppHandle, project: String, command: String, dir: String) -> detect::Scripts {
+        let check = Check { command, dir, ..Default::default() };
+        app.state::<TurnChecksManager>().broken.lock().unwrap().retain(|(_, id)| *id != check.id());
+        for p in app.state::<ProposalStore>().0.lock().unwrap().values_mut() {
+            p.drifts.retain(|d| d.kind != drift::Kind::Broken || d.before.as_ref().is_none_or(|b| b.id() != check.id()));
+        }
+        crate::emit_suggestions(&app);
+        detect::scripts(Path::new(&project), &check.dir, &check.command)
+    }
+
+    /// L'utilisateur a répondu aux écarts proposés dans cette conversation.
+    #[tauri::command]
+    pub fn checks_answered(app: AppHandle, session_id: String) {
+        app.state::<ProposalStore>().0.lock().unwrap().remove(&session_id);
+        crate::emit_suggestions(&app);
+    }
+
+    /// Consigne de la conversation qui cherche les vérifications (ask.rs).
+    #[tauri::command]
+    pub fn checks_search_prompt() -> &'static str {
+        ask::PROMPT
+    }
+
+    /// Lit la réponse à cette consigne et propose ce qu'elle contient dans la même conversation.
+    /// Renvoie le nombre de commandes proposées ; `null` : réponse absente ou illisible.
+    #[tauri::command(async)]
+    pub fn checks_search_result(app: AppHandle, session_id: String, project: String) -> Result<Option<usize>, String> {
+        crate::actions::validate_session_id(&session_id)?;
+        let state = app.state::<crate::AppState>();
+        let Some(path) = crate::conversation::locate(state.scanner.root(), &session_id, Some(&project)) else { return Ok(None) };
+        let entries = crate::conversation::read_chunk(&path, 0, 0).entries;
+        let Some(found) = crate::handoff::last_reply(&entries, ask::PROMPT).and_then(|r| ask::parse(&r)) else { return Ok(None) };
+        let checks = {
+            let cfg = state.config.lock().unwrap();
+            crate::vcs::project_pref(&cfg, &project, |p| Some(p.checks.clone())).unwrap_or_default()
+        };
+        let drifts = ask::proposals(Path::new(&project), found, &checks);
+        let count = drifts.len();
+        if count > 0 {
+            app.state::<ProposalStore>().0.lock().unwrap().insert(session_id, Proposal { root: project, drifts, asked: true, ..Default::default() });
+            crate::emit_suggestions(&app);
+        }
+        Ok(Some(count))
+    }
+
     /// Ferme le résultat affiché (sans effet pendant les vérifications). `sent` : ses erreurs
     /// viennent d'être envoyées à Claude.
     #[tauri::command]
@@ -532,8 +691,14 @@ pub mod commands {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_code_calls_for_a_search() {
+        assert!(is_code("src/a.TS") && is_code("x.cpp"));
+        assert!(!is_code("README.md") && !is_code("package.json") && !is_code("Makefile"));
+    }
+
     fn check(command: &str, patterns: &[&str], validated: bool) -> Check {
-        Check { command: command.into(), dir: String::new(), patterns: patterns.iter().map(|p| p.to_string()).collect(), validated }
+        Check { command: command.into(), dir: String::new(), patterns: patterns.iter().map(|p| p.to_string()).collect(), validated, ..Default::default() }
     }
 
     fn files(list: &[&str]) -> Vec<String> {
@@ -545,7 +710,7 @@ mod tests {
         let checks = ProjectChecks {
             enabled: true,
             items: vec![check("npm test", &["*.ts", "*.tsx"], true), check("cargo test", &["src-tauri/**/*.rs"], true), check("rm -rf x", &["*"], false), check("vide", &[], true)],
-            dismissed: false,
+            ..Default::default()
         };
         let commands = |f: &[&str]| select(&checks, &files(f), &[]).into_iter().map(|c| c.command).collect::<Vec<_>>();
         assert_eq!(commands(&["src/a/b.tsx"]), ["npm test"]);
@@ -583,7 +748,7 @@ mod tests {
         let root = if cfg!(windows) { r"C:\p" } else { "/p" };
         let mut cfg = Config::default();
         let items = vec![check("npm test", &["*.ts"], true), check("sans-motif", &[], true)];
-        let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled: true, items, dismissed: false }, ..Default::default() };
+        let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled: true, items, ..Default::default() }, ..Default::default() };
         cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
         let text = consigne(&ProjectChecks::of(&cfg, root).unwrap());
         assert!(text.contains("npm test") && !text.contains("sans-motif"));
@@ -594,7 +759,7 @@ mod tests {
         let root = if cfg!(windows) { r"C:\p" } else { "/p" };
         let of = |enabled, validated| {
             let mut cfg = Config::default();
-            let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check("npm test", &["*.ts"], validated)], dismissed: false }, ..Default::default() };
+            let prefs = crate::config::ProjectPrefs { checks: ProjectChecks { enabled, items: vec![check("npm test", &["*.ts"], validated)], ..Default::default() }, ..Default::default() };
             cfg.projects.insert(crate::sessions::encode_project_path(root), prefs);
             let sep = std::path::MAIN_SEPARATOR;
             // Un worktree prend le réglage de son projet.

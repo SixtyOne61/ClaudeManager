@@ -66,6 +66,8 @@ export function SettingsDialog(props: {
   initialTab?: SettingsTab;
   /** Ouvert depuis le menu de `/pair-review ` : section des reviewers spécialisés. */
   reviewers?: ReviewersFocus;
+  /** Fait chercher les vérifications d'un projet par Claude (demande confirmation). */
+  onAskChecks: (projectKey: string) => void;
   /** Projet affiché d'abord dans l'onglet « Vérifications ». */
   project?: string;
 }) {
@@ -111,7 +113,7 @@ export function SettingsDialog(props: {
         ))}
       </>
     ),
-    checks: <ChecksSettings config={config} projects={props.projects} onChange={onChange} initialProject={props.project} />,
+    checks: <ChecksSettings config={config} projects={props.projects} onChange={onChange} initialProject={props.project} onAsk={props.onAskChecks} />,
     language: <LanguageSettings config={config} onChange={onChange} />,
     display: (
       <>

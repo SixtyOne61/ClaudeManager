@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { ERR_ACTIVE, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
+import { ERR_ACTIVE, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { FileList } from "./fileMentions";
@@ -515,6 +515,14 @@ function fakeReply(id: string, text: string) {
     }, 1200);
     return;
   }
+  // Secours « Demander à Claude » (voir checks/ask.rs).
+  if (text.includes("<project-checks>")) {
+    setTimeout(() => {
+      t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: 'Le README décrit une seule commande.\n\n<project-checks>\n[{"command": "make check", "dir": "", "patterns": ["*.js"]}]\n</project-checks>' });
+      changed(id);
+    }, 1200);
+    return;
+  }
   // « grill » : une série de questions (formulaire de réponse, voir Grill.tsx).
   if (/grill/i.test(text)) {
     setTimeout(() => {
@@ -801,6 +809,7 @@ function fakeSuggestions() {
   suggestions.push(...fakeHubSuggestions(archivedIds));
   suggestions.push(...fakeColdResumeSuggestions(archivedIds));
   suggestions.push(...fakeChecksSuggestions(archivedIds));
+  suggestions.push(...fakeDriftSuggestions(archivedIds));
   return { contexts: [...contexts.values()], suggestions };
 }
 
@@ -851,6 +860,35 @@ function fakeChecksSuggestions(archivedIds: Set<string>): Suggestion[] {
     .map(([id, p]) => ({ rule: "checks", sessionId: id, key: "checks", level: 1, since: null, data: { projectKey: p.key, items } }));
 }
 
+/** Écarts par conversation (voir `detect_checks_drift`). `asked` : cherchés par Claude. */
+const fakeDrifts = new Map<string, { project: ProjectInfo; drifts: CheckDrift[]; asked: boolean }>();
+
+/** Écarts de « SiteVitrine » : « écart » dans un message. */
+function driftsOf(project: ProjectInfo): CheckDrift[] {
+  const items = config.projects[project.key]?.checks?.items ?? [];
+  const next = (c: ProjectCheck, change: Partial<ProjectCheck>): ProjectCheck => ({ ...c, validated: false, ...change });
+  const find = (command: string) => items.find((c) => c.validated && c.command === command);
+  const [test, build] = [find("npm test"), find("npm run build")];
+  return [
+    ...(test ? [{ kind: "changed" as const, key: "changed-test", before: test, after: { ...test, scripts: { test: "vitest run --coverage" } } }] : []),
+    ...(build ? [{ kind: "gone" as const, key: "gone-build", before: build, after: next(build, { command: "npm run build:site", scripts: { "build:site": "vite build" } }) }] : []),
+    { kind: "new", key: "new-lint", before: null, after: { command: "npm run lint", dir: "", patterns: ["*.js", "*.ts"], validated: false, scripts: { lint: "eslint ." } } },
+  ];
+}
+
+function fakeDriftSuggestions(archivedIds: Set<string>): Suggestion[] {
+  return [...fakeDrifts].flatMap(([id, { project, drifts, asked }]) => {
+    const checks = config.projects[project.key]?.checks;
+    const pending = drifts.filter((d) => {
+      if (!asked && (!checks?.enabled || checks.refused?.includes(d.key))) return false;
+      const { before, after } = d;
+      if (!before) return !checks?.items.some((c) => c.command === after?.command);
+      return checks?.items.some((c) => c.command === before.command && (d.kind !== "changed" || c.scripts?.test !== after?.scripts?.test));
+    });
+    return pending.length === 0 || archivedIds.has(id) ? [] : [{ rule: "checks_drift", sessionId: id, key: "checks_drift", level: 1, since: null, data: { projectKey: project.key, drifts: pending, asked } }];
+  });
+}
+
 // Échanges fictifs entre conversations (règle « hub ») : deux conversations hors de tout hub
 // (« Créer un hub »), et une conversation qui a écrit au coordinateur du hub fictif (« Ajouter
 // au hub »).
@@ -893,6 +931,7 @@ function bumpContext(key: string) {
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
 // Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
 // en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
+// « écart » : script modifié, commande disparue et commande nouvelle, proposés sans rien lancer.
 const fakeChecks = new Map<string, TurnChecks>();
 const fakeChecksTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let fakeChecksRuns = 0;
@@ -914,6 +953,10 @@ function fakeTurnChecks(key: string, line: string) {
   const prefs = config.projects[site.key]?.checks;
   const items = prefs?.enabled ? prefs.items.filter((c) => c.validated) : [];
   if (items.length === 0 || fakePtys.get(key)?.cwd !== site.path) return;
+  if (line.includes("écart")) {
+    fakeDrifts.set(key, { project: site, drifts: driftsOf(site), asked: false });
+    return;
+  }
   const fails = fakeChecksRuns++ % 2 === 0;
   const missing = line.includes("introuvable");
   const at = Date.now();
@@ -1821,6 +1864,26 @@ export function installDevMock() {
       case "turn_checks_dismiss":
         setFakeChecks(String(a.sessionId), null);
         return null;
+      case "checks_suspensions":
+        return (a.items as ProjectCheck[]).map((c) => (c.command.includes("introuvable") ? { kind: "gone", scripts: {} } : c.command === "npm test" && !c.scripts ? { kind: "changed", scripts: { test: "vitest run" } } : null));
+      case "checks_retain":
+        return a.command === "npm test" ? { test: "vitest run" } : {};
+      case "checks_answered":
+        fakeDrifts.delete(String(a.sessionId));
+        emitSuggestions();
+        return null;
+      case "checks_search_prompt":
+        return "Cherche les commandes qui vérifient ce projet, et termine par un bloc <project-checks>. (consigne fictive)";
+      case "checks_search_result": {
+        const project = scan.projects.find((p) => p.path === a.project);
+        const answer = fakeTranscript(String(a.sessionId))?.some((e) => e.kind === "assistant" && e.text.includes("<project-checks>"));
+        if (!project || !answer) return null;
+        const after = { command: "make check", dir: "", patterns: ["*.js"], validated: false };
+        if (config.projects[project.key]?.checks?.items.some((c) => c.command === after.command)) return 0;
+        fakeDrifts.set(String(a.sessionId), { project, drifts: [{ kind: "new", key: "new-make", before: null, after }], asked: true });
+        emitSuggestions();
+        return 1;
+      }
       case "review_list":
         return []; // aucune review en cours (sinon `recoverOrphanLoops` échoue au démarrage)
       default:

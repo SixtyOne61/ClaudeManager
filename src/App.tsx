@@ -15,6 +15,7 @@ import {
   type ProjectInfo,
   type SessionInfo,
   type SearchHit,
+  type CheckDrift,
   type ProjectCheck,
   type SessionHits,
   type SkillListing,
@@ -42,7 +43,7 @@ import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { getActivities, getActivity, interruptionWarning } from "./activity";
-import { setProjectChecks } from "./checks";
+import { answerDrifts, searchChecks, setProjectChecks } from "./checks";
 import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
@@ -250,6 +251,8 @@ export default function App() {
   }, [refresh]);
 
   /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
+  /** Projets dont Claude cherche les vérifications (voir askChecks). */
+  const checkSearches = useRef(new Set<string>());
   const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), []);
 
   /** Futurs prompts en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
@@ -488,6 +491,8 @@ export default function App() {
       manageReviewers: get("host.manageReviewers"),
       openChecksSettings: get("host.openChecksSettings"),
       activateChecks: get("host.activateChecks"),
+      answerDrifts: get("host.answerDrifts"),
+      askChecks: get("host.askChecks"),
       openReview: get("host.openReview"),
       openReviewer: get("host.openReviewer"),
       addPrompt: get("host.addPrompt"),
@@ -1401,6 +1406,39 @@ export default function App() {
     }
   };
 
+  /**
+   * Secours « Demander à Claude » : après confirmation (jetons), une conversation cherche les
+   * vérifications du projet ; ce qu'elle trouve y est proposé (voir searchChecks).
+   */
+  const askChecks = async (projectKey: string) => {
+    const p = projects.get(projectKey);
+    if (!p?.path) return;
+    if (checkSearches.current.has(projectKey)) {
+      toast(t("checks.ask.running"));
+      return;
+    }
+    if (!(await confirmWarning(t("checks.ask.confirm", { project: projectName(p, config) }), t("checks.ask.title"), t("checks.ask.ok")))) return;
+    // Second clic pendant la confirmation.
+    if (checkSearches.current.has(projectKey)) return;
+    setDialog(null);
+    const id = startNewConversation(p.key, p.path, null, undefined, { title: t("checks.ask.conversationTitle") });
+    if (!id) return;
+    checkSearches.current.add(projectKey);
+    try {
+      const r = await searchChecks(id, p.path);
+      if (r.kind === "found") toast(t("checks.ask.found", { count: r.count }));
+      else {
+        toast(t(r.kind === "nothing" ? "checks.ask.nothing" : r.kind === "unreadable" ? "checks.ask.unreadable" : "checks.ask.failed"), true);
+        // Saisie à la main.
+        if (r.kind !== "failed") setDialog((d) => d ?? { kind: "settings", tab: "checks", project: projectKey });
+      }
+    } catch (e) {
+      showError(e);
+    } finally {
+      checkSearches.current.delete(projectKey);
+    }
+  };
+
   const refuseSkill = (proposal: SkillProposal) => {
     api.skillsSetStatus(proposal.id, "refused").catch(showError).finally(refreshSkills);
   };
@@ -1503,6 +1541,15 @@ export default function App() {
     setDialog({ kind: "settings", tab: "checks", project: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key }),
   );
   stable.fn("host.activateChecks", (projectKey: string, items: ProjectCheck[]) => updateConfig((c) => setProjectChecks(c, projectKey, { enabled: true, items })));
+  stable.fn("host.answerDrifts", (sessionId: string, projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => {
+    const p = projects.get(projectKey);
+    // Nouvel essai d'une commande qui n'avait pas pu démarrer : le backend oublie l'échec.
+    for (const { kind, before, after, key } of drifts)
+      if (kind === "broken" && before && !after && accepted.has(key) && p?.path) api.checksRetain(p.path, before.command, before.dir).catch(showError);
+    updateConfig((c) => answerDrifts(c, projectKey, drifts, accepted));
+    api.checksAnswered(sessionId).catch(showError);
+  });
+  stable.fn("host.askChecks", (projectKey: string) => void askChecks(projectKey).catch(showError));
   stable.fn("host.openReview", (id: string) => void openReviewWindow(id).catch(showError));
   stable.fn("host.openReviewer", openReviewer);
   stable.fn("host.addPrompt", (id: string) => {
@@ -1819,7 +1866,7 @@ export default function App() {
         />
       )}
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} project={dialog.project} projects={[...projects.values()]} onChange={updateConfig} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} project={dialog.project} projects={[...projects.values()]} onChange={updateConfig} onAskChecks={(key) => void askChecks(key).catch(showError)} onClose={() => setDialog(null)} />}
 
       <LoginHost />
       <Toasts />

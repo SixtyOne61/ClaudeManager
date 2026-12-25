@@ -149,8 +149,12 @@ _Éviter_ : valider, merger, publier
 ## Vérifications
 
 **Vérification** :
-Une commande du projet (tests, build, contrôle) que l'app lance elle-même à la fin d'un tour qui a modifié un fichier correspondant à ses motifs. Elle est validée d'avance par l'utilisateur, et son échec n'est envoyé à Claude que sur un clic. La commande lancée avant une review est un réglage distinct.
+Une commande du projet (tests, build, contrôle) que l'app lance elle-même à la fin d'un tour qui a modifié un fichier correspondant à ses motifs. Elle est validée d'avance par l'utilisateur, **suspendue** (plus lancée) si le script qu'elle lance change ou si elle devient introuvable, et son échec n'est envoyé à Claude que sur un clic. La commande lancée avant une review est un réglage distinct.
 _Éviter_ : check, contrôle, CI, test
+
+**Écart** :
+Une différence entre les vérifications validées d'un projet et ce qu'il contient : commande nouvelle, script modifié, commande disparue ou impossible à lancer. L'app le propose dans un bandeau 💡 sans jamais l'appliquer seule ; refusé, il ne revient que s'il change.
+_Éviter_ : dérive, diff, mise à jour
 
 ## Hubs
 

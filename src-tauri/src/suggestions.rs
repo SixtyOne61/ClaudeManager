@@ -67,6 +67,11 @@ pub const RULE_COLD_RESUME: &str = "cold_resume";
 /// en fin de tour (voir checks/detect). « Ignorer » vaut pour le projet (`ProjectChecks::dismissed`).
 pub const RULE_CHECKS: &str = "checks";
 
+/// Écarts entre les vérifications validées d'un projet et ce qu'il contient (voir checks/drift.rs).
+/// Pas de réglage propre : une commande suspendue doit être signalée. Seules les commandes
+/// nouvelles suivent [`RULE_CHECKS`]. Un refus vaut pour le projet (`ProjectChecks::refused`).
+pub const RULE_CHECKS_DRIFT: &str = "checks_drift";
+
 /// Données disponibles pour la détection.
 pub struct Inputs<'a> {
     pub config: &'a Config,
@@ -115,6 +120,7 @@ pub const RULES: &[Rule] = &[
     // Réglage commun à la règle « cache expiré » : coupée par son identifiant.
     Rule { id: RULE_CACHE, detect: detect_cold_resume },
     Rule { id: RULE_CHECKS, detect: detect_checks },
+    Rule { id: RULE_CHECKS_DRIFT, detect: detect_checks_drift },
 ];
 
 /// Ce que l'interface reçoit : le contexte de chaque conversation et les suggestions à afficher.
@@ -335,7 +341,7 @@ fn detect_cold_resume(i: &Inputs) -> Vec<Suggestion> {
 fn detect_checks(i: &Inputs) -> Vec<Suggestion> {
     i.proposals
         .iter()
-        .filter(|(_, p)| crate::checks::ProjectChecks::undecided(i.config, &p.root))
+        .filter(|(_, p)| p.drifts.is_empty() && crate::checks::ProjectChecks::undecided(i.config, &p.root))
         .map(|(id, p)| Suggestion {
             rule: RULE_CHECKS,
             session_id: id.clone(),
@@ -343,6 +349,28 @@ fn detect_checks(i: &Inputs) -> Vec<Suggestion> {
             level: 1,
             since: None,
             data: json!({ "projectKey": crate::sessions::encode_project_path(&p.root), "items": p.items }),
+        })
+        .collect()
+}
+
+/// Écarts qui attendent encore une réponse.
+fn detect_checks_drift(i: &Inputs) -> Vec<Suggestion> {
+    use crate::checks::drift::{Drift, Kind};
+    let new_off = i.config.suggestions.disabled.iter().any(|d| d == RULE_CHECKS);
+    i.proposals
+        .iter()
+        .filter_map(|(id, p)| {
+            let key = crate::sessions::encode_project_path(&p.root);
+            let checks = i.config.projects.get(&key).map(|p| p.checks.clone()).unwrap_or_default();
+            let drifts: Vec<&Drift> = p.drifts.iter().filter(|d| d.pending(&checks, p.asked) && (p.asked || !new_off || d.kind != Kind::New)).collect();
+            (!drifts.is_empty()).then(|| Suggestion {
+                rule: RULE_CHECKS_DRIFT,
+                session_id: id.clone(),
+                key: RULE_CHECKS_DRIFT.into(),
+                level: 1,
+                since: None,
+                data: json!({ "projectKey": key, "drifts": drifts, "asked": p.asked }),
+            })
         })
         .collect()
 }
@@ -629,7 +657,7 @@ mod tests {
     fn checks_proposed_until_the_project_decides() {
         use crate::checks::{Check, ProjectChecks, Proposal};
         let item = Check { command: "npm test".into(), patterns: vec!["*.ts".into()], ..Default::default() };
-        let proposal = Proposal { root: "/p".into(), items: vec![item.clone()] };
+        let proposal = Proposal { root: "/p".into(), items: vec![item.clone()], ..Default::default() };
         let proposals = HashMap::from([("a".to_string(), proposal.clone()), ("b".to_string(), proposal)]);
         let got = |checks: ProjectChecks| {
             let mut cfg = Config::default();
@@ -640,8 +668,38 @@ mod tests {
         assert_eq!(shown.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert_eq!(shown[0].data, json!({"projectKey": "-p", "items": [{"command": "npm test", "dir": "", "patterns": ["*.ts"], "validated": false}]}));
         // « Activer » ou « Ignorer » valent pour toutes les conversations du projet.
-        assert!(got(ProjectChecks { enabled: true, items: vec![item], dismissed: false }).is_empty());
+        assert!(got(ProjectChecks { enabled: true, items: vec![item], ..Default::default() }).is_empty());
         assert!(got(ProjectChecks { dismissed: true, ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn checks_drift_shown_until_answered() {
+        use crate::checks::{drift::Drift, drift::Kind, Check, ProjectChecks, Proposal};
+        let check = |command: &str, body: &str| Check { command: command.into(), validated: true, scripts: [("test".to_string(), body.to_string())].into(), ..Default::default() };
+        let (old, now) = (check("npm test", "a"), check("npm test", "b"));
+        let changed = Drift { kind: Kind::Changed, key: "changed".into(), before: Some(old.clone()), after: Some(now.clone()) };
+        let drifts = vec![changed, Drift::new(check("npm run lint", "c"))];
+        let got = |checks: ProjectChecks, asked: bool, disabled: bool| {
+            let mut cfg = Config::default();
+            if disabled {
+                cfg.suggestions.disabled.push(RULE_CHECKS.into());
+            }
+            cfg.projects.insert("-p".into(), crate::config::ProjectPrefs { checks, ..Default::default() });
+            let proposals = HashMap::from([("a".to_string(), Proposal { root: "/p".into(), drifts: drifts.clone(), asked, ..Default::default() })]);
+            let list = compute(&Inputs { config: &cfg, contexts: &HashMap::new(), exchanges: &[], vcs_errors: &[], resumes: &HashMap::new(), proposals: &proposals });
+            assert!(list.iter().all(|s| s.rule == RULE_CHECKS_DRIFT));
+            list.first().map_or(0, |s| s.data["drifts"].as_array().unwrap().len())
+        };
+        let on = |items: Vec<Check>, refused: &[&str]| ProjectChecks { enabled: true, items, refused: refused.iter().map(|r| r.to_string()).collect(), ..Default::default() };
+        assert_eq!(got(on(vec![old.clone()], &[]), false, false), 2);
+        assert_eq!(got(on(vec![old.clone()], &["changed"]), false, false), 1);
+        // Règle coupée : une commande suspendue reste signalée.
+        assert_eq!(got(on(vec![old.clone()], &[]), false, true), 1);
+        // Validé de nouveau, et commande ajoutée.
+        assert_eq!(got(on(vec![now, check("npm run lint", "c")], &[]), false, false), 0);
+        // Cherché par Claude dans un projet sans réglage.
+        assert_eq!(got(ProjectChecks::default(), false, false), 0);
+        assert_eq!(got(ProjectChecks::default(), true, true), 1);
     }
 
     fn cold_suggestions(cfg: &Config, ctxs: &HashMap<String, ContextInfo>, resumes: &HashMap<String, Resume>) -> Vec<Suggestion> {

@@ -103,6 +103,8 @@ export interface ProjectChecks {
   items: ProjectCheck[];
   /** « Ignorer » sur la liste proposée : plus rien n'est proposé pour ce projet. */
   dismissed?: boolean;
+  /** Écarts refusés (`CheckDrift.key`) : pas reproposés tant qu'ils ne changent pas. */
+  refused?: string[];
 }
 
 /** Commande lancée par l'app à la fin d'un tour qui a modifié un fichier correspondant. */
@@ -114,6 +116,28 @@ export interface ProjectCheck {
   patterns: string[];
   /** Sans validation de l'utilisateur, jamais lancée. */
   validated: boolean;
+  /** Scripts npm qu'elle lance (nom → texte), tels que validés : s'ils changent, elle est suspendue. */
+  scripts?: Record<string, string>;
+}
+
+/** `changed` : script modifié ; `gone` : introuvable ; `broken` : n'a pas pu démarrer. */
+type CheckDriftKind = "new" | "changed" | "gone" | "broken";
+
+/** Écart entre les vérifications d'un projet et ce qu'il contient (voir src-tauri/src/checks/drift.rs). */
+export interface CheckDrift {
+  kind: CheckDriftKind;
+  key: string;
+  /** Vérification de la liste (null : nouvelle). */
+  before: ProjectCheck | null;
+  /** Commande proposée à sa place (null : pas de remplacement probable). */
+  after: ProjectCheck | null;
+}
+
+/** Pourquoi une vérification validée n'est plus lancée. */
+export interface CheckSuspension {
+  kind: Exclude<CheckDriftKind, "new">;
+  /** Scripts d'aujourd'hui. */
+  scripts: Record<string, string>;
 }
 
 export type TurnCheckState = "pending" | "running" | "passed" | "failed" | "timedOut" | "notRunnable" | "cancelled";
@@ -851,6 +875,15 @@ export const api = {
   turnChecksCancel: (sessionId: string) => invoke<void>("turn_checks_cancel", { sessionId }),
   /** Ferme le résultat affiché. `sent` : ses erreurs ont été envoyées à Claude, à relancer après sa correction. */
   turnChecksDismiss: (sessionId: string, sent = false) => invoke<void>("turn_checks_dismiss", { sessionId, sent }),
+  /** Pour chaque vérification, pourquoi elle est suspendue (null : elle ne l'est pas). `project` : son dossier. */
+  checksSuspensions: (project: string, items: ProjectCheck[]) => invoke<(CheckSuspension | null)[]>("checks_suspensions", { project, items }),
+  /** Validation d'une commande : scripts à retenir avec elle ; lève sa suspension si elle n'avait pas pu démarrer. */
+  checksRetain: (project: string, command: string, dir: string) => invoke<Record<string, string>>("checks_retain", { project, command, dir }),
+  /** Les écarts proposés dans cette conversation ont reçu une réponse. */
+  checksAnswered: (sessionId: string) => invoke<void>("checks_answered", { sessionId }),
+  checksSearchPrompt: () => invoke<string>("checks_search_prompt"),
+  /** Réponse de Claude lue et proposée : nombre de commandes (null : absente ou illisible). */
+  checksSearchResult: (sessionId: string, project: string) => invoke<number | null>("checks_search_result", { sessionId, project }),
   /** Fichiers dont le diff a changé depuis l'approbation du reviewer. */
   reviewChangedSinceApproval: (authorId: string, files: { path: string; diff?: string | null }[]) =>
     invoke<string[]>("review_changed_since_approval", { authorId, files }),

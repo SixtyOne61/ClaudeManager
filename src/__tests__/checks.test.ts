@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Config, TurnCheckResult, TurnChecks } from "../api";
-import { MAX_SENT_OUTPUT, editCheck, errorsToSend, parsePatterns, projectChecks, setProjectChecks } from "../checks";
+import type { CheckDrift, Config, ProjectCheck, ProjectChecks, TurnCheckResult, TurnChecks } from "../api";
+import { MAX_SENT_OUTPUT, answerDrifts, editCheck, errorsToSend, parsePatterns, projectChecks, setProjectChecks } from "../checks";
 import { checksProposal, dismissSuggestion, type Suggestion } from "../suggestions";
 import { checksSummary } from "../components/ChecksBanner";
+import { driftLabel, driftSummary, tickedByDefault } from "../components/ChecksDrift";
 
 const result = (state: TurnCheckResult["state"], more: Partial<TurnCheckResult> = {}): TurnCheckResult => ({ command: "npm test", dir: "", state, code: null, output: "", ...more });
 const turn = (state: TurnChecks["state"], ...results: TurnCheckResult[]): TurnChecks => ({ sessionId: "s", at: 1, state, results });
@@ -77,5 +78,55 @@ describe("réglage d'un projet", () => {
 
   it("motifs séparés par des virgules ou des espaces", () => {
     expect(parsePatterns("*.ts, *.tsx  src/**/*.rs,*.ts")).toEqual(["*.ts", "*.tsx", "src/**/*.rs"]);
+  });
+});
+
+describe("écarts avec la liste validée", () => {
+  const check = (command: string, more: Partial<ProjectCheck> = {}): ProjectCheck => ({ command, dir: "", patterns: ["*.ts"], validated: true, ...more });
+  const cfgWith = (checks: ProjectChecks) => ({ projects: { p: { checks } }, conversations: {} }) as unknown as Config;
+  const test_ = check("npm test", { patterns: ["src/*.ts"], scripts: { test: "vitest run" } });
+  const added: CheckDrift = { kind: "new", key: "n", before: null, after: check("npm run lint", { validated: false, scripts: { lint: "eslint ." } }) };
+  const changed: CheckDrift = { kind: "changed", key: "c", before: test_, after: { ...test_, scripts: { test: "jest" } } };
+  const renamed: CheckDrift = { kind: "gone", key: "g", before: test_, after: check("npm run unit", { validated: false }) };
+  const answer = (drifts: CheckDrift[], accepted: string[], checks: ProjectChecks = { enabled: true, items: [test_] }) => projectChecks(answerDrifts(cfgWith(checks), "p", drifts, new Set(accepted)), "p");
+
+  it("coché : validé avec ses scripts ; décoché : refusé, sans toucher à la liste", () => {
+    const next = answer([changed, added], ["n"]);
+    expect(next.items).toEqual([test_, { ...added.after, validated: true }]);
+    expect(next.refused).toEqual(["c"]);
+    expect(answer([changed], ["c"]).items).toEqual([{ ...test_, scripts: { test: "jest" } }]);
+  });
+
+  it("un remplacement garde les motifs réglés à la main, sauf s'il change de dossier", () => {
+    expect(answer([renamed], ["g"]).items).toEqual([check("npm run unit", { patterns: ["src/*.ts"] })]);
+    const moved = { ...renamed, after: check("npm test", { dir: "app", patterns: ["app/**/*.ts"] }) };
+    expect(answer([moved], ["g"]).items).toEqual([moved.after]);
+  });
+
+  it("sans remplacement : retrait, ou nouvel essai d'une commande qui n'a pas pu démarrer", () => {
+    expect(answer([{ ...renamed, after: null }], ["g"]).items).toEqual([]);
+    const refused = ["broken\nc:/p\n\nnpm test", "broken\nc:/p\napp\nnpm test", "new\n\nnpm test"];
+    const next = answer([{ kind: "broken", key: "b", before: test_, after: null }], ["b"], { enabled: true, items: [test_], refused });
+    expect(next.items).toEqual([test_]);
+    expect(next.refused).toEqual(refused.slice(1));
+  });
+
+  it("recherche de Claude dans un projet sans réglage : acceptée, elle l'allume ; ignorée, plus proposée", () => {
+    const none = { enabled: false, items: [] };
+    expect(answer([added], ["n"], none)).toMatchObject({ enabled: true, items: [{ command: "npm run lint", validated: true }] });
+    expect(answer([added], [], none)).toEqual({ enabled: false, items: [], refused: ["n"], dismissed: true });
+  });
+
+  it("changer une commande oublie les scripts validés", () => {
+    expect(editCheck(test_, { command: "npm run x" }).scripts).toBeUndefined();
+    expect(editCheck(test_, { patterns: ["*.js"] }).scripts).toEqual({ test: "vitest run" });
+  });
+
+  it("retrait et nouvel essai ne sont pas cochés d'avance", () => {
+    expect([added, changed, renamed, { ...renamed, after: null }].map(tickedByDefault)).toEqual([true, true, true, false]);
+    expect(driftSummary([changed, added], false)).toContain("suspendue");
+    expect(driftSummary([added], false)).toContain("Nouvelle vérification");
+    expect(driftSummary([added], true)).toContain("Claude a trouvé");
+    expect(driftLabel({ ...renamed, after: null })).toContain("retirer");
   });
 });

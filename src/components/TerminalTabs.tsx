@@ -18,7 +18,7 @@ import { ActivityDot } from "./Activity";
 import { awaitsBackground, useActivities } from "../activity";
 import { useAsleep } from "../sleep";
 import type { SearchFocus } from "./GlobalSearch";
-import type { ProjectCheck } from "../api";
+import type { CheckDrift, ProjectCheck } from "../api";
 import type { SuggestionActionHandler } from "./Suggestions";
 import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
@@ -255,6 +255,8 @@ export interface ConversationHost {
   manageReviewers: (t: OpenTerminal, create: boolean) => void;
   openChecksSettings: (t: OpenTerminal) => void;
   activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
+  answerDrifts: (sessionId: string, projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => void;
+  askChecks: (projectKey: string) => void;
   openReview: (authorId: string) => void;
   openReviewer: (reviewerId: string, cwd: string) => void;
   addPrompt: (sessionId: string) => void;
@@ -336,6 +338,8 @@ const TerminalSlot = memo(
         manageReviewers: (create: boolean) => host.manageReviewers(term, create),
         openChecksSettings: () => host.openChecksSettings(term),
         activateChecks: host.activateChecks,
+        answerDrifts: (projectKey, drifts, accepted) => host.answerDrifts(id, projectKey, drifts, accepted),
+        askChecks: host.askChecks,
         openReview: host.openReview,
         openReviewer: host.openReviewer,
         addPrompt: () => host.addPrompt(id),

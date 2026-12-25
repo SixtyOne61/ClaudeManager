@@ -5,8 +5,10 @@
 mod command;
 mod files;
 mod history;
+mod scripts;
 
 pub use history::HistoryCache;
+pub use scripts::{normal_dir, script_missing, scripts, shell_lines, Scripts};
 
 use super::Check;
 use std::collections::BTreeSet;
@@ -17,31 +19,105 @@ const MAX_ITEMS: usize = 8;
 
 /// Commande proposable.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Candidate {
-    command: String,
+pub struct Candidate {
+    pub command: String,
     /// Relatif à la racine, séparateurs `/`.
-    dir: String,
-    patterns: Vec<String>,
+    pub dir: String,
+    pub patterns: Vec<String>,
     /// Ce qu'elle vérifie (voir [`command::Cmd::keys`]).
-    keys: BTreeSet<String>,
+    pub keys: BTreeSet<String>,
+}
+
+impl Candidate {
+    /// Vérification à proposer, pas encore validée, avec le texte de ses scripts.
+    pub fn check(self, root: &Path) -> Check {
+        let scripts = scripts(root, &self.dir, &self.command);
+        Check { command: self.command, dir: self.dir, patterns: self.patterns, validated: false, scripts }
+    }
 }
 
 /// Vérifications à proposer, aucune validée. D'abord les commandes vues dans plusieurs
 /// conversations, puis celles des fichiers du projet, puis celles vues une seule fois.
 /// `projects` : dossier des conversations de Claude Code.
 pub fn detect(root: &Path, projects: &Path, cache: &HistoryCache, now: u64) -> Vec<Check> {
-    let (mut list, mut rare) = (Vec::new(), Vec::new());
+    candidates(root, projects, cache, now, true).into_iter().take(MAX_ITEMS).map(|c| c.check(root)).collect()
+}
+
+/// Comme [`detect`], sans limite de nombre. Sans `rare`, une commande vue dans une seule
+/// conversation ne compte pas.
+pub fn candidates(root: &Path, projects: &Path, cache: &HistoryCache, now: u64, rare: bool) -> Vec<Candidate> {
+    let (mut list, mut once) = (Vec::new(), Vec::new());
     for (dir, cmd, count) in cache.commands(projects, &root.to_string_lossy(), now) {
+        if count == 1 && !rare {
+            continue;
+        }
         if let Some(c) = files::confirm(root, &dir, &cmd) {
-            if count > 1 { list.push(c) } else { rare.push(c) }
+            if count > 1 { list.push(c) } else { once.push(c) }
         }
     }
     list.extend(files::declared(root));
-    list.extend(rare);
-    let mut out: Vec<Check> =
-        distinct(list).into_iter().map(|c| Check { command: c.command, dir: c.dir, patterns: c.patterns, validated: false }).collect();
-    out.truncate(MAX_ITEMS);
+    list.extend(once);
+    distinct(list)
+}
+
+/// Ce que vérifie une commande de la liste, dossier par dossier (`cd a && npm test`), d'après ses
+/// scripts retenus et ceux d'aujourd'hui.
+pub fn covers(root: &Path, check: &Check) -> Vec<(String, BTreeSet<String>)> {
+    covers_with(root, check, true)
+}
+
+/// Comme [`covers`], sans ce que vérifient les `pre…` / `post…` et les scripts appelés.
+pub fn own_covers(root: &Path, check: &Check) -> Vec<(String, BTreeSet<String>)> {
+    covers_with(root, &Check { scripts: named_scripts(root, check), ..check.clone() }, false)
+}
+
+/// Parmi les scripts retenus, ceux que la commande nomme elle-même.
+pub fn named_scripts(root: &Path, check: &Check) -> Scripts {
+    let mut out = Scripts::new();
+    for line in shell_lines(root, &check.dir, &check.command) {
+        let words: Vec<&str> = line.words.iter().map(String::as_str).filter(|w| !["-s", "--silent"].contains(w)).collect();
+        if let Some((_, name, _)) = command::script_ref(&words, |n| check.scripts.contains_key(n)) {
+            out.extend(check.scripts.get(name).map(|body| (name.to_string(), body.clone())));
+        }
+    }
     out
+}
+
+/// `today` : lit aussi le `package.json` actuel, et pas seulement les scripts retenus.
+fn covers_with(root: &Path, check: &Check, today: bool) -> Vec<(String, BTreeSet<String>)> {
+    let mut out = Vec::new();
+    for line in shell_lines(root, &check.dir, &check.command) {
+        let Some(at) = scripts::relative(root, &line.dir) else { continue };
+        let words: Vec<&str> = line.words.iter().map(String::as_str).filter(|w| !["-s", "--silent"].contains(w)).collect();
+        if let Some((_, name, _)) = command::script_ref(&words, |n| check.scripts.contains_key(n)) {
+            let dir = files::nearest(root, &at, "package.json").unwrap_or(&at);
+            let packages = [Some(files::Package::retained(&check.scripts)), today.then(|| files::Package::read(&root.join(dir))).flatten()];
+            out.extend(packages.iter().flatten().filter_map(|p| p.script_keys(name, 0)).map(|k| (dir.to_string(), k)));
+        } else if let Some(cmd) = command::recognize(&line.words) {
+            out.push(files::confirm(root, &at, &cmd).map_or((at, cmd.keys), |c| (c.dir, c.keys)));
+        } else {
+            out.push((at, command::body_keys(&line.words)));
+        }
+    }
+    out
+}
+
+/// Script du même `package.json` qui a repris le texte retenu de celui que lançait `check` : il a
+/// été renommé.
+pub fn renamed(root: &Path, check: &Check) -> Option<Check> {
+    let words: Vec<&str> = check.command.split_whitespace().collect();
+    let (pm, name, extra) = command::script_ref(&words, |n| check.scripts.contains_key(n))?;
+    let body = check.scripts.get(name).filter(|_| !extra)?;
+    let package = files::Package::read(&root.join(files::nearest(root, &normal_dir(&check.dir), "package.json")?))?;
+    let (new, _) = package.scripts.iter().find(|(n, b)| *b == body && *n != name && files::is_plain(n))?;
+    let command = command::script_command(pm, new);
+    Some(Check { scripts: scripts(root, &check.dir, &command), command, validated: false, ..check.clone() })
+}
+
+/// Commande trouvée par Claude : proposable seulement si ni elle ni ses scripts ne publient, ne
+/// suppriment, n'installent ou ne restent en marche.
+pub fn is_safe(check: &Check) -> bool {
+    std::iter::once(&check.command).chain(check.scripts.values()).all(|t| files::is_safe(t))
 }
 
 /// Retire une commande qu'une autre du même dossier couvre : `npx tsc --noEmit` avec un
@@ -55,7 +131,7 @@ fn distinct(list: Vec<Candidate>) -> Vec<Candidate> {
 
 /// Projet temporaire avec ces fichiers.
 #[cfg(test)]
-fn test_project(files: &[(&str, &str)]) -> tempfile::TempDir {
+pub fn test_project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     for (path, text) in files {
         let path = tmp.path().join(path);
@@ -67,7 +143,7 @@ fn test_project(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 /// Conversation `id` du projet `root` : appels Bash `(dossier, commande)`, tous réussis.
 #[cfg(test)]
-fn test_history(projects: &Path, root: &str, id: &str, calls: &[(&str, &str)]) -> std::path::PathBuf {
+pub fn test_history(projects: &Path, root: &str, id: &str, calls: &[(&str, &str)]) -> std::path::PathBuf {
     use serde_json::json;
     let dir = projects.join(crate::sessions::encode_project_path(root));
     std::fs::create_dir_all(&dir).unwrap();
