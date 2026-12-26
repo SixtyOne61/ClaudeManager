@@ -3,7 +3,7 @@
 // colorés et étiquetés par émetteur (reviewer IA, auteur IA, humain), état dans la file de
 // l'auteur, réponse, résolution (par l'utilisateur seulement), repli une fois résolu.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, RotateCcw, Send } from "lucide-react";
 import { errorMessage, type ReviewSeverity, type ReviewSpeaker, type ReviewThread } from "../../api";
 import { t } from "../../i18n";
@@ -36,6 +36,9 @@ export interface ThreadHost {
   setResolved: (threadId: string, resolved: boolean) => Promise<unknown>;
   /** Renvoie un message resté sans réponse. Absent : non proposé. */
   resend?: (threadId: string) => void;
+  /** Fil à déplier et à amener à l'écran, puis `onFocused`. */
+  focused?: string | null;
+  onFocused?: () => void;
   onError: (m: string) => void;
 }
 
@@ -49,6 +52,16 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
     typed.set(thread.id, value);
     setTextState(value);
   };
+  const box = useRef<HTMLDivElement>(null);
+  const focused = host.focused === thread.id;
+  const { onFocused } = host;
+  useEffect(() => {
+    if (!focused) return;
+    setOpen(true);
+    box.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    onFocused?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focused]);
   const isThis = (x: AuthorTask | null) => x?.kind === "thread" && x.threadId === thread.id;
   const answering = isThis(queue.current);
   const waiting = queue.waiting.some(isThis);
@@ -67,7 +80,7 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
   const resolve = (value: boolean) => host.setResolved(thread.id, value).catch((e) => onError(errorMessage(e)));
 
   return (
-    <div className={"review-thread " + thread.status}>
+    <div className={"review-thread " + thread.status} ref={box}>
       <div className="review-thread-head">
         <button className="icon-btn bare" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}

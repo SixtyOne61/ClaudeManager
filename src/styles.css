@@ -1106,6 +1106,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 /* De quoi amener le dernier fichier en haut : c'est là que la touche L cherche le fichier affiché. */
 .review-diff.guided::after { content: ""; display: block; height: calc(100vh - 110px); }
 /* Raison d'un bloc (src/components/ChangesWhy.tsx). */
+.changes-ask { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-family: system-ui, sans-serif; font-size: 11.5px; }
 .changes-why-toggle { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; font-family: system-ui, sans-serif; font-size: 11.5px; color: var(--text-muted); }
 .changes-why-toggle:hover, .changes-why-toggle[aria-expanded="true"] { color: var(--accent); }
 .changes-why { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0 4px; font-family: system-ui, sans-serif; font-size: 12.5px; color: var(--text); white-space: normal; }

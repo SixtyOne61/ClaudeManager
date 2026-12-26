@@ -1019,14 +1019,20 @@ function fakeChangesThreads(cmd: string, a: Record<string, unknown>) {
     const lines = a.lines as { range: [number, number]; text: string[] } | null;
     const thread: ReviewThread = {
       id: threadId, file: String(a.file), lines: lines?.range ?? null, anchor: lines?.text, severity: null, status: "open",
-      resolutionProposed: false, messages: [say("user", a.text)], pendingForAuthor: true, pendingForReviewer: false,
+      resolutionProposed: false, messages: [say("user", a.text)], pendingForAuthor: true, pendingForReviewer: false, question: !!a.question,
     };
     return { threads: publish([...list, thread]), threadId };
   }
   if (cmd === "changes_reply") publish(patch((th) => ({ ...th, status: "open", pendingForAuthor: true, messages: [...th.messages, say("user", a.text)] })));
   if (cmd === "changes_set_resolved") publish(patch((th) => ({ ...th, status: a.resolved ? "resolved" : "open" })));
   if (cmd === "changes_thread_reply_read") {
-    publish(patch((th) => ({ ...th, pendingForAuthor: false, resolutionProposed: true, messages: [...th.messages, say("author", "C'est corrigé (réponse **fictive**).")] })));
+    publish(
+      patch((th) => {
+        const asked = !!th.question && th.messages.length === 1;
+        const text = asked ? "Pour éviter un double appel (explication **fictive**)." : "C'est corrigé (réponse **fictive**).";
+        return { ...th, pendingForAuthor: false, resolutionProposed: !asked, messages: [...th.messages, say("author", text)] };
+      }),
+    );
     return true;
   }
   return null;

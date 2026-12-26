@@ -12,11 +12,15 @@
 // - fullPath / samePath        chemin complet d'un fichier affiché, comparaison
 // - shownText(lignes, plage)   texte d'une plage affichée
 // - placeThread(fil, …)        où placer un fil dans le diff affiché
+// - questionOn(lignes, bloc, …) question toute faite de « Pourquoi ? » sur un bloc
+// - askedThread(fils, …)       fil déjà ouvert par cette question
 
 import { useCallback, useEffect, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
-import { api, type ReviewThread } from "./api";
+import { api, type ReviewThread, type VcsStatus } from "./api";
+import { blocksOf, type ShownBlock } from "./changes";
 import type { DiffRow } from "./diff";
+import { t } from "./i18n";
 import { isLoopActive, waitLoopEnd } from "./modules/review/loop";
 import { authorQueues, EMPTY_QUEUE, enqueueAuthor, subscribeAuthorQueues, type QueueState } from "./modules/review/turns";
 
@@ -121,4 +125,57 @@ export function placeThread(th: ReviewThread, rows: DiffRow[], current: boolean)
   const start = findShown(rows, th.anchor ?? [], a);
   if (start !== null) return start + (b - a);
   return current && th.status !== "obsolete" && rows.some((r) => r.new === b) ? b : null;
+}
+
+/** Lignes supprimées citées au plus dans une question. */
+const MAX_QUOTED = 20;
+
+export interface Question {
+  /** null : le fichier entier. */
+  lines: { range: [number, number]; text: string[] } | null;
+  text: string;
+  /** Lignes seulement supprimées, citées dans `text`. */
+  removed?: boolean;
+}
+
+/**
+ * Question sur un bloc. Un fichier ajouté ou supprimé n'en a qu'un : elle porte sur le fichier. Des
+ * lignes seulement supprimées n'ont plus de place dans le fichier : elle les cite, sur la ligne
+ * voisine.
+ */
+export function questionOn(rows: DiffRow[], { first, last }: Pick<ShownBlock, "first" | "last">, status: VcsStatus): Question {
+  if (status === "added") return { lines: null, text: t("changes.ask.added") };
+  if (status === "deleted") return { lines: null, text: t("changes.ask.deleted") };
+  const block = rows.slice(first, last + 1);
+  const added = block.filter((r) => r.new !== null);
+  if (added.length > 0) {
+    return { lines: { range: [added[0].new!, added[added.length - 1].new!], text: added.map((r) => r.text) }, text: t("changes.ask.changed") };
+  }
+  const code = block.slice(0, MAX_QUOTED).map((r) => r.text);
+  if (block.length > MAX_QUOTED) code.push("…");
+  // Plus longue que toute suite d'accents graves du code cité.
+  const fence = "`".repeat(Math.max(3, ...code.flatMap((l) => l.match(/`+/g) ?? []).map((ticks) => ticks.length + 1)));
+  const near = [rows[first - 1], rows[last + 1]].find((r) => r && r.new !== null);
+  return {
+    lines: near ? { range: [near.new!, near.new!], text: [near.text] } : null,
+    text: `${t("changes.ask.removed")}\n\n${fence}\n${code.join("\n")}\n${fence}`,
+    removed: true,
+  };
+}
+
+/**
+ * Fil ouvert par la même question sur les mêmes lignes, le plus récent d'abord. `threads` : ceux du
+ * fichier. Le fil d'une suppression ne tient qu'à une ligne voisine, souvent « } » ou vide : il a pu
+ * suivre une autre ligne pareille. À défaut, le code cité le retrouve, si un seul bloc l'a supprimé.
+ */
+export function askedThread(threads: ReviewThread[], { lines, text, removed }: Question, rows: DiffRow[], current: boolean): ReviewThread | undefined {
+  const same = threads.filter((th) => th.question && th.messages[0]?.text === text).reverse();
+  const placed = same.find((th) => {
+    if (!th.lines || !lines) return !th.lines && !lines;
+    const [a, b] = lines.range;
+    return th.lines[1] - th.lines[0] === b - a && placeThread(th, rows, current) === b;
+  });
+  if (placed || !removed || same.length === 0) return placed;
+  const alike = blocksOf(rows).filter((b) => questionOn(rows, b, "modified").text === text);
+  return alike.length === 1 ? same[0] : undefined;
 }

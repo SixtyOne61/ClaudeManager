@@ -8,17 +8,19 @@
 //
 // Lu : case par fichier, pour toute la conversation (src-tauri/src/changes_read.rs).
 //
+// Pourquoi ? : pose une question toute faite sur un bloc, dans un fil ; un second clic y ramène.
+//
 // Raison de chaque bloc : retrouvée dans la conversation, après l'affichage du diff (ChangesWhy.tsx).
 //
 // Ordre des fichiers et repli d'office : décidés par le cœur (src-tauri/src/changes_triage.rs).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
+import { Check, FileDiff as FileDiffIcon, Loader2, MessageCircleQuestion, MessageSquarePlus } from "lucide-react";
 import { api, errorMessage, type ChangeBlock, type ChangedFile, type Changes, type ChangesTurn, type ReviewThread } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { byOrigin, onChangesScope, placeReasons, readState, sameDiffs, showPassage, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
-import { findShown, fullPath, onThreadsChanged, placeThread, samePath, shownText, useThreadQueue } from "../changeThreads";
-import { parseUnified } from "../diff";
+import { blocksOf, byOrigin, onChangesScope, placeReasons, readState, sameDiffs, showPassage, turnLabel, useVcsKind, type ChangesTarget, type ShownBlock } from "../changes";
+import { askedThread, findShown, fullPath, onThreadsChanged, placeThread, questionOn, samePath, shownText, useThreadQueue } from "../changeThreads";
+import { parseUnified, type DiffRow } from "../diff";
 import { t } from "../i18n";
 import { applyLanguage } from "../i18n/translate";
 import { CommentedFile, location, newDraft, type CommentCtx, type Draft } from "../modules/review/CommentedFile";
@@ -176,11 +178,36 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
   const submit = async (text: string) => {
     if (!draft) return;
     try {
-      const { threadId } = await api.changesAddComment(sessionId, fullPath(root, draft.file), draft.lines && { range: draft.lines, text: draft.anchor }, text);
+      const { threadId } = await api.changesAddComment(sessionId, fullPath(root, draft.file), draft.lines && { range: draft.lines, text: draft.anchor }, text, false);
       setDraft(null);
       send(threadId);
     } catch (e) {
       setCommentError(errorMessage(e));
+    }
+  };
+
+  /** Fil à amener à l'écran. */
+  const [focused, setFocused] = useState<string | null>(null);
+  const asking = useRef(false);
+  const ask = async (f: ChangedFile, rows: DiffRow[], block: ShownBlock) => {
+    // Double clic : une seule question.
+    if (asking.current) return;
+    asking.current = true;
+    const file = fullPath(root, f.path);
+    const question = questionOn(rows, block, f.status);
+    try {
+      // Relus : les fils affichés peuvent ne pas être encore chargés.
+      const known = (await api.changesThreads(sessionId)).filter((th) => samePath(th.file, file));
+      const asked = askedThread(known, question, rows, turn === null);
+      if (asked) return setFocused(asked.id);
+      const { threads: next, threadId } = await api.changesAddComment(sessionId, file, question.lines, question.text, true);
+      setThreads(next);
+      setFocused(threadId);
+      send(threadId);
+    } catch (e) {
+      setCommentError(errorMessage(e));
+    } finally {
+      asking.current = false;
     }
   };
 
@@ -197,6 +224,8 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
     setResolved: (threadId, resolved) => api.changesSetResolved(sessionId, threadId, resolved),
     resend: queue ? send : undefined,
     onError: setCommentError,
+    focused,
+    onFocused: () => setFocused(null),
   };
   const ctx: CommentCtx = { host, draft, onGutter, onDraft: (d) => d === null && setDraft(null), onSubmit: submit };
   const threadsOf = (path: string) => threads.filter((th) => samePath(th.file, fullPath(root, path)));
@@ -248,6 +277,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
   const chooseTurn = (next: number | null) => {
     setTurn(next);
     setDraft(null);
+    setFocused(null);
     // Les fichiers d'une autre étendue ne restent pas sous le nouveau choix.
     setChanges(null);
     setError(null);
@@ -403,7 +433,24 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             notesOf={(rows) => {
               const placed = placeReasons(rows, reasons[f.path] ?? []);
               const show = (place: { line: number; uuid: string | null }) => void showPassage({ sessionId, ...place }).catch((e) => setOpenError(errorMessage(e)));
-              return new Map([...placed].map(([row, block]) => [row, <ChangesWhy reasons={block.reasons} onShow={show} />]));
+              const blocks = new Map(locked ? [] : blocksOf(rows).map((b) => [b.note, b]));
+              return new Map(
+                [...new Set([...blocks.keys(), ...placed.keys()])].map((row) => {
+                  const block = blocks.get(row);
+                  const reason = placed.get(row);
+                  return [
+                    row,
+                    <>
+                      {block && (
+                        <button className="link-btn changes-ask" onClick={() => void ask(f, rows, block)} title={t("changes.ask.title")}>
+                          <MessageCircleQuestion size={12} /> {t("changes.ask")}
+                        </button>
+                      )}
+                      {reason && <ChangesWhy reasons={reason.reasons} onShow={show} />}
+                    </>,
+                  ];
+                }),
+              );
             }}
           />
         )}

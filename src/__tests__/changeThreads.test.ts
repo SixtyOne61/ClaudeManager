@@ -1,6 +1,6 @@
 // Fils de commentaire des Changements (src/changeThreads.ts) : place dans le diff, et envoi depuis
 // la fenêtre principale.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewThread } from "../api";
 import { parseUnified } from "../diff";
 
@@ -36,7 +36,10 @@ vi.mock("../activity", async (importOriginal) => ({
   },
 }));
 
-import { findShown, fullPath, placeThread, samePath, shownText, startThreadSender } from "../changeThreads";
+import { blocksOf } from "../changes";
+import { setLanguage } from "../i18n";
+import { EN } from "../i18n/en";
+import { askedThread, findShown, fullPath, placeThread, questionOn, samePath, shownText, startThreadSender } from "../changeThreads";
 
 const rows = parseUnified("@@ -1,3 +1,4 @@\n un\n-deux\n+DEUX\n+x\n trois\n@@ -20 +21,2 @@\n x\n+fin\n");
 const thread = (over: Partial<ReviewThread>): ReviewThread => ({
@@ -82,6 +85,75 @@ describe("place d'un fil", () => {
     expect(fullPath("C:/p", "D:/w/a.ts")).toBe("D:/w/a.ts");
     expect(samePath("c:/P/a.ts", "C:/p/a.ts")).toBe(true);
     expect(samePath("/p/A.ts", "/p/a.ts")).toBe(false);
+  });
+});
+
+describe("Pourquoi ?", () => {
+  // « deux » remplacé par « DEUX » et « x » ; « fin » ajouté ; « bas » supprimé.
+  const shown = parseUnified("@@ -1,3 +1,4 @@\n un\n-deux\n+DEUX\n+x\n trois\n@@ -20,3 +21,3 @@\n x\n+fin\n y\n-bas\n");
+  const blocks = blocksOf(shown);
+  const asked = (q: ReturnType<typeof questionOn>, over: Partial<ReviewThread> = {}) =>
+    thread({ question: true, lines: q.lines && q.lines.range, anchor: q.lines?.text, messages: [{ speaker: "user", text: q.text, at: 1 }], ...over });
+  afterEach(() => setLanguage("fr"));
+
+  it("un bouton par suite de lignes changées, dans l'en-tête du premier bloc", () => {
+    expect(blocks.map((b) => b.note.text)).toEqual(["@@ -1,3 +1,4 @@", "@@ -20,3 +21,3 @@", "bas"]);
+  });
+
+  it.each([
+    ["fr", "Pourquoi ce changement ? Explique ton choix, sans modifier de fichier.", "Pourquoi avoir supprimé ces lignes ? Explique ton choix, sans modifier de fichier."],
+    ["en", "Why this change? Explain your choice, without modifying any file.", "Why did you remove these lines? Explain your choice, without modifying any file."],
+  ])("texte envoyé (%s)", (lang, changed, removed) => {
+    setLanguage(lang, EN);
+    expect(questionOn(shown, blocks[0], "modified")).toEqual({ lines: { range: [2, 3], text: ["DEUX", "x"] }, text: changed });
+    expect(questionOn(shown, blocks[2], "modified")).toEqual({ lines: { range: [23, 23], text: ["y"] }, removed: true, text: `${removed}\n\n\`\`\`\nbas\n\`\`\`` });
+  });
+
+  it("fichier ajouté ou supprimé : le fichier entier", () => {
+    const [added] = blocksOf(parseUnified("@@ -0,0 +1 @@\n+a\n"));
+    expect(questionOn([], added, "added").lines).toBeNull();
+    expect(questionOn([], added, "deleted").text).not.toBe(questionOn([], added, "added").text);
+  });
+
+  it("le code supprimé ne ferme pas sa citation", () => {
+    const rows = parseUnified("@@ -1,2 +0,0 @@\n-```\n-a\n");
+    expect(questionOn(rows, blocksOf(rows)[0], "modified")).toMatchObject({ lines: null, text: expect.stringContaining("\n````\n```\na\n````") });
+  });
+
+  it("rouvre le fil du même bloc, et seulement lui", () => {
+    const [first, second, removed] = blocks.map((b) => questionOn(shown, b, "modified"));
+    const list = [asked(first, { id: "c1", status: "resolved" }), asked(removed, { id: "c2" })];
+    expect(askedThread(list, first, shown, true)?.id).toBe("c1");
+    expect(askedThread(list, removed, shown, true)?.id).toBe("c2");
+    expect(askedThread(list, second, shown, true)).toBeUndefined();
+    // Lignes du fil déplacées depuis (tour passé) : retrouvées par leur texte.
+    expect(askedThread([asked(first, { lines: [90, 91] })], first, shown, false)).toBeDefined();
+    // Commentaire ordinaire au même endroit, ou code changé depuis.
+    expect(askedThread([asked(first, { question: false })], first, shown, true)).toBeUndefined();
+    expect(askedThread([asked(first, { anchor: ["autre", "code"], status: "obsolete" })], first, shown, true)).toBeUndefined();
+  });
+});
+
+describe("Pourquoi ? sur des lignes supprimées", () => {
+  const question = (rows: ReturnType<typeof parseUnified>, i: number) => questionOn(rows, blocksOf(rows)[i], "modified");
+  const asked = (q: ReturnType<typeof questionOn>, line: number, over: Partial<ReviewThread> = {}) =>
+    thread({ question: true, lines: [line, line], anchor: ["}"], messages: [{ speaker: "user", text: q.text, at: 1 }], ...over });
+
+  it("bloc décalé, ligne voisine en double : le fil est retrouvé par le code cité", () => {
+    // « } » en ligne 2 et en ligne 32 ; la suppression suit la seconde, le fil est resté sur la première.
+    const rows = parseUnified("@@ -1,2 +1,3 @@\n a\n }\n+ajout\n@@ -30,3 +31,2 @@\n b\n }\n-vieux\n");
+    const q = question(rows, 1);
+    expect(q.lines).toEqual({ range: [32, 32], text: ["}"] });
+    for (const current of [true, false]) expect(askedThread([asked(q, 2)], q, rows, current)?.id).toBe("c1");
+    expect(askedThread([asked(q, 2, { status: "resolved" })], q, rows, true)?.id).toBe("c1");
+    expect(askedThread([asked(q, 2, { question: false })], q, rows, true)).toBeUndefined();
+  });
+
+  it("même code supprimé à deux endroits : la place seule décide", () => {
+    const rows = parseUnified("@@ -1,2 +1 @@\n }\n-vieux\n@@ -30,2 +29 @@\n }\n-vieux\n");
+    const [first, second] = [question(rows, 0), question(rows, 1)];
+    expect(askedThread([asked(first, 1)], first, rows, true)?.id).toBe("c1");
+    expect(askedThread([asked(first, 1)], second, rows, true)).toBeUndefined();
   });
 });
 

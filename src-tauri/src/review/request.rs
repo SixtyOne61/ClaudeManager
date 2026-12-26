@@ -35,7 +35,7 @@ impl Part {
 
 /// Message tapé par l'app, pas par l'utilisateur.
 fn typed_by_app(text: &str) -> bool {
-    text.starts_with("[Review") || text.starts_with(crate::skills::MARKER)
+    text.starts_with("[Review") || text.starts_with(crate::skills::MARKER) || crate::changes_threads::is_question(text)
 }
 
 pub fn cut(text: &str, max: usize) -> String {

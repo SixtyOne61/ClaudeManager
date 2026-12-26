@@ -8,9 +8,12 @@
 //!
 //! Les lignes commentées sont données avec leur texte, tel qu'affiché : l'agent a pu modifier le
 //! fichier depuis, ou le commentaire porter sur un tour passé.
+//!
+//! « Pourquoi ? » ouvre un fil par une question toute faite ([`Thread::question`]) : l'agent est prié
+//! d'expliquer sans rien modifier. La suite du fil est un échange ordinaire.
 
 use crate::fsutil::{path_key, write_atomic};
-use crate::review::state::{Phase, Thread, ThreadStatus};
+use crate::review::state::{Phase, Speaker, Thread, ThreadStatus};
 use crate::review::threads::{self, ThreadList, PROPOSE_MARK};
 use crate::ui_error::ui_err;
 use serde::{Deserialize, Serialize};
@@ -116,16 +119,19 @@ fn settle(t: &mut Thread) {
 }
 
 /// Nouveau fil sur `path` (chemin complet). Renvoie son identifiant.
-fn add(app_dir: &Path, session_id: &str, path: &str, lines: Option<Lines>, text: &str, now: u64) -> Result<(Vec<Thread>, String), String> {
+fn add(app_dir: &Path, session_id: &str, path: &str, lines: Option<Lines>, text: &str, question: bool, now: u64) -> Result<(Vec<Thread>, String), String> {
     check_no_loop(app_dir, session_id)?;
     update(app_dir, session_id, |list| {
         // Le texte fait foi : il a autant de lignes que la plage.
         let lines = lines.filter(|l| !l.text.is_empty());
         let range = lines.as_ref().map(|l| (l.range.0, l.range.0 + l.text.len() as u32 - 1));
         let id = threads::add_comment(list, &path.replace('\\', "/"), range, text, now);
-        if let (Some(t), Some(l)) = (list.find(&id), lines) {
-            t.anchor = l.text;
-            settle(t);
+        if let Some(t) = list.find(&id) {
+            t.question = question;
+            if let Some(l) = lines {
+                t.anchor = l.text;
+                settle(t);
+            }
         }
         Ok(id)
     })
@@ -152,6 +158,12 @@ fn reanchor(app_dir: &Path, session_id: &str, files: &[String]) -> Result<Vec<Th
 const PREFIX: &str = "[Changements #";
 const GONE: &str = "Le code commenté n'existe plus tel quel. C'était :";
 const NOTE: &str = "(Commentaire de l'utilisateur sur ce que cette conversation a modifié.";
+const QUESTION_NOTE: &str = "(Question posée depuis les Changements de cette conversation. Explique seulement, dans la langue de la question, sans modifier aucun fichier.)";
+
+/// Question toute faite de « Pourquoi ? », tapée par [`prompt`] : pas une demande de l'utilisateur.
+pub fn is_question(text: &str) -> bool {
+    text.starts_with(PREFIX) && text.trim_end().ends_with(QUESTION_NOTE)
+}
 
 /// Ce que l'utilisateur a écrit dans un message tapé par [`prompt`], précédé de son emplacement.
 /// `None` : un autre message.
@@ -172,6 +184,11 @@ fn prompt(app_dir: &Path, session_id: &str, id: &str, cwd: &str) -> Result<Strin
     if t.status == ThreadStatus::Obsolete && !t.anchor.is_empty() {
         let quoted: String = t.anchor.iter().map(|l| format!("> {l}\n")).collect();
         s.push_str(&format!("{GONE}\n{quoted}\n"));
+    }
+    // Seule la question elle-même : l'utilisateur peut ensuite demander une correction dans le fil.
+    if t.question && t.messages.iter().filter(|m| m.speaker == Speaker::User).count() == 1 {
+        s.push_str(QUESTION_NOTE);
+        return Ok(s);
     }
     s.push_str(&format!(
         "{NOTE} Réponds-lui, et corrige si tu le juges utile. Si le point te semble réglé, termine ta réponse par « {PROPOSE_MARK} ».)"
@@ -214,10 +231,11 @@ pub mod commands {
         reanchor(&app_dir(&app), &session_id, &files)
     }
 
-    /// Nouveau commentaire sur `file` (chemin complet) ; `lines` absent : le fichier entier.
+    /// Nouveau commentaire sur `file` (chemin complet) ; `lines` absent : le fichier entier ; `question` : posée par
+    /// « Pourquoi ? ».
     #[tauri::command(async)]
-    pub fn changes_add_comment(app: AppHandle, session_id: String, file: String, lines: Option<Lines>, text: String) -> Result<Commented, String> {
-        let (threads, thread_id) = add(&app_dir(&app), &session_id, &file, lines, &text, now_ms())?;
+    pub fn changes_add_comment(app: AppHandle, session_id: String, file: String, lines: Option<Lines>, text: String, question: bool) -> Result<Commented, String> {
+        let (threads, thread_id) = add(&app_dir(&app), &session_id, &file, lines, &text, question, now_ms())?;
         Ok(Commented { threads: publish(&app, &session_id, threads), thread_id })
     }
 
@@ -253,7 +271,7 @@ pub mod commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::review::state::{Review, Speaker};
+    use crate::review::state::Review;
     use std::fs;
 
     const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
@@ -281,7 +299,7 @@ mod tests {
 
         fn add(&self, range: (u32, u32), text: &[&str]) -> Thread {
             let lines = Lines { range, text: text.iter().map(|s| s.to_string()).collect() };
-            let (all, id) = add(self.app.path(), ID, &self.path(), Some(lines), " Pourquoi ? ", 1).unwrap();
+            let (all, id) = add(self.app.path(), ID, &self.path(), Some(lines), " Pourquoi ? ", false, 1).unwrap();
             all.into_iter().find(|t| t.id == id).unwrap()
         }
 
@@ -351,10 +369,31 @@ mod tests {
     #[test]
     fn whole_file_thread() {
         let f = Fixture::new("x\n");
-        let (all, id) = add(f.app.path(), ID, "C:\\ailleurs\\img.png", None, "?", 1).unwrap();
+        let (all, id) = add(f.app.path(), ID, "C:\\ailleurs\\img.png", None, "?", false, 1).unwrap();
         assert_eq!((all[0].file.as_str(), all[0].lines), ("C:/ailleurs/img.png", None));
         assert!(f.prompt(&id).starts_with("[Changements #c1] C:/ailleurs/img.png — ?"));
         assert_eq!(reanchor(f.app.path(), ID, &["C:/ailleurs/img.png".into()]).unwrap()[0].status, ThreadStatus::Open);
+    }
+
+    #[test]
+    fn question_asks_to_explain_without_editing() {
+        let f = Fixture::new("un\ndeux\n");
+        for (text, id) in [("Pourquoi ce changement ?", "c1"), ("Why this change?", "c2")] {
+            let lines = Lines { range: (1, 2), text: vec!["un".into(), "deux".into()] };
+            let (all, new) = add(f.app.path(), ID, &f.path(), Some(lines), text, true, 1).unwrap();
+            assert_eq!((new.as_str(), all.last().unwrap().question), (id, true));
+            let sent = f.prompt(id);
+            assert_eq!(sent, format!("[Changements #{id}] a.ts:1-2 — {text}\n\n{QUESTION_NOTE}"));
+            // Ni invitation à corriger, ni demande de l'utilisateur.
+            assert!(!sent.contains("corrige") && is_question(&sent));
+            assert_eq!(crate::review::request::part_in(&sent), None);
+        }
+        assert!(f.stored()[0].question);
+        // La suite du fil est un commentaire ordinaire.
+        update(f.app.path(), ID, |l| found(threads::record_author_reply(l, "c1", "Parce que.", 2))).unwrap();
+        reply(f.app.path(), ID, "c1", "Corrige alors.", 3).unwrap();
+        assert!(!is_question(&f.prompt("c1")));
+        assert_eq!(user_part(&f.prompt("c1")), Some("a.ts:1-2 — Corrige alors."));
     }
 
     #[test]
@@ -364,7 +403,7 @@ mod tests {
         let review = |phase| Review { author_id: ID.into(), reviewer_id: ID2.into(), phase, ..Default::default() };
         crate::review::state::save(f.app.path(), &review(Phase::Loop)).unwrap();
         for id in [ID, ID2] {
-            assert!(add(f.app.path(), id, &f.path(), None, "?", 1).unwrap_err().contains("changes.reviewLoop"));
+            assert!(add(f.app.path(), id, &f.path(), None, "?", false, 1).unwrap_err().contains("changes.reviewLoop"));
         }
         assert!(reply(f.app.path(), ID, "c1", "?", 1).unwrap_err().contains("changes.reviewLoop"));
         crate::review::state::save(f.app.path(), &review(Phase::Diff)).unwrap();
@@ -389,7 +428,7 @@ mod tests {
         let f = Fixture::new("un\n");
         f.add((1, 1), &["un"]);
         fs::write(file(f.app.path(), ID).unwrap(), "{").unwrap();
-        assert!(add(f.app.path(), ID, &f.path(), None, "?", 1).unwrap_err().contains("threadsUnreadable"));
+        assert!(add(f.app.path(), ID, &f.path(), None, "?", false, 1).unwrap_err().contains("threadsUnreadable"));
         assert_eq!(fs::read_to_string(file(f.app.path(), ID).unwrap()).unwrap(), "{");
     }
 }

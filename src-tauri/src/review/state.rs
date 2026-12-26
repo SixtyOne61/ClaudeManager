@@ -161,6 +161,10 @@ pub struct Thread {
     /// (voir threads.rs, `reanchor`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub anchor: Vec<String>,
+    /// Ouvert par « Pourquoi ? » dans les Changements : son premier message est une question toute
+    /// faite de l'app (voir changes_threads.rs).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub question: bool,
     /// À transmettre à l'auteur (nouveau message du reviewer ou de l'utilisateur).
     pub pending_for_author: bool,
     /// À transmettre au reviewer (nouvelle réponse de l'auteur).

@@ -661,6 +661,8 @@ export interface ReviewThread {
   pendingForReviewer: boolean;
   /** Texte des lignes commentées à la création (ré-ancrage). */
   anchor?: string[];
+  /** Ouvert par « Pourquoi ? » : son premier message est la question toute faite. */
+  question?: boolean;
 }
 
 /** Reviewer spécialisé : un agent de Claude Code (`.claude/agents/<nom>.md`). */
@@ -1036,9 +1038,9 @@ export const api = {
   changesThreads: (sessionId: string) => invoke<ReviewThread[]>("changes_threads", { sessionId }),
   /** Les fils suivent leurs lignes ; `files` : chemins complets des fichiers changés par toute la conversation. */
   changesReanchor: (sessionId: string, files: string[]) => invoke<ReviewThread[]>("changes_reanchor", { sessionId, files }),
-  /** `lines` : plage commentée et son texte affiché (null : fichier entier). */
-  changesAddComment: (sessionId: string, file: string, lines: { range: [number, number]; text: string[] } | null, text: string) =>
-    invoke<{ threads: ReviewThread[]; threadId: string }>("changes_add_comment", { sessionId, file, lines, text }),
+  /** `lines` : plage commentée et son texte affiché (null : fichier entier) ; `question` : posée par « Pourquoi ? ». */
+  changesAddComment: (sessionId: string, file: string, lines: { range: [number, number]; text: string[] } | null, text: string, question: boolean) =>
+    invoke<{ threads: ReviewThread[]; threadId: string }>("changes_add_comment", { sessionId, file, lines, text, question }),
   changesReply: (sessionId: string, threadId: string, text: string) => invoke<void>("changes_reply", { sessionId, threadId, text }),
   changesSetResolved: (sessionId: string, threadId: string, resolved: boolean) => invoke<void>("changes_set_resolved", { sessionId, threadId, resolved }),
   changesThreadPrompt: (sessionId: string, threadId: string, cwd: string) => invoke<string>("changes_thread_prompt", { sessionId, threadId, cwd }),

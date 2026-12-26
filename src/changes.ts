@@ -11,6 +11,7 @@
 // - nextUnread(fichiers, …)      fichier à lire après un autre
 // - sameDiffs(avant, après)    les deux lectures montrent les mêmes changements
 // - placeReasons(lignes, blocs)  où afficher la raison de chaque bloc dans un diff
+// - blocksOf(lignes)             blocs affichés d'un diff, et la ligne où placer leur note
 // - showPassage(id, passage)     montre un passage de la conversation dans la fenêtre principale
 // - onShowPassage(f)             passage demandé par une fenêtre de Changements
 // - turnLabel(tour)              un tour dans la liste « Étendue »
@@ -128,12 +129,36 @@ export function placeReasons(rows: DiffRow[], blocks: ChangeBlock[]): Map<DiffRo
   for (const block of blocks) {
     const first = rows.findIndex((r) => (r.kind === "add" && within(r.new, block.new)) || (r.kind === "del" && within(r.old, block.old)));
     if (first < 0) continue;
-    let head = first - 1;
-    while (head >= 0 && rows[head].kind === "ctx") head--;
-    const near = rows[head]?.kind === "hunk" && first - head <= CONTEXT_LINES + 1 && !placed.has(rows[head]);
-    placed.set(rows[near ? head : first], block);
+    placed.set(noteRow(rows, first), block);
   }
   return placed;
+}
+
+/** Où afficher la note du bloc dont la première ligne changée est `rows[first]`. */
+function noteRow(rows: DiffRow[], first: number): DiffRow {
+  let head = first - 1;
+  while (head >= 0 && rows[head].kind === "ctx") head--;
+  return rows[head]?.kind === "hunk" && first - head <= CONTEXT_LINES + 1 ? rows[head] : rows[first];
+}
+
+/** Bloc affiché : ses lignes changées, qui se suivent (`rows[first]` à `rows[last]`). */
+export interface ShownBlock {
+  first: number;
+  last: number;
+  /** Où afficher sa note, comme [`placeReasons`]. */
+  note: DiffRow;
+}
+
+export function blocksOf(rows: DiffRow[]): ShownBlock[] {
+  const blocks: ShownBlock[] = [];
+  const changed = (r: DiffRow | undefined) => r?.kind === "add" || r?.kind === "del";
+  for (let i = 0; i < rows.length; i++) {
+    if (!changed(rows[i])) continue;
+    const first = i;
+    while (changed(rows[i + 1])) i++;
+    blocks.push({ first, last: i, note: noteRow(rows, first) });
+  }
+  return blocks;
 }
 
 const EVT_PASSAGE = "changes-show-passage";
