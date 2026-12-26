@@ -5,13 +5,20 @@
 
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-export async function openAppWindow(label: string, params: Record<string, string>, title: string): Promise<boolean> {
+async function bringToFront(label: string): Promise<boolean> {
   const existing = await WebviewWindow.getByLabel(label);
-  if (existing) {
-    await existing.unminimize().catch(() => {});
-    await existing.setFocus().catch(() => {});
-    return true;
-  }
+  await existing?.unminimize().catch(() => {});
+  await existing?.setFocus().catch(() => {});
+  return !!existing;
+}
+
+/** Ramène la fenêtre principale au premier plan. */
+export async function showMainWindow(): Promise<void> {
+  await bringToFront("main");
+}
+
+export async function openAppWindow(label: string, params: Record<string, string>, title: string): Promise<boolean> {
+  if (await bringToFront(label)) return true;
   new WebviewWindow(label, {
     url: `index.html?${new URLSearchParams(params)}`,
     title,

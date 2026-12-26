@@ -9,6 +9,10 @@
 // - byOrigin(fichiers)           sépare les fichiers d'origine incertaine
 // - readState(fichier, choix)    lu, modifié depuis sa lecture, ou pas lu
 // - nextUnread(fichiers, …)      fichier à lire après un autre
+// - sameDiffs(avant, après)    les deux lectures montrent les mêmes changements
+// - placeReasons(lignes, blocs)  où afficher la raison de chaque bloc dans un diff
+// - showPassage(id, passage)     montre un passage de la conversation dans la fenêtre principale
+// - onShowPassage(f)             passage demandé par une fenêtre de Changements
 // - turnLabel(tour)              un tour dans la liste « Étendue »
 // - useChangedTurns(id, …)       tours à signaler sous leur réponse (git seulement)
 // - placeTurns(blocs, tours)     où afficher leur ligne dans la conversation
@@ -17,9 +21,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getActivity, isAgentBusy, subscribeActivity } from "./activity";
-import { api, type ChangedFile, type ChangesStats, type ChangesTurn, type VcsKind } from "./api";
-import { openAppWindow } from "./appWindow";
+import { api, type ChangeBlock, type ChangedFile, type ChangeReason, type Changes, type ChangesStats, type ChangesTurn, type VcsKind } from "./api";
+import { openAppWindow, showMainWindow } from "./appWindow";
 import type { ConversationBlock } from "./conversation";
+import type { DiffRow } from "./diff";
 import { locale, t } from "./i18n";
 import { itemLines } from "./newMarker";
 
@@ -102,6 +107,46 @@ export function readState(file: Pick<ChangedFile, "fingerprint" | "read">, choic
 /** Premier fichier pas encore lu après `path`, dans l'ordre affiché. */
 export function nextUnread<F extends { path: string }>(files: F[], path: string, isRead: (f: F) => boolean): F | undefined {
   return files.slice(files.findIndex((f) => f.path === path) + 1).find((f) => !isRead(f));
+}
+
+/** Mêmes changements, quel que soit leur affichage (blancs, fichier entier). */
+export function sameDiffs(a: Changes | null, b: Changes | null): boolean {
+  if (!a || !b) return a === b;
+  return a.root === b.root && a.files.length === b.files.length && a.files.every((f, i) => f.path === b.files[i].path && f.diff === b.files[i].diff);
+}
+
+/** Lignes de contexte au plus entre l'en-tête d'un bloc et son premier changement. */
+const CONTEXT_LINES = 3;
+
+/**
+ * Ligne du diff où afficher la raison de chaque bloc : l'en-tête `@@` juste au-dessus, sinon (fichier
+ * entier) sa première ligne changée. Un bloc qui n'est pas affiché (blancs ignorés) n'y est pas.
+ */
+export function placeReasons(rows: DiffRow[], blocks: ChangeBlock[]): Map<DiffRow, ChangeBlock> {
+  const placed = new Map<DiffRow, ChangeBlock>();
+  const within = (line: number | null, range: [number, number] | null) => line !== null && !!range && line >= range[0] && line <= range[1];
+  for (const block of blocks) {
+    const first = rows.findIndex((r) => (r.kind === "add" && within(r.new, block.new)) || (r.kind === "del" && within(r.old, block.old)));
+    if (first < 0) continue;
+    let head = first - 1;
+    while (head >= 0 && rows[head].kind === "ctx") head--;
+    const near = rows[head]?.kind === "hunk" && first - head <= CONTEXT_LINES + 1 && !placed.has(rows[head]);
+    placed.set(rows[near ? head : first], block);
+  }
+  return placed;
+}
+
+const EVT_PASSAGE = "changes-show-passage";
+export type Passage = { sessionId: string } & NonNullable<ChangeReason["place"]>;
+
+export async function showPassage(passage: Passage): Promise<void> {
+  await emit(EVT_PASSAGE, passage);
+  await showMainWindow();
+}
+
+export function onShowPassage(f: (passage: Passage) => void): () => void {
+  const unlisten = listen<Passage>(EVT_PASSAGE, (e) => f(e.payload));
+  return () => void unlisten.then((off) => off());
 }
 
 /** Longueur maximale de la demande dans la liste des tours. */

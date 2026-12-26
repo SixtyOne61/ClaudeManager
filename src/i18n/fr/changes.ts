@@ -41,4 +41,13 @@ export default {
   "changes.fold.generated": "code généré",
   "changes.stale": "Modifié depuis ta lecture",
   "changes.staleShort": "à relire",
+  "changes.why": "Raison",
+  "changes.why.title": "Ce que tu avais demandé, et ce que Claude a écrit avant ce changement",
+  "changes.why.request": "Ta demande",
+  "changes.why.handoff": "Résumé de passation",
+  "changes.why.said": "Claude, juste avant",
+  "changes.why.subagent": "Sous-agent, juste avant",
+  "changes.why.show": "Voir dans la conversation",
+  "changes.why.older": "{count, plural, one {# modification plus ancienne} other {# modifications plus anciennes}}",
+  "changes.why.hideOlder": "Masquer les modifications plus anciennes",
 } as const satisfies Record<string, string>;

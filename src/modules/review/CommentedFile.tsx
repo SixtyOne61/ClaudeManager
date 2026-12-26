@@ -1,7 +1,7 @@
 // Diff d'un fichier avec ses fils de commentaire sur place, commun à la fenêtre d'une review
 // (ReviewWindow.tsx) et à celle des Changements (src/components/ChangesWindow.tsx).
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import type { ReviewThread, VcsFileDiff } from "../../api";
 import { parseUnified, type DiffRow } from "../../diff";
@@ -48,9 +48,11 @@ interface Props {
   binaryHelp: string;
   ctx: CommentCtx;
   placeOf?: (th: ReviewThread, rows: DiffRow[]) => number | null;
+  /** Notes des blocs du diff. */
+  notesOf?: (rows: DiffRow[]) => ReadonlyMap<DiffRow, ReactNode>;
 }
 
-export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = lastLine }: Props) {
+export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = lastLine, notesOf }: Props) {
   const { host } = ctx;
   const shownDiff = file.view ?? file.diff;
   const rows = useMemo(() => parseUnified(shownDiff), [shownDiff]);
@@ -107,7 +109,7 @@ export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = 
           {draftEnd === null && composer}
         </div>
       )}
-      <FileDiff file={file} rows={rows} mode={mode} binaryHelp={binaryHelp} slots={{ after, selected, gutter }} />
+      <FileDiff file={file} rows={rows} mode={mode} binaryHelp={binaryHelp} slots={{ after, selected, gutter, notes: notesOf?.(rows) }} />
       {bottom.length > 0 && (
         <div className="review-threads">
           <div className="review-threads-title">{t("review.window.detachedThreads")}</div>

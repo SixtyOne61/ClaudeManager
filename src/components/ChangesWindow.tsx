@@ -8,13 +8,15 @@
 //
 // Lu : case par fichier, pour toute la conversation (src-tauri/src/changes_read.rs).
 //
+// Raison de chaque bloc : retrouvée dans la conversation, après l'affichage du diff (ChangesWhy.tsx).
+//
 // Ordre des fichiers et repli d'office : décidés par le cœur (src-tauri/src/changes_triage.rs).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
-import { api, errorMessage, type ChangedFile, type Changes, type ChangesTurn, type ReviewThread } from "../api";
+import { api, errorMessage, type ChangeBlock, type ChangedFile, type Changes, type ChangesTurn, type ReviewThread } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { byOrigin, onChangesScope, readState, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
+import { byOrigin, onChangesScope, placeReasons, readState, sameDiffs, showPassage, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
 import { findShown, fullPath, onThreadsChanged, placeThread, samePath, shownText, useThreadQueue } from "../changeThreads";
 import { parseUnified } from "../diff";
 import { t } from "../i18n";
@@ -23,6 +25,7 @@ import { CommentedFile, location, newDraft, type CommentCtx, type Draft } from "
 import { useReviews } from "../modules/review/loop";
 import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
 import { EMPTY_QUEUE } from "../modules/review/turns";
+import { ChangesWhy } from "./ChangesWhy";
 import { DiffFiles, DiffToolbar, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
 
@@ -107,6 +110,27 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
     reload();
     setLooseSearch((n) => n + 1);
   };
+
+  // Raisons, relues seulement quand les changements eux-mêmes ont bougé.
+  const [reasons, setReasons] = useState<Record<string, ChangeBlock[]>>({});
+  const explained = useRef<Changes | null>(null);
+  const reasonsGen = useRef(0);
+  useEffect(() => {
+    if (sameDiffs(explained.current, changes)) return;
+    explained.current = changes;
+    const gen = ++reasonsGen.current;
+    if (!changes?.files.length) return setReasons({});
+    api.changesReasons(sessionId, cwd, turn).then(
+      (r) => gen === reasonsGen.current && setReasons(r),
+      (e) => {
+        if (gen !== reasonsGen.current) return;
+        // Redemandées à la prochaine lecture, même sans changement.
+        explained.current = null;
+        setReasons({});
+        setOpenError(errorMessage(e));
+      },
+    );
+  }, [sessionId, cwd, changes, turn]);
 
   const [threads, setThreads] = useState<ReviewThread[]>([]);
   /** `anchor` : texte des lignes commentées, tel qu'affiché. */
@@ -376,6 +400,11 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             binaryHelp={t(f.externalDiff ? "changes.binaryExternalHelp" : "changes.binaryHelp")}
             ctx={ctx}
             placeOf={(th, rows) => placeThread(th, rows, turn === null)}
+            notesOf={(rows) => {
+              const placed = placeReasons(rows, reasons[f.path] ?? []);
+              const show = (place: { line: number; uuid: string | null }) => void showPassage({ sessionId, ...place }).catch((e) => setOpenError(errorMessage(e)));
+              return new Map([...placed].map(([row, block]) => [row, <ChangesWhy reasons={block.reasons} onShow={show} />]));
+            }}
           />
         )}
       />

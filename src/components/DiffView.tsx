@@ -350,8 +350,21 @@ interface LineSlots {
   after: (line: number | null) => ReactNode;
   selected: (line: number | null) => boolean;
   gutter: (line: number | null) => ReactNode;
+  /** Note d'un bloc : dans son en-tête `@@`, ou au-dessus de la ligne. */
+  notes?: ReadonlyMap<DiffRow, ReactNode>;
 }
 const NO_SLOTS: LineSlots = { after: () => null, selected: () => false, gutter: () => null };
+
+/** En-tête d'un bloc (`row`), ou note seule au-dessus d'une ligne. */
+function HunkRow({ row, note, columns }: { row?: DiffRow; note: ReactNode; columns: number }) {
+  return (
+    <tr className="review-hunk">
+      <td colSpan={columns}>
+        {row?.text} {note}
+      </td>
+    </tr>
+  );
+}
 
 /** Diff d'un fichier. `rows` : ses lignes lues ; `binaryHelp` : texte affiché pour un binaire. */
 export function FileDiff({ file, rows, mode, binaryHelp, slots = NO_SLOTS }: { file: VcsFileDiff; rows: DiffRow[]; mode: Mode; binaryHelp: string; slots?: LineSlots }) {
@@ -370,7 +383,7 @@ function RowText({ row }: { row: DiffRow }) {
   );
 }
 
-function UnifiedDiff({ rows, after, selected, gutter }: LineSlots & { rows: DiffRow[] }) {
+function UnifiedDiff({ rows, after, selected, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
   return (
     <table className="review-table unified">
       <colgroup>
@@ -380,15 +393,12 @@ function UnifiedDiff({ rows, after, selected, gutter }: LineSlots & { rows: Diff
       </colgroup>
       <tbody>
         {rows.map((r, i) => {
-          if (r.kind === "hunk")
-            return (
-              <tr key={i} className="review-hunk">
-                <td colSpan={3}>{r.text}</td>
-              </tr>
-            );
+          const note = notes?.get(r);
+          if (r.kind === "hunk") return <HunkRow key={i} row={r} note={note} columns={3} />;
           const extra = after(r.new);
           return (
             <Fragment key={i}>
+              {note && <HunkRow note={note} columns={3} />}
               <tr className={"review-row " + r.kind + (selected(r.new) ? " selected" : "")}>
                 <td className="review-ln">{r.old ?? ""}</td>
                 <td className="review-ln review-ln-new">
@@ -413,7 +423,7 @@ function UnifiedDiff({ rows, after, selected, gutter }: LineSlots & { rows: Diff
   );
 }
 
-function SplitDiff({ rows, after, selected, gutter }: LineSlots & { rows: DiffRow[] }) {
+function SplitDiff({ rows, after, selected, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
   const split = useMemo(() => toSplit(rows), [rows]);
   return (
     <table className="review-table split">
@@ -425,16 +435,13 @@ function SplitDiff({ rows, after, selected, gutter }: LineSlots & { rows: DiffRo
       </colgroup>
       <tbody>
         {split.map((s, i) => {
-          if (s.hunk)
-            return (
-              <tr key={i} className="review-hunk">
-                <td colSpan={4}>{s.hunk.text}</td>
-              </tr>
-            );
+          if (s.hunk) return <HunkRow key={i} row={s.hunk} note={notes?.get(s.hunk)} columns={4} />;
+          const note = (s.left && notes?.get(s.left)) ?? (s.right && notes?.get(s.right));
           const right = s.right?.new ?? null;
           const extra = after(right);
           return (
             <Fragment key={i}>
+              {note && <HunkRow note={note} columns={4} />}
               <tr className={"review-row" + (selected(right) ? " selected" : "")}>
                 <td className={"review-ln" + (s.left ? "" : " empty")}>{s.left?.old ?? ""}</td>
                 <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left && <RowText row={s.left} />}</td>

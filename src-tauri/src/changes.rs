@@ -13,6 +13,7 @@
 
 use crate::changes_read::{fingerprint, Marks};
 use crate::changes_triage::{self as triage, Facts, Fold};
+use crate::changes_why::{self as why, Asked, Block, Piece, Story};
 use crate::fsutil::path_key;
 use crate::jsonl::{str_at, Lines};
 use crate::sessions::{classify_user, clean_prompt, content_text, file_stamp, UserKind};
@@ -187,6 +188,11 @@ fn unchanged(before: &Side, after: &Side, same_head: bool) -> bool {
 
 /// Fichiers qui diffèrent entre la photo `start` et la photo `end` (`None` : l'état actuel).
 fn compare(app_dir: &Path, session_id: &str, start: &Photo, end: Option<&Photo>) -> Result<Vec<Delta>, String> {
+    compare_only(app_dir, session_id, start, end, |_| true)
+}
+
+/// [`compare`], pour les seuls fichiers `wanted` (chemins relatifs au dépôt).
+fn compare_only(app_dir: &Path, session_id: &str, start: &Photo, end: Option<&Photo>, wanted: impl Fn(&str) -> bool) -> Result<Vec<Delta>, String> {
     let repo = &start.repo;
     if !repo.join(".git").exists() {
         return Err(ui_err("changes.repoGone", json!({ "path": repo })));
@@ -221,7 +227,7 @@ fn compare(app_dir: &Path, session_id: &str, start: &Photo, end: Option<&Photo>)
         (Some(a), Some(b)) if !live => a.content == b.content && (matches!(a.content, Content::Kept(_)) || a.stamp == b.stamp),
         _ => false,
     };
-    paths.retain(|p| !p.ends_with('/') && !same_entry(p));
+    paths.retain(|p| !p.ends_with('/') && wanted(p) && !same_entry(p));
 
     // Fichiers à lire dans git, pour chaque côté.
     let missing = |photo: &Photo| -> Vec<String> { paths.iter().filter(|p| photo.head.is_some() && !photo.files.contains_key(*p)).cloned().collect() };
@@ -307,6 +313,16 @@ impl Delta {
         (std::str::from_utf8(a).is_ok() && std::str::from_utf8(b).is_ok()) || ink(a) == ink(b)
     }
 
+    /// Les deux contenus, ou `None` si l'un d'eux est inconnu.
+    fn texts(&self) -> Option<[String; 2]> {
+        let text = |side: &Side| match side {
+            Side::Absent => Some(String::new()),
+            Side::Opaque { .. } => None,
+            Side::Text { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
+        };
+        Some([text(&self.before)?, text(&self.after)?])
+    }
+
     /// Début du contenu, pour [`triage::triage`].
     fn head(&self) -> String {
         match (&self.after, &self.before) {
@@ -323,13 +339,7 @@ impl Delta {
             _ => Status::Modified,
         };
         let mut out = FileDiff { path: shown, status, binary: false, diff: None, view: None, ws_only: false, external_diff: false };
-        // `None` : contenu inconnu.
-        let text = |side: &Side| match side {
-            Side::Absent => Some(String::new()),
-            Side::Opaque { .. } => None,
-            Side::Text { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
-        };
-        let (Some(old), Some(new)) = (text(&self.before), text(&self.after)) else {
+        let Some([old, new]) = self.texts() else {
             out.binary = true;
             return out;
         };
@@ -360,6 +370,13 @@ impl Delta {
 /// Temps du tour `i` : jusqu'au début du suivant.
 fn span(turns: &[Turn], i: usize) -> Range<u64> {
     turns[i].started_at..turns.get(i + 1).map_or(u64::MAX, |t| t.started_at)
+}
+
+/// Temps où chercher la demande du tour `i`.
+fn prompt_span(turns: &[Turn], i: usize) -> Range<u64> {
+    let during = span(turns, i);
+    let margin = if i == 0 { FIRST_PROMPT_MARGIN_MS } else { 0 };
+    during.start.saturating_sub(margin)..during.end
 }
 
 /// Photos de début et de fin du tour `i` (fin `None` : l'état actuel).
@@ -538,6 +555,60 @@ fn p4_open_external(app_dir: &Path, repo: &Repo, session_id: &str, file: &str, t
     external::open_in(tool, repo, project_dir, &sides_dir(session_id, None, &local), file, before.as_deref())
 }
 
+/// Raisons des changements de [`files`], par chemin affiché (voir changes_why.rs). Un bloc sans appel
+/// d'outil d'édition a la demande du dernier tour qui l'a modifié, d'après les photos.
+pub fn reasons(app_dir: &Path, session_id: &str, transcript: &Path, turn: Option<u64>) -> Result<HashMap<String, Vec<Block>>, String> {
+    let mut found = find(app_dir, session_id, turn)?;
+    let deltas = std::mem::take(&mut found.deltas);
+    let story = Story::read(transcript, found.during.clone());
+    // Par chemin complet.
+    let mut asked: HashMap<String, (String, Asked)> = HashMap::new();
+    for (repo, delta) in deltas {
+        let (disk, shown) = (repo.join(&delta.path), found.shown(&repo, &delta.path));
+        let Some([old, new]) = delta.texts() else { continue };
+        let diff = delta.into_diff(shown.clone(), false, &[]).diff.unwrap_or_default();
+        asked.insert(path_key(&disk.to_string_lossy()), (shown, Asked::new(&story, &disk, &old, &new, &diff)));
+    }
+    let turns = turn_photo::turns(app_dir, session_id);
+    for i in (0..turns.len()).rev().filter(|i| turn.is_none_or(|id| turns[*i].started_at == id)) {
+        if !asked.values().any(|(_, a)| a.is_open()) {
+            break;
+        }
+        let request = story.request_in(&prompt_span(&turns, i));
+        if turn.is_some() {
+            asked.values_mut().for_each(|(_, a)| a.fill(None, request.as_ref()));
+            break;
+        }
+        // Tour aux changements inconnus : il ne dit rien.
+        let Ok((start, end)) = bounds(&turns, i) else { continue };
+        let key = |path: &str| path_key(&start.repo.join(path).to_string_lossy());
+        let open = |path: &str| asked.get(&key(path)).is_some_and(|(_, a)| a.is_open());
+        for delta in compare_only(app_dir, session_id, start, end, open).unwrap_or_default() {
+            if let (Some([old, new]), Some((_, a))) = (delta.texts(), asked.get_mut(&key(&delta.path))) {
+                a.fill(Some(&Piece::new(&old, &new)), request.as_ref());
+            }
+        }
+    }
+    Ok(with_blocks(asked.into_values()))
+}
+
+fn with_blocks(asked: impl Iterator<Item = (String, Asked)>) -> HashMap<String, Vec<Block>> {
+    asked.map(|(shown, a)| (shown, a.blocks())).filter(|(_, blocks)| !blocks.is_empty()).collect()
+}
+
+/// [`reasons`] en Perforce : sans photos, le tour d'un changement fait par le shell est inconnu.
+fn p4_reasons(app_dir: &Path, repo: &Repo, session_id: &str, transcript: &Path) -> Result<HashMap<String, Vec<Block>>, String> {
+    let story = Story::read(transcript, 0..u64::MAX);
+    let ask = |ChangedFile { file, .. }: ChangedFile| {
+        let (disk, diff) = (repo.root.join(&file.path), file.diff?);
+        let new = if file.status == Status::Deleted { String::new() } else { String::from_utf8_lossy(&std::fs::read(&disk).ok()?).into_owned() };
+        let old = why::old_text(&new, &diff);
+        Some((file.path, Asked::new(&story, &disk, &old, &new, &diff)))
+    };
+    let files = p4_files(app_dir, repo, session_id, Some(transcript), false, &[], &[])?.files;
+    Ok(with_blocks(files.into_iter().filter_map(ask)))
+}
+
 /// Ce que la liste des tours lit dans le `.jsonl`, avec l'heure de chaque élément.
 #[derive(Default)]
 struct Dialogue {
@@ -644,10 +715,7 @@ pub fn turns(app_dir: &Path, session_id: &str, transcript: Option<&Path>) -> Vec
     let edits = Edits::new();
     let info = |i: usize| {
         let turn = &turns[i];
-        let mut during = span(&turns, i);
-        if i == 0 {
-            during.start = during.start.saturating_sub(FIRST_PROMPT_MARGIN_MS);
-        }
+        let during = prompt_span(&turns, i);
         let prompt = prompts.iter().find(|(at, _)| during.contains(at));
         // Le tour suivant commence, pour l'app, à la fin de celui-ci.
         let next = turns.get(i + 1).map(|t| t.started_at);
@@ -694,6 +762,17 @@ pub mod commands {
         match p4_repo(&app, &path) {
             Some(repo) => p4_files(app_dir, &repo, &session_id, transcript.as_deref(), ignore_ws, &full, &tools),
             None => files(app_dir, &session_id, transcript.as_deref(), turn, ignore_ws, &full, &tools),
+        }
+    }
+
+    /// Voir [`reasons`]. À part de `changes_files`, pour ne pas retarder le diff.
+    #[tauri::command(async)]
+    pub fn changes_reasons(app: AppHandle, session_id: String, path: String, turn: Option<u64>) -> Result<HashMap<String, Vec<Block>>, String> {
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        let Some(transcript) = transcript(&app, &session_id) else { return Ok(HashMap::new()) };
+        match p4_repo(&app, &path) {
+            Some(repo) => p4_reasons(app_dir, &repo, &session_id, &transcript),
+            None => reasons(app_dir, &session_id, &transcript, turn),
         }
     }
 
@@ -823,6 +902,59 @@ mod tests {
         assert_eq!(origins(Some(20_000)), [of("a.ts", Origin::Uncertain)]);
         let json = serde_json::to_value(&f.files(Some(20_000))[0]).unwrap();
         assert_eq!((json["path"].as_str(), json["origin"].as_str(), json["status"].as_str()), (Some("a.ts"), Some("uncertain"), Some("modified")));
+    }
+
+    fn said_line(text: &str, s: u32) -> String {
+        json!({"type": "assistant", "timestamp": format!("1970-01-01T00:00:{s:02}.000Z"), "message": {"content": [{"type": "text", "text": text}]}}).to_string() + "\n"
+    }
+
+    fn replace_line(path: &Path, old: &str, new: &str, s: u32) -> String {
+        let input = json!({"file_path": path, "old_string": old, "new_string": new});
+        json!({"type": "assistant", "timestamp": format!("1970-01-01T00:00:{s:02}.000Z"), "message": {"content": [{"type": "tool_use", "id": format!("t{s}"), "name": "Edit", "input": input}]}}).to_string() + "\n"
+    }
+
+    /// `fichier: demande / texte de l'agent | …` de chaque bloc.
+    fn whys(f: &Fixture, turn: Option<u64>) -> Vec<String> {
+        let mut all: Vec<_> = reasons(f.app.path(), ID, &f.transcript(), turn).unwrap().into_iter().collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        let of = |r: &why::Reason| format!("{} / {}", r.request.as_ref().map_or("-", |q| &q.text), r.said.as_deref().unwrap_or("-"));
+        all.iter().flat_map(|(path, blocks)| blocks.iter().map(move |b| format!("{path}: {}", b.reasons.iter().map(of).collect::<Vec<_>>().join(" | ")))).collect()
+    }
+
+    #[test]
+    fn why_from_calls_then_from_the_turn() {
+        let f = Fixture::new();
+        let (a, sep) = (f.repo().join("a.ts"), "x\n".repeat(10));
+        let text = |first: &str, last: &str| format!("{first}\n{sep}{last}\n");
+        f.write("a.ts", &text("premier", "dernier"));
+        f.commit();
+        let lines = [
+            user_line("Change le début", 11),
+            said_line("Je renomme.", 12),
+            replace_line(&a, "premier", "première version", 13),
+            user_line("Change la fin", 21),
+            said_line("Par le shell.", 22),
+            user_line("Encore le début", 31),
+            replace_line(&a, "première version", "seconde version", 32),
+            user_line("[Review] Un reviewer a relu ton travail", 41),
+        ];
+        fs::write(f.transcript(), lines.concat()).unwrap();
+        f.turn(10_000, || f.write("a.ts", &text("première version", "dernier")));
+        f.turn(20_000, || f.write("a.ts", &text("première version", "par le shell")));
+        f.turn(30_000, || f.write("a.ts", &text("seconde version", "par le shell")));
+        // Tour ouvert par l'app, puis modification entre deux tours : aucune raison à montrer.
+        f.turn(40_000, || f.write("b.ts", "écrit pendant la review\n"));
+        f.write("c.ts", "écrit par l'utilisateur\n");
+        // Le shell n'a que la demande de son tour ; le bloc modifié deux fois a ses deux appels.
+        assert_eq!(whys(&f, None), ["a.ts: Encore le début / - | Change le début / Je renomme.", "a.ts: Change la fin / -"]);
+        assert_eq!(whys(&f, Some(10_000)), ["a.ts: Change le début / Je renomme."]);
+        assert_eq!(whys(&f, Some(20_000)), ["a.ts: Change la fin / -"]);
+        assert!(whys(&f, Some(40_000)).is_empty());
+        let json = serde_json::to_value(reasons(f.app.path(), ID, &f.transcript(), Some(10_000)).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            json!({"a.ts": [{"old": [1, 1], "new": [1, 1], "reasons": [{"request": {"text": "Change le début", "handoff": false}, "said": "Je renomme.", "subagent": false, "place": {"line": 1, "uuid": null}}]}]})
+        );
     }
 
     #[test]

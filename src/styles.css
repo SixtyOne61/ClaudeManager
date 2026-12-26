@@ -1105,6 +1105,14 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .changes-stale { flex: none; color: #d29922; }
 /* De quoi amener le dernier fichier en haut : c'est là que la touche L cherche le fichier affiché. */
 .review-diff.guided::after { content: ""; display: block; height: calc(100vh - 110px); }
+/* Raison d'un bloc (src/components/ChangesWhy.tsx). */
+.changes-why-toggle { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; font-family: system-ui, sans-serif; font-size: 11.5px; color: var(--text-muted); }
+.changes-why-toggle:hover, .changes-why-toggle[aria-expanded="true"] { color: var(--accent); }
+.changes-why { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0 4px; font-family: system-ui, sans-serif; font-size: 12.5px; color: var(--text); white-space: normal; }
+.changes-why-reason { box-sizing: border-box; width: 100%; max-width: 900px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); }
+.changes-why-reason .review-msg { max-height: 260px; overflow: auto; }
+.changes-why-request { white-space: pre-wrap; overflow-wrap: anywhere; }
+.changes-why-show { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px 8px; }
 .changes-loading { display: flex; align-items: center; gap: 8px; }
 .review-binary { padding: 10px 12px; font-size: 12px; color: var(--text-muted); }
 .review-table { width: 100%; border-collapse: collapse; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; table-layout: fixed; }

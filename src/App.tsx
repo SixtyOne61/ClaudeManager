@@ -65,7 +65,7 @@ import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { startThreadSender } from "./changeThreads";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, opensDiffWindow, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
-import { openChangesWindow, useHasChanges } from "./changes";
+import { onShowPassage, openChangesWindow, useHasChanges, type Passage } from "./changes";
 import { openReviewWindow } from "./modules/review/window";
 import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
@@ -448,6 +448,11 @@ export default function App() {
     const off = listen<string>(EVT_REVIEW_RESUME, (e) => void resumeReview(e.payload).catch(showError));
     return () => void off.then((f) => f());
   }, []);
+  // Passage de la conversation demandé depuis la fenêtre des Changements.
+  useEffect(() => {
+    const show = stable.get<(p: Passage) => void>("showPassage");
+    return onShowPassage((p) => show(p));
+  }, [stable]);
   // Commentaires des Changements : envoyés d'ici, pour survivre à la fermeture de leur fenêtre.
   useEffect(startThreadSender, []);
   // Review approuvée (poussée ou soumise) : archivage du reviewer.
@@ -1465,6 +1470,18 @@ export default function App() {
     const focus = { projectKey: s.projectKey, sessionId: s.sessionId, archived, line: hit?.line ?? null, uuid: hit?.uuid ?? null };
     dispatch({ type: "reveal", focus, inTab, owner: inTab ? ownerOf(s.sessionId) : null });
   };
+
+  /** Montre un passage d'une conversation, dont l'onglet s'ouvre au besoin. Archivée : sa place dans les archives. */
+  stable.fn("showPassage", ({ sessionId, line, uuid }: Passage) => {
+    const inTab = terminals.some((x) => x.sessionId === sessionId);
+    const archive = config.archives.find((a) => a.sessionId === sessionId);
+    const found = findSession(sessionId);
+    const projectKey = archive?.projectKey ?? found?.p.key ?? launches.get(sessionId)?.session.projectKey;
+    if (!projectKey) return toast(t("app.conversationMissing"), true);
+    dispatch({ type: "reveal", focus: { projectKey, sessionId, archived: !!archive, line, uuid }, inTab, owner: inTab ? ownerOf(sessionId) : null });
+    // L'onglet qui s'ouvre garde le passage à montrer.
+    if (!inTab && !archive && found) void openInTerminal(found.s, found.p.path);
+  });
 
   const openGlobalSearch = () => dispatch({ type: "openSearch" });
   const openSettings = () => setDialog({ kind: "settings" });

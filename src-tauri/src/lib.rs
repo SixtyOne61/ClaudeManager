@@ -17,6 +17,7 @@ mod changes;
 mod changes_read;
 mod changes_threads;
 mod changes_triage;
+mod changes_why;
 mod chantier;
 mod chantier_convention;
 mod chantier_queue;
@@ -1507,6 +1508,7 @@ pub fn run() {
             worktrees::commands::worktree_offer,
             changes::commands::changes_files,
             changes::commands::changes_turns,
+            changes::commands::changes_reasons,
             changes::commands::changes_open_external_diff,
             changes::commands::changes_add_to_changelist,
             changes_read::commands::changes_set_read,

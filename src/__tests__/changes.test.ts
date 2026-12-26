@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ChangedFile, ChangesTurn } from "../api";
-import { byOrigin, changedTurns, nextUnread, placeTurns, readState, turnLabel, turnLineText } from "../changes";
+import type { ChangeBlock, ChangedFile, Changes, ChangesTurn } from "../api";
+import { byOrigin, changedTurns, nextUnread, placeReasons, placeTurns, readState, sameDiffs, turnLabel, turnLineText } from "../changes";
 import { groupEntries, type ConversationEntry } from "../conversation";
+import { parseUnified } from "../diff";
 import { setLanguage } from "../i18n";
 import { EN } from "../i18n/en";
 
@@ -69,6 +70,37 @@ describe("fichiers lus", () => {
     expect(next("a", [])).toBe("b");
     expect(next("a", ["b"])).toBe("c");
     expect(next("c", [])).toBeUndefined();
+  });
+});
+
+describe("raisons", () => {
+  const block = (old: ChangeBlock["old"], added: ChangeBlock["new"]): ChangeBlock => ({ old, new: added, reasons: [] });
+  const placed = (diff: string, blocks: ChangeBlock[]) => {
+    const rows = parseUnified(diff);
+    return [...placeReasons(rows, blocks)].map(([row, b]) => [row.text, blocks.indexOf(b)]);
+  };
+  const [first, last] = [block([2, 2], [2, 2]), block([9, 9], null)];
+
+  it("dans l'en-tête du bloc", () => {
+    const diff = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -8,2 +8,1 @@\n h\n-i\n";
+    expect(placed(diff, [first, last])).toEqual([["@@ -1,3 +1,3 @@", 0], ["@@ -8,2 +8,1 @@", 1]]);
+  });
+
+  it("au-dessus du changement dans un fichier entier", () => {
+    const diff = "@@ -1,9 +1,8 @@\n a\n-b\n+B\n c\n d\n e\n f\n g\n h\n-i\n";
+    expect(placed(diff, [first, last])).toEqual([["@@ -1,9 +1,8 @@", 0], ["i", 1]]);
+  });
+
+  it("pas de raison pour un bloc masqué", () => {
+    expect(placed("@@ -8,2 +8,1 @@\n h\n-i\n", [first, last])).toEqual([["@@ -8,2 +8,1 @@", 1]]);
+  });
+
+  it("relues seulement si les changements ont bougé", () => {
+    const changes = (diff: string, view?: string) => ({ root: "/r", gone: [], files: [{ path: "a", diff, view }] }) as unknown as Changes;
+    expect(sameDiffs(changes("x"), changes("x", "y"))).toBe(true);
+    expect(sameDiffs(changes("x"), changes("z"))).toBe(false);
+    expect(sameDiffs(null, changes("x"))).toBe(false);
+    expect(sameDiffs(null, null)).toBe(true);
   });
 });
 

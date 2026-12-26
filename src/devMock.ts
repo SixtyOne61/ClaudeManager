@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { ERR_ACTIVE, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
+import { ERR_ACTIVE, type ChangeBlock, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { SkillFile } from "./skillFiles";
@@ -983,6 +983,22 @@ function fakeChanges(a: Record<string, unknown>) {
   return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? ofTurn : all, gone: a.turn || /p4$/i.test(String(a.path)) ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
 }
 
+/** Deux appels pour un bloc, un sous-agent, et un changement par le shell (demande seule). */
+const fakeReasons: Record<string, ChangeBlock[]> = {
+  "src/menu.ts": [
+    {
+      old: [2, 2],
+      new: [2, 3],
+      reasons: [
+        { request: { text: "Redessine aussi le menu", handoff: false }, said: "J'appelle `redraw()` après la fermeture.", subagent: false, place: { line: 6, uuid: null } },
+        { request: { text: "Corrige le menu, il reste ouvert quand on clique à côté", handoff: false }, said: null, subagent: false, place: { line: 0, uuid: null } },
+      ],
+    },
+  ],
+  "src/nouveau.ts": [{ old: null, new: [1, 1], reasons: [{ request: { text: "Corrige le menu", handoff: false }, said: "Je crée le module.", subagent: true, place: { line: 4, uuid: null } }] }],
+  "package-lock.json": [{ old: [1, 1], new: [1, 1], reasons: [{ request: { text: "Mets à jour les dépendances", handoff: false }, said: null, subagent: false, place: { line: 9, uuid: null } }] }],
+};
+
 /** Fils de commentaire (src/changeThreads.ts) : gardés en mémoire, réponse fictive. */
 const fakeThreads = new Map<string, ReviewThread[]>();
 
@@ -1658,6 +1674,7 @@ export function installDevMock() {
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));
     if (cmd === "changes_files") return fakeChanges(a);
+    if (cmd === "changes_reasons") return fakeReasons;
     if (cmd === "changes_set_read") {
       const marks = fakeRead.get(String(a.sessionId)) ?? new Map<string, string | null>();
       fakeRead.set(String(a.sessionId), marks.set(String(a.file), a.fingerprint as string | null));

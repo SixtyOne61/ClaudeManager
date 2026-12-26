@@ -226,6 +226,26 @@ export interface Changes {
   gone: string[];
 }
 
+/** Raison d'un changement, retrouvée dans la conversation (voir src-tauri/src/changes_why.rs). */
+export interface ChangeReason {
+  /** Demande de l'utilisateur, ou résumé de passation (`handoff`). null : tour ouvert par l'app ou par une autre conversation. */
+  request: { text: string; handoff: boolean } | null;
+  /** Dernier texte de Claude avant la modification. null : aucun, ou modification par le shell. */
+  said: string | null;
+  /** `said` vient d'un sous-agent. */
+  subagent: boolean;
+  /** Passage de la conversation (null : inconnu). */
+  place: { line: number; uuid: string | null } | null;
+}
+
+/** Bloc d'un diff qui a une raison. Première et dernière lignes retirées de l'ancien fichier, et ajoutées au nouveau. */
+export interface ChangeBlock {
+  old: [number, number] | null;
+  new: [number, number] | null;
+  /** La plus récente d'abord, jamais vide. */
+  reasons: ChangeReason[];
+}
+
 export interface ChangesStats {
   files: number;
   added: number;
@@ -1000,6 +1020,8 @@ export const api = {
   /** Changements d'une conversation : en entier (`turn` null) ou pendant un tour (git seulement). `path` : son dossier. */
   changesFiles: (sessionId: string, path: string, turn: number | null, ignoreWs: boolean, full: string[]) =>
     invoke<Changes>("changes_files", { sessionId, path, turn, ignoreWs, full }),
+  /** Raisons des mêmes changements, par chemin de fichier. */
+  changesReasons: (sessionId: string, path: string, turn: number | null) => invoke<Record<string, ChangeBlock[]>>("changes_reasons", { sessionId, path, turn }),
   /** Tours connus de la conversation, dans l'ordre. */
   changesTurns: (sessionId: string) => invoke<ChangesTurn[]>("changes_turns", { sessionId }),
   /** Comme `vcsOpenExternalDiff`, entre les deux versions qu'affichent les Changements. */

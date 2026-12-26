@@ -7,7 +7,7 @@ use super::exchange::quote;
 use crate::conversation::Entry;
 
 /// Longueur maximale d'un message (en caractères) ; au-delà, il est coupé avec « … ».
-const MAX_MESSAGE_CHARS: usize = 1_500;
+pub const MAX_MESSAGE_CHARS: usize = 1_500;
 /// Longueur maximale du résumé de passation d'une suite de hand-off.
 const MAX_HANDOFF_CHARS: usize = 3_000;
 /// Longueur maximale de l'ensemble des messages.
@@ -38,7 +38,7 @@ fn typed_by_app(text: &str) -> bool {
     text.starts_with("[Review") || text.starts_with(crate::skills::MARKER)
 }
 
-fn cut(text: &str, max: usize) -> String {
+pub fn cut(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_string();
@@ -51,17 +51,22 @@ fn cut(text: &str, max: usize) -> String {
 /// message de l'utilisateur (commande `/…`, message tapé par l'app, vide).
 fn part_of(e: &Entry) -> Option<(u32, Part)> {
     let Entry::User { text, command: false, line, .. } = e else { return None };
+    Some((*line, part_in(text)?))
+}
+
+/// Ce que l'utilisateur demande dans un message (hors commande `/…`) : `None` s'il est tapé par
+/// l'app, ou vide.
+pub fn part_in(text: &str) -> Option<Part> {
     let text = text.trim();
     if text.is_empty() || typed_by_app(text) {
         return None;
     }
     // Commentaire des Changements : la demande de l'utilisateur, sans ce que l'app y ajoute.
     let text = crate::changes_threads::user_part(text).unwrap_or(text);
-    let part = match crate::handoff::summary_in_first_message(text) {
+    Some(match crate::handoff::summary_in_first_message(text) {
         Some(summary) => Part::Handoff(cut(summary, MAX_HANDOFF_CHARS)),
         None => Part::Message(cut(text, MAX_MESSAGE_CHARS)),
-    };
-    Some((*line, part))
+    })
 }
 
 /// Demande de l'utilisateur dans la conversation de l'auteur, dans l'ordre : ses messages,

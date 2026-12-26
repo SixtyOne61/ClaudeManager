@@ -42,6 +42,18 @@ fn whole(path: &str, content: &str, add: bool) -> String {
 /// Temps au plus pour comparer deux contenus ; au-delà, le diff est moins fin mais juste.
 const DIFF_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Numéros (à partir de 0) des lignes retirées de `old` et des lignes ajoutées dans `new`.
+pub fn changed_lines(old: &str, new: &str) -> (Vec<usize>, Vec<usize>) {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &old, &new, Some(std::time::Instant::now() + DIFF_DEADLINE));
+    let changed = ops.iter().filter(|op| !matches!(op, similar::DiffOp::Equal { .. }));
+    changed.fold(Default::default(), |(mut removed, mut added): (Vec<usize>, Vec<usize>), op| {
+        removed.extend(op.old_range());
+        added.extend(op.new_range());
+        (removed, added)
+    })
+}
+
 /// Diff unifié entre deux contenus (3 lignes de contexte), pour ce que le gestionnaire de versions
 /// ne sait pas comparer. `ignore_ws` : lignes qui ne diffèrent que par des blancs vues comme égales,
 /// et blocs qui n'ajoutent ou ne retirent que des lignes vides omis (comme git).
