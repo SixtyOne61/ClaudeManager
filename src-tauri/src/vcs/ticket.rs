@@ -189,6 +189,11 @@ impl Base {
         self.files.iter().any(|f| f.change == change)
     }
 
+    /// Le fichier `local` était-il déjà ouvert au lancement du ticket ?
+    pub fn knows(&self, local: &str) -> bool {
+        self.file(local).is_some()
+    }
+
     /// Copie du contenu de départ d'un fichier déjà ouvert au lancement.
     pub fn copy_of(&self, local: &str) -> Option<PathBuf> {
         self.file(local)?.copy.as_ref().map(|c| self.dir.join(c))

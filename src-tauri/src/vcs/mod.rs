@@ -197,6 +197,8 @@ pub enum Scope {
     /// En p4, seulement le travail d'un ticket du Chantier, depuis sa photo de départ.
     /// `edited` : fichiers modifiés par sa conversation. Sans effet en git.
     Ticket { base: ticket::Base, edited: Vec<String> },
+    /// En p4, les Changements d'une conversation (voir [`p4::conversation_files`]). Sans effet en git.
+    Conversation { base: Option<ticket::Base>, edited: Vec<String> },
 }
 
 /// Fichiers de la changelist cible et leur diff. `change` : changelist p4 (ignorée en git).
@@ -210,6 +212,7 @@ fn files_with(repo: &Repo, change: Option<&str>, scope: &Scope, ignore_ws: bool)
         Kind::Git => git::files(&repo.root, ignore_ws),
         Kind::P4 => match scope {
             Scope::Ticket { base, edited } => p4::ticket_files(repo, change.unwrap_or("default"), base, edited, ignore_ws),
+            Scope::Conversation { base, edited } => p4::conversation_files(repo, change, base.as_ref(), edited, ignore_ws),
             _ => p4::files(repo, change.unwrap_or("default"), ignore_ws),
         },
         Kind::None => Ok(Vec::new()),

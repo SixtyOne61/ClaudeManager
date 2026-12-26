@@ -2,16 +2,49 @@
 //! commandes tournent dans le dossier du projet, pour que `P4CONFIG` y soit pris en compte, et
 //! en sortie JSON (`-Mj -ztag`) : un objet par ligne, les erreurs ayant un champ `severity`.
 
-use super::{base_name, diff, failed, relative, run, Changelist, FileDiff, Kind, LooseFile, Repo, Status};
+use super::{base_name, diff, failed, relative, Changelist, FileDiff, Kind, LooseFile, Output, Repo, Status};
 use crate::ui_error::ui_err;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 type Record = Map<String, Value>;
 
 /// Gravité p4 à partir de laquelle un enregistrement est une erreur (`E_FAILED`).
 const SEVERITY_ERROR: u64 = 3;
+
+fn run(program: &str, args: &[&str], dir: &Path, stdin: Option<&str>) -> Result<Output, String> {
+    #[cfg(test)]
+    if let Some(out) = fake::answer(args, stdin) {
+        return Ok(out);
+    }
+    super::run(program, args, dir, stdin)
+}
+
+/// Faux serveur des tests : une fonction répond à la place de `p4`, dans le fil du test.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::Output;
+    use std::cell::RefCell;
+
+    /// Arguments sans `-Mj -ztag`, joints par des espaces, et stdin → sortie standard.
+    type Server = Box<dyn Fn(&str, &str) -> String>;
+    thread_local!(static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) });
+
+    pub fn serve(f: impl Fn(&str, &str) -> String + 'static) {
+        SERVER.with(|s| *s.borrow_mut() = Some(Box::new(f)));
+    }
+
+    pub(super) fn answer(args: &[&str], stdin: Option<&str>) -> Option<Output> {
+        let args: Vec<&str> = args.iter().copied().filter(|a| !matches!(*a, "-Mj" | "-ztag")).collect();
+        SERVER.with(|s| s.borrow().as_ref().map(|f| f(&args.join(" "), stdin.unwrap_or("")))).map(|stdout| Output {
+            // Comme p4 : une erreur, même parmi d'autres enregistrements, donne un code non nul.
+            ok: !stdout.contains("\"severity\":3"),
+            stdout,
+            stderr: String::new(),
+        })
+    }
+}
 
 /// Lance `p4 -Mj -ztag <args>` et lit les enregistrements. Une erreur p4 devient une erreur
 /// avec son texte brut ; les avertissements (« fichier non ouvert »…) sont ignorés.
@@ -133,7 +166,7 @@ fn local_paths(repo: &Repo, depot: &[String]) -> Result<HashMap<String, String>,
 /// les lignes vides).
 pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     let opened = p4(&repo.root, &["opened", "-c", change], None)?;
-    Ok(diff_opened(repo, &opened, ignore_ws)?.into_iter().map(|(_, f)| f).collect())
+    Ok(diff_opened(repo, &opened, true, ignore_ws)?.into_iter().map(|(_, f)| f).collect())
 }
 
 /// Travail d'un seul ticket du Chantier : fichiers de `change`, et fichiers que sa conversation a
@@ -141,12 +174,67 @@ pub fn files(repo: &Repo, change: &str, ignore_ws: bool) -> Result<Vec<FileDiff>
 /// depuis la photo de départ `base`.
 pub fn ticket_files(repo: &Repo, change: &str, base: &super::ticket::Base, edited: &[String], ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
     let mut opened = p4(&repo.root, &["opened", "-c", change], None)?;
-    for r in opened_among(repo, edited).unwrap_or_default() {
+    add_missing(&mut opened, opened_among(repo, edited).unwrap_or_default());
+    Ok(diff_opened(repo, &opened, true, ignore_ws)?.into_iter().filter_map(|(local, f)| base.narrow(&local, f, ignore_ws)).collect())
+}
+
+/// Ajoute à `opened` les enregistrements de `more` qui n'y sont pas.
+fn add_missing(opened: &mut Vec<Record>, more: Vec<Record>) {
+    for r in more {
         if !opened.iter().any(|o| field(o, "depotFile") == field(&r, "depotFile")) {
             opened.push(r);
         }
     }
-    Ok(diff_opened(repo, &opened, ignore_ws)?.into_iter().filter_map(|(local, f)| base.narrow(&local, f, ignore_ws)).collect())
+}
+
+/// Changements d'une conversation : fichiers de sa changelist `change`, et fichiers que ses outils
+/// ont modifiés (`edited`), où qu'ils soient ouverts dans le workspace, ou pas ouverts du tout.
+/// `base` : ticket du Chantier, réduit à son travail comme [`ticket_files`]. Un fichier ouvert mais
+/// identique au dépôt n'est pas listé.
+pub fn conversation_files(repo: &Repo, change: Option<&str>, base: Option<&super::ticket::Base>, edited: &[String], ignore_ws: bool) -> Result<Vec<FileDiff>, String> {
+    let mut opened = match change {
+        None => Vec::new(),
+        Some(c) => match p4(&repo.root, &["opened", "-c", c], None) {
+            // Supprimée hors de l'app : il reste les fichiers modifiés par les outils.
+            Err(e) if super::changelist::change_gone(&raw_error(&e)) => Vec::new(),
+            r => r?,
+        },
+    };
+    let all: Vec<&str> = edited.iter().map(String::as_str).collect();
+    add_missing(&mut opened, among(repo, &["opened"], &all)?);
+    let same = identical(repo, &opened);
+    let (same, opened): (Vec<Record>, Vec<Record>) = opened.into_iter().partition(|r| same.contains(field(r, "depotFile")));
+    // Revenu à la version du dépôt : un changement seulement si le ticket est parti d'autre chose.
+    let mut found = diff_opened(repo, &opened, true, ignore_ws)?;
+    let reverted = if base.is_some() { diff_opened(repo, &same, true, ignore_ws)? } else { Vec::new() };
+    found.extend(reverted.into_iter().filter(|(local, _)| base.is_some_and(|b| b.knows(local))));
+
+    // Modifiés sans avoir été ouverts (serveur injoignable à ce moment-là, par exemple).
+    let known: HashSet<String> = opened_keys(repo, opened.iter().chain(&same))?;
+    let rest: Vec<&str> = all.into_iter().filter(|f| !known.contains(&crate::fsutil::path_key(f))).collect();
+    let loose = among(repo, &["reconcile", "-n"], &rest)?;
+    found.extend(diff_opened(repo, &loose, false, ignore_ws)?);
+
+    let mut out: Vec<FileDiff> = match base {
+        Some(b) => found.into_iter().filter_map(|(local, f)| b.narrow(&local, f, ignore_ws)).collect(),
+        None => found.into_iter().map(|(_, f)| f).collect(),
+    };
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// Chemins locaux comparables de fichiers ouverts.
+fn opened_keys<'a>(repo: &Repo, opened: impl Iterator<Item = &'a Record>) -> Result<HashSet<String>, String> {
+    let depot: Vec<String> = opened.map(|r| field(r, "depotFile").to_string()).collect();
+    Ok(local_paths(repo, &depot)?.values().map(|l| crate::fsutil::path_key(l)).collect())
+}
+
+/// Fichiers ouverts en modification mais identiques à la version du dépôt (chemins dépôt). p4 ne
+/// répond pas : aucun, ils restent listés.
+fn identical(repo: &Repo, opened: &[Record]) -> HashSet<String> {
+    let edited: Vec<&str> = opened.iter().filter(|r| status_of(field(r, "action")) == Status::Modified).map(|r| field(r, "depotFile")).collect();
+    let recs = among(repo, &["diff", "-sr"], &edited).unwrap_or_default();
+    recs.iter().map(|r| field(r, "depotFile").to_string()).collect()
 }
 
 /// Fichiers ouverts du workspace : `(chemin local, changelist)`. Erreur : texte brut du serveur.
@@ -157,8 +245,9 @@ pub fn opened_locals(repo: &Repo) -> Result<Vec<(String, String)>, String> {
     Ok(opened.iter().filter_map(|r| Some((locals.remove(field(r, "depotFile"))?, field(r, "change").to_string()))).collect())
 }
 
-/// Diff des fichiers ouverts `opened` (enregistrements de `p4 opened`), avec leur chemin local.
-fn diff_opened(repo: &Repo, opened: &[Record], ignore_ws: bool) -> Result<Vec<(String, FileDiff)>, String> {
+/// Diff des fichiers `opened` (enregistrements de `p4 opened`), avec leur chemin local. `is_open`
+/// faux : enregistrements de `p4 reconcile -n`, que `p4 diff` ne compare qu'avec `-f`.
+fn diff_opened(repo: &Repo, opened: &[Record], is_open: bool, ignore_ws: bool) -> Result<Vec<(String, FileDiff)>, String> {
     let depot: Vec<String> = opened.iter().map(|r| field(r, "depotFile").to_string()).collect();
     let locals = local_paths(repo, &depot)?;
 
@@ -186,7 +275,11 @@ fn diff_opened(repo: &Repo, opened: &[Record], ignore_ws: bool) -> Result<Vec<(S
     let edited: Vec<&str> = items.iter().filter(|i| i.status == Status::Modified && !i.binary && !i.local.is_empty()).map(|i| i.local.as_str()).collect();
     let mut chunks = HashMap::new();
     if !edited.is_empty() {
-        let args = ["-x", "-", "diff", if ignore_ws { "-duwl" } else { "-du" }];
+        let mut args = vec!["-x", "-", "diff"];
+        if !is_open {
+            args.push("-f");
+        }
+        args.push(if ignore_ws { "-duwl" } else { "-du" });
         chunks = split_diff(&p4_text(&repo.root, &args, Some(&edited.join("\n")))?);
     }
 
@@ -347,8 +440,28 @@ fn opened_among(repo: &Repo, files: &[String]) -> Option<Vec<Record>> {
     if inside.is_empty() {
         return None;
     }
-    let out = run("p4", &["-Mj", "-ztag", "-x", "-", "opened"], &repo.root, Some(&inside.join("\n"))).ok()?;
-    Some(split_records(&out.stdout).0)
+    among(repo, &["opened"], &inside).ok()
+}
+
+/// `p4 <args>` sur ces fichiers, donnés par stdin. Une erreur sur un fichier (hors du workspace…)
+/// n'empêche pas de lire les autres ; une erreur générale (session expirée…) est renvoyée.
+fn among(repo: &Repo, args: &[&str], files: &[&str]) -> Result<Vec<Record>, String> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut all = vec!["-Mj", "-ztag", "-x", "-"];
+    all.extend_from_slice(args);
+    let out = run("p4", &all, &repo.root, Some(&files.join("\n")))?;
+    let (recs, messages) = split_records(&out.stdout);
+    if recs.is_empty() {
+        if let Some((_, data)) = messages.iter().find(|(sev, data)| *sev >= SEVERITY_ERROR && !super::changelist::ignorable(data)) {
+            return Err(ui_err("vcs.commandFailed", json!({ "detail": data })));
+        }
+        if !out.ok && messages.is_empty() {
+            return Err(failed(&out));
+        }
+    }
+    Ok(recs)
 }
 
 /// Changelist numérotée la plus fréquente, sinon `default` s'il y en a.

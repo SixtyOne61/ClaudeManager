@@ -31,12 +31,17 @@ const READER_GRACE: Duration = Duration::from_millis(500);
 pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session_id: &str, file: &str, before: Option<&Path>) -> Result<(), String> {
     let tool = tool_for(tools, file).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
     crate::actions::validate_session_id(session_id)?;
-    let dir = conversation_dir(session_id);
+    open_in(tool, repo, project_dir, &conversation_dir(session_id), file, before)
+}
+
+/// Suite de [`open`] : outil choisi, version « avant » écrite dans `dir`.
+pub fn open_in(tool: &ExternalDiffTool, repo: &Repo, project_dir: &Path, dir: &Path, file: &str, before: Option<&Path>) -> Result<(), String> {
     let old = match before.map(std::fs::read) {
         Some(Ok(bytes)) => super::write_base(&dir.join(super::base_name(file, "ticket")), &bytes)?,
-        _ => super::base_file(repo, file, &dir)?,
+        _ => super::base_file(repo, file, dir)?,
     };
-    let new = file.split('/').filter(|s| !s.is_empty()).fold(repo.root.clone(), |p, s| p.join(s));
+    // Un fichier hors du projet a son chemin complet.
+    let new = repo.root.join(file.replace('/', std::path::MAIN_SEPARATOR_STR));
     open_files(tool, project_dir, &old, &new)
 }
 

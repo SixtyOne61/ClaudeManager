@@ -218,7 +218,7 @@ export default function App() {
 
   // Terminal intégré : conversations ouvertes (onglets).
   const [terminals, setTerminals] = useState<OpenTerminal[]>([]);
-  // « Changements » dans la palette : l'onglet affiché est-il sous git ?
+  // « Changements » dans la palette : l'onglet affiché est-il sous git ou Perforce ?
   const paletteChanges = useHasChanges(paletteOpen ? terminals.find((x) => x.sessionId === activeTerminal)?.cwd : null);
   /** Nouvelles conversations sans fichier, par identifiant (voir `PendingLaunch`). */
   const [launches, setLaunches] = useState<ReadonlyMap<string, PendingLaunch>>(() => new Map());

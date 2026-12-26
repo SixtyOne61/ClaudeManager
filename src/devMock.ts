@@ -932,6 +932,7 @@ function bumpContext(key: string) {
 }
 
 // ---- Changements (voir src/changes.ts) : `?changes=<id>&cwd=…&title=…` ------------------
+// Un dossier qui finit par « p4 » est en Perforce.
 function fakeChangesTurns() {
   const at = (minutes: number) => Date.now() - minutes * 60_000;
   return [
@@ -940,6 +941,8 @@ function fakeChangesTurns() {
     { id: 3, startedAt: at(20), endedAt: at(10), prompt: null, stats: null, error: "Ce tour n'a pas été photographié (fictif)." },
   ];
 }
+
+let fakeLoose = ["Source/Shell.cpp", "Content/Hero.uasset"].map((path) => ({ path, localPath: `C:/p4/${path}`, status: "modified" }));
 
 function fakeChanges(a: Record<string, unknown>) {
   if (a.turn === 3) throw new Error("Ce tour n'a pas été photographié (fictif).");
@@ -950,7 +953,7 @@ function fakeChanges(a: Record<string, unknown>) {
     file("package-lock.json", "modified", "uncertain", "--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-1\n+2\n"),
     file("logo.png", "added", "uncertain", undefined),
   ];
-  return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? files.slice(0, 2) : files, gone: a.turn ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
+  return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? files.slice(0, 2) : files, gone: a.turn || /p4$/i.test(String(a.path)) ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
 }
 
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
@@ -1592,9 +1595,14 @@ export function installDevMock() {
       return false;
     }
     if (cmd === "vcs_commit") return "abc1234";
-    if (cmd === "vcs_detect") return { kind: "git", root: String(a.path) };
+    if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns();
     if (cmd === "changes_files") return fakeChanges(a);
+    if (cmd === "vcs_out_of_changelist") return fakeLoose;
+    if (cmd === "changes_add_to_changelist") {
+      fakeLoose = fakeLoose.filter((f) => !(a.files as string[]).includes(f.localPath));
+      return null;
+    }
     if (cmd === "changes_open_external_diff") throw new Error("Outil de diff externe fictif.");
     if (cmd === "vcs_prepare_ticket" || cmd === "vcs_inherit_changelist") return null;
     if (cmd === "usage_report") return fakeUsageReport(a);

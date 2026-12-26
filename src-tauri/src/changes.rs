@@ -1,11 +1,15 @@
-//! Changements d'une conversation en git : ce qu'elle a modifié, en entier ou pendant un tour,
-//! calculé à partir de ses photos de tour (turn_photo.rs, ADR 0015).
+//! Changements d'une conversation : ce qu'elle a modifié.
+//!
+//! En git, en entier ou pendant un tour, à partir de ses photos de tour (turn_photo.rs, ADR 0015) :
 //!
 //! - Toute la conversation : de la première photo à l'état actuel des fichiers. Un tour : de sa
 //!   photo de début à sa photo de fin, ou à l'état actuel pour le dernier tour s'il n'en a pas.
 //! - Contenu d'un fichier à une photo : la copie de la photo, sinon le fichier dans son `HEAD`.
 //! - Un fichier revenu à son contenu de départ n'est pas listé.
 //! - Un binaire, ou un fichier trop gros pour être copié, est listé sans diff.
+//!
+//! En Perforce, toute la conversation seulement ([`p4_files`]) : les fichiers de ses outils d'édition
+//! et ceux de sa changelist, comparés au dépôt ou à la photo de départ de son ticket.
 
 use crate::fsutil::path_key;
 use crate::jsonl::{str_at, Lines};
@@ -14,7 +18,7 @@ use crate::turn_photo::{self, Content, Entry, Photo, Stamp, Turn};
 use crate::ui_error::ui_err;
 use crate::config::{tool_for, ExternalDiffTool};
 use crate::vcs::git::{self, Blob};
-use crate::vcs::{self, diff, external, FileDiff, Status};
+use crate::vcs::{self, changelist, diff, external, ticket, FileDiff, Repo, Scope, Status};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -421,6 +425,31 @@ fn open_external(app_dir: &Path, session_id: &str, turn: Option<u64>, file: &str
     external::open_files(tool, project_dir, &old, &new)
 }
 
+/// [`files`] en Perforce.
+fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&Path>, ignore_ws: bool, full: &[String], tools: &[ExternalDiffTool]) -> Result<Changes, String> {
+    let mut seen = HashSet::new();
+    let edited = transcript.map(|t| crate::checks::turn::edited(t, 0..u64::MAX)).unwrap_or_default();
+    let edited: Vec<String> = edited.iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| seen.insert(path_key(p))).collect();
+    let change = changelist::changelist_of(app_dir, session_id);
+    let scope = Scope::Conversation { base: ticket::base_of(app_dir, session_id), edited };
+    let changed = |mut file: FileDiff| {
+        let origin = if seen.contains(&path_key(&repo.root.join(&file.path).to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
+        file.external_diff = file.status == Status::Modified && tool_for(tools, &file.path).is_some();
+        ChangedFile { file, origin }
+    };
+    let files = vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect();
+    Ok(Changes { root: Some(repo.root.clone()), files, gone: Vec::new() })
+}
+
+/// [`open_external`] en Perforce : depuis la photo de départ du ticket, sinon la version du dépôt.
+fn p4_open_external(app_dir: &Path, repo: &Repo, session_id: &str, file: &str, tools: &[ExternalDiffTool], project_dir: &Path) -> Result<(), String> {
+    crate::actions::validate_session_id(session_id)?;
+    let tool = tool_for(tools, file).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
+    let local = repo.root.join(file);
+    let before = ticket::base_of(app_dir, session_id).and_then(|b| b.copy_of(&local.to_string_lossy()));
+    external::open_in(tool, repo, project_dir, &sides_dir(session_id, None, &local), file, before.as_deref())
+}
+
 /// Demandes de l'utilisateur : heure et texte sur une ligne. Sans les commandes `/…` exécutées par
 /// Claude Code lui-même (`/model`, `/compact`…), reconnues à leur sortie.
 fn prompts(transcript: &Path) -> Vec<(u64, String)> {
@@ -516,20 +545,42 @@ pub mod commands {
         crate::conversation::locate(app.state::<crate::AppState>().scanner.root(), session_id, None)
     }
 
-    /// Voir [`files`]. `path` : dossier de la conversation, pour les outils de diff de son projet.
-    /// `turn` absent : toute la conversation.
+    /// Le dépôt du dossier `path`, s'il est en Perforce.
+    fn p4_repo(app: &AppHandle, path: &str) -> Option<Repo> {
+        Some(vcs::commands::repo(app, path)).filter(|r| r.kind == vcs::Kind::P4)
+    }
+
+    /// Voir [`files`] et [`p4_files`]. `path` : dossier de la conversation, pour les outils de diff
+    /// de son projet. `turn` absent : toute la conversation ; ignoré en Perforce.
     #[tauri::command(async)]
     pub fn changes_files(app: AppHandle, session_id: String, path: String, turn: Option<u64>, ignore_ws: bool, full: Vec<String>) -> Result<Changes, String> {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         let tools = vcs::commands::diff_tools(&app, &path);
-        files(app_dir, &session_id, transcript(&app, &session_id).as_deref(), turn, ignore_ws, &full, &tools)
+        let transcript = transcript(&app, &session_id);
+        match p4_repo(&app, &path) {
+            Some(repo) => p4_files(app_dir, &repo, &session_id, transcript.as_deref(), ignore_ws, &full, &tools),
+            None => files(app_dir, &session_id, transcript.as_deref(), turn, ignore_ws, &full, &tools),
+        }
     }
 
     /// Voir [`open_external`].
     #[tauri::command(async)]
     pub fn changes_open_external_diff(app: AppHandle, session_id: String, path: String, turn: Option<u64>, file: String) -> Result<(), String> {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
-        open_external(app_dir, &session_id, turn, &file, &vcs::commands::diff_tools(&app, &path), Path::new(&path))
+        let tools = vcs::commands::diff_tools(&app, &path);
+        match p4_repo(&app, &path) {
+            Some(repo) => p4_open_external(app_dir, &repo, &session_id, &file, &tools, Path::new(&path)),
+            None => open_external(app_dir, &session_id, turn, &file, &tools, Path::new(&path)),
+        }
+    }
+
+    /// Encart « Hors changelist » : voir [`changelist::add_files`]. Sans effet hors Perforce.
+    #[tauri::command(async)]
+    pub fn changes_add_to_changelist(app: AppHandle, session_id: String, path: String, files: Vec<String>) -> Result<(), String> {
+        let Some(repo) = p4_repo(&app, &path) else { return Ok(()) };
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        let transcript = transcript(&app, &session_id).map(|t| t.to_string_lossy().into_owned());
+        changelist::add_files(app_dir, &session_id, &path, &repo, transcript.as_deref(), &files)
     }
 
     /// Voir [`turns`].
@@ -878,6 +929,131 @@ mod tests {
         assert_eq!(openable(Some(1)), ["a.ts"]);
         assert_eq!(sides(Some(1), "a.ts").unwrap(), [of(b"un\ndeux\n", false), of(b"un\n", false)]);
         assert_eq!(sides(None, "a.ts").unwrap(), [of(b"un\ndeux\n", false), of("après\n".as_bytes(), true)]);
+    }
+
+    /// Workspace simulé `dir` (`//d/` au dépôt), changelist 42 : `edit.txt`, `add.txt` et `Hero.uasset`
+    /// modifiés, `same.txt` ouvert mais identique ; `other.txt` ouvert dans la 7 ; `loose.txt` modifié
+    /// sans être ouvert.
+    fn serve_p4(dir: &Path) {
+        for (name, text) in [("edit.txt", "un\nDEUX\n"), ("add.txt", "neuf\n"), ("Hero.uasset", "\0h"), ("same.txt", "x\n"), ("other.txt", "b\n"), ("loose.txt", "b\n")] {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let dir = dir.to_path_buf();
+        vcs::p4::fake::serve(move |args, stdin| {
+            let local = |n: &str| dir.join(n).to_string_lossy().into_owned();
+            let name = |line: &str| line.rsplit(['/', '\\']).next().unwrap().to_string();
+            let asked: Vec<String> = stdin.lines().map(name).collect();
+            let rec = |n: &str, action: &str, kind: &str, change: &str| json!({"depotFile": format!("//d/{n}"), "action": action, "type": kind, "change": change});
+            let lot = [rec("edit.txt", "edit", "text", "42"), rec("add.txt", "add", "text", "42"), rec("Hero.uasset", "edit", "binary+l", "42"), rec("same.txt", "edit", "text", "42")];
+            let other = rec("other.txt", "edit", "text", "7");
+            let of_asked = |list: Vec<Value>| list.into_iter().filter(|r| asked.contains(&name(r["depotFile"].as_str().unwrap()))).collect::<Vec<_>>();
+            let recs: Vec<Value> = match args {
+                "opened -c 42" => lot.to_vec(),
+                "opened -c 43" => vec![json!({"data": "Change 43 unknown.\n", "generic": 2, "severity": 3})],
+                "-x - opened" => {
+                    let outside = json!({"data": "Path 'C:\\t' is not under client's root 'C:\\w'.\n", "generic": 3, "severity": 3});
+                    of_asked(lot.into_iter().chain([other]).collect()).into_iter().chain(asked.contains(&"hors.txt".to_string()).then_some(outside)).collect()
+                }
+                "-x - diff -sr" => of_asked(vec![rec("same.txt", "", "text", "")]),
+                "-x - reconcile -n" => of_asked(vec![rec("loose.txt", "edit", "text", "")]),
+                "-x - where" => asked.iter().map(|n| json!({"depotFile": format!("//d/{n}"), "path": local(n)})).collect(),
+                "-x - diff -du" | "-x - diff -f -du" => {
+                    return asked.iter().map(|n| format!("--- //d/{n}\t2026\n+++ {}\t2026\n@@ -1 +1 @@\n-a\n+b\n", local(n))).collect();
+                }
+                _ => panic!("commande p4 inattendue : {args}"),
+            };
+            recs.iter().map(|r| format!("{r}\n")).collect()
+        });
+    }
+
+    /// État p4 de la conversation, tel que l'écrit le hook.
+    fn p4_state(app: &Path, dir: &Path, more: Value) -> Repo {
+        let mut state = json!({"cwd": dir, "kind": "p4", "client": "ws"});
+        state.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        fs::create_dir_all(app.join("changelists")).unwrap();
+        fs::write(app.join("changelists").join(format!("{ID}.json")), state.to_string()).unwrap();
+        Repo { kind: vcs::Kind::P4, root: dir.to_path_buf(), client: Some("ws".into()), user: None }
+    }
+
+    #[test]
+    fn p4_changelist_and_edited_files() {
+        let (ws, app) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let transcript = ws.path().join(format!("{ID}.jsonl"));
+        let edits = ["edit.txt", "same.txt", "other.txt", "loose.txt", "hors.txt"].map(|n| edit_line(&ws.path().join(n), 1));
+        fs::write(&transcript, edits.concat()).unwrap();
+        serve_p4(ws.path());
+        let tools = [ExternalDiffTool { pattern: "*.uasset".into(), command: "x {old} {new}".into() }];
+        let list = |change: Value| {
+            let repo = p4_state(app.path(), ws.path(), json!({"change": change}));
+            let got = p4_files(app.path(), &repo, ID, Some(&transcript), false, &[], &tools).unwrap();
+            assert_eq!(got.root.as_deref(), Some(ws.path()));
+            got.files
+        };
+        let short = |files: &[ChangedFile]| files.iter().map(|c| format!("{}:{:?}:{:?}", c.file.path, c.file.status, c.origin)).collect::<Vec<_>>();
+        let files = list(json!("42"));
+        assert_eq!(
+            short(&files),
+            ["Hero.uasset:Modified:Uncertain", "add.txt:Added:Uncertain", "edit.txt:Modified:Tools", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"]
+        );
+        assert!(files[0].file.binary && files[0].file.external_diff && !files[2].file.external_diff);
+        for i in [2, 3, 4] {
+            assert_eq!(files[i].file.diff.as_deref().map(diff::count), Some((1, 1)));
+        }
+        // Sans changelist, ou changelist supprimée hors de l'app : seulement les fichiers des outils.
+        let edited = ["edit.txt:Modified:Tools", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"];
+        assert_eq!(short(&list(Value::Null)), edited);
+        assert_eq!(short(&list(json!("43"))), edited);
+    }
+
+    #[test]
+    fn p4_ticket_shows_only_its_work() {
+        let (ws, app) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        serve_p4(ws.path());
+        // Au lancement : `add.txt` tel qu'il est encore, `edit.txt` et `same.txt` avec un autre contenu.
+        let photo = app.path().join("tickets").join(ID);
+        fs::create_dir_all(&photo).unwrap();
+        fs::write(photo.join("0"), "un\nDEUX\ntrois\n").unwrap();
+        fs::write(photo.join("1"), "avant\n").unwrap();
+        let opened = |n: &str, stamp: Stamp, copy: Option<&str>| json!({"local": ws.path().join(n), "change": "42", "stamp": stamp, "copy": copy});
+        let base = json!({"change": "42", "files": [
+            opened("add.txt", file_stamp(&ws.path().join("add.txt")), None),
+            opened("edit.txt", Some((1, 1)), Some("0")),
+            opened("same.txt", Some((1, 1)), Some("1")),
+        ]});
+        fs::write(photo.join("base.json"), base.to_string()).unwrap();
+        let repo = p4_state(app.path(), ws.path(), json!({"change": "42", "base": ID}));
+        let got = p4_files(app.path(), &repo, ID, None, false, &[], &[]).unwrap().files;
+        let short = got.iter().map(|c| (c.file.path.as_str(), c.file.diff.as_deref().map(diff::count))).collect::<Vec<_>>();
+        // `same.txt` est revenu à la version du dépôt : c'est le travail du ticket.
+        assert_eq!(short, [("Hero.uasset", None), ("edit.txt", Some((0, 1))), ("same.txt", Some((1, 1)))]);
+    }
+
+    #[test]
+    fn p4_error_is_not_an_empty_list() {
+        let (ws, app) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let transcript = ws.path().join(format!("{ID}.jsonl"));
+        fs::write(&transcript, edit_line(&ws.path().join("a.txt"), 1)).unwrap();
+        vcs::p4::fake::serve(|_, _| r#"{"data":"Your session has expired, please login again.\n","generic":4,"severity":3}"#.into());
+        let repo = p4_state(app.path(), ws.path(), json!({}));
+        let err = p4_files(app.path(), &repo, ID, Some(&transcript), false, &[], &[]).unwrap_err();
+        assert!(err.contains("session has expired"), "{err}");
+    }
+
+    /// Lecture seule sur un vrai workspace :
+    /// `CM_P4_TEST_DIR=<dossier> CM_APP_DIR=<données de l'app> CM_TRANSCRIPT=<…/id.jsonl> cargo test -- --ignored --nocapture p4_live_changes`.
+    #[test]
+    #[ignore]
+    fn p4_live_changes() {
+        let var = |k: &str| PathBuf::from(std::env::var(k).expect(k));
+        let transcript = var("CM_TRANSCRIPT");
+        let id = transcript.file_stem().unwrap().to_string_lossy().into_owned();
+        let repo = vcs::p4::detect(&var("CM_P4_TEST_DIR")).expect("workspace p4");
+        for ignore_ws in [false, true] {
+            for c in p4_files(&var("CM_APP_DIR"), &repo, &id, Some(&transcript), ignore_ws, &[], &[]).unwrap().files {
+                let f = c.file;
+                println!("{:?} {:?} {} binaire={} diff={:?} vue={:?}", c.origin, f.status, f.path, f.binary, f.diff.as_deref().map(diff::count), f.view.as_deref().map(diff::count));
+            }
+        }
     }
 
     #[test]

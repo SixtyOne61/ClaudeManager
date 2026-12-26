@@ -18,6 +18,8 @@ export default {
   "changes.binaryHelp": "Binary or oversized file: no diff.",
   "changes.binaryExternalHelp": "Binary or oversized file: its diff opens in the external tool.",
   "changes.emptyAll": "No changes: the files are as they were at the first tracked turn of this conversation.",
+  "changes.emptyP4": "No changes: neither in this conversation's changelist nor in the files its editing tools modified. Work already submitted no longer appears here.",
+  "changes.p4Note": "Files changed by a shell command only appear if they are in the changelist.",
   "changes.emptyTurn": "No files changed during this turn.",
   "changes.noTurn": "Changes unknown: no turn of this conversation was tracked. The app tracks them from the next message sent, in a folder under git. Reviewer conversations are not tracked.",
   "changes.gone": "Changes unknown in {path}: this folder, where the conversation worked, has been deleted.",

@@ -1095,6 +1095,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .diff-group-name { margin-top: 12px; }
 .changes-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .changes-scope { flex: 0 1 420px; min-width: 160px; font-size: 12px; }
+.changes-note { margin: 0 0 10px; font-size: 12.5px; color: var(--text-muted); }
 .changes-gone { margin-bottom: 10px; }
 .changes-loading { display: flex; align-items: center; gap: 8px; }
 .review-binary { padding: 10px 12px; font-size: 12px; color: var(--text-muted); }

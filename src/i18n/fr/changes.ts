@@ -18,6 +18,8 @@ export default {
   "changes.binaryHelp": "Fichier binaire, ou trop gros : pas de diff.",
   "changes.binaryExternalHelp": "Fichier binaire, ou trop gros : son diff s'ouvre dans l'outil externe.",
   "changes.emptyAll": "Aucun changement : les fichiers sont comme au premier tour suivi de cette conversation.",
+  "changes.emptyP4": "Aucun changement : ni dans la changelist de cette conversation, ni dans les fichiers modifiés par ses outils d'édition. Un travail déjà soumis n'apparaît plus ici.",
+  "changes.p4Note": "Les fichiers modifiés par une commande shell n'apparaissent que s'ils sont dans la changelist.",
   "changes.emptyTurn": "Aucun fichier modifié pendant ce tour.",
   "changes.noTurn": "Changements inconnus : aucun tour de cette conversation n'a été suivi. L'app les suit à partir du prochain message envoyé, dans un dossier sous git. Les conversations de reviewer ne sont pas suivies.",
   "changes.gone": "Changements inconnus dans {path} : ce dossier, où la conversation a travaillé, a été supprimé.",

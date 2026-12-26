@@ -75,7 +75,8 @@ pub fn unified(path: &str, old: &str, new: &str, ignore_ws: bool) -> String {
 /// Remplace l'en-tête d'un diff (tout ce qui précède le premier `@@`) par `--- a/<path>` /
 /// `+++ b/<path>`.
 pub fn with_header(path: &str, body: &str) -> String {
-    let hunks = body.find("\n@@").map(|i| &body[i + 1..]).or_else(|| body.starts_with("@@").then_some(body)).unwrap_or("");
+    // Sans en-tête (p4), le premier bloc est au tout début : chercher `\n@@` donnerait le deuxième.
+    let hunks = if body.starts_with("@@") { body } else { body.find("\n@@").map_or("", |i| &body[i + 1..]) };
     format!("--- a/{path}\n+++ b/{path}\n{hunks}")
 }
 
@@ -172,6 +173,15 @@ pub fn expand_full(path: &str, diff: &str, new_content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_replaced_keeps_every_hunk() {
+        let hunks = "@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n";
+        let want = format!("--- a/x\n+++ b/x\n{hunks}");
+        assert_eq!(with_header("x", hunks), want);
+        assert_eq!(with_header("x", &format!("diff --git a/x b/x\n--- a/x\n+++ b/x\n{hunks}")), want);
+        assert_eq!(with_header("x", ""), "--- a/x\n+++ b/x\n");
+    }
 
     #[test]
     fn expand_fills_between_hunks() {

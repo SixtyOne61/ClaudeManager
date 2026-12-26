@@ -1,14 +1,15 @@
 // Changements d'une conversation (voir GLOSSARY.md et src-tauri/src/changes.rs) : ouverture de
 // leur fenêtre (src/components/ChangesWindow.tsx) et textes de ses listes.
 //
-// - useHasChanges(dossier)       la conversation de ce dossier peut avoir des Changements (git)
+// - useVcsKind(dossier)          gestionnaire de versions du dossier
+// - useHasChanges(dossier)       la conversation de ce dossier peut avoir des Changements (git, p4)
 // - openChangesWindow(…)         une fenêtre par conversation, `?changes=<id>`
 // - changesWindowTarget()        conversation affichée, si la page est une fenêtre de Changements
 // - byOrigin(fichiers)           sépare les fichiers d'origine incertaine
 // - turnLabel(tour)              un tour dans la liste « Étendue »
 
 import { useEffect, useState } from "react";
-import { api, type ChangedFile, type ChangesTurn } from "./api";
+import { api, type ChangedFile, type ChangesTurn, type VcsKind } from "./api";
 import { openAppWindow } from "./appWindow";
 import { locale, t } from "./i18n";
 
@@ -30,27 +31,33 @@ export function changesWindowTarget(): ChangesTarget | null {
 }
 
 /** Dernière réponse connue par dossier, affichée en attendant la nouvelle. */
-const known = new Map<string, boolean>();
+const known = new Map<string, VcsKind>();
 
-export function useHasChanges(cwd: string | null | undefined): boolean {
+/** `undefined` : pas encore connu. */
+export function useVcsKind(cwd: string | null | undefined): VcsKind | undefined {
   const [, redraw] = useState(0);
   useEffect(() => {
     if (!cwd) return;
     let live = true;
     api
       .vcsDetect(cwd)
-      .then((r) => r.kind === "git", () => false)
-      .then((has) => {
+      .then((r) => r.kind, (): VcsKind => "none")
+      .then((kind) => {
         // Redessiné même si la réponse est déjà connue : un autre composant, démonté depuis, a pu la
         // recevoir après l'affichage de celui-ci.
-        known.set(cwd, has);
+        known.set(cwd, kind);
         if (live) redraw((n) => n + 1);
       });
     return () => {
       live = false;
     };
   }, [cwd]);
-  return !!cwd && known.get(cwd) === true;
+  return cwd ? known.get(cwd) : undefined;
+}
+
+export function useHasChanges(cwd: string | null | undefined): boolean {
+  const kind = useVcsKind(cwd);
+  return kind === "git" || kind === "p4";
 }
 
 export function byOrigin(files: ChangedFile[]): { tools: ChangedFile[]; uncertain: ChangedFile[] } {

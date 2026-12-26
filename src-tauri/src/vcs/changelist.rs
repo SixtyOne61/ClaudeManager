@@ -81,6 +81,15 @@ impl ConvState {
         }
     }
 
+    /// Description de la changelist à créer pour cette conversation.
+    fn description(&self, transcript: Option<&str>, session_id: &str) -> String {
+        let title = match &self.lot {
+            Some(l) => l.title.clone(),
+            None => conversation_title(transcript, session_id),
+        };
+        format!("[Claude] {title}")
+    }
+
     fn repo(&self) -> Repo {
         Repo { kind: self.kind, root: PathBuf::from(&self.cwd), client: self.client.clone(), user: self.user.clone() }
     }
@@ -147,6 +156,27 @@ pub fn edited_files_in(transcript: &Path, during: std::ops::Range<u64>) -> Vec<S
         }
     }
     out
+}
+
+/// Changelist où ajouter des fichiers à la main : celle de la conversation (ou de son lot), créée
+/// si elle n'existe pas ou n'est plus en attente. Y ajoute `files` (chemins locaux) ; une
+/// changelist créée pour rien est supprimée.
+pub fn add_files(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, transcript: Option<&str>, files: &[String]) -> Result<(), String> {
+    crate::actions::validate_session_id(session_id)?;
+    let _lock = file(app_dir, session_id).and_then(|p| Lock::acquire(p.with_extension("lock")));
+    let mut state = load(app_dir, session_id).filter(|s| s.kind == Kind::P4).unwrap_or_else(|| ConvState::new(cwd, repo));
+    let _lot_lock = state.lot.as_ref().and_then(|l| ticket::lock_lot(app_dir, l));
+    let current = state.current(app_dir).filter(|c| c == "default" || p4::is_pending(repo, c) != Some(false));
+    if let Some(change) = &current {
+        return p4::add_to_changelist(repo, change, files);
+    }
+    let change = p4::create_changelist(repo, &state.description(transcript, session_id))
+        .map_err(|e| crate::ui_error::ui_err("vcs.commandFailed", serde_json::json!({ "detail": e })))?;
+    let added = p4::add_to_changelist(repo, &change, files);
+    let unused = p4::has_opened(repo, &change) == Some(false) && p4::delete_changelist(repo, &change).is_ok();
+    state.set_current(app_dir, (!unused).then_some(change.as_str()));
+    save(app_dir, session_id, &state);
+    added
 }
 
 pub fn changelist_of(app_dir: &Path, session_id: &str) -> Option<String> {
@@ -244,7 +274,7 @@ pub fn action(event: &str, tool: &str, tool_input: &Value, exists: impl Fn(&str)
 
 /// Messages p4 qui ne sont pas des erreurs à montrer : fichier hors du workspace, déjà ouvert
 /// (dans une autre changelist : on ne le déplace pas), déjà suivi.
-fn ignorable(message: &str) -> bool {
+pub(super) fn ignorable(message: &str) -> bool {
     let m = message.to_lowercase();
     [
         "not under client's root",
@@ -261,7 +291,7 @@ fn ignorable(message: &str) -> bool {
 }
 
 /// La changelist n'existe plus (soumise ou supprimée) ?
-fn change_gone(message: &str) -> bool {
+pub(super) fn change_gone(message: &str) -> bool {
     let m = message.to_lowercase();
     m.contains("unknown") && m.contains("change") || m.contains("submitted") || m.contains("already committed") || m.contains("doesn't exist")
 }
@@ -400,11 +430,7 @@ pub(super) fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Optio
     };
     // Ticket du Chantier : une autre conversation du lot peut créer la changelist au même moment.
     let _lot_lock = state.lot.as_ref().and_then(|l| ticket::lock_lot(app_dir, l));
-    let title = || match &state.lot {
-        Some(l) => l.title.clone(),
-        None => conversation_title(transcript, session_id),
-    };
-    let description = format!("[Claude] {}", title());
+    let description = state.description(transcript, session_id);
     let mut result = Err(String::new());
     for attempt in 0..2 {
         let current = state.current(app_dir);
@@ -546,6 +572,93 @@ mod tests {
         forget(app, ID2);
         assert_eq!(changelist_of(app, ID), None);
         assert_eq!(ticket::lot_change(app, &LotRef { key: "ws|c:/w|autre".into(), title: String::new() }), None);
+    }
+
+    /// Serveur simulé : la 42 a l'état `status`, une nouvelle changelist prend le numéro 50, et
+    /// `reconcile` échoue si `fails`. Renvoie les commandes qui écrivent, dans l'ordre.
+    fn serve_add(status: &'static str, fails: bool) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+        let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = writes.clone();
+        p4::fake::serve(move |args, stdin| {
+            if args.contains("reconcile") || args == "change -i" || args.starts_with("change -d") {
+                log.borrow_mut().push(args.to_string());
+            }
+            match args {
+                "describe -s 42" => json!({"change": "42", "status": status}).to_string(),
+                "change -o" => "Change:\tnew\n\nDescription:\n\t<enter description here>\n\nFiles:\n\t//d/x\t# edit\n".into(),
+                "change -i" => {
+                    assert!(stdin.contains("\t[Claude] ") && !stdin.contains("//d/x"), "{stdin}");
+                    "Change 50 created.\n".into()
+                }
+                "-x - reconcile -c 42" | "-x - reconcile -c 50" => {
+                    assert_eq!(stdin, "C:/w/a.txt");
+                    if fails {
+                        return json!({"data": "Your session has expired, please login again.\n", "severity": 3}).to_string();
+                    }
+                    json!({"depotFile": "//d/a.txt", "action": "edit"}).to_string()
+                }
+                "opened -m 1 -c 50" if fails => String::new(),
+                "opened -m 1 -c 50" => json!({"depotFile": "//d/a.txt"}).to_string(),
+                "change -d 50" => json!({"data": "Change 50 deleted.\n", "level": 0}).to_string(),
+                _ => panic!("commande p4 inattendue : {args}"),
+            }
+        });
+        writes
+    }
+
+    fn add_a(app: &Path) -> Result<(), String> {
+        let repo = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: None };
+        add_files(app, ID, "C:/w", &repo, None, &["C:/w/a.txt".into()])
+    }
+
+    fn p4_state(change: Option<&str>, lot: Option<LotRef>) -> ConvState {
+        let repo = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: None };
+        ConvState { change: change.map(str::to_string), lot, ..ConvState::new("C:/w", &repo) }
+    }
+
+    #[test]
+    fn add_files_reuses_a_pending_changelist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let writes = serve_add("pending", false);
+        save(tmp.path(), ID, &p4_state(Some("42"), None));
+        add_a(tmp.path()).unwrap();
+        assert_eq!(*writes.borrow(), ["-x - reconcile -c 42"]);
+        assert_eq!(changelist_of(tmp.path(), ID).as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn add_files_creates_a_missing_or_submitted_changelist() {
+        for state in [None, Some(p4_state(None, None)), Some(p4_state(Some("42"), None))] {
+            let tmp = tempfile::tempdir().unwrap();
+            let writes = serve_add("submitted", false);
+            if let Some(s) = &state {
+                save(tmp.path(), ID, s);
+            }
+            add_a(tmp.path()).unwrap();
+            assert_eq!(*writes.borrow(), ["change -i", "-x - reconcile -c 50"]);
+            assert_eq!(load(tmp.path(), ID).unwrap().change.as_deref(), Some("50"));
+        }
+    }
+
+    #[test]
+    fn add_files_failure_leaves_no_empty_changelist() {
+        let tmp = tempfile::tempdir().unwrap();
+        let writes = serve_add("pending", true);
+        let err = add_a(tmp.path()).unwrap_err();
+        assert!(err.contains("session has expired"), "{err}");
+        assert_eq!(*writes.borrow(), ["change -i", "-x - reconcile -c 50", "change -d 50"]);
+        assert_eq!(changelist_of(tmp.path(), ID), None);
+    }
+
+    #[test]
+    fn add_files_of_a_ticket_uses_the_lot_changelist() {
+        let tmp = tempfile::tempdir().unwrap();
+        serve_add("pending", false);
+        let lot = LotRef { key: "ws|c:/w|menu".into(), title: "Menu".into() };
+        save(tmp.path(), ID, &p4_state(None, Some(lot.clone())));
+        add_a(tmp.path()).unwrap();
+        assert_eq!(ticket::lot_change(tmp.path(), &lot).as_deref(), Some("50"));
+        assert_eq!(load(tmp.path(), ID).unwrap().change, None);
     }
 
     #[test]

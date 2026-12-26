@@ -1,16 +1,18 @@
 // Fenêtre Changements (.scratch/changements/spec.md, « Fenêtre ») : ce qu'une conversation a
 // modifié, en entier ou pendant un tour. Même affichage que la review (DiffView.tsx), sans
-// reviewer ni Approuver. Le diff se rafraîchit à la fin de chaque tour.
+// reviewer ni Approuver. Le diff se rafraîchit à la fin de chaque tour. En Perforce : toute la
+// conversation seulement, avec l'encart « Hors changelist » de la review.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileDiff as FileDiffIcon, Loader2 } from "lucide-react";
 import { api, errorMessage, type ChangedFile, type Changes, type ChangesTurn } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { byOrigin, turnLabel, type ChangesTarget } from "../changes";
+import { byOrigin, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
 import { parseUnified } from "../diff";
 import { t } from "../i18n";
 import { applyLanguage } from "../i18n/translate";
 import { DiffFiles, DiffToolbar, FileDiff, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
+import { LooseFiles } from "./LooseFiles";
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
   // Langue de l'interface, comme la fenêtre principale.
@@ -41,6 +43,10 @@ function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesT
   const [openError, setOpenError] = useState<string | null>(null);
   const activity = useActivities().get(sessionId);
   const busy = isAgentBusy(activity);
+  const vcs = useVcsKind(cwd);
+  const isP4 = vcs === "p4";
+  /** Recherche « Hors changelist » : refaite avec « Rafraîchir » seulement, elle peut être lente. */
+  const [looseSearch, setLooseSearch] = useState(0);
 
   // Seule la dernière lecture demandée s'applique.
   const filesGen = useRef(0);
@@ -83,6 +89,10 @@ function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesT
     loadTurns();
   };
   useTurnEnd(sessionId, reload);
+  const refresh = () => {
+    reload();
+    setLooseSearch((n) => n + 1);
+  };
 
   const chooseTurn = (next: number | null) => {
     setTurn(next);
@@ -110,23 +120,25 @@ function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesT
         <strong className="review-header-title changes-title" title={title}>
           {t("changes.heading", { title })}
         </strong>
-        <select
-          className="select changes-scope"
-          value={turn ?? ""}
-          onChange={(e) => chooseTurn(e.target.value ? Number(e.target.value) : null)}
-          aria-label={t("changes.scope")}
-          title={t("changes.scope")}
-        >
-          <option value="">{t("changes.scopeAll")}</option>
-          {/* Le plus récent d'abord. */}
-          {[...turns].reverse().map((x) => (
-            <option key={x.id} value={x.id}>
-              {turnLabel(x, busy && x.id === lastId)}
-            </option>
-          ))}
-        </select>
+        {vcs !== undefined && !isP4 && (
+          <select
+            className="select changes-scope"
+            value={turn ?? ""}
+            onChange={(e) => chooseTurn(e.target.value ? Number(e.target.value) : null)}
+            aria-label={t("changes.scope")}
+            title={t("changes.scope")}
+          >
+            <option value="">{t("changes.scopeAll")}</option>
+            {/* Le plus récent d'abord. */}
+            {[...turns].reverse().map((x) => (
+              <option key={x.id} value={x.id}>
+                {turnLabel(x, busy && x.id === lastId)}
+              </option>
+            ))}
+          </select>
+        )}
         <span className="review-header-spacer" />
-        <DiffToolbar options={options} loading={loading} onReload={reload} />
+        <DiffToolbar options={options} loading={loading} onReload={refresh} />
       </header>
       <DiffFiles
         groups={groups}
@@ -135,9 +147,11 @@ function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesT
         external={external}
         error={openError ?? error}
         onDismissError={() => setOpenError(null)}
-        empty={t(changes?.root == null ? "changes.noTurn" : turn === null ? "changes.emptyAll" : "changes.emptyTurn")}
+        empty={t(isP4 ? "changes.emptyP4" : changes?.root == null ? "changes.noTurn" : turn === null ? "changes.emptyAll" : "changes.emptyTurn")}
+        aside={isP4 && <LooseFiles key={looseSearch} cwd={cwd} add={(files) => api.changesAddToChangelist(sessionId, cwd, files)} onAdded={loadFiles} />}
         before={
           <>
+            {isP4 && <p className="changes-note">{t("changes.p4Note")}</p>}
             {!changes && loading && (
               <div className="review-empty changes-loading">
                 <Loader2 size={14} className="spin" /> {t("changes.loading")}

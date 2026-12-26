@@ -1,4 +1,4 @@
-// « Changements » dans le menu contextuel d'une conversation ou d'un onglet, absent sans git.
+// « Changements » dans le menu contextuel d'une conversation ou d'un onglet, absent sans git ni Perforce.
 
 import { FileDiff } from "lucide-react";
 import { useHasChanges } from "../changes";

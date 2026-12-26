@@ -981,7 +981,7 @@ export const api = {
    * Rend la main quand l'outil a démarré (~5 s au plus), ou en erreur s'il s'est arrêté en échec. */
   vcsOpenExternalDiff: (path: string, sessionId: string, file: string) =>
     invoke<void>("vcs_open_external_diff", { path, sessionId, file }),
-  /** Changements d'une conversation : en entier (`turn` null) ou pendant un tour. `path` : son dossier. */
+  /** Changements d'une conversation : en entier (`turn` null) ou pendant un tour (git seulement). `path` : son dossier. */
   changesFiles: (sessionId: string, path: string, turn: number | null, ignoreWs: boolean, full: string[]) =>
     invoke<Changes>("changes_files", { sessionId, path, turn, ignoreWs, full }),
   /** Tours connus de la conversation, dans l'ordre. */
@@ -989,6 +989,9 @@ export const api = {
   /** Comme `vcsOpenExternalDiff`, entre les deux versions qu'affichent les Changements. */
   changesOpenExternalDiff: (sessionId: string, path: string, turn: number | null, file: string) =>
     invoke<void>("changes_open_external_diff", { sessionId, path, turn, file }),
+  /** Ajoute des fichiers (chemins locaux) à la changelist p4 de la conversation, créée au besoin. */
+  changesAddToChangelist: (sessionId: string, path: string, files: string[]) =>
+    invoke<void>("changes_add_to_changelist", { sessionId, path, files }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<Config>("archive_session", { projectKey, sessionId, force }),
   restoreArchive: (sessionId: string) => invoke<Config>("restore_archive", { sessionId }),

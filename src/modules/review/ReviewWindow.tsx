@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
-import { FileDiff as FileDiffIcon, FileX, Loader2, MessageSquarePlus, Plus, Repeat } from "lucide-react";
+import { FileDiff as FileDiffIcon, Loader2, MessageSquarePlus, Plus, Repeat } from "lucide-react";
 import {
   api,
   errorMessage,
@@ -19,13 +19,13 @@ import {
   type ReviewThread,
   type VcsChangelist,
   type VcsFileDiff,
-  type VcsLooseFile,
 } from "../../api";
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { baseName } from "../../format";
 import { parseUnified } from "../../diff";
-import { DiffFiles, DiffToolbar, FileDiff, StatusIcon, useDiffOptions, useExternalDiff, useTurnEnd } from "../../components/DiffView";
+import { DiffFiles, DiffToolbar, FileDiff, useDiffOptions, useExternalDiff, useTurnEnd } from "../../components/DiffView";
+import { LooseFiles } from "../../components/LooseFiles";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
@@ -173,7 +173,7 @@ function ReviewScreen({ review }: { review: Review }) {
         error={error}
         onDismissError={() => setError(null)}
         empty={t("review.window.noFiles")}
-        aside={isP4 && <LooseFiles review={review} onAdded={reload} />}
+        aside={isP4 && <LooseFiles cwd={cwd} add={(files) => api.vcsAddToChangelist(cwd, review.change ?? "default", files)} onAdded={reload} />}
         before={
           <>
             {changedAfter.size > 0 && (
@@ -331,58 +331,6 @@ function ChangelistPicker({ review }: { review: Review }) {
         </option>
       ))}
     </select>
-  );
-}
-
-/** Fichiers modifiés mais ouverts dans aucune changelist (p4 `reconcile -n`, parfois lent). */
-function LooseFiles({ review, onAdded }: { review: Review; onAdded: () => void }) {
-  const [loose, setLoose] = useState<VcsLooseFile[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    setLoose(null);
-    api.vcsOutOfChangelist(review.cwd).then(setLoose, (e) => setError(errorMessage(e)));
-  }, [review.cwd]);
-  useEffect(load, [load]);
-  const add = async (files: VcsLooseFile[]) => {
-    setBusy(true);
-    try {
-      await api.vcsAddToChangelist(review.cwd, review.change ?? "default", files.map((f) => f.localPath));
-      onAdded();
-      load();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="review-loose">
-      <div className="review-files-title">
-        {t("review.window.loose")}
-        {loose && loose.length > 1 && (
-          <button className="link-btn" disabled={busy} onClick={() => add(loose)}>
-            {t("review.window.addAll")}
-          </button>
-        )}
-      </div>
-      {error && <div className="review-loose-error">{error}</div>}
-      {!loose && !error && (
-        <div className="review-loose-wait">
-          <Loader2 size={12} className="spin" /> {t("review.window.looseSearching")}
-        </div>
-      )}
-      {loose?.length === 0 && <div className="review-loose-wait">{t("review.window.looseNone")}</div>}
-      {loose?.map((f) => (
-        <div key={f.localPath} className="review-file-item loose" title={f.localPath}>
-          {f.status === "deleted" ? <FileX size={13} /> : <StatusIcon status={f.status} />}
-          <span className="review-file-name">{f.path}</span>
-          <button className="link-btn" disabled={busy} onClick={() => add([f])}>
-            {t("review.window.add")}
-          </button>
-        </div>
-      ))}
-    </div>
   );
 }
 

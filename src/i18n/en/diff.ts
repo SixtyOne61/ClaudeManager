@@ -21,4 +21,9 @@ export default {
   "diff.modified": "modified",
   "diff.added": "added",
   "diff.deleted": "deleted",
+  "diff.loose": "Outside any changelist",
+  "diff.looseSearching": "Searching for modified files outside any changelist…",
+  "diff.looseNone": "No modified file outside any changelist.",
+  "diff.looseAdd": "Add",
+  "diff.looseAddAll": "Add all",
 } as const satisfies Record<string, string>;
