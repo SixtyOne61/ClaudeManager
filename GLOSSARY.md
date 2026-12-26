@@ -91,7 +91,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut) et **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut) et **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut). Prévu, pas encore construit : **Tâches planifiées**.
 _Éviter_ : plugin, extension, add-on
 
 ## Chantier
@@ -110,7 +110,21 @@ _Éviter_ : issue, tâche (une tâche est un élément de la liste de tâches d'
 
 **File** :
 Une liste ordonnée de tickets d'un projet (anglais : *Queue*), préparée dans la vue Chantier, que l'app lance l'un après l'autre une fois démarrée : le suivant part quand la conversation du précédent l'a passé à `done`. Options : un commit par ticket, ignorer les tickets `ready-for-human`, reprendre après la limite d'utilisation, pas à pas (pause après chaque ticket réussi, « Reprendre » lance le suivant), review avant le commit (si le module Review est actif : chaque ticket réussi est relu en arrière-plan avant son commit, sans fenêtre de diff ni Approuver). Elle se met en pause sur une permission ou une question, et s'arrête sur un échec. Voir ADR 0009.
-_Éviter_ : file d'attente, planification, batch, pipeline, « À lancer » (la liste des futurs prompts)
+_Éviter_ : file d'attente, planification (voir *Tâche planifiée*), batch, pipeline, « À lancer » (la liste des futurs prompts)
+
+## Tâches planifiées
+
+**Tâche planifiée** :
+Une consigne que l'app confie à Claude à intervalle régulier, sur un ou plusieurs projets (anglais : *Scheduled task*), par exemple retirer le code inutilisé ou résumer la semaine. Son **action** est *Rapport* (lecture seule), *Modifier le code* (dans un worktree, commité sur une branche dédiée, sans push) ou *Nettoyer sur place* (vers la Corbeille). L'activer vaut accord pour ses exécutions ; l'app ne répond jamais à une permission à la place de l'utilisateur. Prévu, pas encore construit : voir `.scratch/taches-planifiees/spec.md` et ADR 0016.
+_Éviter_ : tâche (seul : un élément de la liste de tâches d'une conversation), routine, cron, automatisation, futur prompt (lancé à la main, une seule fois)
+
+**Exécution** :
+Un passage d'une tâche planifiée (anglais : *Run*), sur un projet ou sur tous ses projets à la fois : une conversation lancée par l'app, qui finit par un compte rendu. Il n'y en a qu'une à la fois. App fermée à l'heure prévue, elle est **rattrapée** une seule fois à la prochaine ouverture.
+_Éviter_ : job, lancement, occurrence, session
+
+**Compte rendu** :
+Le dernier message de Claude dans une exécution (anglais : *Report*), copié tel quel et complété par ce que l'app sait : durée, branche, commit, avertissements. Il se lit dans la vue Tâches planifiées, et **Discuter** reprend la conversation qui a fait le travail.
+_Éviter_ : rapport (seul : c'est l'action *Rapport*), résumé, résumé de passation, log
 
 ## Review
 
