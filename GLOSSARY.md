@@ -153,7 +153,7 @@ _Éviter_ : valider, merger, publier
 ## Changements
 
 **Changements** :
-Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On n'y pousse rien. En Perforce, toute la conversation seulement : les fichiers de ses outils d'édition et ceux de sa changelist. On peut y ouvrir des *fils de commentaire*. La relecture guidée est prévue : voir `.scratch/changements/spec.md`.
+Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On n'y pousse rien. En Perforce, toute la conversation seulement : les fichiers de ses outils d'édition et ceux de sa changelist. On peut y ouvrir des *fils de commentaire* et marquer un fichier **lu**, jusqu'à ce que son diff change. Le reste de la relecture guidée est prévu : voir `.scratch/changements/spec.md`.
 _Éviter_ : review, diff (seul), modifications
 
 **Photo de tour** :

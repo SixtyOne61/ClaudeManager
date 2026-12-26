@@ -210,6 +210,10 @@ export interface VcsFileDiff {
 /** Fichier changé par une conversation (voir src-tauri/src/changes.rs). `uncertain` : pas touché par ses outils d'édition. */
 export interface ChangedFile extends VcsFileDiff {
   origin: "tools" | "uncertain";
+  /** Empreinte du diff, pour la case « Lu » (null pour un tour : pas de case). */
+  fingerprint: string | null;
+  /** Empreinte du diff lu par l'utilisateur (null : pas lu). Voir `readState` (src/changes.ts). */
+  read: string | null;
 }
 
 export interface Changes {
@@ -1002,6 +1006,8 @@ export const api = {
   /** Ajoute des fichiers (chemins locaux) à la changelist p4 de la conversation, créée au besoin. */
   changesAddToChangelist: (sessionId: string, path: string, files: string[]) =>
     invoke<void>("changes_add_to_changelist", { sessionId, path, files }),
+  /** Case « Lu » de `file` (chemin complet) : empreinte du diff affiché, null pour décocher. */
+  changesSetRead: (sessionId: string, file: string, fingerprint: string | null) => invoke<void>("changes_set_read", { sessionId, file, fingerprint }),
   /** Fils de commentaire des Changements (src/changeThreads.ts). `ReviewThread.file` y est un chemin complet. */
   changesThreads: (sessionId: string) => invoke<ReviewThread[]>("changes_threads", { sessionId }),
   /** Les fils suivent leurs lignes ; `files` : chemins complets des fichiers changés par toute la conversation. */

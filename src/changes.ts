@@ -7,6 +7,8 @@
 // - onChangesScope(id, f)        étendue demandée à la fenêtre alors qu'elle était déjà ouverte
 // - changesWindowTarget()        conversation affichée, si la page est une fenêtre de Changements
 // - byOrigin(fichiers)           sépare les fichiers d'origine incertaine
+// - readState(fichier, choix)    lu, modifié depuis sa lecture, ou pas lu
+// - nextUnread(fichiers, …)      fichier à lire après un autre
 // - turnLabel(tour)              un tour dans la liste « Étendue »
 // - useChangedTurns(id, …)       tours à signaler sous leur réponse (git seulement)
 // - placeTurns(blocs, tours)     où afficher leur ligne dans la conversation
@@ -85,6 +87,21 @@ export function useHasChanges(cwd: string | null | undefined): boolean {
 
 export function byOrigin(files: ChangedFile[]): { tools: ChangedFile[]; uncertain: ChangedFile[] } {
   return { tools: files.filter((f) => f.origin === "tools"), uncertain: files.filter((f) => f.origin === "uncertain") };
+}
+
+/** `stale` : modifié depuis sa lecture. */
+export type ReadState = "read" | "stale" | "unread";
+
+/** `choice` : empreinte cochée (null : décoché) dans cette fenêtre depuis la lecture du fichier. */
+export function readState(file: Pick<ChangedFile, "fingerprint" | "read">, choice?: string | null): ReadState {
+  const read = choice === undefined ? file.read : choice;
+  if (!file.fingerprint || !read) return "unread";
+  return read === file.fingerprint ? "read" : "stale";
+}
+
+/** Premier fichier pas encore lu après `path`, dans l'ordre affiché. */
+export function nextUnread<F extends { path: string }>(files: F[], path: string, isRead: (f: F) => boolean): F | undefined {
+  return files.slice(files.findIndex((f) => f.path === path) + 1).find((f) => !isRead(f));
 }
 
 /** Longueur maximale de la demande dans la liste des tours. */

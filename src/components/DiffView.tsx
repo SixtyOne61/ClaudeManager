@@ -15,6 +15,7 @@ import type { VcsFileDiff, VcsStatus } from "../api";
 import { subscribeActivity } from "../activity";
 import { toSplit, type DiffRow } from "../diff";
 import { t } from "../i18n";
+import { nextUnread } from "../changes";
 import { loadPref, readPref, savePref } from "../prefs";
 
 type Mode = "unified" | "split";
@@ -122,6 +123,12 @@ export function DiffToolbar({ options, loading, onReload }: { options: DiffOptio
   );
 }
 
+/** Garde à l'écran le fichier de cet élément, qui va être replié : son début peut être bien plus haut. */
+export function keepInView(el: HTMLElement) {
+  const section = el.closest("section.review-file");
+  requestAnimationFrame(() => section?.scrollIntoView({ block: "nearest" }));
+}
+
 const STATUS_KEY = { modified: "diff.modified", added: "diff.added", deleted: "diff.deleted" } as const;
 
 export function StatusIcon({ status }: { status: VcsStatus }) {
@@ -168,10 +175,25 @@ interface DiffFilesProps<F> {
   /** Boutons de plus dans l'en-tête d'un fichier. */
   actions?: (f: F) => ReactNode;
   body: (f: F) => ReactNode;
+  /** Fichiers à marquer comme lus (absent : pas de lecture suivie). */
+  reading?: Reading<F>;
 }
 
+/** Un fichier lu est replié, et se déplie à la demande. Touche L : marque le fichier affiché et
+ *  passe au suivant pas encore lu. */
+interface Reading<F> {
+  isRead: (f: F) => boolean;
+  markRead: (f: F) => void;
+  isUnfolded: (f: F) => boolean;
+  toggleUnfolded: (f: F) => void;
+}
+
+/** Hauteur sous laquelle un fichier en haut de la zone de lecture n'est plus celui qu'on lit :
+ *  moins que celle d'un fichier replié. */
+const MIN_VISIBLE_PX = 24;
+
 export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
-  const { groups, options, loading, external, error, onDismissError } = props;
+  const { groups, options, loading, external, error, onDismissError, reading } = props;
   const { ignoreWs, fullFiles, toggleFull } = options;
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const fold = (key: string, on: boolean) =>
@@ -184,17 +206,46 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
 
   const fileRefs = useRef(new Map<string, HTMLElement>());
   const scrollTo = (path: string) => fileRefs.current.get(path)?.scrollIntoView({ block: "start", behavior: "smooth" });
-  // Fichier choisi dans un groupe replié : on y va une fois le groupe déplié.
-  const target = useRef<string | null>(null);
+  // Fichier où aller, une fois son groupe déplié et le fichier marqué lu replié.
+  const [target, setTarget] = useState<{ path: string } | null>(null);
   useEffect(() => {
-    if (target.current) scrollTo(target.current);
-    target.current = null;
-  }, [folded]);
+    if (target) scrollTo(target.path);
+  }, [target]);
   const show = (group: string, path: string) => {
-    if (!folded.has(group)) return scrollTo(path);
-    target.current = path;
-    fold(group, false);
+    if (folded.has(group)) fold(group, false);
+    setTarget({ path });
   };
+
+  const scroller = useRef<HTMLElement>(null);
+  const markAndGoOn = () => {
+    const area = scroller.current?.getBoundingClientRect();
+    if (!reading || !groups || !area) return;
+    const files = groups.flatMap((g) => g.files);
+    const rect = (f: F) => fileRefs.current.get(f.path)?.getBoundingClientRect();
+    const shown = files.find((f) => (rect(f)?.bottom ?? -Infinity) > area.top + MIN_VISIBLE_PX);
+    if (!shown) return;
+    // Sous la zone de lecture (bandeaux et fils au-dessus des fichiers) : pas encore vu, on y va seulement.
+    const visible = rect(shown)!.top < area.bottom - MIN_VISIBLE_PX;
+    if (visible && !reading.isRead(shown)) reading.markRead(shown);
+    const next = visible ? (nextUnread(files, shown.path, reading.isRead) ?? shown) : shown;
+    const group = groups.find((g) => g.files.includes(next));
+    if (group) show(group.key, next.path);
+  };
+  const onMarkKey = useRef(markAndGoOn);
+  onMarkKey.current = markAndGoOn;
+  const guided = !!reading;
+  useEffect(() => {
+    if (!guided) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "l" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
+      // Pas pendant la frappe ; une case à cocher, elle, garde le focus après un clic.
+      if ((e.target as Element).closest?.("textarea, select, [contenteditable], input:not([type=checkbox])")) return;
+      e.preventDefault();
+      onMarkKey.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [guided]);
 
   const total = groups?.reduce((n, g) => n + g.files.length, 0) ?? 0;
   const item = (g: FileGroup<F>, f: F) => (
@@ -210,31 +261,40 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
       {f.externalDiff && <OpenDiffButton path={f.path} external={external} />}
     </div>
   );
-  const section = (f: F) => (
-    <section
-      key={f.path}
-      className="review-file"
-      ref={(el) => {
-        if (el) fileRefs.current.set(f.path, el);
-        else fileRefs.current.delete(f.path);
-      }}
-    >
-      <div className="review-file-header">
-        <StatusIcon status={f.status} />
-        <span className="review-file-path">{f.path}</span>
-        <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
-        {ignoreWs && f.wsOnly && <span className="review-tag" title={t("diff.wsOnlyTitle")}>{t("diff.wsOnly")}</span>}
-        {f.externalDiff && <OpenDiffButton path={f.path} external={external} />}
-        {!f.binary && f.status === "modified" && (
-          <button className="link-btn" onClick={() => toggleFull(f.path)} disabled={loading}>
-            {fullFiles.includes(f.path) ? <><Scissors size={12} /> {t("diff.showHunks")}</> : <><FileText size={12} /> {t("diff.showFull")}</>}
-          </button>
-        )}
-        {props.actions?.(f)}
-      </div>
-      {props.body(f)}
-    </section>
-  );
+  const section = (f: F) => {
+    const foldable = reading?.isRead(f) ? reading : null;
+    const open = !foldable || foldable.isUnfolded(f);
+    return (
+      <section
+        key={f.path}
+        className="review-file"
+        ref={(el) => {
+          if (el) fileRefs.current.set(f.path, el);
+          else fileRefs.current.delete(f.path);
+        }}
+      >
+        <div className="review-file-header">
+          {foldable && (
+            <button className="icon-btn bare" onClick={(e) => { keepInView(e.currentTarget); foldable.toggleUnfolded(f); }} aria-expanded={open} title={t(open ? "diff.fold" : "diff.unfold")}>
+              {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            </button>
+          )}
+          <StatusIcon status={f.status} />
+          <span className="review-file-path">{f.path}</span>
+          <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
+          {ignoreWs && f.wsOnly && <span className="review-tag" title={t("diff.wsOnlyTitle")}>{t("diff.wsOnly")}</span>}
+          {f.externalDiff && <OpenDiffButton path={f.path} external={external} />}
+          {open && !f.binary && f.status === "modified" && (
+            <button className="link-btn" onClick={() => toggleFull(f.path)} disabled={loading}>
+              {fullFiles.includes(f.path) ? <><Scissors size={12} /> {t("diff.showHunks")}</> : <><FileText size={12} /> {t("diff.showFull")}</>}
+            </button>
+          )}
+          {props.actions?.(f)}
+        </div>
+        {open && props.body(f)}
+      </section>
+    );
+  };
 
   return (
     <div className="review-body">
@@ -248,7 +308,7 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
         ))}
         {props.aside}
       </aside>
-      <main className="review-diff">
+      <main className={"review-diff" + (guided ? " guided" : "")} ref={scroller}>
         {error && (
           <div className="banner warn review-error" onClick={onDismissError}>
             {error}

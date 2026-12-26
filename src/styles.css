@@ -1100,6 +1100,11 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .changes-scope { flex: 0 1 420px; min-width: 160px; font-size: 12px; }
 .changes-note { margin: 0 0 10px; font-size: 12.5px; color: var(--text-muted); }
 .changes-gone { margin-bottom: 10px; }
+.changes-read { flex: none; gap: 5px; font-size: 12px; }
+.changes-read-mark { flex: none; color: #3fb950; }
+.changes-stale { flex: none; color: #d29922; }
+/* De quoi amener le dernier fichier en haut : c'est là que la touche L cherche le fichier affiché. */
+.review-diff.guided::after { content: ""; display: block; height: calc(100vh - 110px); }
 .changes-loading { display: flex; align-items: center; gap: 8px; }
 .review-binary { padding: 10px 12px; font-size: 12px; color: var(--text-muted); }
 .review-table { width: 100%; border-collapse: collapse; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; table-layout: fixed; }

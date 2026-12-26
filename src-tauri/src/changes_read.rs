@@ -1,0 +1,71 @@
+//! Case « Lu » des Changements (.scratch/changements/spec.md, « Relecture guidée ») : pour chaque
+//! fichier lu, l'empreinte du diff que l'utilisateur avait sous les yeux. Une autre empreinte
+//! ensuite : le fichier a changé depuis sa lecture.
+//!
+//! Enregistré par conversation à côté de ses photos de tour (`turns\<conversation>\read.json`, voir
+//! turn_photo.rs), avec lesquelles il est supprimé ; en Perforce aussi, où il n'y a pas de photos.
+
+use crate::fsutil::{path_key, write_atomic};
+use crate::vcs::FileDiff;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Empreinte lue de chaque fichier, par chemin complet ([`path_key`]).
+#[derive(Default)]
+pub struct Marks(BTreeMap<String, String>);
+
+/// Une lecture suivie d'une écriture à la fois.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn file(app_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    Some(crate::turn_photo::dir(app_dir, session_id)?.join("read.json"))
+}
+
+impl Marks {
+    /// Un fichier absent ou illisible : rien n'est lu.
+    pub fn load(app_dir: &Path, session_id: &str) -> Self {
+        let data = file(app_dir, session_id).and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+        Self(serde_json::from_slice(&data).unwrap_or_default())
+    }
+
+    pub fn of(&self, path: &Path) -> Option<String> {
+        self.0.get(&path_key(&path.to_string_lossy())).cloned()
+    }
+}
+
+/// Coche `path` (chemin complet) avec l'empreinte affichée, ou le décoche (`None`).
+pub fn set(app_dir: &Path, session_id: &str, path: &str, fingerprint: Option<String>) -> Result<(), String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let file = file(app_dir, session_id).ok_or("identifiant invalide")?;
+    let mut marks = Marks::load(app_dir, session_id).0;
+    match fingerprint {
+        Some(f) => marks.insert(path_key(path), f),
+        None => marks.remove(&path_key(path)),
+    };
+    file.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(|e| e.to_string())?;
+    let data = serde_json::to_vec_pretty(&marks).map_err(|e| e.to_string())?;
+    write_atomic(&file, &data).map_err(|e| e.to_string())
+}
+
+/// Empreinte du diff normal d'un fichier, quel que soit l'affichage choisi. Sans son en-tête : le
+/// chemin affiché change quand la conversation passe dans un worktree. Pour un binaire, la date et
+/// la taille du fichier `disk`.
+pub fn fingerprint(f: &FileDiff, disk: &Path) -> String {
+    let content = match &f.diff {
+        Some(diff) => diff.lines().skip_while(|l| !l.starts_with("@@")).collect::<Vec<_>>().join("\n"),
+        None => format!("{:?}", crate::sessions::file_stamp(disk)),
+    };
+    Sha256::digest(format!("{:?}\n{content}", f.status)).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub mod commands {
+    use tauri::{AppHandle, Manager};
+
+    /// Voir [`super::set`].
+    #[tauri::command(async)]
+    pub fn changes_set_read(app: AppHandle, session_id: String, file: String, fingerprint: Option<String>) -> Result<(), String> {
+        super::set(&app.state::<crate::AppState>().paths.app_dir, &session_id, &file, fingerprint)
+    }
+}

@@ -12,6 +12,8 @@ export default {
   "diff.wsOnlyHelp": "Seuls des blancs ont changé (désactive « Ignorer les blancs » pour les voir).",
   "diff.showFull": "Voir tout le fichier",
   "diff.showHunks": "Voir les changements seulement",
+  "diff.fold": "Replier ce fichier",
+  "diff.unfold": "Déplier ce fichier",
   "diff.files": "{count, plural, one {# fichier} other {# fichiers}}",
   "diff.binary": "binaire",
   "diff.openDiff": "Ouvrir le diff",

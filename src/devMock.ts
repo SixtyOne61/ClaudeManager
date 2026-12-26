@@ -962,6 +962,9 @@ function fakeChangesTurns(id: string) {
 
 let fakeLoose = ["Source/Shell.cpp", "Content/Hero.uasset"].map((path) => ({ path, localPath: `C:/p4/${path}`, status: "modified" }));
 
+/** Fichiers lus, par conversation : chemin complet → empreinte. */
+const fakeRead = new Map<string, Map<string, string | null>>();
+
 function fakeChanges(a: Record<string, unknown>) {
   if (a.turn === 3) throw new Error("Ce tour n'a pas été photographié (fictif).");
   const file = (path: string, status: string, origin: string, diff: string | undefined, more = {}) => ({ path, status, origin, binary: diff === undefined, diff, wsOnly: false, externalDiff: false, ...more });
@@ -971,7 +974,11 @@ function fakeChanges(a: Record<string, unknown>) {
     file("package-lock.json", "modified", "uncertain", "--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-1\n+2\n"),
     file("logo.png", "added", "uncertain", undefined),
   ];
-  return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? files.slice(0, 2) : files, gone: a.turn || /p4$/i.test(String(a.path)) ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
+  // Empreinte fictive : le chemin. `src/nouveau.ts` a changé depuis sa lecture.
+  const marks = fakeRead.get(String(a.sessionId));
+  const all = files.map((f) => ({ ...f, fingerprint: f.path, read: marks?.get(`C:/fictif/${f.path}`) ?? (f.path === "src/nouveau.ts" ? "avant" : null) }));
+  const ofTurn = files.slice(0, 2).map((f) => ({ ...f, fingerprint: null, read: null }));
+  return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? ofTurn : all, gone: a.turn || /p4$/i.test(String(a.path)) ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
 }
 
 /** Fils de commentaire (src/changeThreads.ts) : gardés en mémoire, réponse fictive. */
@@ -1649,6 +1656,11 @@ export function installDevMock() {
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));
     if (cmd === "changes_files") return fakeChanges(a);
+    if (cmd === "changes_set_read") {
+      const marks = fakeRead.get(String(a.sessionId)) ?? new Map<string, string | null>();
+      fakeRead.set(String(a.sessionId), marks.set(String(a.file), a.fingerprint as string | null));
+      return null;
+    }
     if (/^changes_(thread|reanchor|add_comment|reply|set_resolved)/.test(cmd)) return fakeChangesThreads(cmd, a);
     if (cmd === "vcs_out_of_changelist") return fakeLoose;
     if (cmd === "changes_add_to_changelist") {

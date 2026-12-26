@@ -33,4 +33,10 @@ export default {
   "changes.reviewLoop": "Une review est en cours sur cette conversation : tu pourras commenter à la fin de sa boucle automatique.",
   "changes.otherThreads": "Fils sur des fichiers qui ne sont plus dans les changements",
   "changes.openThreads": "{count, plural, one {# fil ouvert} other {# fils ouverts}}",
+  "changes.read": "Lu",
+  "changes.readTitle": "Marquer ce fichier comme lu : il se replie, et se décoche si son diff change. Touche L : marquer le fichier affiché et passer au suivant.",
+  "changes.readMark": "Fichier lu",
+  "changes.readCount": "{count, plural, one {# lu} other {# lus}} sur {total}",
+  "changes.stale": "Modifié depuis ta lecture",
+  "changes.staleShort": "à relire",
 } as const satisfies Record<string, string>;

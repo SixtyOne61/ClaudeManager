@@ -5,12 +5,14 @@
 //
 // Commenter : comme dans une review, mais par des fils à part (src/changeThreads.ts), bloqués
 // pendant la boucle automatique d'une review de cette conversation.
+//
+// Lu : case par fichier, pour toute la conversation (src-tauri/src/changes_read.rs).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
-import { api, errorMessage, type Changes, type ChangesTurn, type ReviewThread } from "../api";
+import { Check, FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
+import { api, errorMessage, type ChangedFile, type Changes, type ChangesTurn, type ReviewThread } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { byOrigin, onChangesScope, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
+import { byOrigin, onChangesScope, readState, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
 import { findShown, fullPath, onThreadsChanged, placeThread, samePath, shownText, useThreadQueue } from "../changeThreads";
 import { parseUnified } from "../diff";
 import { t } from "../i18n";
@@ -19,7 +21,7 @@ import { CommentedFile, location, newDraft, type CommentCtx, type Draft } from "
 import { useReviews } from "../modules/review/loop";
 import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
 import { EMPTY_QUEUE } from "../modules/review/turns";
-import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
+import { DiffFiles, DiffToolbar, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
@@ -174,6 +176,47 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
   const orphans = changes && turn === null ? threads.filter((th) => !changes.files.some((f) => samePath(th.file, fullPath(root, f.path)))) : [];
   const openThreads = threads.filter((th) => th.status === "open").length;
 
+  // Choix de l'utilisateur dans cette fenêtre, par chemin complet : ils l'emportent sur les fichiers
+  // affichés, lus avant ou pendant l'enregistrement.
+  const [choices, setChoices] = useState<ReadonlyMap<string, string | null>>(new Map());
+  /** Fichiers lus, dépliés quand même. */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const setOpen = (file: string, open: boolean) =>
+    setUnfolded((s) => {
+      const next = new Set(s);
+      if (open) next.add(file);
+      else next.delete(file);
+      return next;
+    });
+  const stateOf = (f: ChangedFile) => readState(f, choices.get(fullPath(root, f.path)));
+  // Enregistrés l'un après l'autre : le dernier clic l'emporte.
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  /** Derniers choix enregistrés : les fichiers affichés peuvent avoir été lus avant. */
+  const saved = useRef(new Map<string, string | null>()).current;
+  const setRead = (f: ChangedFile, read: boolean) => {
+    const file = fullPath(root, f.path);
+    const choice = read ? f.fingerprint : null;
+    setChoices((m) => new Map(m).set(file, choice));
+    setOpen(file, false);
+    saving.current = saving.current
+      .then(() => api.changesSetRead(sessionId, file, choice))
+      .then(() => void saved.set(file, choice))
+      .catch((e) => {
+        setOpenError(errorMessage(e));
+        // Pas enregistré : retour à ce qui l'est, sauf autre clic depuis.
+        setChoices((m) => {
+          if (m.get(file) !== choice) return m;
+          const next = new Map(m);
+          const last = saved.get(file);
+          if (last === undefined) next.delete(file);
+          else next.set(file, last);
+          return next;
+        });
+      });
+  };
+  const tracked = turn === null && !!changes?.files.length;
+  const readCount = tracked ? changes.files.filter((f) => stateOf(f) === "read").length : 0;
+
   const chooseTurn = (next: number | null) => {
     setTurn(next);
     setDraft(null);
@@ -225,6 +268,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
           </select>
         )}
         {openThreads > 0 && <span className="review-tag">{t("changes.openThreads", { count: openThreads })}</span>}
+        {tracked && <span className="review-tag">{t("changes.readCount", { count: readCount, total: changes.files.length })}</span>}
         <span className="review-header-spacer" />
         <DiffToolbar options={options} loading={loading} onReload={refresh} />
       </header>
@@ -270,17 +314,52 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             )}
           </>
         }
+        reading={
+          tracked
+            ? {
+                isRead: (f) => stateOf(f) === "read",
+                markRead: (f) => setRead(f, true),
+                isUnfolded: (f) => unfolded.has(fullPath(root, f.path)),
+                toggleUnfolded: (f) => setOpen(fullPath(root, f.path), !unfolded.has(fullPath(root, f.path))),
+              }
+            : undefined
+        }
+        tags={(f) => {
+          const state = stateOf(f);
+          if (state === "read") return <Check size={12} className="changes-read-mark" aria-label={t("changes.readMark")} />;
+          return state === "stale" && <span className="review-tag" title={t("changes.stale")}>{t("changes.staleShort")}</span>;
+        }}
         count={(f) => {
           const open = threadsOf(f.path).filter((th) => th.status === "open").length;
           return open > 0 && <span className="review-tag count">{open}</span>;
         }}
-        actions={(f) =>
-          !locked && (
-            <button className="link-btn" onClick={() => setDraft({ ...newDraft(f.path, null), anchor: [] })}>
-              <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
-            </button>
-          )
-        }
+        actions={(f) => {
+          const state = stateOf(f);
+          const comment = () => {
+            setDraft({ ...newDraft(f.path, null), anchor: [] });
+            // Le formulaire est dans le diff, replié si le fichier est lu.
+            setOpen(fullPath(root, f.path), true);
+          };
+          return (
+            <>
+              {!locked && (
+                <button className="link-btn" onClick={comment}>
+                  <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
+                </button>
+              )}
+              {state === "stale" && <span className="review-tag changes-stale">{t("changes.stale")}</span>}
+              {f.fingerprint && (
+                <label className="checkbox changes-read" title={t("changes.readTitle")}>
+                  <input type="checkbox" checked={state === "read"} onChange={(e) => {
+                      keepInView(e.target);
+                      setRead(f, e.target.checked);
+                    }} />
+                  {t("changes.read")}
+                </label>
+              )}
+            </>
+          );
+        }}
         body={(f) => (
           <CommentedFile
             file={f}

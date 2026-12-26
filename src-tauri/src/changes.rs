@@ -11,6 +11,7 @@
 //! En Perforce, toute la conversation seulement ([`p4_files`]) : les fichiers de ses outils d'édition
 //! et ceux de sa changelist, comparés au dépôt ou à la photo de départ de son ticket.
 
+use crate::changes_read::{fingerprint, Marks};
 use crate::fsutil::path_key;
 use crate::jsonl::{str_at, Lines};
 use crate::sessions::{classify_user, clean_prompt, content_text, file_stamp, UserKind};
@@ -49,6 +50,20 @@ pub struct ChangedFile {
     #[serde(flatten)]
     pub file: FileDiff,
     pub origin: Origin,
+    /// Empreinte du diff, pour la case « Lu ». `None` pour un tour : elle ne vaut que pour toute la
+    /// conversation.
+    pub fingerprint: Option<String>,
+    /// Empreinte du diff lu par l'utilisateur (`None` : pas lu).
+    pub read: Option<String>,
+}
+
+impl ChangedFile {
+    /// Avec de quoi afficher sa case « Lu ». `disk` : son chemin complet.
+    fn readable(mut self, marks: &Marks, disk: &Path) -> Self {
+        self.fingerprint = Some(fingerprint(&self.file, disk));
+        self.read = marks.of(disk);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -400,13 +415,19 @@ pub fn files(
     let deltas = std::mem::take(&mut found.deltas);
     let edited = transcript.map(|t| crate::checks::turn::edited(t, found.during.clone())).unwrap_or_default();
     let edited: HashSet<String> = edited.iter().map(|p| path_key(&p.to_string_lossy())).collect();
+    let marks = turn.is_none().then(|| Marks::load(app_dir, session_id));
     let changed = |(repo, d): (PathBuf, Delta)| {
-        let origin = if edited.contains(&path_key(&repo.join(&d.path).to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
+        let disk = repo.join(&d.path);
+        let origin = if edited.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
         let openable = tool_for(tools, &d.path).is_some() && d.openable(&repo);
         let shown = found.shown(&repo, &d.path);
         let mut file = d.into_diff(shown, ignore_ws, full);
         file.external_diff = openable;
-        ChangedFile { file, origin }
+        let out = ChangedFile { file, origin, fingerprint: None, read: None };
+        match &marks {
+            Some(marks) => out.readable(marks, &disk),
+            None => out,
+        }
     };
     let files = deltas.into_iter().map(changed).collect();
     Ok(Changes { root: found.root, files, gone: found.gone })
@@ -438,10 +459,12 @@ fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&P
     let edited: Vec<String> = edited.iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| seen.insert(path_key(p))).collect();
     let change = changelist::changelist_of(app_dir, session_id);
     let scope = Scope::Conversation { base: ticket::base_of(app_dir, session_id), edited };
+    let marks = Marks::load(app_dir, session_id);
     let changed = |mut file: FileDiff| {
-        let origin = if seen.contains(&path_key(&repo.root.join(&file.path).to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
+        let disk = repo.root.join(&file.path);
+        let origin = if seen.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
         file.external_diff = file.status == Status::Modified && tool_for(tools, &file.path).is_some();
-        ChangedFile { file, origin }
+        ChangedFile { file, origin, fingerprint: None, read: None }.readable(&marks, &disk)
     };
     let files = vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect();
     Ok(Changes { root: Some(repo.root.clone()), files, gone: Vec::new() })
@@ -845,6 +868,66 @@ mod tests {
         assert_eq!(diff::count(b.diff.as_deref().unwrap()), (2, 1));
     }
 
+    impl Fixture {
+        /// Coche un fichier tel qu'affiché.
+        fn mark(&self, path: &str) {
+            let shown = self.files(None).into_iter().find(|c| c.file.path == path).unwrap();
+            let full = self.repo().join(path).to_string_lossy().replace('\\', "/");
+            crate::changes_read::set(self.app.path(), ID, &full, shown.fingerprint).unwrap();
+        }
+
+        /// Un fichier est-il lu ? `None` : jamais lu ; `Some(false)` : modifié depuis.
+        fn read(&self, path: &str) -> Option<bool> {
+            let c = self.files(None).into_iter().find(|c| c.file.path == path).unwrap();
+            c.read.map(|r| Some(r) == c.fingerprint)
+        }
+    }
+
+    #[test]
+    fn read_until_its_diff_changes() {
+        let f = Fixture::new();
+        f.turn(1, || {
+            f.write("a.ts", "un\n");
+            f.write("b.ts", "un\n");
+            fs::write(f.repo().join("i.png"), b"\0x").unwrap();
+        });
+        assert_eq!(f.read("a.ts"), None);
+        ["a.ts", "b.ts", "i.png"].iter().for_each(|p| f.mark(p));
+        // Un autre tour, qui commite tout et ne change que b.ts et l'image. Relu depuis le disque,
+        // comme après un redémarrage.
+        f.turn(2, || {
+            f.write("b.ts", "un\ntrois\n");
+            fs::write(f.repo().join("i.png"), b"\0autre").unwrap();
+            f.commit();
+        });
+        assert_eq!([f.read("a.ts"), f.read("b.ts"), f.read("i.png")], [Some(true), Some(false), Some(false)]);
+        // Relu, puis décoché.
+        f.mark("b.ts");
+        assert_eq!(f.read("b.ts"), Some(true));
+        crate::changes_read::set(f.app.path(), ID, &f.repo().join("a.ts").to_string_lossy(), None).unwrap();
+        assert_eq!([f.read("a.ts"), f.read("b.ts")], [None, Some(true)]);
+        // Pas de case pour un tour.
+        assert!(f.files(Some(1)).iter().all(|c| c.fingerprint.is_none() && c.read.is_none()));
+        // Supprimé avec les photos.
+        turn_photo::remove(f.app.path(), ID);
+        assert!(Marks::load(f.app.path(), ID).of(&f.repo().join("b.ts")).is_none());
+    }
+
+    #[test]
+    fn view_options_keep_files_read() {
+        let f = Fixture::new();
+        f.turn(1, || f.write("a.ts", "un\n  deux\ntrois\n"));
+        f.mark("a.ts");
+        for (ignore_ws, full) in [(true, vec![]), (false, vec!["a.ts".to_string()]), (true, vec!["a.ts".to_string()])] {
+            let got = files(f.app.path(), ID, None, None, ignore_ws, &full, &[]).unwrap().files.remove(0);
+            assert!(got.file.view.is_some() && got.read.is_some() && got.read == got.fingerprint);
+        }
+        // Un changement de blancs seuls compte, même s'ils sont ignorés à l'affichage.
+        f.write("a.ts", "un\n    deux\ntrois\n");
+        let got = files(f.app.path(), ID, None, None, true, &[], &[]).unwrap().files.remove(0);
+        assert!(got.read.is_some() && got.read != got.fingerprint);
+    }
+
     #[test]
     fn conversation_moved_to_a_worktree() {
         let f = Fixture::new();
@@ -1073,6 +1156,10 @@ mod tests {
         for i in [2, 3, 4] {
             assert_eq!(files[i].file.diff.as_deref().map(diff::count), Some((1, 1)));
         }
+        // Case « Lu », en Perforce aussi.
+        crate::changes_read::set(app.path(), ID, &ws.path().join("edit.txt").to_string_lossy(), files[2].fingerprint.clone()).unwrap();
+        let read = |files: &[ChangedFile]| files.iter().map(|c| c.read.is_some() && c.read == c.fingerprint).collect::<Vec<_>>();
+        assert_eq!(read(&list(json!("42"))), [false, false, true, false, false]);
         // Sans changelist, ou changelist supprimée hors de l'app : seulement les fichiers des outils.
         let edited = ["edit.txt:Modified:Tools", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"];
         assert_eq!(short(&list(Value::Null)), edited);

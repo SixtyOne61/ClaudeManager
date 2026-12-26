@@ -11,6 +11,7 @@
 //!   est un tour sans photo : git trop lent ou en erreur ;
 //! - `contents\<sha256>` : contenus des fichiers, chacun une seule fois ;
 //! - `threads.json` : fils de commentaire des Changements (changes_threads.rs) ;
+//! - `read.json` : fichiers lus dans les Changements (changes_read.rs) ;
 //! - `reviewer` : conversation reviewer, jamais photographiée.
 //!
 //! Le hook prend les photos ; l'app prend celle de fin d'un tour interrompu, qui n'a pas de hook.

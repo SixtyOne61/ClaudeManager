@@ -12,6 +12,8 @@ export default {
   "diff.wsOnlyHelp": "Only whitespace changed (turn off “Ignore whitespace” to see it).",
   "diff.showFull": "Show the whole file",
   "diff.showHunks": "Show changes only",
+  "diff.fold": "Fold this file",
+  "diff.unfold": "Unfold this file",
   "diff.files": "{count, plural, one {# file} other {# files}}",
   "diff.binary": "binary",
   "diff.openDiff": "Open diff",

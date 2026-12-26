@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChangedFile, ChangesTurn } from "../api";
-import { byOrigin, changedTurns, placeTurns, turnLabel, turnLineText } from "../changes";
+import { byOrigin, changedTurns, nextUnread, placeTurns, readState, turnLabel, turnLineText } from "../changes";
 import { groupEntries, type ConversationEntry } from "../conversation";
 import { setLanguage } from "../i18n";
 import { EN } from "../i18n/en";
@@ -43,10 +43,33 @@ describe("turnLabel", () => {
 });
 
 it("byOrigin garde tous les fichiers et leur ordre", () => {
-  const f = (path: string, origin: ChangedFile["origin"]): ChangedFile => ({ path, origin, status: "modified", binary: false, wsOnly: false, externalDiff: false });
+  const f = (path: string, origin: ChangedFile["origin"]): ChangedFile => ({ path, origin, status: "modified", binary: false, wsOnly: false, externalDiff: false, fingerprint: null, read: null });
   const { tools, uncertain } = byOrigin([f("a", "tools"), f("b", "uncertain"), f("c", "tools"), f("d", "uncertain")]);
   expect(tools.map((x) => x.path)).toEqual(["a", "c"]);
   expect(uncertain.map((x) => x.path)).toEqual(["b", "d"]);
+});
+
+describe("fichiers lus", () => {
+  it("lu, modifié depuis, ou pas lu", () => {
+    expect(readState({ fingerprint: "a", read: "a" })).toBe("read");
+    expect(readState({ fingerprint: "b", read: "a" })).toBe("stale");
+    expect(readState({ fingerprint: "a", read: null })).toBe("unread");
+    expect(readState({ fingerprint: null, read: null })).toBe("unread");
+  });
+
+  it("le choix fait dans la fenêtre l'emporte, jusqu'au prochain changement du diff", () => {
+    expect(readState({ fingerprint: "a", read: null }, "a")).toBe("read");
+    expect(readState({ fingerprint: "a", read: "a" }, null)).toBe("unread");
+    expect(readState({ fingerprint: "b", read: null }, "a")).toBe("stale");
+  });
+
+  it("passe au suivant pas encore lu", () => {
+    const files = ["a", "b", "c"].map((path) => ({ path }));
+    const next = (path: string, read: string[]) => nextUnread(files, path, (f) => read.includes(f.path))?.path;
+    expect(next("a", [])).toBe("b");
+    expect(next("a", ["b"])).toBe("c");
+    expect(next("c", [])).toBeUndefined();
+  });
 });
 
 describe("turnLineText", () => {
