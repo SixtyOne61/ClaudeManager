@@ -8,6 +8,10 @@ Client de bureau pour Claude Code qui remplace Claude Desktop, avec en plus une 
 Un dossier sur le disque dans lequel on travaille avec l'agent. Les conversations d'un worktree de ce dossier appartiennent au même projet.
 _Éviter_ : dépôt, workspace, dossier projet
 
+**Hors projet** :
+L'entrée fixe de la barre latérale (anglais : *No project*) qui reçoit les conversations sans rapport avec un projet. Elles tournent toutes dans un même dossier géré par l'app. Prévu, pas encore construit : voir `.scratch/petits-manques/spec.md`.
+_Éviter_ : général (le nom de la section par défaut), sans projet, chat libre
+
 **Catégorie** :
 Un regroupement de projets choisi par l'utilisateur, propre à Claude Manager.
 _Éviter_ : groupe, dossier
@@ -145,6 +149,20 @@ _Éviter_ : diff, modifications, scope
 **Approuver** :
 Valider une review dans la fenêtre de diff. L'app commit et push (git) ou soumet (p4) la changelist cible, sans passer par l'agent.
 _Éviter_ : valider, merger, publier
+
+## Changements
+
+**Changements** :
+Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On peut y commenter, pas y pousser. Prévu, pas encore construit : voir `.scratch/changements/spec.md`.
+_Éviter_ : review, diff (seul), modifications
+
+**Photo de tour** :
+Ce que l'app retient des fichiers d'un projet git au début et à la fin de chaque tour, pour calculer les Changements. À ne pas confondre avec la *photo de départ* d'un ticket Perforce. Voir ADR 0015.
+_Éviter_ : instantané, snapshot, sauvegarde, checkpoint
+
+**Origine incertaine** :
+Dans les Changements, les fichiers modifiés que les outils d'édition de la conversation n'ont pas touchés : l'agent par le shell, une autre conversation du même dossier ou l'utilisateur.
+_Éviter_ : fichiers externes, inconnus
 
 ## Vérifications
 

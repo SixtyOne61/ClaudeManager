@@ -1,0 +1,25 @@
+# Feuille de route
+
+Arrêtée le 26 décembre 2026. Vocabulaire : [GLOSSARY.md](../GLOSSARY.md).
+
+## Direction
+
+Claude Manager sert d'abord son auteur, puis son équipe, puis le public. Il **creuse l'écart** là où Claude Desktop ne va pas, et ne rattrape que les manques réellement rencontrés. Ce qui coûte le plus de temps : relire le travail des agents (volume, et comprendre leurs choix), puis les surveiller.
+
+Trois principes ne se négocient pas : le vrai Claude Code dans un terminal intégré (ADR 0001), jamais de réponse à une permission à la place de l'utilisateur (ADR 0008), tout reste local.
+
+## Ordre
+
+1. **Petits manques** : écran Skills et conversations hors projet. [Spec](../.scratch/petits-manques/spec.md)
+2. **Changements** : voir à tout moment ce qu'une conversation a modifié, sans review. [Spec](../.scratch/changements/spec.md), tickets 01 à 06.
+3. **Relecture guidée** : lire moins, et comprendre pourquoi. Même spec, tickets 07 à 10.
+4. **Téléphone, première partie** : suivre et débloquer. [Spec](../.scratch/telephone/spec.md), tickets 01 à 10.
+5. **Téléphone, seconde partie** : lancer du travail, tickets 11 à 14.
+6. **Signature des binaires** ([ticket](../.scratch/qualite-diffusion/issues/04-signature-des-binaires.md)). Elle remonte si les collègues qui ont testé l'app citent l'avertissement de Windows comme un frein.
+
+## Écarté
+
+- **Vue « À traiter » et boîte de relecture** : les pastilles et les notifications suffisent.
+- **Limites d'utilisation** (prévision, file à heure fixe, conseil de modèle).
+- **Partage de réglages dans l'équipe**.
+- **Fonctions de Claude Desktop** : aperçu web, suivi des PR et de la CI, tâches planifiées, sessions SSH, WSL ou cloud, pilotage du bureau.
