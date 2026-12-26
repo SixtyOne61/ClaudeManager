@@ -308,7 +308,7 @@ fn prepare_base(dest: &Path) -> Result<(), String> {
 
 /// Nom du fichier « avant » : `<nom>#<rev>.<ext>` (`#rev` sert d'étiquette de révision à
 /// l'outil de diff, ex. Unreal).
-fn base_name(rel_path: &str, rev: &str) -> String {
+pub fn base_name(rel_path: &str, rev: &str) -> String {
     let name = rel_path.rsplit(['/', '\\']).next().unwrap_or(rel_path);
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => format!("{stem}#{rev}.{ext}"),
@@ -329,7 +329,7 @@ fn make_writable(path: &Path) {
 }
 
 /// Écrit `bytes` dans `path`, en remplaçant un fichier existant.
-fn write_base(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+pub fn write_base(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     prepare_base(path)?;
     std::fs::write(path, bytes).map_err(|e| ui_err("vcs.writeFailed", json!({ "detail": e.to_string() })))?;
     Ok(path.to_path_buf())
@@ -376,7 +376,7 @@ pub mod commands {
     }
 
     /// Outils de diff externes du projet dont `path` est le dossier (vide : aucun).
-    fn diff_tools(app: &AppHandle, path: &str) -> Vec<crate::config::ExternalDiffTool> {
+    pub fn diff_tools(app: &AppHandle, path: &str) -> Vec<crate::config::ExternalDiffTool> {
         project_pref(app, path, |p| Some(p.external_diff_tools.clone()).filter(|t| !t.is_empty())).unwrap_or_default()
     }
 

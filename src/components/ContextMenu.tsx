@@ -15,11 +15,18 @@ export function ContextMenu({ at, onClose, children }: { at: MenuPosition; onClo
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState(at);
 
-  // Reste dans la fenêtre (près des bords droit et bas).
+  // Reste dans la fenêtre (près des bords droit et bas), même si un élément s'ajoute après coup.
   useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r) return;
-    setPos({ x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)), y: Math.max(4, Math.min(at.y, window.innerHeight - r.height - 4)) });
+    const menu = ref.current;
+    if (!menu) return;
+    const place = () => {
+      const r = menu.getBoundingClientRect();
+      setPos({ x: Math.max(4, Math.min(at.x, window.innerWidth - r.width - 4)), y: Math.max(4, Math.min(at.y, window.innerHeight - r.height - 4)) });
+    };
+    place();
+    const resized = new ResizeObserver(place);
+    resized.observe(menu);
+    return () => resized.disconnect();
   }, [at]);
 
   useDismiss(ref, true, onClose, true);

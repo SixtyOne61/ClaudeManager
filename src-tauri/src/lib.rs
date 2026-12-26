@@ -1504,6 +1504,7 @@ pub fn run() {
             worktrees::commands::worktree_offer,
             changes::commands::changes_files,
             changes::commands::changes_turns,
+            changes::commands::changes_open_external_diff,
             vcs::commands::vcs_detect,
             vcs::commands::vcs_commit,
             chantier_queues_load,

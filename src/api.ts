@@ -207,6 +207,31 @@ export interface VcsFileDiff {
   externalDiff: boolean;
 }
 
+/** Fichier changé par une conversation (voir src-tauri/src/changes.rs). `uncertain` : pas touché par ses outils d'édition. */
+export interface ChangedFile extends VcsFileDiff {
+  origin: "tools" | "uncertain";
+}
+
+export interface Changes {
+  /** Dépôt où elle travaille (null : aucun tour suivi). Un fichier d'un autre dépôt a son chemin complet. */
+  root: string | null;
+  files: ChangedFile[];
+  /** Autres dépôts où elle a travaillé, supprimés depuis. */
+  gone: string[];
+}
+
+export interface ChangesTurn {
+  id: number;
+  /** Millisecondes depuis 1970. */
+  startedAt: number;
+  endedAt: number | null;
+  /** Début de la demande (null : tour ouvert sans message). */
+  prompt: string | null;
+  /** null : changements inconnus, `error` dit pourquoi. */
+  stats: { files: number; added: number; removed: number } | null;
+  error: string | null;
+}
+
 /** Changelist p4 en attente (`change` : numéro ou `default`). */
 export interface VcsChangelist {
   change: string;
@@ -956,6 +981,14 @@ export const api = {
    * Rend la main quand l'outil a démarré (~5 s au plus), ou en erreur s'il s'est arrêté en échec. */
   vcsOpenExternalDiff: (path: string, sessionId: string, file: string) =>
     invoke<void>("vcs_open_external_diff", { path, sessionId, file }),
+  /** Changements d'une conversation : en entier (`turn` null) ou pendant un tour. `path` : son dossier. */
+  changesFiles: (sessionId: string, path: string, turn: number | null, ignoreWs: boolean, full: string[]) =>
+    invoke<Changes>("changes_files", { sessionId, path, turn, ignoreWs, full }),
+  /** Tours connus de la conversation, dans l'ordre. */
+  changesTurns: (sessionId: string) => invoke<ChangesTurn[]>("changes_turns", { sessionId }),
+  /** Comme `vcsOpenExternalDiff`, entre les deux versions qu'affichent les Changements. */
+  changesOpenExternalDiff: (sessionId: string, path: string, turn: number | null, file: string) =>
+    invoke<void>("changes_open_external_diff", { sessionId, path, turn, file }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<Config>("archive_session", { projectKey, sessionId, force }),
   restoreArchive: (sessionId: string) => invoke<Config>("restore_archive", { sessionId }),

@@ -1,6 +1,6 @@
 # Fenêtre Changements
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 
 Spec : [../spec.md](../spec.md), « Fenêtre »
@@ -19,3 +19,15 @@ Spec : [../spec.md](../spec.md), « Fenêtre »
 
 - Tests existants de la review.
 - À la main : module Review désactivé, la fenêtre s'ouvre ; une review en cours garde sa propre fenêtre.
+
+## Comments
+
+Pour les tickets suivants :
+
+- Affichage commun dans `src/components/DiffView.tsx` (textes `diff.*`), fenêtre dans `ChangesWindow.tsx`, ouverture dans `src/changes.ts`.
+- 03 : `useHasChanges` décide si l'action est proposée (git seulement aujourd'hui). `DiffFiles` a un emplacement `aside` pour l'encart « Hors changelist ».
+- 05 : `openChangesWindow` n'accepte pas encore de tour. Une fenêtre déjà ouverte est seulement ramenée au premier plan : il faudra lui transmettre le tour.
+- 06 : `FileDiff` prend des `slots` pour placer les fils entre les lignes, `DiffFiles` des `actions` par fichier.
+- Outil de diff externe : commande `changes_open_external_diff`. Un binaire déjà modifié avant la photo n'a pas de version de départ gardée : « Ouvrir le diff » n'y est pas proposé.
+
+Vérifié sur le faux backend (`npm run dev`), pas dans l'app installée : l'ouverture réelle de la fenêtre, son retour au premier plan, le module Review désactivé et une review en cours restent à essayer à la main.

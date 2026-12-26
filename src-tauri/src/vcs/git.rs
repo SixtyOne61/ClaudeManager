@@ -266,8 +266,13 @@ pub fn base_file(root: &Path, rel_path: &str, dest_dir: &Path) -> Result<PathBuf
         return Err(ui_err("vcs.noBaseFile", json!({ "path": rel_path })));
     }
     let short = git_ok(root, &["rev-parse", "--short", &base])?.trim().to_string();
-    let bytes = git_bytes(root, &["cat-file", "--filters", &spec])?;
-    write_base(&dest_dir.join(base_name(rel_path, &short)), &bytes)
+    write_base(&dest_dir.join(base_name(rel_path, &short)), &file_at(root, &base, rel_path)?)
+}
+
+/// Contenu d'un fichier dans un commit, tel que git l'écrirait sur le disque : filtres du dépôt
+/// appliqués (git LFS, fins de ligne).
+pub fn file_at(root: &Path, commit: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+    git_bytes(root, &["cat-file", "--filters", &format!("{commit}:{rel_path}")])
 }
 
 /// Comme [`git`], mais la sortie standard reste en octets (contenu d'un fichier binaire).

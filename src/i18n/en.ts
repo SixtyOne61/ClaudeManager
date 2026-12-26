@@ -16,6 +16,8 @@ import slash from "./en/slash";
 import tools from "./en/tools";
 import handoff from "./en/handoff";
 import skills from "./en/skills";
+import diff from "./en/diff";
+import changes from "./en/changes";
 import review from "./en/review";
 import chantier from "./en/chantier";
 import pendingPrompts from "./en/pendingPrompts";
@@ -36,6 +38,8 @@ export const EN: Record<MessageKey, string> = {
   ...tools,
   ...handoff,
   ...skills,
+  ...diff,
+  ...changes,
   ...review,
   ...chantier,
   ...pendingPrompts,

@@ -12,6 +12,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { BookOpen, ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { ChangesMenuItem } from "./ChangesMenuItem";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView, type TerminalActions } from "./TerminalView";
 import { ActivityDot } from "./Activity";
@@ -92,6 +93,8 @@ interface BarProps {
   /** « Dupliquer » (menu contextuel d'un onglet), proposé si `canDuplicate` l'accepte (conversation qui a un fichier). */
   onDuplicate?: (t: OpenTerminal) => void;
   canDuplicate?: (t: OpenTerminal) => boolean;
+  /** « Changements » (menu contextuel d'un onglet), absent sans git. */
+  onChanges?: (t: OpenTerminal) => void;
   /** Groupe d'onglets `from` glissé à la place du groupe `to` (onglets regroupés). */
   onMoveGroup?: (from: string, to: string) => void;
   /** Onglet `from` glissé à la place de l'onglet `to` (onglets non regroupés). */
@@ -103,7 +106,7 @@ interface BarProps {
   extra?: React.ReactNode;
 }
 
-export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, onDuplicate, canDuplicate, onMoveGroup, onMoveTab, isKeptAwake, onToggleKeepAwake, extra }: BarProps) {
+export function TerminalTabBar({ terminals, home = "project", active, onSelect, onClose, onExport, onDuplicate, canDuplicate, onChanges, onMoveGroup, onMoveTab, isKeptAwake, onToggleKeepAwake, extra }: BarProps) {
   // État de chaque conversation ouverte : pastille dans son onglet.
   const activities = useActivities();
   const asleep = useAsleep();
@@ -129,7 +132,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
         onClose(t);
       }}
       onContextMenu={
-        onExport || onDuplicate || onToggleKeepAwake
+        onExport || onDuplicate || onChanges || onToggleKeepAwake
           ? (e) => {
               e.preventDefault();
               setMenu({ at: { x: e.clientX, y: e.clientY }, tab: t });
@@ -225,6 +228,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
               <FileDown size={13} /> {tr("conversation.export.menu")}
             </button>
           )}
+          {onChanges && <ChangesMenuItem cwd={menu.tab.cwd} onOpen={() => onChanges(menu.tab)} />}
           {onToggleKeepAwake && (
             <button className="menu-item" role="menuitem" onClick={() => onToggleKeepAwake(menu.tab)}>
               <Coffee size={13} />{" "}

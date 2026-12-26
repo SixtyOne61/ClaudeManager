@@ -12,11 +12,12 @@ use crate::jsonl::{str_at, Lines};
 use crate::sessions::{classify_user, clean_prompt, content_text, file_stamp, UserKind};
 use crate::turn_photo::{self, Content, Entry, Photo, Stamp, Turn};
 use crate::ui_error::ui_err;
-use crate::vcs::diff;
+use crate::config::{tool_for, ExternalDiffTool};
 use crate::vcs::git::{self, Blob};
-use crate::vcs::{FileDiff, Status};
+use crate::vcs::{self, diff, external, FileDiff, Status};
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -82,7 +83,7 @@ pub struct TurnInfo {
 enum Side {
     Absent,
     /// Binaire, trop gros ou illisible ; date et taille si on les connaît.
-    Opaque(Stamp),
+    Opaque { stamp: Stamp, from_git: bool },
     Text { bytes: Vec<u8>, from_git: bool },
 }
 
@@ -91,6 +92,10 @@ struct Delta {
     path: String,
     before: Side,
     after: Side,
+    /// Commits des deux photos.
+    heads: [Option<String>; 2],
+    /// `after` est l'état actuel.
+    live: bool,
 }
 
 fn disk_side(path: &Path) -> Side {
@@ -98,7 +103,7 @@ fn disk_side(path: &Path) -> Side {
         Ok(bytes) => Side::Text { bytes, from_git: false },
         // Un dossier est un sous-module ou un dépôt imbriqué, pas un fichier.
         Err(_) if path.is_dir() => Side::Absent,
-        Err(_) => file_stamp(path).map_or(Side::Absent, |s| Side::Opaque(Some(s))),
+        Err(_) => file_stamp(path).map_or(Side::Absent, |s| Side::Opaque { stamp: Some(s), from_git: false }),
     }
 }
 
@@ -107,10 +112,10 @@ fn photo_side(app_dir: &Path, session_id: &str, path: &Path, entry: &Entry) -> S
     match &entry.content {
         Content::Kept(hash) => match turn_photo::content(app_dir, session_id, hash) {
             Some(bytes) => Side::Text { bytes, from_git: false },
-            None => Side::Opaque(entry.stamp),
+            None => Side::Opaque { stamp: entry.stamp, from_git: false },
         },
         Content::Missing if entry.stamp.is_none() || path.is_dir() => Side::Absent,
-        Content::Missing | Content::Opaque => Side::Opaque(entry.stamp),
+        Content::Missing | Content::Opaque => Side::Opaque { stamp: entry.stamp, from_git: false },
     }
 }
 
@@ -121,7 +126,7 @@ fn git_side(blob: Blob, disk: Option<&Path>) -> Side {
         // Ni dans le commit ni signalé par git, mais sur le disque : ignoré depuis.
         Blob::Absent => disk.map_or(Side::Absent, disk_side),
         Blob::Bytes(bytes) if !diff::is_binary(&bytes) && !bytes.starts_with(LFS_POINTER) => Side::Text { bytes, from_git: true },
-        Blob::TooBig | Blob::Bytes(_) => Side::Opaque(disk.and_then(file_stamp)),
+        Blob::TooBig | Blob::Bytes(_) => Side::Opaque { stamp: disk.and_then(file_stamp), from_git: true },
     }
 }
 
@@ -134,7 +139,7 @@ fn same_lines(a: &[u8], b: &[u8]) -> bool {
 fn unchanged(before: &Side, after: &Side, same_head: bool) -> bool {
     match (before, after) {
         (Side::Absent, Side::Absent) => true,
-        (Side::Opaque(Some(a)), Side::Opaque(Some(b))) => a == b,
+        (Side::Opaque { stamp: Some(a), .. }, Side::Opaque { stamp: Some(b), .. }) => a == b,
         (Side::Text { bytes: a, from_git: ga }, Side::Text { bytes: b, from_git: gb }) => {
             // git peut garder d'autres fins de ligne que le disque (`core.autocrlf`) : fichier
             // déjà modifié, puis commité tel quel. À commit égal, c'est git qui dit le fichier
@@ -207,13 +212,58 @@ fn compare(app_dir: &Path, session_id: &str, start: &Photo, end: Option<&Photo>)
         };
         let (before, after) = (side(start, &mut before, false), side(end, &mut after, live));
         if !unchanged(&before, &after, same_head) {
-            out.push(Delta { path, before, after });
+            out.push(Delta { path, before, after, heads: [start.head.clone(), end.head.clone()], live });
         }
     }
     Ok(out)
 }
 
+/// Fichier binaire du disque, encore tel qu'à la photo.
+fn untouched(disk: &Path, stamp: Stamp) -> bool {
+    stamp.is_some() && file_stamp(disk) == stamp
+}
+
 impl Delta {
+    /// Les deux versions peuvent être données à un outil externe : le contenu d'un binaire n'est
+    /// pas gardé dans les photos, il faut le retrouver dans git ou sur le disque.
+    fn openable(&self, repo: &Path) -> bool {
+        let known = |side: &Side| match side {
+            Side::Absent => false,
+            Side::Text { .. } => true,
+            Side::Opaque { stamp, from_git } => *from_git || untouched(&repo.join(&self.path), *stamp),
+        };
+        // Supprimé : rien à ouvrir en face, même si « après » est l'état actuel.
+        !matches!(self.after, Side::Absent) && known(&self.before) && (self.live || known(&self.after))
+    }
+
+    /// Contenu d'une des deux versions, comme sur le disque.
+    fn bytes(&self, repo: &Path, side: &Side, head: &Option<String>) -> Result<Vec<u8>, String> {
+        let gone = || ui_err("vcs.noBaseFile", json!({ "path": self.path }));
+        let disk = repo.join(&self.path);
+        match side {
+            Side::Text { from_git: true, .. } | Side::Opaque { from_git: true, .. } => git::file_at(repo, head.as_deref().ok_or_else(gone)?, &self.path),
+            Side::Text { bytes, .. } => Ok(bytes.clone()),
+            Side::Opaque { stamp, .. } if untouched(&disk, *stamp) => std::fs::read(&disk).map_err(|_| gone()),
+            _ => Err(gone()),
+        }
+    }
+
+    /// Fichiers « avant » et « après » pour un outil externe, écrits dans `dir`. « Après » est le
+    /// fichier du projet s'il a encore ce contenu.
+    fn write_sides(&self, repo: &Path, dir: &Path) -> Result<[PathBuf; 2], String> {
+        let old = self.bytes(repo, &self.before, &self.heads[0])?;
+        let old = vcs::write_base(&dir.join(vcs::base_name(&self.path, "start")), &old)?;
+        let disk = repo.join(&self.path);
+        if self.live {
+            return Ok([old, disk]);
+        }
+        let new = self.bytes(repo, &self.after, &self.heads[1])?;
+        if std::fs::read(&disk).is_ok_and(|now| now == new) {
+            return Ok([old, disk]);
+        }
+        Ok([old, vcs::write_base(&dir.join(vcs::base_name(&self.path, "end")), &new)?])
+    }
+
     /// `shown` : chemin à afficher. `ignore_ws` / `full` : voir [`crate::vcs::files_view`].
     fn into_diff(self, shown: String, ignore_ws: bool, full: &[String]) -> FileDiff {
         let status = match (&self.before, &self.after) {
@@ -225,7 +275,7 @@ impl Delta {
         // `None` : contenu inconnu.
         let text = |side: &Side| match side {
             Side::Absent => Some(String::new()),
-            Side::Opaque(_) => None,
+            Side::Opaque { .. } => None,
             Side::Text { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
         };
         let (Some(old), Some(new)) = (text(&self.before), text(&self.after)) else {
@@ -271,37 +321,44 @@ fn bounds(turns: &[Turn], i: usize) -> Result<(&Photo, Option<&Photo>), String> 
     }
 }
 
-/// Fichiers changés par la conversation, ou pendant le tour `turn` ([`TurnInfo::id`]).
-/// `transcript` : son `.jsonl`, pour l'origine des fichiers.
-pub fn files(app_dir: &Path, session_id: &str, transcript: Option<&Path>, turn: Option<u64>, ignore_ws: bool, full: &[String]) -> Result<Changes, String> {
-    let turns = turn_photo::turns(app_dir, session_id);
-    let edited = |during: Range<u64>| -> HashSet<String> {
-        let paths = transcript.map(|t| crate::checks::turn::edited(t, during)).unwrap_or_default();
-        paths.iter().map(|p| path_key(&p.to_string_lossy())).collect()
-    };
-    let changed = |root: &Path, repo: &Path, deltas: Vec<Delta>, edited: &HashSet<String>| -> Vec<ChangedFile> {
-        let of = |d: Delta| {
-            let local = repo.join(&d.path);
-            let origin = if edited.contains(&path_key(&local.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
-            let shown = if repo == root { d.path.clone() } else { local.to_string_lossy().replace('\\', "/") };
-            ChangedFile { file: d.into_diff(shown, ignore_ws, full), origin }
-        };
-        deltas.into_iter().map(of).collect()
-    };
+/// Fichiers changés, avant leur mise en forme.
+#[derive(Default)]
+struct Found {
+    /// Voir [`Changes`].
+    root: Option<PathBuf>,
+    gone: Vec<PathBuf>,
+    /// Avec la racine du dépôt de chacun.
+    deltas: Vec<(PathBuf, Delta)>,
+    /// Temps couvert.
+    during: Range<u64>,
+}
 
+impl Found {
+    /// Chemin affiché d'un fichier de `repo`.
+    fn shown(&self, repo: &Path, path: &str) -> String {
+        let key = |p: &Path| path_key(&p.to_string_lossy());
+        if self.root.as_deref().is_some_and(|root| key(root) == key(repo)) {
+            return path.to_string();
+        }
+        repo.join(path).to_string_lossy().replace('\\', "/")
+    }
+}
+
+/// Voir [`files`].
+fn find(app_dir: &Path, session_id: &str, turn: Option<u64>) -> Result<Found, String> {
+    let turns = turn_photo::turns(app_dir, session_id);
+    let with_repo = |repo: &Path, deltas: Vec<Delta>| deltas.into_iter().map(|d| (repo.to_path_buf(), d)).collect::<Vec<_>>();
     if let Some(id) = turn {
         let i = turns.iter().position(|t| t.started_at == id).ok_or_else(|| ui_err("changes.noPhoto", json!({})))?;
         let (start, end) = bounds(&turns, i)?;
-        let deltas = compare(app_dir, session_id, start, end)?;
-        let files = changed(&start.repo, &start.repo, deltas, &edited(span(&turns, i)));
-        return Ok(Changes { root: Some(start.repo.clone()), files, gone: Vec::new() });
+        let deltas = with_repo(&start.repo, compare(app_dir, session_id, start, end)?);
+        return Ok(Found { root: Some(start.repo.clone()), gone: Vec::new(), deltas, during: span(&turns, i) });
     }
 
     let starts: Vec<(u64, &Photo)> = turns.iter().filter_map(|t| Some((t.started_at, t.start.as_ref()?))).collect();
-    let (Some((since, _)), Some((_, last))) = (starts.first(), starts.last()) else { return Ok(Changes::default()) };
+    let (Some((since, _)), Some((_, last))) = (starts.first(), starts.last()) else { return Ok(Found::default()) };
     let root = &last.repo;
-    let edited = edited(*since..u64::MAX);
-    let mut out = Changes { root: Some(root.clone()), ..Default::default() };
+    let mut out = Found { root: Some(root.clone()), during: *since..u64::MAX, ..Default::default() };
     // Première photo de chaque dépôt.
     let mut seen: HashSet<String> = HashSet::new();
     for (_, start) in &starts {
@@ -313,10 +370,55 @@ pub fn files(app_dir: &Path, session_id: &str, transcript: Option<&Path>, turn: 
             out.gone.push(start.repo.clone());
             continue;
         }
-        let deltas = compare(app_dir, session_id, start, None)?;
-        out.files.extend(changed(if current { &start.repo } else { root }, &start.repo, deltas, &edited));
+        out.deltas.extend(with_repo(&start.repo, compare(app_dir, session_id, start, None)?));
     }
     Ok(out)
+}
+
+/// Fichiers changés par la conversation, ou pendant le tour `turn` ([`TurnInfo::id`]).
+/// `transcript` : son `.jsonl`, pour l'origine des fichiers. `tools` : outils de diff du projet.
+pub fn files(
+    app_dir: &Path,
+    session_id: &str,
+    transcript: Option<&Path>,
+    turn: Option<u64>,
+    ignore_ws: bool,
+    full: &[String],
+    tools: &[ExternalDiffTool],
+) -> Result<Changes, String> {
+    let mut found = find(app_dir, session_id, turn)?;
+    let deltas = std::mem::take(&mut found.deltas);
+    let edited = transcript.map(|t| crate::checks::turn::edited(t, found.during.clone())).unwrap_or_default();
+    let edited: HashSet<String> = edited.iter().map(|p| path_key(&p.to_string_lossy())).collect();
+    let changed = |(repo, d): (PathBuf, Delta)| {
+        let origin = if edited.contains(&path_key(&repo.join(&d.path).to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
+        let openable = tool_for(tools, &d.path).is_some() && d.openable(&repo);
+        let shown = found.shown(&repo, &d.path);
+        let mut file = d.into_diff(shown, ignore_ws, full);
+        file.external_diff = openable;
+        ChangedFile { file, origin }
+    };
+    let files = deltas.into_iter().map(changed).collect();
+    Ok(Changes { root: found.root, files, gone: found.gone })
+}
+
+/// Dossier des fichiers « avant » et « après » de `path` (chemin complet). Un par étendue et par
+/// fichier : deux diffs ouverts ne s'écrasent pas, même pour deux fichiers de même nom.
+fn sides_dir(session_id: &str, turn: Option<u64>, path: &Path) -> PathBuf {
+    let hash: String = Sha256::digest(path_key(&path.to_string_lossy())).iter().take(6).map(|b| format!("{b:02x}")).collect();
+    external::changes_dir(session_id).join(turn.map_or_else(|| "all".to_string(), |t| t.to_string())).join(hash)
+}
+
+/// Ouvre le diff de `file` (chemin affiché par [`files`]) avec l'outil externe du projet, lancé
+/// dans `project_dir`.
+fn open_external(app_dir: &Path, session_id: &str, turn: Option<u64>, file: &str, tools: &[ExternalDiffTool], project_dir: &Path) -> Result<(), String> {
+    let found = find(app_dir, session_id, turn)?;
+    let missing = || ui_err("vcs.noBaseFile", json!({ "path": file }));
+    let (repo, delta) = found.deltas.iter().find(|(repo, d)| found.shown(repo, &d.path) == file).ok_or_else(missing)?;
+    let tool = tool_for(tools, &delta.path).ok_or_else(|| ui_err("vcs.noDiffTool", json!({ "path": file })))?;
+    let dir = sides_dir(session_id, turn, &repo.join(&delta.path));
+    let [old, new] = delta.write_sides(repo, &dir)?;
+    external::open_files(tool, project_dir, &old, &new)
 }
 
 /// Demandes de l'utilisateur : heure et texte sur une ligne. Sans les commandes `/…` exécutées par
@@ -414,11 +516,20 @@ pub mod commands {
         crate::conversation::locate(app.state::<crate::AppState>().scanner.root(), session_id, None)
     }
 
-    /// Voir [`files`]. `turn` absent : toute la conversation.
+    /// Voir [`files`]. `path` : dossier de la conversation, pour les outils de diff de son projet.
+    /// `turn` absent : toute la conversation.
     #[tauri::command(async)]
-    pub fn changes_files(app: AppHandle, session_id: String, turn: Option<u64>, ignore_ws: Option<bool>, full: Option<Vec<String>>) -> Result<Changes, String> {
+    pub fn changes_files(app: AppHandle, session_id: String, path: String, turn: Option<u64>, ignore_ws: bool, full: Vec<String>) -> Result<Changes, String> {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
-        files(app_dir, &session_id, transcript(&app, &session_id).as_deref(), turn, ignore_ws.unwrap_or(false), &full.unwrap_or_default())
+        let tools = vcs::commands::diff_tools(&app, &path);
+        files(app_dir, &session_id, transcript(&app, &session_id).as_deref(), turn, ignore_ws, &full, &tools)
+    }
+
+    /// Voir [`open_external`].
+    #[tauri::command(async)]
+    pub fn changes_open_external_diff(app: AppHandle, session_id: String, path: String, turn: Option<u64>, file: String) -> Result<(), String> {
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        open_external(app_dir, &session_id, turn, &file, &vcs::commands::diff_tools(&app, &path), Path::new(&path))
     }
 
     /// Voir [`turns`].
@@ -487,7 +598,7 @@ mod tests {
         }
 
         fn files(&self, turn: Option<u64>) -> Vec<ChangedFile> {
-            files(self.app.path(), ID, Some(&self.transcript()), turn, false, &[]).unwrap().files
+            files(self.app.path(), ID, Some(&self.transcript()), turn, false, &[], &[]).unwrap().files
         }
 
         /// `chemin:état:+ajouts-retraits` de chaque fichier.
@@ -623,7 +734,7 @@ mod tests {
             f.write("a.ts", "un\n\n  deux\n");
             f.write("b.ts", "un\n  deux\ntrois\n");
         });
-        let got = files(f.app.path(), ID, None, None, true, &["b.ts".to_string()]).unwrap().files;
+        let got = files(f.app.path(), ID, None, None, true, &["b.ts".to_string()], &[]).unwrap().files;
         let (a, b) = (&got[0].file, &got[1].file);
         assert!(a.ws_only && diff::has_hunks(a.diff.as_deref().unwrap()) && !diff::has_hunks(a.view.as_deref().unwrap()));
         assert!(!b.ws_only);
@@ -642,16 +753,16 @@ mod tests {
         fs::write(f.transcript(), edit_line(&wt.join("b.ts"), 0)).unwrap();
         end(f.app.path(), ID);
         assert_eq!(f.list(Some(2)), ["b.ts:Modified:+0-1"]);
-        let all = files(f.app.path(), ID, Some(&f.transcript()), None, false, &[]).unwrap();
+        let all = files(f.app.path(), ID, Some(&f.transcript()), None, false, &[], &[]).unwrap();
         assert_eq!(all.root.as_deref(), Some(wt.as_path()));
         let main = f.repo().join("a.ts").to_string_lossy().replace('\\', "/");
         assert_eq!(all.files.iter().map(|c| c.file.path.clone()).collect::<Vec<_>>(), [main, "b.ts".to_string()]);
         // Revenue au dépôt principal, worktree supprimé.
         f.turn(3, || ());
         fs::remove_dir_all(&wt).unwrap();
-        let all = files(f.app.path(), ID, None, None, false, &[]).unwrap();
+        let all = files(f.app.path(), ID, None, None, false, &[], &[]).unwrap();
         assert_eq!((all.files.len(), all.gone), (1, vec![wt]));
-        assert!(files(f.app.path(), ID, None, Some(2), false, &[]).unwrap_err().contains("changes.repoGone"));
+        assert!(files(f.app.path(), ID, None, Some(2), false, &[], &[]).unwrap_err().contains("changes.repoGone"));
     }
 
     #[test]
@@ -666,7 +777,7 @@ mod tests {
         git(&f.repo(), &["reflog", "expire", "--expire=now", "--all"]);
         git(&f.repo(), &["gc", "-q", "--prune=now"]);
         for turn in [None, Some(1)] {
-            let err = files(f.app.path(), ID, None, turn, false, &[]).unwrap_err();
+            let err = files(f.app.path(), ID, None, turn, false, &[], &[]).unwrap_err();
             assert!(err.contains("changes.commitGone"), "{err}");
         }
         let info = &turns(f.app.path(), ID, None)[0];
@@ -722,10 +833,58 @@ mod tests {
     }
 
     #[test]
+    fn external_diff_needs_both_versions() {
+        let f = Fixture::new();
+        for name in ["clean.bin", "dirty.bin"] {
+            fs::write(f.repo().join(name), b"\0commit").unwrap();
+        }
+        f.commit();
+        fs::write(f.repo().join("dirty.bin"), b"\0avant le tour").unwrap();
+        f.turn(1, || {
+            f.write("a.ts", "un\n");
+            f.write("new.ts", "x\n");
+            fs::remove_file(f.repo().join("c.ts")).unwrap();
+            for name in ["clean.bin", "dirty.bin"] {
+                fs::write(f.repo().join(name), b"\0pendant le tour").unwrap();
+            }
+        });
+        let tools = [ExternalDiffTool { pattern: "*".into(), command: "x {old} {new}".into() }];
+        let openable = |turn| -> Vec<String> {
+            let all = files(f.app.path(), ID, None, turn, false, &[], &tools).unwrap().files;
+            all.into_iter().filter(|c| c.file.external_diff).map(|c| c.file.path).collect()
+        };
+        // new.ts et c.ts (supprimé) n'ont qu'une version. dirty.bin : sa version de départ n'est ni dans git ni dans la photo.
+        assert_eq!(openable(None), ["a.ts", "clean.bin"]);
+        assert_eq!(openable(Some(1)), ["a.ts", "clean.bin"]);
+        assert!(files(f.app.path(), ID, None, None, false, &[], &[]).unwrap().files.iter().all(|c| !c.file.external_diff));
+
+        // Même nom, même étendue : dossiers différents.
+        let dir_of = |turn, p: &str| sides_dir(ID, turn, &f.repo().join(p));
+        assert_ne!(dir_of(None, "a/index.ts"), dir_of(None, "b/index.ts"));
+        assert_ne!(dir_of(None, "a/index.ts"), dir_of(Some(1), "a/index.ts"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let sides = |turn, path: &str| {
+            let found = find(f.app.path(), ID, turn).unwrap();
+            let (repo, delta) = found.deltas.iter().find(|(_, d)| d.path == path).unwrap();
+            delta.write_sides(repo, dir.path()).map(|both| both.map(|p| (fs::read(&p).unwrap(), p.starts_with(repo))))
+        };
+        let of = |bytes: &[u8], in_repo| (bytes.to_vec(), in_repo);
+        assert_eq!(sides(Some(1), "clean.bin").unwrap(), [of(b"\0commit", false), of(b"\0pendant le tour", true)]);
+        assert!(sides(Some(1), "dirty.bin").unwrap_err().contains("vcs.noBaseFile"));
+        // Modifiés après le tour : sa fin n'est plus sur le disque.
+        f.write("a.ts", "après\n");
+        fs::write(f.repo().join("clean.bin"), b"\0bien apres").unwrap();
+        assert_eq!(openable(Some(1)), ["a.ts"]);
+        assert_eq!(sides(Some(1), "a.ts").unwrap(), [of(b"un\ndeux\n", false), of(b"un\n", false)]);
+        assert_eq!(sides(None, "a.ts").unwrap(), [of(b"un\ndeux\n", false), of("après\n".as_bytes(), true)]);
+    }
+
+    #[test]
     fn no_photo_no_changes() {
         let f = Fixture::new();
-        let got = files(f.app.path(), ID, None, None, false, &[]).unwrap();
+        let got = files(f.app.path(), ID, None, None, false, &[], &[]).unwrap();
         assert!(got.root.is_none() && got.files.is_empty());
-        assert!(files(f.app.path(), ID, None, Some(1), false, &[]).unwrap_err().contains("changes.noPhoto"));
+        assert!(files(f.app.path(), ID, None, Some(1), false, &[], &[]).unwrap_err().contains("changes.noPhoto"));
     }
 }

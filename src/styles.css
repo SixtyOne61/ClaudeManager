@@ -1057,7 +1057,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-banner-agent { flex: none; font-size: 12px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; white-space: nowrap; }
 .review-cost { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; cursor: help; }
 
-/* Fenêtre de diff (voir src/modules/review/ReviewWindow.tsx) */
+/* Fenêtres de review et de Changements (voir src/components/DiffView.tsx) */
 .review-window { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--text); }
 .review-empty { padding: 24px; color: var(--text-muted); }
 .review-header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }
@@ -1089,6 +1089,14 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-file { margin-bottom: 18px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .review-file-header { position: sticky; top: -10px; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12.5px; background: var(--bg-elev-2); border-bottom: 1px solid var(--border); }
 .review-file-path { flex: 1; min-width: 0; font-family: "Cascadia Mono", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-group { margin-top: 22px; }
+.diff-group-head { display: flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--text); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.diff-group-help { margin: 4px 0 10px 20px; font-size: 12.5px; color: var(--text-muted); }
+.diff-group-name { margin-top: 12px; }
+.changes-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-scope { flex: 0 1 420px; min-width: 160px; font-size: 12px; }
+.changes-gone { margin-bottom: 10px; }
+.changes-loading { display: flex; align-items: center; gap: 8px; }
 .review-binary { padding: 10px 12px; font-size: 12px; color: var(--text-muted); }
 .review-table { width: 100%; border-collapse: collapse; font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; table-layout: fixed; }
 .review-col-ln { width: 52px; }

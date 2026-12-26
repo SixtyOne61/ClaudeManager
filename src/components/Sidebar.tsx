@@ -56,6 +56,7 @@ import { pendingPromptsOf } from "../pendingPrompts";
 import { expandSection, groupBySection, putConversationInSection, storedSectionId } from "../sections";
 import { t } from "../i18n";
 import { ColorPicker } from "./ColorPicker";
+import { ChangesMenuItem } from "./ChangesMenuItem";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { UpdateButton } from "./UpdateButton";
 import { UsageLimits } from "./UsageLimits";
@@ -126,6 +127,7 @@ interface Props {
   onExportConversation?: (s: SessionInfo, project: ProjectInfo) => void;
   /** « Dupliquer » (menu contextuel d'une conversation). */
   onDuplicateConversation?: (s: SessionInfo) => void;
+  onOpenChanges?: (s: SessionInfo, project: ProjectInfo) => void;
 }
 
 /** Vue de la barre latérale : projets, conversations du projet courant, ou hubs. */
@@ -400,6 +402,7 @@ function SidebarImpl(props: Props) {
           onNew={props.onNewConversation}
           onExport={props.onExportConversation}
           onDuplicate={props.onDuplicateConversation}
+          onChanges={props.onOpenChanges}
         />
       )}
       {!reduced && view === "hubs" && (
@@ -559,6 +562,7 @@ function ConversationsPanel(props: {
   onConfigChange: (change: (c: Config) => Config) => void;
   onExport?: (s: SessionInfo, project: ProjectInfo) => void;
   onDuplicate?: (s: SessionInfo) => void;
+  onChanges?: (s: SessionInfo, project: ProjectInfo) => void;
 }) {
   const { project, config } = props;
   const [addingSection, setAddingSection] = useState(false);
@@ -569,6 +573,8 @@ function ConversationsPanel(props: {
   const openRow = useCallback((s: SessionInfo) => projectRef.current && onOpen(s, projectRef.current), [onOpen]);
   const { onExport } = props;
   const exportRow = useCallback((s: SessionInfo) => projectRef.current && onExport?.(s, projectRef.current), [onExport]);
+  const { onChanges } = props;
+  const changesRow = useCallback((s: SessionInfo) => projectRef.current && onChanges?.(s, projectRef.current), [onChanges]);
   if (!project) return <div className="sidebar-scroll"><div className="empty-zone">{t("sidebar.conversations.noProject")}</div></div>;
   const list = [...project.sessions].sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
   const groups = groupBySection(config, project.key, list);
@@ -585,6 +591,8 @@ function ConversationsPanel(props: {
       onOpen={openRow}
       onExport={props.onExport ? exportRow : undefined}
       onDuplicate={props.onDuplicate}
+      onChanges={props.onChanges ? changesRow : undefined}
+      projectPath={project.path}
     />
   );
 
@@ -639,16 +647,18 @@ const ConversationRow = memo(function ConversationRow(props: {
   selected: boolean;
   activity?: import("../activity").Activity;
   onOpen: (s: SessionInfo) => void;
-  /** Menu contextuel « Exporter en Markdown… » et « Dupliquer » (aucun des deux : pas de menu). */
+  /** Menu contextuel « Exporter en Markdown… », « Dupliquer » et « Changements » (aucun des trois : pas de menu). */
   onExport?: (s: SessionInfo) => void;
   onDuplicate?: (s: SessionInfo) => void;
+  onChanges?: (s: SessionInfo) => void;
+  projectPath?: string | null;
 }) {
-  const { session: s, onExport, onDuplicate } = props;
+  const { session: s, onExport, onDuplicate, onChanges } = props;
   const drag = useDraggable({ id: "v:" + s.id });
   const [menu, setMenu] = useState<MenuPosition | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   // Une conversation provisoire n'a pas encore de fichier : rien à exporter ni à dupliquer.
-  const onContextMenu = (onExport || onDuplicate) && !s.provisional
+  const onContextMenu = (onExport || onDuplicate || onChanges) && !s.provisional
     ? (e: React.MouseEvent) => {
         e.preventDefault();
         setMenu({ x: e.clientX, y: e.clientY });
@@ -679,6 +689,7 @@ const ConversationRow = memo(function ConversationRow(props: {
               <FileDown size={13} /> {t("conversation.export.menu")}
             </button>
           )}
+          {onChanges && <ChangesMenuItem cwd={s.cwd ?? props.projectPath} onOpen={() => onChanges(s)} />}
         </ContextMenu>
       )}
       <AnalysingBadge sessionId={s.id} />

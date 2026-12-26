@@ -153,7 +153,7 @@ _Éviter_ : valider, merger, publier
 ## Changements
 
 **Changements** :
-Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On peut y commenter, pas y pousser. Prévu, pas encore construit : voir `.scratch/changements/spec.md`.
+Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On n'y pousse rien. En git seulement pour l'instant ; Perforce, les commentaires et la relecture guidée sont prévus : voir `.scratch/changements/spec.md`.
 _Éviter_ : review, diff (seul), modifications
 
 **Photo de tour** :

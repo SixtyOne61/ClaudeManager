@@ -931,6 +931,28 @@ function bumpContext(key: string) {
   emitSuggestions();
 }
 
+// ---- Changements (voir src/changes.ts) : `?changes=<id>&cwd=…&title=…` ------------------
+function fakeChangesTurns() {
+  const at = (minutes: number) => Date.now() - minutes * 60_000;
+  return [
+    { id: 1, startedAt: at(3000), endedAt: at(2990), prompt: "Corrige le menu, il reste ouvert quand on clique à côté", stats: { files: 2, added: 3, removed: 1 }, error: null },
+    { id: 2, startedAt: at(40), endedAt: at(35), prompt: "Merci !", stats: { files: 0, added: 0, removed: 0 }, error: null },
+    { id: 3, startedAt: at(20), endedAt: at(10), prompt: null, stats: null, error: "Ce tour n'a pas été photographié (fictif)." },
+  ];
+}
+
+function fakeChanges(a: Record<string, unknown>) {
+  if (a.turn === 3) throw new Error("Ce tour n'a pas été photographié (fictif).");
+  const file = (path: string, status: string, origin: string, diff: string | undefined, more = {}) => ({ path, status, origin, binary: diff === undefined, diff, wsOnly: false, externalDiff: false, ...more });
+  const files = [
+    file("src/menu.ts", "modified", "tools", "--- a/src/menu.ts\n+++ b/src/menu.ts\n@@ -1,3 +1,4 @@\n export function close() {\n-  open = false;\n+  open = null;\n+  redraw();\n }\n", { externalDiff: true }),
+    file("src/nouveau.ts", "added", "tools", "--- /dev/null\n+++ b/src/nouveau.ts\n@@ -0,0 +1 @@\n+export {};\n"),
+    file("package-lock.json", "modified", "uncertain", "--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-1\n+2\n"),
+    file("logo.png", "added", "uncertain", undefined),
+  ];
+  return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? files.slice(0, 2) : files, gone: a.turn ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
+}
+
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
 // Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
 // en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
@@ -1570,6 +1592,10 @@ export function installDevMock() {
       return false;
     }
     if (cmd === "vcs_commit") return "abc1234";
+    if (cmd === "vcs_detect") return { kind: "git", root: String(a.path) };
+    if (cmd === "changes_turns") return fakeChangesTurns();
+    if (cmd === "changes_files") return fakeChanges(a);
+    if (cmd === "changes_open_external_diff") throw new Error("Outil de diff externe fictif.");
     if (cmd === "vcs_prepare_ticket" || cmd === "vcs_inherit_changelist") return null;
     if (cmd === "usage_report") return fakeUsageReport(a);
     if (cmd === "suggestions_list") return fakeSuggestions();

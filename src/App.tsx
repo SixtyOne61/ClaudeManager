@@ -64,6 +64,7 @@ import type { ReviewersFocus } from "./modules/review/ReviewSettings";
 import { InputError, ShowThinkingContext } from "./components/ConversationView";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, opensDiffWindow, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
+import { openChangesWindow, useHasChanges } from "./changes";
 import { openReviewWindow } from "./modules/review/window";
 import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
@@ -217,6 +218,8 @@ export default function App() {
 
   // Terminal intégré : conversations ouvertes (onglets).
   const [terminals, setTerminals] = useState<OpenTerminal[]>([]);
+  // « Changements » dans la palette : l'onglet affiché est-il sous git ?
+  const paletteChanges = useHasChanges(paletteOpen ? terminals.find((x) => x.sessionId === activeTerminal)?.cwd : null);
   /** Nouvelles conversations sans fichier, par identifiant (voir `PendingLaunch`). */
   const [launches, setLaunches] = useState<ReadonlyMap<string, PendingLaunch>>(() => new Map());
   /** Copies faites par « Dupliquer » dans cette session de l'app (voir src/duplicate.ts). */
@@ -923,6 +926,10 @@ export default function App() {
   };
 
 
+  const openChanges = (sessionId: string, cwd: string | null, title: string) => {
+    if (cwd) void openChangesWindow({ sessionId, cwd, title }).catch(showError);
+  };
+
   /**
    * Hand off de la conversation (clic sur le bouton) : résumé de passation demandé à la
    * parente, suite créée dans le même dossier avec ce résumé pour premier message, puis la
@@ -1497,6 +1504,7 @@ export default function App() {
         ? [
             action("close", t("app.palette.closeTab", { title: tab.title }), () => void closeTerminal(tab)),
             action("export", t("app.palette.exportTab", { title: tab.title }), () => void exportMarkdown(tab.sessionId, tab.cwd, tab.title)),
+            ...(paletteChanges ? [action("changes", t("changes.palette", { title: tab.title }), () => openChanges(tab.sessionId, tab.cwd, tab.title))] : []),
             ...(canDuplicate(tab.sessionId) ? [action("duplicate", t("app.palette.duplicateTab", { title: tab.title }), () => duplicateConversation(tab.sessionId))] : []),
           ]
         : []),
@@ -1603,11 +1611,12 @@ export default function App() {
         hubActions={hubActions}
         onDropOnHub={stable.fn("sidebar.dropOnHub", dropOnHub)}
         onExportConversation={stable.fn("sidebar.export", (s: SessionInfo, p: ProjectInfo) => exportMarkdown(s.id, s.cwd ?? p.path, s.title))}
+        onOpenChanges={stable.fn("sidebar.changes", (s: SessionInfo, p: ProjectInfo) => openChanges(s.id, s.cwd ?? p.path, s.title))}
         onDuplicateConversation={stable.fn("sidebar.duplicate", (s: SessionInfo) => duplicateConversation(s.id))}
       />
 
       <div className="main-column">
-      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" ? "skills" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" ? "skills" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onChanges={(tab) => openChanges(tab.sessionId, tab.cwd, tab.title)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}

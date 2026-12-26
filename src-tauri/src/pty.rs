@@ -838,8 +838,8 @@ pub mod commands {
 /// confirmation (puis appelle `pty_quit`).
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     use tauri::Manager;
-    // Seule la fenêtre principale arrête les terminaux (les fenêtres de review se ferment
-    // librement).
+    // Seule la fenêtre principale arrête les terminaux (celles de review et de
+    // Changements se ferment librement).
     if window.label() != "main" {
         return;
     }

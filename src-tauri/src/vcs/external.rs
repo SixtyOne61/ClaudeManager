@@ -37,12 +37,17 @@ pub fn open(tools: &[ExternalDiffTool], repo: &Repo, project_dir: &Path, session
         _ => super::base_file(repo, file, &dir)?,
     };
     let new = file.split('/').filter(|s| !s.is_empty()).fold(repo.root.clone(), |p, s| p.join(s));
+    open_files(tool, project_dir, &old, &new)
+}
+
+/// Ouvre le diff de deux fichiers du disque avec `tool` (voir [`open`]).
+pub fn open_files(tool: &ExternalDiffTool, project_dir: &Path, old: &Path, new: &Path) -> Result<(), String> {
     if opens_unreal_editor(&tool.command) {
-        if let super::unreal::Outcome::Opened = super::unreal::open(&old, &new)? {
+        if let super::unreal::Outcome::Opened = super::unreal::open(old, new)? {
             return Ok(());
         }
     }
-    launch(&expand(&tool.command), &[(DIFF_OLD_VAR, &old), (DIFF_NEW_VAR, &new)], project_dir, START_WAIT)
+    launch(&expand(&tool.command), &[(DIFF_OLD_VAR, old), (DIFF_NEW_VAR, new)], project_dir, START_WAIT)
 }
 
 /// Lance `command` par le shell (`cmd /C` sans fenêtre, `sh -c` ailleurs) dans `cwd`, avec les
@@ -84,6 +89,12 @@ pub fn launch(command: &str, env: &[(&str, &Path)], cwd: &Path, wait: Duration) 
 /// `%TEMP%\claude-manager\diff\` : racine de tous les fichiers « avant ».
 pub fn temp_root() -> PathBuf {
     std::env::temp_dir().join("claude-manager").join("diff")
+}
+
+/// Fichiers « avant » des Changements d'une conversation (non créé) : à part de ceux de la review,
+/// dont la clôture vide le dossier.
+pub fn changes_dir(session_id: &str) -> PathBuf {
+    temp_root().join("changes").join(session_id)
 }
 
 /// `%TEMP%\claude-manager\diff\<conversation>\` (non créé).
