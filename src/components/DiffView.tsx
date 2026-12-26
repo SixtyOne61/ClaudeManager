@@ -177,13 +177,21 @@ interface DiffFilesProps<F> {
   body: (f: F) => ReactNode;
   /** Fichiers à marquer comme lus (absent : pas de lecture suivie). */
   reading?: Reading<F>;
+  /** Fichiers repliés (absent : aucun). */
+  folding?: Folding<F>;
 }
 
-/** Un fichier lu est replié, et se déplie à la demande. Touche L : marque le fichier affiché et
- *  passe au suivant pas encore lu. */
+/** Touche L : marque le fichier affiché et passe au suivant pas encore lu. */
 interface Reading<F> {
   isRead: (f: F) => boolean;
   markRead: (f: F) => void;
+}
+
+/** Un fichier replié se déplie à la demande. */
+interface Folding<F> {
+  isFoldable: (f: F) => boolean;
+  /** Pourquoi il est replié d'office (null : il ne l'est pas). */
+  reason: (f: F) => string | null;
   isUnfolded: (f: F) => boolean;
   toggleUnfolded: (f: F) => void;
 }
@@ -193,7 +201,7 @@ interface Reading<F> {
 const MIN_VISIBLE_PX = 24;
 
 export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
-  const { groups, options, loading, external, error, onDismissError, reading } = props;
+  const { groups, options, loading, external, error, onDismissError, reading, folding } = props;
   const { ignoreWs, fullFiles, toggleFull } = options;
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const fold = (key: string, on: boolean) =>
@@ -262,7 +270,8 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
     </div>
   );
   const section = (f: F) => {
-    const foldable = reading?.isRead(f) ? reading : null;
+    const foldable = folding?.isFoldable(f) ? folding : null;
+    const reason = folding?.reason(f);
     const open = !foldable || foldable.isUnfolded(f);
     return (
       <section
@@ -282,7 +291,8 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
           <StatusIcon status={f.status} />
           <span className="review-file-path">{f.path}</span>
           <span className="review-tag">{t(STATUS_KEY[f.status])}</span>
-          {ignoreWs && f.wsOnly && <span className="review-tag" title={t("diff.wsOnlyTitle")}>{t("diff.wsOnly")}</span>}
+          {reason && <span className="review-tag" title={t("diff.autoFoldTitle")}>{reason}</span>}
+          {!reason && ignoreWs && f.wsOnly && <span className="review-tag" title={t("diff.wsOnlyTitle")}>{t("diff.wsOnly")}</span>}
           {f.externalDiff && <OpenDiffButton path={f.path} external={external} />}
           {open && !f.binary && f.status === "modified" && (
             <button className="link-btn" onClick={() => toggleFull(f.path)} disabled={loading}>

@@ -37,6 +37,8 @@ export default {
   "changes.readTitle": "Mark this file as read: it folds, and is unchecked if its diff changes. L key: mark the file on screen and go to the next one.",
   "changes.readMark": "File read",
   "changes.readCount": "{count} of {total} read",
+  "changes.fold.lock": "lock file",
+  "changes.fold.generated": "generated code",
   "changes.stale": "Changed since you read it",
   "changes.staleShort": "read again",
 } as const satisfies Record<string, string>;

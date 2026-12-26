@@ -967,12 +967,14 @@ const fakeRead = new Map<string, Map<string, string | null>>();
 
 function fakeChanges(a: Record<string, unknown>) {
   if (a.turn === 3) throw new Error("Ce tour n'a pas été photographié (fictif).");
-  const file = (path: string, status: string, origin: string, diff: string | undefined, more = {}) => ({ path, status, origin, binary: diff === undefined, diff, wsOnly: false, externalDiff: false, ...more });
+  const file = (path: string, status: string, origin: string, diff: string | undefined, more = {}) => ({ path, status, origin, binary: diff === undefined, diff, wsOnly: false, externalDiff: false, folded: null, ...more });
   const files = [
     file("src/menu.ts", "modified", "tools", "--- a/src/menu.ts\n+++ b/src/menu.ts\n@@ -1,3 +1,4 @@\n export function close() {\n-  open = false;\n+  open = null;\n+  redraw();\n }\n", { externalDiff: true }),
     file("src/nouveau.ts", "added", "tools", "--- /dev/null\n+++ b/src/nouveau.ts\n@@ -0,0 +1 @@\n+export {};\n"),
-    file("package-lock.json", "modified", "uncertain", "--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-1\n+2\n"),
+    file("src/style.ts", "modified", "tools", "--- a/src/style.ts\n+++ b/src/style.ts\n@@ -1 +1 @@\n-  gap: 1\n+\tgap: 1\n", { folded: "whitespace", ...(a.ignoreWs ? { wsOnly: true, view: "--- a/src/style.ts\n+++ b/src/style.ts\n" } : {}) }),
     file("logo.png", "added", "uncertain", undefined),
+    file("src/schema.ts", "modified", "uncertain", "--- a/src/schema.ts\n+++ b/src/schema.ts\n@@ -1,2 +1,2 @@\n // @generated\n-export type A = 1;\n+export type A = 2;\n", { folded: "generated" }),
+    file("package-lock.json", "modified", "uncertain", "--- a/package-lock.json\n+++ b/package-lock.json\n@@ -1 +1 @@\n-1\n+2\n", { folded: "lock" }),
   ];
   // Empreinte fictive : le chemin. `src/nouveau.ts` a changé depuis sa lecture.
   const marks = fakeRead.get(String(a.sessionId));

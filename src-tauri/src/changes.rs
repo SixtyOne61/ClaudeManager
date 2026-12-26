@@ -12,6 +12,7 @@
 //! et ceux de sa changelist, comparés au dépôt ou à la photo de départ de son ticket.
 
 use crate::changes_read::{fingerprint, Marks};
+use crate::changes_triage::{self as triage, Facts, Fold};
 use crate::fsutil::path_key;
 use crate::jsonl::{str_at, Lines};
 use crate::sessions::{classify_user, clean_prompt, content_text, file_stamp, UserKind};
@@ -25,6 +26,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -55,6 +57,14 @@ pub struct ChangedFile {
     pub fingerprint: Option<String>,
     /// Empreinte du diff lu par l'utilisateur (`None` : pas lu).
     pub read: Option<String>,
+    /// Replié d'office, et pourquoi.
+    pub folded: Option<Fold>,
+}
+
+/// Dans l'ordre de lecture : code, tests, documentation et configuration, puis alphabétique.
+fn in_reading_order(mut files: Vec<(triage::Kind, ChangedFile)>) -> Vec<ChangedFile> {
+    files.sort_by_cached_key(|(kind, f)| (*kind, f.file.path.to_lowercase(), f.file.path.clone()));
+    files.into_iter().map(|(_, f)| f).collect()
 }
 
 impl ChangedFile {
@@ -289,6 +299,22 @@ impl Delta {
         Ok([old, vcs::write_base(&dir.join(vcs::base_name(&self.path, "end")), &new)?])
     }
 
+    /// Le diff montre tout ce qui a changé, sauf des blancs. Il est calculé sur du texte décodé : dans
+    /// un fichier qui n'est pas en UTF-8 (Windows-1252…), `é` devenu `è` n'y apparaît pas.
+    fn diff_is_faithful(&self) -> bool {
+        let (Side::Text { bytes: a, .. }, Side::Text { bytes: b, .. }) = (&self.before, &self.after) else { return false };
+        let ink = |x: &[u8]| x.iter().copied().filter(|c| !c.is_ascii_whitespace()).collect::<Vec<u8>>();
+        (std::str::from_utf8(a).is_ok() && std::str::from_utf8(b).is_ok()) || ink(a) == ink(b)
+    }
+
+    /// Début du contenu, pour [`triage::triage`].
+    fn head(&self) -> String {
+        match (&self.after, &self.before) {
+            (Side::Text { bytes, .. }, _) | (Side::Absent, Side::Text { bytes, .. }) => triage::head(bytes),
+            _ => String::new(),
+        }
+    }
+
     /// `shown` : chemin à afficher. `ignore_ws` / `full` : voir [`crate::vcs::files_view`].
     fn into_diff(self, shown: String, ignore_ws: bool, full: &[String]) -> FileDiff {
         let status = match (&self.before, &self.after) {
@@ -416,20 +442,34 @@ pub fn files(
     let edited = transcript.map(|t| crate::checks::turn::edited(t, found.during.clone())).unwrap_or_default();
     let edited: HashSet<String> = edited.iter().map(|p| path_key(&p.to_string_lossy())).collect();
     let marks = turn.is_none().then(|| Marks::load(app_dir, session_id));
+    let mut by_repo: HashMap<&Path, Vec<&str>> = HashMap::new();
+    for (repo, d) in &deltas {
+        by_repo.entry(repo).or_default().push(&d.path);
+    }
+    // Attributs illisibles : dans le doute, rien n'est généré.
+    let generated: HashMap<PathBuf, HashMap<String, bool>> =
+        by_repo.into_iter().map(|(repo, paths)| (repo.to_path_buf(), git::flags(repo, "linguist-generated", &paths).unwrap_or_default())).collect();
     let changed = |(repo, d): (PathBuf, Delta)| {
         let disk = repo.join(&d.path);
         let origin = if edited.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
         let openable = tool_for(tools, &d.path).is_some() && d.openable(&repo);
         let shown = found.shown(&repo, &d.path);
+        let (path, head, faithful) = (d.path.clone(), d.head(), d.diff_is_faithful());
         let mut file = d.into_diff(shown, ignore_ws, full);
         file.external_diff = openable;
-        let out = ChangedFile { file, origin, fingerprint: None, read: None };
-        match &marks {
+        // Un diff sans bloc : seules les fins de ligne ont changé.
+        let whitespace_only = faithful
+            && file.diff.as_deref().is_some_and(|raw| triage::whitespace_only(file.status, raw) || (file.status == Status::Modified && !diff::has_hunks(raw)));
+        let generated = generated.get(&repo).and_then(|flags| flags.get(&path)).copied();
+        let (kind, folded) = triage::triage(&Facts { path: &path, head: &head, generated, whitespace_only });
+        let out = ChangedFile { file, origin, fingerprint: None, read: None, folded };
+        let out = match &marks {
             Some(marks) => out.readable(marks, &disk),
             None => out,
-        }
+        };
+        (kind, out)
     };
-    let files = deltas.into_iter().map(changed).collect();
+    let files = in_reading_order(deltas.into_iter().map(changed).collect());
     Ok(Changes { root: found.root, files, gone: found.gone })
 }
 
@@ -452,6 +492,20 @@ fn open_external(app_dir: &Path, session_id: &str, turn: Option<u64>, file: &str
     external::open_files(tool, project_dir, &old, &new)
 }
 
+/// Début du contenu d'un fichier : celui du disque, ou l'ancien, lu dans son diff, s'il est supprimé.
+fn p4_head(file: &FileDiff, disk: &Path) -> String {
+    if file.binary {
+        return String::new();
+    }
+    if file.status == Status::Deleted {
+        let removed = file.diff.iter().flat_map(|d| d.lines().skip_while(|l| !l.starts_with("@@")).filter_map(|l| l.strip_prefix('-')));
+        return removed.take(triage::HEAD_LINES).collect::<Vec<_>>().join("\n");
+    }
+    let mut bytes = Vec::new();
+    let _ = std::fs::File::open(disk).and_then(|f| f.take(triage::HEAD_BYTES as u64).read_to_end(&mut bytes));
+    triage::head(&bytes)
+}
+
 /// [`files`] en Perforce.
 fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&Path>, ignore_ws: bool, full: &[String], tools: &[ExternalDiffTool]) -> Result<Changes, String> {
     let mut seen = HashSet::new();
@@ -464,9 +518,14 @@ fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&P
         let disk = repo.root.join(&file.path);
         let origin = if seen.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
         file.external_diff = file.status == Status::Modified && tool_for(tools, &file.path).is_some();
-        ChangedFile { file, origin, fingerprint: None, read: None }.readable(&marks, &disk)
+        // Hors UTF-8, le diff décodé peut cacher un changement (voir `Delta::diff_is_faithful`).
+        let whitespace_only = file.diff.as_deref().is_some_and(|raw| triage::whitespace_only(file.status, raw))
+            && std::fs::read(&disk).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok());
+        let head = p4_head(&file, &disk);
+        let (kind, folded) = triage::triage(&Facts { path: &file.path, head: &head, generated: None, whitespace_only });
+        (kind, ChangedFile { file, origin, fingerprint: None, read: None, folded }.readable(&marks, &disk))
     };
-    let files = vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect();
+    let files = in_reading_order(vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect());
     Ok(Changes { root: Some(repo.root.clone()), files, gone: Vec::new() })
 }
 
@@ -854,6 +913,66 @@ mod tests {
     }
 
     #[test]
+    fn reading_order_and_folds() {
+        let f = Fixture::new();
+        f.write("ws.ts", "un\n  deux\n");
+        f.write("eol.ts", "un\ndeux\n");
+        f.write("gen.ts", "// @generated\nun\n");
+        f.write(".gitattributes", "out/** linguist-generated\nout/keep.ts -linguist-generated\n");
+        f.commit();
+        f.turn(1, || {
+            fs::create_dir_all(f.repo().join("out")).unwrap();
+            for name in ["Cargo.lock", "README.md", "a.test.ts", "Z.ts", "b.ts", "latest.ts", "out/été.ts", "out/keep.ts"] {
+                f.write(name, "x\n");
+            }
+            f.write("ws.ts", "un\n\tdeux\n");
+            f.write("eol.ts", "un\r\ndeux\r\n");
+            fs::remove_file(f.repo().join("gen.ts")).unwrap();
+        });
+        let want = [
+            ("b.ts", None),
+            ("eol.ts", Some(Fold::Whitespace)),
+            ("gen.ts", Some(Fold::Generated)),
+            ("latest.ts", None),
+            ("out/keep.ts", None),
+            ("out/été.ts", Some(Fold::Generated)),
+            ("ws.ts", Some(Fold::Whitespace)),
+            ("Z.ts", None),
+            ("a.test.ts", None),
+            ("Cargo.lock", Some(Fold::Lock)),
+            ("README.md", None),
+        ];
+        // Pareil quel que soit l'affichage, et pour un tour.
+        for (turn, ignore_ws) in [(None, false), (None, true), (Some(1), false)] {
+            let got = files(f.app.path(), ID, None, turn, ignore_ws, &[], &[]).unwrap().files;
+            assert_eq!(got.iter().map(|c| (c.file.path.as_str(), c.folded)).collect::<Vec<_>>(), want);
+        }
+        // Les fichiers repliés comptent dans les totaux.
+        assert_eq!(turns(f.app.path(), ID, None)[0].stats.unwrap().files, want.len());
+        assert_eq!(serde_json::to_value(&f.files(None)[1]).unwrap()["folded"], "whitespace");
+    }
+
+    #[test]
+    fn change_hidden_by_decoding_is_not_whitespace() {
+        let f = Fixture::new();
+        let write = |name: &str, bytes: &[u8]| fs::write(f.repo().join(name), bytes).unwrap();
+        for name in ["accent.cpp", "both.cpp", "eol.cpp", "ws.cpp"] {
+            write(name, b"// \xE9\nun\n");
+        }
+        f.commit();
+        f.turn(1, || {
+            write("accent.cpp", b"// \xE8\nun\n");
+            write("both.cpp", b"// \xE8\n  un\n");
+            write("eol.cpp", b"// \xE9\r\nun\r\n");
+            write("ws.cpp", b"// \xE9\n  un\n");
+        });
+        let folds = f.files(None).into_iter().map(|c| (c.file.path, c.folded)).collect::<Vec<_>>();
+        let of = |p: &str, fold| (p.to_string(), fold);
+        let ws = Some(Fold::Whitespace);
+        assert_eq!(folds, [of("accent.cpp", None), of("both.cpp", None), of("eol.cpp", ws), of("ws.cpp", ws)]);
+    }
+
+    #[test]
     fn view_options() {
         let f = Fixture::new();
         f.turn(1, || {
@@ -942,7 +1061,7 @@ mod tests {
         let all = files(f.app.path(), ID, Some(&f.transcript()), None, false, &[], &[]).unwrap();
         assert_eq!(all.root.as_deref(), Some(wt.as_path()));
         let main = f.repo().join("a.ts").to_string_lossy().replace('\\', "/");
-        assert_eq!(all.files.iter().map(|c| c.file.path.clone()).collect::<Vec<_>>(), [main, "b.ts".to_string()]);
+        assert_eq!(all.files.iter().map(|c| c.file.path.clone()).collect::<Vec<_>>(), ["b.ts".to_string(), main]);
         // Revenue au dépôt principal, worktree supprimé.
         f.turn(3, || ());
         fs::remove_dir_all(&wt).unwrap();
@@ -1150,16 +1269,16 @@ mod tests {
         let files = list(json!("42"));
         assert_eq!(
             short(&files),
-            ["Hero.uasset:Modified:Uncertain", "add.txt:Added:Uncertain", "edit.txt:Modified:Tools", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"]
+            ["add.txt:Added:Uncertain", "edit.txt:Modified:Tools", "Hero.uasset:Modified:Uncertain", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"]
         );
-        assert!(files[0].file.binary && files[0].file.external_diff && !files[2].file.external_diff);
-        for i in [2, 3, 4] {
+        assert!(files[2].file.binary && files[2].file.external_diff && !files[1].file.external_diff);
+        for i in [1, 3, 4] {
             assert_eq!(files[i].file.diff.as_deref().map(diff::count), Some((1, 1)));
         }
         // Case « Lu », en Perforce aussi.
-        crate::changes_read::set(app.path(), ID, &ws.path().join("edit.txt").to_string_lossy(), files[2].fingerprint.clone()).unwrap();
+        crate::changes_read::set(app.path(), ID, &ws.path().join("edit.txt").to_string_lossy(), files[1].fingerprint.clone()).unwrap();
         let read = |files: &[ChangedFile]| files.iter().map(|c| c.read.is_some() && c.read == c.fingerprint).collect::<Vec<_>>();
-        assert_eq!(read(&list(json!("42"))), [false, false, true, false, false]);
+        assert_eq!(read(&list(json!("42"))), [false, true, false, false, false]);
         // Sans changelist, ou changelist supprimée hors de l'app : seulement les fichiers des outils.
         let edited = ["edit.txt:Modified:Tools", "loose.txt:Modified:Tools", "other.txt:Modified:Tools"];
         assert_eq!(short(&list(Value::Null)), edited);
@@ -1186,7 +1305,16 @@ mod tests {
         let got = p4_files(app.path(), &repo, ID, None, false, &[], &[]).unwrap().files;
         let short = got.iter().map(|c| (c.file.path.as_str(), c.file.diff.as_deref().map(diff::count))).collect::<Vec<_>>();
         // `same.txt` est revenu à la version du dépôt : c'est le travail du ticket.
-        assert_eq!(short, [("Hero.uasset", None), ("edit.txt", Some((0, 1))), ("same.txt", Some((1, 1)))]);
+        assert_eq!(short, [("edit.txt", Some((0, 1))), ("Hero.uasset", None), ("same.txt", Some((1, 1)))]);
+        // Blancs seuls ; puis avec un autre changement, que le diff décodé ne montre pas.
+        let fold = |before: &[u8], after: &[u8]| {
+            fs::write(photo.join("0"), before).unwrap();
+            fs::write(ws.path().join("edit.txt"), after).unwrap();
+            let got = p4_files(app.path(), &repo, ID, None, false, &[], &[]).unwrap().files;
+            got.into_iter().find(|c| c.file.path == "edit.txt").unwrap().folded
+        };
+        assert_eq!(fold(b"un\ndeux\n", b"un\n  deux\n"), Some(Fold::Whitespace));
+        assert_eq!(fold(b"\xE9\ndeux\n", b"\xE8\n  deux\n"), None);
     }
 
     #[test]

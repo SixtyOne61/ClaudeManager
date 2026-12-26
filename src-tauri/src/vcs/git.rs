@@ -7,7 +7,7 @@
 use super::{base_name, diff, failed, run, write_base, FileDiff, Output, Repo, Kind, Status};
 use crate::ui_error::ui_err;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Arbre vide de git : base d'un dépôt sans aucun commit.
@@ -195,6 +195,27 @@ pub fn blobs(root: &Path, wanted: &[(&str, &str)], max_bytes: u64) -> Result<Vec
             }
         })
         .collect()
+}
+
+/// Fichiers de `paths` pour lesquels `.gitattributes` règle l'attribut `name`, à vrai ou à faux.
+pub fn flags(root: &Path, name: &str, paths: &[&str]) -> Result<HashMap<String, bool>, String> {
+    if paths.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let input: String = paths.iter().map(|p| format!("{p}\0")).collect();
+    let out = super::run_bytes("git", &["check-attr", "-z", "--stdin", name], root, Some(&input))?;
+    if !out.status.success() {
+        return Err(ui_err("vcs.commandFailed", json!({ "detail": String::from_utf8_lossy(&out.stderr).trim() })));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let fields: Vec<&str> = text.split('\0').collect();
+    let flag = |value: &str| match value {
+        "set" | "true" => Some(true),
+        "unset" | "false" => Some(false),
+        _ => None,
+    };
+    // Chemin, attribut, valeur.
+    Ok(fields.chunks_exact(3).filter_map(|f| Some((f[0].to_string(), flag(f[2])?))).collect())
 }
 
 /// Fichiers qui diffèrent entre deux commits (`None` : dépôt encore sans commit).

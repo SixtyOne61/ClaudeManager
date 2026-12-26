@@ -14,6 +14,7 @@ export default {
   "diff.showHunks": "Voir les changements seulement",
   "diff.fold": "Replier ce fichier",
   "diff.unfold": "Déplier ce fichier",
+  "diff.autoFoldTitle": "Replié d'office : rarement utile à relire. La flèche à gauche le déplie.",
   "diff.files": "{count, plural, one {# fichier} other {# fichiers}}",
   "diff.binary": "binaire",
   "diff.openDiff": "Ouvrir le diff",

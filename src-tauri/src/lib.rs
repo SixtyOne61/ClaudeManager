@@ -16,6 +16,7 @@ mod auth;
 mod changes;
 mod changes_read;
 mod changes_threads;
+mod changes_triage;
 mod chantier;
 mod chantier_convention;
 mod chantier_queue;

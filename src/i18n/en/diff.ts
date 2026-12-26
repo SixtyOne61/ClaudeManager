@@ -14,6 +14,7 @@ export default {
   "diff.showHunks": "Show changes only",
   "diff.fold": "Fold this file",
   "diff.unfold": "Unfold this file",
+  "diff.autoFoldTitle": "Folded automatically: rarely worth reading. The arrow on the left unfolds it.",
   "diff.files": "{count, plural, one {# file} other {# files}}",
   "diff.binary": "binary",
   "diff.openDiff": "Open diff",

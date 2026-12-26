@@ -37,6 +37,8 @@ export default {
   "changes.readTitle": "Marquer ce fichier comme lu : il se replie, et se décoche si son diff change. Touche L : marquer le fichier affiché et passer au suivant.",
   "changes.readMark": "Fichier lu",
   "changes.readCount": "{count, plural, one {# lu} other {# lus}} sur {total}",
+  "changes.fold.lock": "fichier de lock",
+  "changes.fold.generated": "code généré",
   "changes.stale": "Modifié depuis ta lecture",
   "changes.staleShort": "à relire",
 } as const satisfies Record<string, string>;

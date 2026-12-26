@@ -7,6 +7,8 @@
 // pendant la boucle automatique d'une review de cette conversation.
 //
 // Lu : case par fichier, pour toute la conversation (src-tauri/src/changes_read.rs).
+//
+// Ordre des fichiers et repli d'office : décidés par le cœur (src-tauri/src/changes_triage.rs).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
@@ -23,6 +25,8 @@ import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
 import { EMPTY_QUEUE } from "../modules/review/turns";
 import { DiffFiles, DiffToolbar, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
+
+const FOLD_KEY = { lock: "changes.fold.lock", generated: "changes.fold.generated", whitespace: "diff.wsOnly" } as const;
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
   // Langue de l'interface, comme la fenêtre principale.
@@ -179,7 +183,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
   // Choix de l'utilisateur dans cette fenêtre, par chemin complet : ils l'emportent sur les fichiers
   // affichés, lus avant ou pendant l'enregistrement.
   const [choices, setChoices] = useState<ReadonlyMap<string, string | null>>(new Map());
-  /** Fichiers lus, dépliés quand même. */
+  /** Fichiers lus ou repliés d'office, dépliés quand même. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const setOpen = (file: string, open: boolean) =>
     setUnfolded((s) => {
@@ -319,11 +323,15 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             ? {
                 isRead: (f) => stateOf(f) === "read",
                 markRead: (f) => setRead(f, true),
-                isUnfolded: (f) => unfolded.has(fullPath(root, f.path)),
-                toggleUnfolded: (f) => setOpen(fullPath(root, f.path), !unfolded.has(fullPath(root, f.path))),
               }
             : undefined
         }
+        folding={{
+          isFoldable: (f) => f.folded !== null || stateOf(f) === "read",
+          reason: (f) => f.folded && t(FOLD_KEY[f.folded]),
+          isUnfolded: (f) => unfolded.has(fullPath(root, f.path)),
+          toggleUnfolded: (f) => setOpen(fullPath(root, f.path), !unfolded.has(fullPath(root, f.path))),
+        }}
         tags={(f) => {
           const state = stateOf(f);
           if (state === "read") return <Check size={12} className="changes-read-mark" aria-label={t("changes.readMark")} />;
@@ -337,7 +345,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
           const state = stateOf(f);
           const comment = () => {
             setDraft({ ...newDraft(f.path, null), anchor: [] });
-            // Le formulaire est dans le diff, replié si le fichier est lu.
+            // Le formulaire est dans le diff, qui peut être replié.
             setOpen(fullPath(root, f.path), true);
           };
           return (

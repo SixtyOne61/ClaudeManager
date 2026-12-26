@@ -43,7 +43,7 @@ describe("turnLabel", () => {
 });
 
 it("byOrigin garde tous les fichiers et leur ordre", () => {
-  const f = (path: string, origin: ChangedFile["origin"]): ChangedFile => ({ path, origin, status: "modified", binary: false, wsOnly: false, externalDiff: false, fingerprint: null, read: null });
+  const f = (path: string, origin: ChangedFile["origin"]): ChangedFile => ({ path, origin, status: "modified", binary: false, wsOnly: false, externalDiff: false, fingerprint: null, read: null, folded: null });
   const { tools, uncertain } = byOrigin([f("a", "tools"), f("b", "uncertain"), f("c", "tools"), f("d", "uncertain")]);
   expect(tools.map((x) => x.path)).toEqual(["a", "c"]);
   expect(uncertain.map((x) => x.path)).toEqual(["b", "d"]);
