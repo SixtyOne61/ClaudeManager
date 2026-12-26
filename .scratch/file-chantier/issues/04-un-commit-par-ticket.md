@@ -21,3 +21,4 @@ Spec : [../spec.md](../spec.md)
 ## Comments
 
 - Fait. `vcs::git::commit` (même code qu'`approve` sans le push, `add_and_commit` partagé), commande `vcs_commit` ; test Rust `commit_without_push`. Consigne `NO_COMMIT_NOTE` ajoutée au premier message quand l'option est active et que le projet est en git. Vérification à la main pas encore faite.
+- 2026-12-26 : `Signed-off-by` ajouté (`git commit --signoff`) quand le dépôt l'attend : l'utilisateur en a mis un à l'un de ses 200 derniers commits, ou `CONTRIBUTING.md` en parle. Vaut aussi pour Approuver (`add_and_commit` partagé). La signature GPG / SSH suit déjà la configuration git.

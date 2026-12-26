@@ -216,7 +216,37 @@ fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// Tout ajouter et commiter si besoin, sans pousser. Refuse une HEAD détachée. Renvoie le nom
+/// Commits relus par [`needs_signoff`] : assez pour passer une longue série de commits sans
+/// `Signed-off-by`.
+const SIGNOFF_HISTORY: &str = "-200";
+
+/// Le dépôt attend-il un `Signed-off-by` (DCO, `git commit -s`) ? Oui si l'utilisateur en a mis un
+/// à l'un de ses commits récents, ou si `CONTRIBUTING.md` en parle. La signature cryptographique
+/// (`commit.gpgSign`) n'est pas concernée : `git commit` l'applique de lui-même.
+fn needs_signoff(root: &Path) -> bool {
+    let documented = ["CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md"].iter().any(|p| {
+        std::fs::read(root.join(p)).is_ok_and(|b| {
+            let text = String::from_utf8_lossy(&b).to_lowercase();
+            ["signed-off-by", "git commit -s", "git commit --signoff"].iter().any(|s| text.contains(s))
+        })
+    });
+    if documented {
+        return true;
+    }
+    let Ok(email) = git_ok(root, &["config", "user.email"]) else { return false };
+    let email = email.trim().to_lowercase();
+    if email.is_empty() {
+        return false;
+    }
+    // Une ligne par commit : e-mail de l'auteur, tabulation, ses `Signed-off-by`.
+    let format = "--format=%ae%x09%(trailers:key=Signed-off-by,valueonly,separator=%x2C)";
+    let Ok(log) = git_ok(root, &["log", SIGNOFF_HISTORY, "--no-merges", format]) else { return false };
+    let signed = format!("<{email}>");
+    log.to_lowercase().lines().filter_map(|l| l.split_once('\t')).any(|(author, signoffs)| author == email && signoffs.contains(&signed))
+}
+
+/// Tout ajouter et commiter si besoin, sans pousser, avec un `Signed-off-by` si le dépôt en
+/// attend un ([`needs_signoff`]). Refuse une HEAD détachée. Renvoie le nom
 /// de la branche, la sortie de `git commit` et le hash court du commit (None : rien à commiter).
 fn add_and_commit(root: &Path, message: &str) -> Result<(String, String, Option<String>), String> {
     let branch = git(root, &["symbolic-ref", "-q", "--short", "HEAD"])?;
@@ -232,7 +262,11 @@ fn add_and_commit(root: &Path, message: &str) -> Result<(String, String, Option<
     if message.trim().is_empty() {
         return Err(ui_err("vcs.emptyMessage", json!({})));
     }
-    let out = run("git", &["-c", "core.quotepath=false", "commit", "-F", "-"], root, Some(message))?;
+    let mut args = vec!["-c", "core.quotepath=false", "commit", "-F", "-"];
+    if needs_signoff(root) {
+        args.push("--signoff");
+    }
+    let out = run("git", &args, root, Some(message))?;
     if !out.ok {
         return Err(failed(&out));
     }
@@ -319,6 +353,34 @@ mod tests {
         sh(&work, &["checkout", "-q", "--detach"]);
         fs::write(work.join("a.txt"), "autre\n").unwrap();
         assert!(commit(&work, "x").is_err());
+    }
+
+    #[test]
+    fn commit_signs_off_when_the_repo_expects_it() {
+        let signoff = |work: &Path| git_ok(work, &["log", "-1", "--format=%(trailers:key=Signed-off-by,valueonly)"]).unwrap().trim().to_string();
+        let ticket = |work: &Path, text: &str| {
+            fs::write(work.join("a.txt"), text).unwrap();
+            commit(work, "04 Ticket\n\nChantier : .scratch/x/issues/04-t.md").unwrap().unwrap();
+        };
+
+        // Aucun usage du sign-off, ou seulement par quelqu'un d'autre : rien d'ajouté.
+        let (_tmp, work) = repo_with_remote();
+        ticket(&work, "1\n");
+        assert_eq!(signoff(&work), "");
+        sh(&work, &["-c", "user.name=o", "-c", "user.email=o@o", "commit", "-q", "--allow-empty", "-s", "-m", "autre"]);
+        ticket(&work, "2\n");
+        assert_eq!(signoff(&work), "");
+        // L'utilisateur l'a fait, même avant des commits qui ne l'ont pas : ajouté.
+        sh(&work, &["commit", "-q", "--allow-empty", "-s", "-m", "signé"]);
+        sh(&work, &["commit", "-q", "--allow-empty", "-m", "oublié"]);
+        ticket(&work, "3\n");
+        assert_eq!(signoff(&work), "t <t@t>");
+
+        // Exigé par CONTRIBUTING.md, sans historique.
+        let (_tmp, work) = repo_with_remote();
+        fs::write(work.join("CONTRIBUTING.md"), "Commits need a DCO sign-off: `git commit -s`.\n").unwrap();
+        ticket(&work, "1\n");
+        assert_eq!(signoff(&work), "t <t@t>");
     }
 
     #[test]
