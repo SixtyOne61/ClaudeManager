@@ -7,6 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import { ERR_ACTIVE, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
+import type { SkillFile } from "./skillFiles";
 import type { FileList } from "./fileMentions";
 import type { PtyMessage } from "./pty";
 import type { HubMessage, NameUse } from "./messages";
@@ -1372,6 +1373,27 @@ function fakeFiles(): FileList {
   return { files: files.sort(), truncated: false };
 }
 
+/** Skills fictifs de l'écran Skills : chaque origine, un masqué, un caché du menu `/`. */
+function fakeSkillFiles(cwd: string | null): SkillFile[] {
+  const e = (name: string, description: string, source: SkillFile["source"], folder: string, more: Partial<SkillFile> = {}): SkillFile => ({
+    name, description, source, folder, path: `${folder}\\SKILL.md`, plugin: null, command: false, userInvocable: true, maskedBy: null, ...more,
+  });
+  const home = "C:\\Users\\demo\\.claude";
+  const revue = `${home}\\skills\\revue-css`;
+  return [
+    e("revue-css", "Vérifier les styles avant une mise en ligne", "user", revue),
+    e("contexte-interne", "Règles que Claude lit de lui-même", "user", `${home}\\skills\\contexte-interne`, { userInvocable: false }),
+    e("outils:format", "Formater un fichier selon les règles de l'équipe", "user", `${home}\\commands\\outils`, { command: true, path: `${home}\\commands\\outils\\format.md` }),
+    ...(cwd
+      ? [
+          e("deployer", "Déployer le site sur l'hébergement de test", "project", `${cwd}\\.claude\\skills\\deployer`),
+          e("revue-css", "Revue des styles propre au projet", "project", `${cwd}\\.claude\\skills\\revue-css`, { maskedBy: `${revue}\\SKILL.md` }),
+        ]
+      : []),
+    e("mon-plugin:tdd", "Développement piloté par les tests : rouge, vert, refactorisation", "plugin", `${home}\\plugins\\cache\\mon-plugin\\skills\\tdd`, { plugin: "mon-plugin" }),
+  ];
+}
+
 /** Commandes `/…` fictives (menu de la zone de saisie), une de chaque provenance au moins. */
 function fakeSlashCommands(): SlashEntry[] {
   const e = (name: string, description: string, source: SlashEntry["source"], argumentHint: string | null = null): SlashEntry => ({
@@ -1561,6 +1583,9 @@ export function installDevMock() {
       return fakePtys.has(id) ? (fakeNames.find((n) => n.sessionId === id)?.name ?? `fictif-${id.slice(0, 4)}`) : null;
     }
     if (cmd === "list_slash_commands") return fakeSlashCommands();
+    if (cmd === "skill_files") return fakeSkillFiles((a.cwd as string | null) ?? null);
+    if (cmd === "skill_file_read")
+      return `# Étapes\n\nContenu fictif de \`${String(a.path)}\`.\n\n1. Lire les **fichiers modifiés**\n2. Lancer les tests\n\n\`\`\`js\nconst ok = true;\n\`\`\`\n\nVoir la [documentation](https://code.claude.com/docs).\n`;
     if (cmd === "list_reviewer_agents")
       return [
         { name: "securite", description: "Relit les failles et les secrets", model: "opus", location: "personal", path: "~/.claude/agents/securite.md", masked: true, error: null },

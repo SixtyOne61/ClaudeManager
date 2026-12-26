@@ -198,6 +198,7 @@ export default {
 
   // Tabs (src/components/TerminalTabs.tsx)
   "conversation.tabs.backToHub": "Back to the hub",
+  "conversation.tabs.backToSkills": "Back to skills",
   "conversation.tabs.backToProject": "Back to the project",
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projects",

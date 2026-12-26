@@ -22,6 +22,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import {
   Archive,
+  BookOpen,
   ChartColumn,
   ChevronDown,
   ChevronRight,
@@ -81,6 +82,8 @@ export type Selection =
   | { kind: "hub"; id: string }
   | { kind: "archives" }
   | { kind: "usage" }
+  /** Skills trouvés sur disque (cœur de l'app, sans rapport avec le module Skills). */
+  | { kind: "skills" }
   | null;
 
 interface Props {
@@ -497,6 +500,13 @@ function SidebarImpl(props: Props) {
           title={t("sidebar.footer.usageHint")}
         >
           <ChartColumn size={14} /> {t("sidebar.footer.usage")}
+        </button>
+        <button
+          className={"nav-item small" + (props.selection?.kind === "skills" && !props.searchActive ? " selected" : "")}
+          onClick={() => props.onSelect({ kind: "skills" })}
+          title={t("sidebar.footer.skillsHint")}
+        >
+          <BookOpen size={14} /> {t("sidebar.footer.skills")}
         </button>
         <UpdateButton />
       </div>

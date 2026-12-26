@@ -13,12 +13,15 @@
 //!   donnent les skills que Claude Code a vraiment chargés (y compris ceux synchronisés
 //!   depuis claude.ai, introuvables sur disque). Elles complètent la découverte sur disque.
 //!
+//! L'écran Skills (src/components/SkillsView.tsx) montre les fichiers trouvés par la même
+//! découverte ([`list_files`]), y compris ceux qu'un autre du même nom masque.
+//!
 //! Lecture seule : rien n'est jamais écrit dans ces dossiers.
 
 use crate::jsonl::Lines;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -48,6 +51,47 @@ pub struct SlashEntry {
     pub source: Source,
     /// Indication d'arguments (`[fichier]`), si connue.
     pub argument_hint: Option<String>,
+}
+
+/// Un skill (`SKILL.md`) ou une ancienne commande (`commands/**/*.md`) trouvé sur disque.
+#[derive(Debug, Clone, PartialEq)]
+struct Found {
+    name: String,
+    /// Sur une ligne, entière ([`SlashEntry`] la raccourcit).
+    description: String,
+    source: Source,
+    argument_hint: Option<String>,
+    path: PathBuf,
+    /// Nom du plugin qui le fournit.
+    plugin: Option<String>,
+    /// Ancienne commande, et non un `SKILL.md`.
+    command: bool,
+    /// `false` : caché du menu `/`, seul Claude s'en sert.
+    user_invocable: bool,
+}
+
+impl Found {
+    fn into_entry(self) -> SlashEntry {
+        SlashEntry { name: self.name, description: one_line(&self.description), source: self.source, argument_hint: self.argument_hint }
+    }
+}
+
+/// Un skill de l'écran Skills.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillFile {
+    pub name: String,
+    pub description: String,
+    pub source: Source,
+    /// Fichier `.md`, avec les séparateurs du système.
+    pub path: String,
+    /// Dossier du fichier.
+    pub folder: String,
+    pub plugin: Option<String>,
+    pub command: bool,
+    pub user_invocable: bool,
+    /// Chemin de celui du même nom que Claude Code propose à sa place.
+    pub masked_by: Option<String>,
 }
 
 /// Principales commandes intégrées (noms vérifiés dans la référence des commandes). Leurs
@@ -172,9 +216,18 @@ pub fn one_line(s: &str) -> String {
     }
 }
 
-fn entry_from(fm: &Frontmatter, name: String, source: Source) -> SlashEntry {
+fn found_from(fm: &Frontmatter, name: String, path: PathBuf, source: Source, plugin: Option<&str>, command: bool) -> Found {
     let desc = fm.description.as_deref().or(fm.first_line.as_deref()).unwrap_or("");
-    SlashEntry { name, description: one_line(desc), source, argument_hint: fm.argument_hint.clone() }
+    Found {
+        name: with_prefix(plugin, &name),
+        description: crate::fsutil::one_line(desc),
+        source,
+        argument_hint: fm.argument_hint.clone(),
+        path,
+        plugin: plugin.map(str::to_string),
+        command,
+        user_invocable: fm.user_invocable,
+    }
 }
 
 /// Nom d'un composant de plugin : `plugin:nom`, sans doubler un préfixe déjà présent.
@@ -186,17 +239,15 @@ fn with_prefix(prefix: Option<&str>, name: &str) -> String {
 }
 
 /// Un skill : `<dossier>/SKILL.md`. Nom : `name` de l'en-tête, sinon le nom du dossier.
-fn read_skill(dir: &Path, source: Source, prefix: Option<&str>) -> Option<SlashEntry> {
-    let text = std::fs::read_to_string(dir.join("SKILL.md")).ok()?;
+fn read_skill(dir: &Path, source: Source, prefix: Option<&str>) -> Option<Found> {
+    let path = dir.join("SKILL.md");
+    let text = std::fs::read_to_string(&path).ok()?;
     let fm = parse_frontmatter(&text);
-    if !fm.user_invocable {
-        return None;
-    }
     let base = fm.name.clone().unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     if base.is_empty() {
         return None;
     }
-    Some(entry_from(&fm, with_prefix(prefix, &base), source))
+    Some(found_from(&fm, base, path, source, prefix, false))
 }
 
 /// Sous-dossiers d'un dossier de skills, triés (liens symboliques suivis).
@@ -214,7 +265,7 @@ fn subdirs(dir: &Path) -> Vec<PathBuf> {
 
 /// Skills d'un dossier `skills/`. Le dossier `synced` (réservé aux skills de claude.ai) et
 /// les plugins rangés là (`.claude-plugin/plugin.json`) sont renvoyés à part.
-pub fn scan_skills_dir(dir: &Path, source: Source, prefix: Option<&str>, plugin_dirs: &mut Vec<PathBuf>) -> Vec<SlashEntry> {
+fn scan_skills_dir(dir: &Path, source: Source, prefix: Option<&str>, plugin_dirs: &mut Vec<PathBuf>) -> Vec<Found> {
     let mut out = Vec::new();
     for sub in subdirs(dir) {
         if prefix.is_none() {
@@ -233,8 +284,8 @@ pub fn scan_skills_dir(dir: &Path, source: Source, prefix: Option<&str>, plugin_
 }
 
 /// Anciennes commandes `commands/**/*.md` : `a/b.md` donne `a:b`.
-pub fn scan_commands_dir(dir: &Path, source: Source, prefix: Option<&str>) -> Vec<SlashEntry> {
-    fn walk(dir: &Path, rel: &str, depth: u32, source: Source, prefix: Option<&str>, out: &mut Vec<SlashEntry>) {
+fn scan_commands_dir(dir: &Path, source: Source, prefix: Option<&str>) -> Vec<Found> {
+    fn walk(dir: &Path, rel: &str, depth: u32, source: Source, prefix: Option<&str>, out: &mut Vec<Found>) {
         if depth > 6 {
             return;
         }
@@ -256,13 +307,13 @@ pub fn scan_commands_dir(dir: &Path, source: Source, prefix: Option<&str>) -> Ve
     out
 }
 
-fn read_command_file(path: &Path, name: &str, source: Source, prefix: Option<&str>) -> Option<SlashEntry> {
+fn read_command_file(path: &Path, name: &str, source: Source, prefix: Option<&str>) -> Option<Found> {
     let text = std::fs::read_to_string(path).ok()?;
     let fm = parse_frontmatter(&text);
-    if !fm.user_invocable || name.is_empty() {
+    if name.is_empty() {
         return None;
     }
-    Some(entry_from(&fm, with_prefix(prefix, name), source))
+    Some(found_from(&fm, name.to_string(), path.to_path_buf(), source, prefix, true))
 }
 
 /// Dossiers « projet » : celui de la conversation puis ses parents jusqu'à la racine du
@@ -357,7 +408,7 @@ fn r_escapes(p: &Path, root: &Path) -> bool {
 
 /// Skills et commandes d'un plugin, nommés `<nom du plugin>:<nom>`. Nom du plugin : `name`
 /// de `.claude-plugin/plugin.json`, sinon la partie avant `@` de l'identifiant.
-pub fn scan_plugin(root: &Path, id: &str) -> Vec<SlashEntry> {
+fn scan_plugin(root: &Path, id: &str) -> Vec<Found> {
     let manifest = read_json(&root.join(".claude-plugin").join("plugin.json"));
     let ns = manifest
         .get("name")
@@ -371,10 +422,8 @@ pub fn scan_plugin(root: &Path, id: &str) -> Vec<SlashEntry> {
     if root.join("SKILL.md").is_file() {
         if let Ok(text) = std::fs::read_to_string(root.join("SKILL.md")) {
             let fm = parse_frontmatter(&text);
-            if fm.user_invocable {
-                let base = fm.name.clone().unwrap_or_else(|| ns.clone());
-                out.push(entry_from(&fm, with_prefix(p, &base), Source::Plugin));
-            }
+            let base = fm.name.clone().unwrap_or_else(|| ns.clone());
+            out.push(found_from(&fm, base, root.join("SKILL.md"), Source::Plugin, p, false));
         }
     }
     let mut skill_paths = vec![root.join("skills")];
@@ -399,23 +448,11 @@ pub fn scan_plugin(root: &Path, id: &str) -> Vec<SlashEntry> {
     out
 }
 
-/// Ajoute une entrée si son nom n'est pas déjà pris (la première trouvée l'emporte).
-fn push_unique(list: &mut Vec<SlashEntry>, seen: &mut HashMap<String, usize>, e: SlashEntry) {
-    if !seen.contains_key(&e.name) {
-        seen.insert(e.name.clone(), list.len());
-        list.push(e);
-    }
-}
-
-/// Tout ce qui se trouve sur disque pour une conversation lancée dans `cwd`. Ordre de
-/// priorité pour un même nom : personnel avant projet, skill avant commande.
-pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
-    let mut list = Vec::new();
-    let mut seen = HashMap::new();
+/// Tout ce qui se trouve sur disque pour une conversation lancée dans `cwd`, homonymes
+/// compris. Ordre de priorité pour un même nom : personnel avant projet, skill avant commande.
+fn discover_all(claude_dir: &Path, cwd: Option<&Path>) -> Vec<Found> {
     let mut skill_plugins = Vec::new();
-    for e in scan_skills_dir(&claude_dir.join("skills"), Source::User, None, &mut skill_plugins) {
-        push_unique(&mut list, &mut seen, e);
-    }
+    let mut list = scan_skills_dir(&claude_dir.join("skills"), Source::User, None, &mut skill_plugins);
     let projects = cwd.map(project_dirs).unwrap_or_default();
     for d in &projects {
         // Le dossier personnel n'est pas un dossier de projet.
@@ -428,20 +465,14 @@ pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
         if Some(d.as_path()) == cwd {
             skill_plugins.extend(found);
         }
-        for e in skills {
-            push_unique(&mut list, &mut seen, e);
-        }
+        list.extend(skills);
     }
-    for e in scan_commands_dir(&claude_dir.join("commands"), Source::User, None) {
-        push_unique(&mut list, &mut seen, e);
-    }
+    list.extend(scan_commands_dir(&claude_dir.join("commands"), Source::User, None));
     for d in &projects {
         if d.join(".claude") == claude_dir {
             continue;
         }
-        for e in scan_commands_dir(&d.join(".claude").join("commands"), Source::Project, None) {
-            push_unique(&mut list, &mut seen, e);
-        }
+        list.extend(scan_commands_dir(&d.join(".claude").join("commands"), Source::Project, None));
     }
     let enabled = enabled_plugins(claude_dir, cwd);
     let mut plugins = installed_enabled_plugins(claude_dir, cwd);
@@ -455,11 +486,76 @@ pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
         }
     }
     for (id, root) in plugins {
-        for e in scan_plugin(&root, &id) {
-            push_unique(&mut list, &mut seen, e);
-        }
+        list.extend(scan_plugin(&root, &id));
     }
     list
+}
+
+/// Entrées du menu `/` trouvées sur disque : une par nom (la première l'emporte), sans celles
+/// que l'utilisateur ne peut pas lancer.
+pub fn discover(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SlashEntry> {
+    let mut seen = HashSet::new();
+    discover_all(claude_dir, cwd)
+        .into_iter()
+        .filter(|f| f.user_invocable && seen.insert(f.name.clone()))
+        .map(Found::into_entry)
+        .collect()
+}
+
+/// Skills de l'écran Skills : chaque fichier `.md` trouvé, une seule fois. `masked_by` suit la
+/// règle de [`discover`] : le premier du même nom que le menu `/` garde.
+pub fn list_files(claude_dir: &Path, cwd: Option<&Path>) -> Vec<SkillFile> {
+    let mut paths = HashSet::new();
+    let mut kept: HashMap<String, String> = HashMap::new();
+    let mut out = Vec::new();
+    for f in discover_all(claude_dir, cwd) {
+        // Un manifeste de plugin peut désigner n'importe quel fichier : seul un `.md` s'ouvre.
+        if !f.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+            continue;
+        }
+        // Séparateurs du système (ceux du manifeste d'un plugin sont des `/`).
+        let native: PathBuf = f.path.components().collect();
+        let path = native.to_string_lossy().into_owned();
+        if !paths.insert(crate::fsutil::path_key(&path)) {
+            continue;
+        }
+        let masked_by = kept.get(&f.name).cloned();
+        if masked_by.is_none() && f.user_invocable {
+            kept.insert(f.name.clone(), path.clone());
+        }
+        out.push(SkillFile {
+            name: f.name,
+            description: f.description,
+            source: f.source,
+            folder: native.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+            path,
+            plugin: f.plugin,
+            command: f.command,
+            user_invocable: f.user_invocable,
+            masked_by,
+        });
+    }
+    out
+}
+
+/// Le skill de [`list_files`] qui a ce chemin. `None` : chemin hors liste, à refuser.
+pub fn find_file(claude_dir: &Path, cwd: Option<&Path>, path: &str) -> Option<SkillFile> {
+    list_files(claude_dir, cwd).into_iter().find(|f| crate::fsutil::same_path(&f.path, path))
+}
+
+/// Texte sans son en-tête `---` … `---` (entier si l'en-tête manque ou n'est pas fermé).
+pub fn body(text: &str) -> &str {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else { return text };
+    let mut pos = first.len();
+    for l in lines {
+        pos += l.len();
+        if l.trim_end() == "---" {
+            return &text[pos..];
+        }
+    }
+    text
 }
 
 /// Skills annoncés par Claude Code dans la conversation, dans l'ordre : `(nom, description)`.
@@ -657,6 +753,82 @@ mod tests {
         assert_eq!(list[2].argument_hint.as_deref(), Some("[fichier]"));
         assert_eq!(list[3].description, "Lance les tests");
         assert!(list[4..].iter().all(|e| e.source == Source::Plugin));
+    }
+
+    #[test]
+    fn lists_files_with_path_origin_and_masking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = tmp.path().join("home").join(".claude");
+        let repo = tmp.path().join("depot");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let long = "mot ".repeat(200);
+        let perso = claude.join("skills").join("revue").join("SKILL.md");
+        write(&perso, &format!("---\ndescription: {long}\n---\n"));
+        write(&claude.join("skills/interne/SKILL.md"), "---\ndescription: I\nuser-invocable: false\n---\n");
+        let projet = repo.join(".claude").join("skills").join("revue").join("SKILL.md");
+        write(&projet, "---\ndescription: Revue projet\n---\n");
+        write(&repo.join(".claude/skills/interne/SKILL.md"), "---\ndescription: Visible\n---\n");
+        write(&repo.join(".claude/commands/test.md"), "Lance les tests\n");
+        // Plugin dont le manifeste redonne le dossier `skills` et un fichier qui n'est pas un `.md`.
+        let plug = claude.join("plugins").join("outil");
+        write(&plug.join(".claude-plugin/plugin.json"), r#"{"name":"outil","skills":["./skills/","./extra/special"],"commands":"./lance.bat"}"#);
+        write(&plug.join("skills/aide/SKILL.md"), "---\ndescription: Aide\n---\n");
+        write(&plug.join("extra/special/SKILL.md"), "---\ndescription: S\n---\n");
+        write(&plug.join("lance.bat"), "echo");
+        write(&claude.join("plugins/installed_plugins.json"), &serde_json::json!({"plugins": {"outil@mk": [{"scope": "user", "installPath": plug}]}}).to_string());
+        write(&claude.join("settings.json"), r#"{"enabledPlugins":{"outil@mk":true}}"#);
+
+        let list = list_files(&claude, Some(&repo));
+        let seen: Vec<_> = list.iter().map(|f| (f.name.as_str(), f.source, f.plugin.as_deref(), f.command)).collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("interne", Source::User, None, false),
+                ("revue", Source::User, None, false),
+                ("interne", Source::Project, None, false),
+                ("revue", Source::Project, None, false),
+                ("test", Source::Project, None, true),
+                ("outil:aide", Source::Plugin, Some("outil"), false),
+                ("outil:special", Source::Plugin, Some("outil"), false),
+            ]
+        );
+        // Chemins du système, description entière.
+        assert_eq!(list[1].path, perso.to_string_lossy());
+        assert_eq!(list[1].folder, perso.parent().unwrap().to_string_lossy());
+        assert_eq!(list[1].description, long.trim());
+        assert_eq!(list[3].path, projet.to_string_lossy());
+        assert_eq!(list[6].path, plug.join("extra").join("special").join("SKILL.md").to_string_lossy());
+        // Seul le doublon de `revue` est masqué ; un skill caché du menu n'en masque aucun.
+        assert!(!list[0].user_invocable);
+        let masked: Vec<_> = list.iter().filter_map(|f| f.masked_by.as_deref().map(|m| (f.path.as_str(), m))).collect();
+        assert_eq!(masked, vec![(list[3].path.as_str(), list[1].path.as_str())]);
+        // Sans projet : personnel et plugins seulement.
+        assert!(list_files(&claude, None).iter().all(|f| f.source != Source::Project));
+    }
+
+    #[test]
+    fn finds_only_listed_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let claude = tmp.path().join(".claude");
+        let skill = claude.join("skills").join("a").join("SKILL.md");
+        write(&skill, "---\nname: a\n---\n");
+        write(&claude.join("skills/a/notes.md"), "x");
+        write(&claude.join("settings.json"), "{}");
+        let find = |p: &Path| find_file(&claude, None, &p.to_string_lossy());
+        assert_eq!(find(&skill).unwrap().name, "a");
+        assert!(find(&claude.join("skills").join("a").join("notes.md")).is_none());
+        assert!(find(&claude.join("settings.json")).is_none());
+        assert!(find(&claude.join("skills").join("a").join("..").join("a").join("SKILL.md")).is_none());
+        assert!(find_file(&claude, None, "").is_none());
+    }
+
+    #[test]
+    fn body_drops_only_a_closed_header() {
+        assert_eq!(body("---\nname: x\n---\n# Titre\n---\nfin"), "# Titre\n---\nfin");
+        assert_eq!(body("\u{feff}---\r\nname: x\r\n---\r\ncorps"), "corps");
+        assert_eq!(body("---\npas fermé"), "---\npas fermé");
+        assert_eq!(body("sans en-tête"), "sans en-tête");
+        assert_eq!(body(""), "");
     }
 
     #[test]

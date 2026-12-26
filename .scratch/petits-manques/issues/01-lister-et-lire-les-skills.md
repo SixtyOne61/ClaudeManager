@@ -1,6 +1,6 @@
 # Écran Skills
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md), « Écran Skills »

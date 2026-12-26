@@ -2,6 +2,7 @@
 // passent par `api` ; quelques modules (terminal, conversation, activité…) appellent `invoke`
 // directement.
 
+import type { SkillFile } from "./skillFiles";
 import { hasKey, t, type Vars } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -825,6 +826,12 @@ export const api = {
   launchClaude: (path: string, sessionId?: string) =>
     invoke<void>("launch_claude", { path, sessionId: sessionId ?? null }),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
+  /** Skills trouvés sur disque pour l'écran Skills (`cwd` null : personnels et plugins seulement). */
+  skillFiles: (cwd: string | null) => invoke<SkillFile[]>("skill_files", { cwd }),
+  /** Contenu d'un skill de cette liste, sans son en-tête ; tout autre chemin est refusé. */
+  skillFileRead: (cwd: string | null, path: string) => invoke<string>("skill_file_read", { cwd, path }),
+  /** Ouvre un skill de cette liste avec l'application par défaut. */
+  skillFileOpen: (cwd: string | null, path: string) => invoke<void>("skill_file_open", { cwd, path }),
   /** Le dossier est-il la racine d'un dépôt git (option « Dans un nouveau worktree ») ? */
   isGitRepo: (path: string) => invoke<boolean>("is_git_repo", { path }),
   /** Serveurs MCP déclarés pour le projet `path` (lecture seule, infobulle du poids de départ). */

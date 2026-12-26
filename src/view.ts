@@ -1,4 +1,4 @@
-// Ce que montre la zone principale : vue sélectionnée (projet, hub, Chantier, archives, usage),
+// Ce que montre la zone principale : vue sélectionnée (projet, hub, Chantier, archives, usage, skills),
 // recherche globale, résultat repéré et onglet de conversation affiché. Un seul état, modifié
 // par `viewReducer` : chaque point d'entrée (barre latérale, onglets, palette, raccourcis,
 // notifications, recherche) passe par les mêmes règles.

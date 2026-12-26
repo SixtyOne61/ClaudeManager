@@ -335,14 +335,45 @@ fn list_slash_commands(
     session_id: Option<String>,
 ) -> Vec<commands_list::SlashEntry> {
     let root = state.scanner.root();
-    let cwd_path = cwd.as_deref().filter(|c| !c.is_empty()).map(Path::new).filter(|p| p.is_dir());
-    let disk = commands_list::discover(claude_dir(&state), cwd_path);
+    let disk = commands_list::discover(claude_dir(&state), skills_cwd(&cwd));
     let listing = session_id
         .filter(|id| actions::validate_session_id(id).is_ok())
         .and_then(|id| conversation::locate(root, &id, cwd.as_deref()))
         .map(|path| listings.read(&path))
         .filter(|l| l.found);
     commands_list::merge(disk, listing.as_ref())
+}
+
+/// Dossier d'un projet pour la découverte des skills (absent ou disparu : `None`).
+fn skills_cwd(cwd: &Option<String>) -> Option<&Path> {
+    cwd.as_deref().filter(|c| !c.is_empty()).map(Path::new).filter(|p| p.is_dir())
+}
+
+/// Skills de l'écran Skills : personnels, du projet `cwd` et des plugins activés.
+#[tauri::command(async)]
+fn skill_files(state: State<AppState>, cwd: Option<String>) -> Vec<commands_list::SkillFile> {
+    commands_list::list_files(claude_dir(&state), skills_cwd(&cwd))
+}
+
+/// Skill de cette liste qui a ce chemin ; tout autre chemin est refusé.
+fn listed_skill(state: &AppState, cwd: &Option<String>, path: &str) -> Result<commands_list::SkillFile, String> {
+    commands_list::find_file(claude_dir(state), skills_cwd(cwd), path).ok_or_else(|| ui_err("attachments.fileNotFound", json!({})))
+}
+
+/// Contenu d'un skill de la liste, sans son en-tête.
+#[tauri::command(async)]
+fn skill_file_read(state: State<AppState>, cwd: Option<String>, path: String) -> Result<String, String> {
+    let file = listed_skill(&state, &cwd, &path)?;
+    let text = std::fs::read_to_string(&file.path).map_err(|e| e.to_string())?;
+    Ok(commands_list::body(&text).to_string())
+}
+
+/// Ouvre un skill de la liste avec l'application par défaut.
+#[tauri::command(async)]
+fn skill_file_open(app: tauri::AppHandle, state: State<AppState>, cwd: Option<String>, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let file = listed_skill(&state, &cwd, &path)?;
+    app.opener().open_path(file.path, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Fichiers du dossier d'une conversation pour le menu `@…` de la zone de saisie : parcours
@@ -1371,6 +1402,9 @@ pub fn run() {
             conversation_export,
             conversation_tool_preview,
             list_slash_commands,
+            skill_files,
+            skill_file_read,
+            skill_file_open,
             list_files,
             get_config,
             save_config,

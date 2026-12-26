@@ -22,6 +22,8 @@ export default {
   "sidebar.footer.searchAllHint": "Search the content of all conversations ({mod}+Shift+F)",
   "sidebar.footer.usage": "Usage",
   "sidebar.footer.usageHint": "Tokens used over 7 or 30 days: by day, conversation, project and model",
+  "sidebar.footer.skills": "Skills",
+  "sidebar.footer.skillsHint": "Personal, project and plugin skills: description, content and file",
   "sidebar.conversations.noProject": "No current project",
   "sidebar.conversations.empty": "No conversations",
   "sidebar.conversations.new": "new",

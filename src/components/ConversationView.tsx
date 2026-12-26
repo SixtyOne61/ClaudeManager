@@ -6,8 +6,7 @@
 // Les liens `http(s)` des réponses s'ouvrent dans le navigateur ; les blocs de commande
 // (`bash`, `powershell`, `cmd`…) ont un bouton ▶ pour les exécuter (`CodeRunner`).
 
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -30,6 +29,7 @@ import {
 } from "../conversation";
 import { ConversationLinksContext, resolvePeer, useMessagingDirectory } from "../messages";
 import { renderMarkdown } from "../markdown";
+import { onMarkdownClick } from "../markdownLinks";
 import { useHighlighter } from "../highlight";
 import { GrillAnswers, grillHtml, isGrillAnswer } from "./Grill";
 import { ActionGroup } from "./ConversationActions";
@@ -174,16 +174,6 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
     setTimeout(() => el.classList.remove("search-focused"), 2500);
   }, [focus, data.entries, hidden]);
 
-  // La fenêtre de l'app ne navigue jamais : les liens `http(s)` de l'agent s'ouvrent dans le
-  // navigateur par défaut, les autres (fichiers, ancres, `javascript:`…) ne sont pas suivis.
-  const onClick = (e: MouseEvent) => {
-    const a = (e.target as HTMLElement).closest("a");
-    if (!a) return;
-    e.preventDefault();
-    const href = a.getAttribute("href") ?? "";
-    if (/^https?:\/\//i.test(href)) openUrl(href).catch(() => {});
-  };
-
   return (
     <div
       className="conversation"
@@ -193,7 +183,7 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
         const el = e.currentTarget;
         atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
       }}
-      onClick={onClick}
+      onClick={onMarkdownClick}
     >
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>

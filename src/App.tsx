@@ -26,6 +26,7 @@ import { Sidebar, type Selection } from "./components/Sidebar";
 import { ProjectView } from "./components/ProjectView";
 import { ArchivesView } from "./components/ArchivesView";
 import { UsageView } from "./components/UsageView";
+import { SkillsView } from "./components/SkillsView";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { modKey, newId, projectShown, worktreePath } from "./util";
@@ -411,6 +412,8 @@ export default function App() {
 
   // Vue affichée (voir `shownSelection`) ; rien : le projet le plus récemment actif.
   const hubIds = useMemo(() => new Set(config ? activeHubs(config).map((h) => h.id) : []), [config]);
+  // Dernier projet courant : celui que montre l'écran Skills à son ouverture.
+  const lastProjectKey = useRef<string | null>(null);
   const selection = shownSelection(view.selection, boardEnabled, hubIds);
   useEffect(() => {
     if (selection || !scan || !config) return;
@@ -1500,6 +1503,7 @@ export default function App() {
         : action("login", t("account.palette.login"), openLogin),
       action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
       action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
+      action("skillFiles", t("sidebar.footer.skills"), () => selectView({ kind: "skills" })),
       ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
       ...visible
         .filter((p) => boardProjects.has(p.key))
@@ -1517,6 +1521,7 @@ export default function App() {
   const activeProject =
     activeTerminal !== null ? findSession(activeTerminal)?.p : undefined;
   const currentProject = activeProject ?? selectedProject ?? boardProject;
+  if (currentProject) lastProjectKey.current = currentProject.key;
 
   const shownHub = selection?.kind === "hub" ? (activeHubs(config).find((h) => h.id === selection.id) ?? null) : null;
   const conversationLinks = { titleOf: conversationTitle, open: openConversationById };
@@ -1599,7 +1604,7 @@ export default function App() {
       />
 
       <div className="main-column">
-      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" ? "skills" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}
@@ -1657,6 +1662,8 @@ export default function App() {
         />
       ) : selection?.kind === "usage" ? (
         <UsageView config={config} projects={projects} onOpenConversation={openConversationById} onError={showError} />
+      ) : selection?.kind === "skills" ? (
+        <SkillsView config={config} projects={projects} initialProject={lastProjectKey.current} onError={showError} />
       ) : selectedProject ? (
         <ProjectView
           project={selectedProject}

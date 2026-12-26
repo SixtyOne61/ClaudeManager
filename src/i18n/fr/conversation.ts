@@ -198,6 +198,7 @@ export default {
 
   // Onglets (src/components/TerminalTabs.tsx)
   "conversation.tabs.backToHub": "Revenir au hub",
+  "conversation.tabs.backToSkills": "Revenir aux skills",
   "conversation.tabs.backToProject": "Revenir au projet",
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projets",

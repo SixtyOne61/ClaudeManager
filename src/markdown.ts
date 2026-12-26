@@ -5,7 +5,7 @@
 // sécurité de la fenêtre ne change pas. Le texte vient de l'agent : le HTML brut qu'il
 // pourrait contenir est nettoyé (pas de script, d'image, de formulaire ni de style). Les
 // liens `http(s)` s'ouvrent dans le navigateur, les autres ne sont pas suivis (voir
-// `ConversationView`). La classe `language-…` des blocs de code est gardée : elle dit si un
+// `markdownLinks.ts`). La classe `language-…` des blocs de code est gardée : elle dit si un
 // bloc est une commande exécutable (bouton ▶, voir `CodeRunner`).
 //
 // Coloration syntaxique (voir `highlight.ts`) : quand le moteur est chargé, les blocs dont

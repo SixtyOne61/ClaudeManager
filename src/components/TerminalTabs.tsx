@@ -11,7 +11,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { BookOpen, ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView, type TerminalActions } from "./TerminalView";
 import { ActivityDot } from "./Activity";
@@ -82,7 +82,7 @@ function SortableTab({ id, children }: { id: string; children: React.ReactNode }
 interface BarProps {
   terminals: TabInfo[];
   /** Vue principale vers laquelle ramène le premier onglet. */
-  home?: "project" | "hub" | "chantier";
+  home?: "project" | "hub" | "chantier" | "skills";
   /** Conversation affichée, ou null quand c'est la vue principale (projet, hub…) qui est affichée. */
   active: string | null;
   onSelect: (tab: string | null) => void;
@@ -179,10 +179,10 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       <button
         className={"terminal-tab home" + (active === null ? " active" : "")}
         onClick={() => onSelect(null)}
-        title={home === "hub" ? tr("conversation.tabs.backToHub") : home === "chantier" ? tr("chantier.view.backTo") : tr("conversation.tabs.backToProject")}
+        title={home === "hub" ? tr("conversation.tabs.backToHub") : home === "chantier" ? tr("chantier.view.backTo") : home === "skills" ? tr("conversation.tabs.backToSkills") : tr("conversation.tabs.backToProject")}
       >
-        {home === "hub" ? <Network size={14} /> : home === "chantier" ? <ClipboardList size={14} /> : <FolderKanban size={14} />}{" "}
-        {home === "hub" ? tr("conversation.tabs.hub") : home === "chantier" ? tr("chantier.entry.open") : tr("conversation.tabs.projects")}
+        {home === "hub" ? <Network size={14} /> : home === "chantier" ? <ClipboardList size={14} /> : home === "skills" ? <BookOpen size={14} /> : <FolderKanban size={14} />}{" "}
+        {home === "hub" ? tr("conversation.tabs.hub") : home === "chantier" ? tr("chantier.entry.open") : home === "skills" ? tr("sidebar.footer.skills") : tr("conversation.tabs.projects")}
       </button>
       <DndContext
         sensors={sensors}
