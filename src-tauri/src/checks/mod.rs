@@ -431,7 +431,8 @@ fn is_code(path: &str) -> bool {
 }
 
 /// Fin d'un tour dans un projet sans réglage : propose une liste si l'un de ses motifs
-/// correspond à un fichier modifié, ou une recherche par Claude si rien n'est détecté.
+/// correspond à un fichier modifié, ou une recherche par Claude si rien n'est détecté. Jamais
+/// hors projet.
 fn propose(app: &AppHandle, id: &str, turn: &turn::TurnStart) {
     let store = app.state::<ProposalStore>();
     let files = turn.changed_files();
@@ -440,6 +441,9 @@ fn propose(app: &AppHandle, id: &str, turn: &turn::TurnStart) {
     }
     let root = project_root(&turn.root);
     let state = app.state::<crate::AppState>();
+    if state.paths.is_no_project(&root) {
+        return;
+    }
     let mut items = detect::detect(Path::new(&root), state.scanner.root(), &app.state::<detect::HistoryCache>(), crate::fsutil::now_ms());
     items.retain(|c| launchable(Path::new(&root), c));
     if items.iter().any(|c| c.triggered_by(&files)) || (items.is_empty() && files.iter().any(|f| is_code(f))) {

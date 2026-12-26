@@ -56,6 +56,8 @@ export interface ProjectInfo {
   path: string | null;
   exists: boolean;
   isTemp: boolean;
+  /** Entrée fixe « Hors projet » : toujours présente, une seule fois, en tête de liste. */
+  noProject: boolean;
   lastActivity: string | null;
   /** Triées de la plus récente à la plus ancienne. */
   sessions: SessionInfo[];

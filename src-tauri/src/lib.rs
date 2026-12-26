@@ -128,7 +128,7 @@ struct ScanResult {
 /// une liste vide.
 #[tauri::command(async)]
 fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) -> ScanResult {
-    let mut projects = state.scanner.scan();
+    let mut projects = scanner::with_no_project(state.scanner.scan(), &state.paths.no_project_dir);
     // Une nouvelle conversation lancée dans le terminal intégré n'a pas encore de fichier :
     // sa place dans une section est gardée tant que son terminal est ouvert.
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
@@ -490,6 +490,9 @@ fn suggestions_list(app: AppHandle) -> suggestions::Snapshot {
 /// `language` : langue dans laquelle Claude répondra dans ce projet (rien = inchangée).
 #[tauri::command]
 fn add_project(state: State<AppState>, path: String, language: Option<String>) -> Result<String, String> {
+    if state.paths.is_no_project(&path) {
+        return Err(ui_err("projects.noProjectFolder", json!({})));
+    }
     let p = project_dir(&path)?;
     if let Some(lang) = language.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         project_settings::update_language(p, Some(lang))?;
@@ -512,19 +515,22 @@ fn project_dir(path: &str) -> Result<&Path, String> {
 
 /// Langue dans laquelle Claude répond dans ce projet (null : non réglée).
 #[tauri::command]
-fn project_language(path: String) -> Result<Option<String>, String> {
+fn project_language(state: State<AppState>, path: String) -> Result<Option<String>, String> {
+    state.paths.prepare_dir(&path);
     project_settings::language(project_dir(&path)?)
 }
 
 /// Fixe la langue dans laquelle Claude répond dans ce projet (null : la retire).
 #[tauri::command]
-fn set_project_language(path: String, language: Option<String>) -> Result<(), String> {
+fn set_project_language(state: State<AppState>, path: String, language: Option<String>) -> Result<(), String> {
+    state.paths.prepare_dir(&path);
     project_settings::update_language(project_dir(&path)?, language.as_deref())
 }
 
 /// Ouvre un terminal dans `path` avec `claude`, ou `claude --resume <sessionId>`.
 #[tauri::command]
 fn launch_claude(state: State<AppState>, path: String, session_id: Option<String>) -> Result<(), String> {
+    state.paths.prepare_dir(&path);
     actions::launch_claude(state.terminal, &path, session_id.as_deref())
 }
 
@@ -539,7 +545,8 @@ fn check_open_elsewhere(state: State<AppState>, project_key: String, session_id:
 }
 
 #[tauri::command]
-fn open_folder(path: String) -> Result<(), String> {
+fn open_folder(state: State<AppState>, path: String) -> Result<(), String> {
+    state.paths.prepare_dir(&path);
     actions::open_folder(&path)
 }
 

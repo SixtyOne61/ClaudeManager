@@ -388,7 +388,7 @@ export default function App() {
   // quand le module est désactivé.
   const boardEnabled = chantierEnabled(config);
   const [boardProjects, setBoardProjects] = useState<ReadonlySet<string>>(() => new Set());
-  const projectDirs = JSON.stringify((scan?.projects ?? []).filter((p) => p.path && p.exists).map((p) => [p.key, p.path]));
+  const projectDirs = JSON.stringify((scan?.projects ?? []).filter((p) => p.path && p.exists && !p.noProject).map((p) => [p.key, p.path]));
   useEffect(() => {
     const withPath: [string, string][] = JSON.parse(projectDirs);
     if (!boardEnabled || withPath.length === 0) {
@@ -1023,6 +1023,7 @@ export default function App() {
    */
   const runReview = async (term: OpenTerminal, agent: string | null) => {
     const found = findSession(term.sessionId);
+    if (found?.p.noProject) throw new InputError(t("review.noProject"));
     const projectKey = found?.p.key ?? launches.get(term.sessionId)?.session.projectKey ?? "";
     try {
       setConfig(await startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey, agent }));
@@ -1464,6 +1465,7 @@ export default function App() {
    */
   const paletteCommands = (): Command[] => {
     const visible = [...projects.values()].filter((p) => projectShown(p, config));
+    const noProject = visible.find((p) => p.noProject);
     const nameOf = new Map(visible.map((p) => [p.key, projectName(p, config)]));
     const conversation = (s: SessionInfo, p: ProjectInfo, open: boolean): Command => ({
       id: `conversation:${s.id}`,
@@ -1486,9 +1488,10 @@ export default function App() {
     const action = (id: string, label: string, run: () => void, hint?: string): Command => ({ id: `action:${id}`, kind: "action", label, hint, run });
     const tab = activeTerminal !== null ? tabs.find((tb) => tb.sessionId === activeTerminal) : undefined;
     const actions: Command[] = [
-      ...(currentProject?.path
+      ...(currentProject?.path && !currentProject.noProject
         ? [action("new", t("app.palette.newConversation", { project: projectName(currentProject, config) }), () => void newConversation(currentProject.key, currentProject.path, null))]
         : []),
+      ...(noProject ? [action("newNoProject", t("sidebar.noProject.new"), () => void newConversation(noProject.key, noProject.path, null))] : []),
       action("search", t("sidebar.footer.searchAll"), openGlobalSearch, t("app.palette.searchShortcut", { mod: modKey })),
       ...(tab
         ? [
@@ -1873,7 +1876,7 @@ export default function App() {
         />
       )}
       {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={closePalette} />}
-      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} project={dialog.project} projects={[...projects.values()]} onChange={updateConfig} onAskChecks={(key) => void askChecks(key).catch(showError)} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "settings" && <SettingsDialog config={config} initialTab={dialog.tab} reviewers={dialog.reviewers} project={dialog.project} projects={[...projects.values()].filter((p) => !p.noProject)} onChange={updateConfig} onAskChecks={(key) => void askChecks(key).catch(showError)} onClose={() => setDialog(null)} />}
 
       <LoginHost />
       <Toasts />

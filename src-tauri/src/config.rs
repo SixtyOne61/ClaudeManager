@@ -490,6 +490,8 @@ pub struct AppPaths {
     pub config_file: PathBuf,
     pub cache_file: PathBuf,
     pub archive_dir: PathBuf,
+    /// Dossier commun des conversations « Hors projet », créé au premier usage.
+    pub no_project_dir: PathBuf,
     /// `~/.claude/projects` (ou `$CLAUDE_CONFIG_DIR/projects`).
     pub claude_projects: PathBuf,
 }
@@ -513,8 +515,22 @@ impl AppPaths {
             config_file: app_dir.join("config.json"),
             cache_file: app_dir.join("cache.json"),
             archive_dir: app_dir.join("archive"),
+            no_project_dir: app_dir.join("no-project"),
             claude_projects: claude_dir.join("projects"),
             app_dir,
+        }
+    }
+
+    /// `path` est-il le dossier des conversations « Hors projet » ?
+    pub fn is_no_project(&self, path: &str) -> bool {
+        crate::fsutil::same_path(path, &self.no_project_dir.to_string_lossy())
+    }
+
+    /// Avant d'utiliser le dossier `path` : crée celui des conversations « Hors projet ». Tout
+    /// autre dossier est laissé tel quel ; un échec est signalé ensuite comme un dossier absent.
+    pub fn prepare_dir(&self, path: &str) {
+        if self.is_no_project(path) {
+            let _ = fs::create_dir_all(&self.no_project_dir);
         }
     }
 }

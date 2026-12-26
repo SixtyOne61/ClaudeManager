@@ -31,6 +31,7 @@ import {
   FileDown,
   FolderPlus,
   FolderTree,
+  MessageCircle,
   GripVertical,
   Lightbulb,
   ListPlus,
@@ -186,7 +187,7 @@ function SidebarImpl(props: Props) {
   const uncategorized = useMemo(() => {
     const assigned = new Set(config.categories.flatMap((c) => c.projectKeys));
     return [...projects.values()]
-      .filter((p) => !assigned.has(p.key) && projectShown(p, config))
+      .filter((p) => !p.noProject && !assigned.has(p.key) && projectShown(p, config))
       .sort((a, b) => (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
   }, [projects, config]);
 
@@ -269,6 +270,7 @@ function SidebarImpl(props: Props) {
     });
   };
 
+  const noProject = [...projects.values()].find((p) => p.noProject);
   const draggedProject = dragId?.startsWith("p:") ? projects.get(dragId.slice(2)) : undefined;
   const draggedCategory = dragId?.startsWith("c:") ? config.categories.find((c) => "c:" + c.id === dragId) : undefined;
   const selectedKey = (props.selection?.kind === "project" || props.selection?.kind === "chantier") && !props.searchActive ? props.selection.key : null;
@@ -416,6 +418,19 @@ function SidebarImpl(props: Props) {
       )}
       {!reduced && view === "projects" && (
         <>
+      {noProject && (
+        <NoProjectRow
+          project={noProject}
+          name={projectName(noProject, config)}
+          color={config.projects[noProject.key]?.color}
+          selected={selectedKey === noProject.key}
+          activity={countActivities(activities, sessionIds([noProject]))}
+          suggested={hasSuggestion(suggestions, sessionIds([noProject]))}
+          pending={pendingPromptsOf(config, noProject.key).length}
+          onSelect={() => props.onSelect({ kind: "project", key: noProject.key })}
+          onNew={() => props.onNewConversation(noProject, null)}
+        />
+      )}
       <div className="sidebar-toolbar">
         <button className="btn small" onClick={props.onAddCategory}>
           <Plus size={14} /> {t("sidebar.projects.addCategory")}
@@ -805,6 +820,46 @@ const ProjectRow = memo(function ProjectRow(props: {
     keys.every((k) => (k === "activity" ? a.activity.running === b.activity.running && a.activity.action === b.activity.action : a[k] === b[k]))
   );
 });
+
+/** Entrée fixe « Hors projet », au-dessus des catégories : ni déplacée, ni archivée. */
+function NoProjectRow(props: {
+  project: ProjectInfo;
+  name: string;
+  color?: string | null;
+  selected: boolean;
+  activity: ActivityCount;
+  suggested: boolean;
+  pending: number;
+  onSelect: () => void;
+  onNew: () => void;
+}) {
+  const { sessions, lastActivity } = props.project;
+  return (
+    <div
+      className={"project-row no-project-row" + (props.selected ? " selected" : "") + (props.color ? " colored" : "")}
+      style={colorStyle(props.color)}
+      onClick={props.onSelect}
+      title={t("sidebar.noProject.hint")}
+    >
+      <MessageCircle size={14} />
+      <span className="project-name">{props.name}</span>
+      {props.suggested && <SuggestionIcon title={t("sidebar.groupSuggestionHint")} />}
+      <ActivityCounts {...props.activity} />
+      <PendingCount count={props.pending} />
+      <span className="project-meta">{sessions.length > 0 ? `${sessions.length} · ${relativeDate(lastActivity)}` : t("sidebar.project.empty")}</span>
+      <button
+        className="icon-btn"
+        title={t("sidebar.noProject.new")}
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onNew();
+        }}
+      >
+        <Plus size={14} />
+      </button>
+    </div>
+  );
+}
 
 /** Compteur de futurs prompts à côté d'un projet (absent à zéro). */
 function PendingCount({ count }: { count: number }) {

@@ -42,6 +42,7 @@ export default {
   "error.hubs.emptyName": "Le nom du hub est vide.",
   "error.hubs.notArchived": "Ce hub n'est pas archivé.",
   "error.projects.folderMissing": "Ce dossier n'existe pas : {path}",
+  "error.projects.noProjectFolder": "Ce dossier est celui des conversations hors projet : il est déjà en haut de la barre latérale.",
   "error.projectSettings.invalidJson": "{path} n'est pas un JSON valide : {detail}",
   "error.projectSettings.createDirFailed": "Impossible de créer {path} : {detail}",
   "error.projectSettings.readFailed": "Impossible de lire {path} : {detail}",

@@ -69,6 +69,9 @@ function subscribe(f: () => void) {
   };
 }
 
+/** Clé de l'entrée fixe « Hors projet ». */
+export const isNoProjectKey = (key: string) => current?.projects.find((p) => p.noProject)?.key === key;
+
 /** Résultat du scan courant (null avant le premier). */
 export function useScan(): ScanResult | null {
   return useSyncExternalStore(subscribe, getScan);

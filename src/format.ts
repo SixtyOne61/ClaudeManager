@@ -3,14 +3,16 @@
 
 import { locale, t } from "./i18n";
 import type { Config, ProjectInfo, Tokens } from "./api";
+import { isNoProjectKey } from "./scanStore";
 import { totalOf } from "./usage";
 
 /** Dernier élément d'un chemin Windows ou Unix (nom de fichier ou de dossier). */
 export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** Nom affiché d'un projet, même disparu (archives) : nom personnalisé, sinon dernier dossier
- *  du chemin, sinon sa clé. */
+ *  du chemin, sinon sa clé. « Hors projet » garde toujours ce nom. */
 export function projectLabel(key: string, path: string | null | undefined, cfg: Config | null): string {
+  if (isNoProjectKey(key)) return t("sidebar.noProject");
   return cfg?.projects[key]?.displayName?.trim() || (path ? baseName(path) : "") || key;
 }
 

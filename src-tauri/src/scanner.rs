@@ -30,6 +30,8 @@ pub struct ProjectInfo {
     pub exists: bool,
     /// Projet situé dans un dossier temporaire (masqué par défaut).
     pub is_temp: bool,
+    /// Entrée fixe « Hors projet » (voir [`with_no_project`]).
+    pub no_project: bool,
     pub last_activity: Option<String>,
     /// Conversations, de la plus récente à la plus ancienne.
     pub sessions: Vec<SessionInfo>,
@@ -156,7 +158,7 @@ impl Scanner {
         let exists = path.as_deref().is_some_and(|p| Path::new(p).is_dir());
         let is_temp = is_temp_project(path.as_deref(), &key, temp_roots());
         let last_activity = sessions.first().and_then(|s| s.updated_at.clone());
-        ProjectInfo { key, path, exists, is_temp, last_activity, sessions }
+        ProjectInfo { key, path, exists, is_temp, no_project: false, last_activity, sessions }
     }
 
     /// Lit les fichiers demandés sur plusieurs threads (les gros fichiers dominent le temps).
@@ -264,6 +266,19 @@ fn group_worktrees(by_key: HashMap<String, Vec<SessionInfo>>) -> HashMap<String,
         }
     }
     out
+}
+
+/// Met en tête l'entrée fixe « Hors projet », dont les conversations tournent dans `dir` : présente
+/// même sans conversation, et une seule fois. Son dossier compte comme existant : il est créé au
+/// premier usage (voir `AppPaths::prepare_dir`).
+pub fn with_no_project(projects: Vec<ProjectInfo>, dir: &Path) -> Vec<ProjectInfo> {
+    let path = dir.to_string_lossy().into_owned();
+    let key = encode_project_path(&path);
+    let (own, others): (Vec<_>, Vec<_>) = projects.into_iter().partition(|p| p.key.eq_ignore_ascii_case(&key));
+    let mut sessions: Vec<SessionInfo> = own.into_iter().flat_map(|p| p.sessions).collect();
+    sessions.sort_by_key(|s| std::cmp::Reverse(sort_key(s)));
+    let entry = ProjectInfo { exists: true, is_temp: false, no_project: true, ..Scanner::make_project(key, Some(path), sessions) };
+    std::iter::once(entry).chain(others).collect()
 }
 
 /// Dossiers temporaires du système : `temp_dir()`, `%LOCALAPPDATA%\\Temp` (si `TEMP` est en nom court),
@@ -397,6 +412,51 @@ mod tests {
             worktree: None,
             start_tokens: None,
         }
+    }
+
+    #[test]
+    fn no_project_entry_is_always_there_and_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("no-project");
+        let key = encode_project_path(&dir.to_string_lossy());
+
+        // Sans conversation, dossier pas encore créé : l'entrée existe et permet d'en démarrer une.
+        let list = with_no_project(Vec::new(), &dir);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].no_project && list[0].exists && !list[0].is_temp && list[0].sessions.is_empty());
+        assert_eq!((list[0].key.as_str(), list[0].path.as_deref()), (key.as_str(), dir.to_str()));
+
+        // Avec des conversations : pas une seconde fois parmi les projets.
+        let own = Scanner::make_project(key.clone(), dir.to_str().map(Into::into), vec![session("a", &key, dir.to_str())]);
+        let other = Scanner::make_project("C--Work-Foo".into(), None, vec![session("b", "C--Work-Foo", None)]);
+        let list = with_no_project(vec![other, own], &dir);
+        assert_eq!(list.iter().map(|p| (p.key.as_str(), p.no_project)).collect::<Vec<_>>(), vec![(key.as_str(), true), ("C--Work-Foo", false)]);
+        assert_eq!(list[0].sessions[0].id, "a");
+    }
+
+    #[test]
+    fn archived_conversation_returns_to_no_project() {
+        use crate::actions::{archive, restore, SessionFiles};
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, dir) = (tmp.path().join("projects"), tmp.path().join("no-project"));
+        let key = encode_project_path(&dir.to_string_lossy());
+        fs::create_dir_all(root.join(&key)).unwrap();
+        let line = serde_json::json!({ "type": "user", "cwd": dir, "message": { "role": "user", "content": "Bonjour" } });
+        fs::write(root.join(&key).join("s1.jsonl"), format!("{line}\n")).unwrap();
+        let scanner = Scanner::new(root.clone(), tmp.path().join("cache.json"));
+        let ids = || -> Vec<String> {
+            let list = with_no_project(scanner.scan(), &dir);
+            assert_eq!(list.len(), 1);
+            list[0].sessions.iter().map(|s| s.id.clone()).collect()
+        };
+        assert_eq!(ids(), ["s1"]);
+
+        let files = SessionFiles::locate(&root, &key, "s1").unwrap();
+        let entry = crate::config::ArchiveEntry { session_id: "s1".into(), project_key: key.clone(), ..Default::default() };
+        let entry = archive(&files, &tmp.path().join("archive"), entry).unwrap();
+        assert!(ids().is_empty());
+        restore(&entry).unwrap();
+        assert_eq!(ids(), ["s1"]);
     }
 
     #[test]

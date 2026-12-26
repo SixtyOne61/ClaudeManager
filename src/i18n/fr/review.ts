@@ -208,6 +208,7 @@ export default {
   "review.approve.submitted": "Review approuvée : la changelist a été soumise.",
   "review.approve.done": "Review approuvée : la conversation du reviewer est archivée.",
   "review.started": "Review lancée : le reviewer relit le travail de cette conversation.",
+  "review.noProject": "Pas de review hors projet : /pair-review relit le travail d'une conversation dans un projet.",
   "review.banner.checking": "Review en cours (itération {n} sur {max}) : vérification…",
   "review.banner.reviewerTurn": "Review en cours (itération {n} sur {max}) : le reviewer relit…",
   "review.banner.authorTurn": "Review en cours (itération {n} sur {max}) : l'auteur répond aux remarques…",

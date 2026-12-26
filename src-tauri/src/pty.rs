@@ -372,6 +372,7 @@ impl PtyManager {
     /// ne fait rien (on se rattache à lui) ; s'il est terminé, il est remplacé.
     pub fn launch(&self, app: &AppHandle, spec: LaunchSpec) -> Result<PtyInfo, String> {
         let cwd = normalize_dir(&spec.cwd);
+        tauri::Manager::state::<crate::AppState>(app).paths.prepare_dir(&cwd);
         if !Path::new(&cwd).is_dir() {
             return Err(folder_missing(&cwd));
         }

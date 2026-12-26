@@ -9,7 +9,7 @@ Un dossier sur le disque dans lequel on travaille avec l'agent. Les conversation
 _Éviter_ : dépôt, workspace, dossier projet
 
 **Hors projet** :
-L'entrée fixe de la barre latérale (anglais : *No project*) qui reçoit les conversations sans rapport avec un projet. Elles tournent toutes dans un même dossier géré par l'app. Prévu, pas encore construit : voir `.scratch/petits-manques/spec.md`.
+L'entrée fixe de la barre latérale (anglais : *No project*) qui reçoit les conversations sans rapport avec un projet. Elles tournent toutes dans un même dossier géré par l'app. Elle ne se déplace pas, ne s'archive pas et ne se supprime pas.
 _Éviter_ : général (le nom de la section par défaut), sans projet, chat libre
 
 **Catégorie** :

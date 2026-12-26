@@ -49,7 +49,7 @@ function project(name: string, sessions: [string, number][], opts: Partial<Proje
   const key = path.replace(/[^A-Za-z0-9]/g, "-");
   // Numéro unique par conversation (les identifiants ne doivent pas se répéter d'un projet à l'autre).
   const list = sessions.map(([t, h], i) => session(key, nextSessionNumber++, t, h, i === 2 ? "prompt" : "custom"));
-  return { key, path, exists: true, isTemp: false, lastActivity: list[0]?.updatedAt ?? null, sessions: list, ...opts };
+  return { key, path, exists: true, isTemp: false, noProject: false, lastActivity: list[0]?.updatedAt ?? null, sessions: list, ...opts };
 }
 
 let scan: ScanResult = {
@@ -66,6 +66,8 @@ let scan: ScanResult = {
     project("AncienProjet", [["Migration", 900]], { exists: false }),
     project("Brouillon", [["Test", 3]], { isTemp: true, path: "C:\\Users\\moi\\AppData\\Local\\Temp\\Brouillon" }),
     project("Nouveau", []),
+    // Entrée fixe « Hors projet », sans conversation au départ.
+    project("no-project", [], { noProject: true, path: "C:\\Users\\moi\\AppData\\Roaming\\claude-manager\\no-project" }),
   ],
 };
 

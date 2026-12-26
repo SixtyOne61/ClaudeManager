@@ -122,6 +122,7 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
   padding: 6px 10px; margin: 2px 0; border-radius: 6px; cursor: pointer;
   border: 1px solid transparent; touch-action: none;
 }
+.project-row.no-project-row { flex: none; margin: 8px 8px 2px; padding: 4px 6px 4px 10px; touch-action: auto; }
 .project-row:hover { background: var(--bg-hover); }
 /* Projet sans couleur dans une catégorie claire : texte clair sur le fond sombre du survol. */
 .project-row:not(.colored):hover { color: var(--text); --fg-muted: var(--text-muted); }

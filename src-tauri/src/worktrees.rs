@@ -144,18 +144,21 @@ pub fn worktree_offer(dir: &str, open: &[OpenConversation], is_git: impl FnOnce(
 
 pub mod commands {
     use super::OpenConversation;
+    use crate::AppState;
+    use tauri::State;
 
-    /// Propose-t-on « Dans un nouveau worktree » pour ce projet ?
+    /// Propose-t-on « Dans un nouveau worktree » pour ce projet ? Jamais hors projet, même si
+    /// l'agent y a créé un dépôt.
     #[tauri::command]
-    pub fn is_git_repo(path: String) -> bool {
-        super::is_git_repo(&path)
+    pub fn is_git_repo(state: State<AppState>, path: String) -> bool {
+        !state.paths.is_no_project(&path) && super::is_git_repo(&path)
     }
 
     /// Création d'une conversation dans `path` : faut-il proposer un worktree ? Voir
     /// [`super::worktree_offer`].
     #[tauri::command]
-    pub fn worktree_offer(path: String, open: Vec<OpenConversation>) -> Option<usize> {
-        super::worktree_offer(&path, &open, super::is_git_repo)
+    pub fn worktree_offer(state: State<AppState>, path: String, open: Vec<OpenConversation>) -> Option<usize> {
+        super::worktree_offer(&path, &open, |dir| !state.paths.is_no_project(dir) && super::is_git_repo(dir))
     }
 }
 

@@ -17,7 +17,7 @@ const session = (id: string, modifiedMs = 1): SessionInfo => ({
   skippedLines: 0,
   worktree: null,
 });
-const project = (key: string, sessions: SessionInfo[]): ProjectInfo => ({ key, path: null, exists: true, isTemp: false, lastActivity: null, sessions });
+const project = (key: string, sessions: SessionInfo[]): ProjectInfo => ({ key, path: null, exists: true, isTemp: false, noProject: false, lastActivity: null, sessions });
 const scan = (projects: ProjectInfo[]): ScanResult => ({ projects, terminal: "t", claudeRoot: "r", appDir: "a", config: null });
 /** Copie profonde, comme un nouveau JSON du backend. */
 const fresh = (s: ScanResult): ScanResult => structuredClone(s);

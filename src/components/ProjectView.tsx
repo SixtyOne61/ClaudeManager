@@ -372,9 +372,11 @@ function ProjectViewImpl(props: Props) {
       <header className="project-header" style={colorStyle(color)}>
         <div className="project-title">
           <h2>{projectName(p, config)}</h2>
-          <button className="icon-btn" title={t("project.header.rename")} onClick={props.onRename}>
-            <Pencil size={15} />
-          </button>
+          {!p.noProject && (
+            <button className="icon-btn" title={t("project.header.rename")} onClick={props.onRename}>
+              <Pencil size={15} />
+            </button>
+          )}
         </div>
         <div className="project-subline">
           <button
@@ -423,11 +425,11 @@ function ProjectViewImpl(props: Props) {
             config={config}
             color={color}
             categoryId={categoryId}
-            canForget={p.sessions.length === 0}
+            canForget={p.sessions.length === 0 && !p.noProject}
             onColor={props.onColor}
-            onMove={props.onMove}
+            onMove={p.noProject ? undefined : props.onMove}
             onLanguage={canLaunch ? () => setLanguageOpen(true) : undefined}
-            onArchive={props.onArchiveProject}
+            onArchive={p.noProject ? undefined : props.onArchiveProject}
             onForget={props.onForget}
           />
         </div>
@@ -467,7 +469,7 @@ function ProjectViewImpl(props: Props) {
       <div className="session-list">
         <PendingPrompts projectKey={p.key} adding={addingPrompt} onAddingChange={setAddingPrompt} config={config} onConfigChange={change} runs={props.promptRuns} canLaunch={p.exists} onLaunch={props.onLaunchPrompt} />
         {empty && (
-          <div className="empty">{p.sessions.length === 0 ? t("project.list.empty") : t("project.list.noMatch")}</div>
+          <div className="empty">{p.sessions.length === 0 ? t(p.noProject ? "sidebar.conversations.empty" : "project.list.empty") : t("project.list.noMatch")}</div>
         )}
         <SectionTree
           variant="main"
