@@ -426,6 +426,7 @@ pub mod commands {
         if let Some(existing) = state::load(&app_dir(&app), &author_id).filter(Review::is_active) {
             return Err(ui_err(if existing.phase == Phase::Loop { "review.alreadyRunning" } else { "review.alreadyOpen" }, json!({})));
         }
+        super::check::reset(&author_id);
         let agent = agent.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
         if let Some(name) = &agent {
             usable_agent(&app, &cwd, name)?;
@@ -751,6 +752,7 @@ pub mod commands {
         if r.phase != Phase::Diff {
             return Err(ui_err("review.notInDiff", json!({})));
         }
+        super::check::reset(&author_id);
         for t in &mut r.threads {
             t.pending_for_reviewer = t.status == state::ThreadStatus::Open && t.messages.last().is_some_and(|m| m.speaker != state::Speaker::Reviewer);
         }

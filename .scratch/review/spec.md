@@ -84,7 +84,8 @@ On mélange l'IA et le script : l'IA juge et corrige, et le logiciel fait tout c
 6. La boucle s'arrête :
    - sur `approved` : s'il reste des remarques non bloquantes, l'auteur les reçoit quand même et y répond une fois, sans nouveau passage du reviewer. L'instantané approuvé est gardé (`approvedSnapshot`) : la fenêtre de diff signale les fichiers modifiés depuis ;
    - après N itérations ;
-   - sur « Interrompre » ;
+   - sur « Interrompre » : aussitôt, le tour lancé par l'app étant arrêté (Échap) ;
+   - si le message tapé ne lance aucun tour en une minute (message non parti) ;
    - si une conversation passe en *action requise* (une permission ou une question) : c'est une pause, et l'utilisateur prend la main.
 
    Dans tous les cas, **la fenêtre de diff s'ouvre**.

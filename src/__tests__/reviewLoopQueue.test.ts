@@ -233,6 +233,19 @@ describe("limite d'utilisation pendant une review de file", () => {
     expect(wait.signal().aborted).toBe(true);
   });
 
+  it("« Interrompre » pendant un tour qui ne finit jamais : la boucle s'arrête", async () => {
+    const req = request();
+    talkOutcome.mockImplementationOnce((_id: string, _cwd: string, _p: string, _first: boolean, s: AbortSignal) => new Promise((r) => s.addEventListener("abort", () => r("failed"))));
+    api.reviewStopLoop.mockImplementation(async (authorId: string) => review({ authorId, phase: "diff" }));
+
+    const started = await startQueueReview(req);
+    await flush();
+    interruptReview(req.authorId);
+    await expect(started.outcome).resolves.toMatchObject({ kind: "notApproved", reason: "interrupted" });
+    expect(api.reviewStopLoop).toHaveBeenCalledWith(req.authorId, "interrupted");
+    expect(api.reviewReviewerTurn).not.toHaveBeenCalled();
+  });
+
   it("/pair-review tapé : la limite arrête la boucle comme avant", async () => {
     const req = request();
     talkOutcome.mockResolvedValueOnce("limit");

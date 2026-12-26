@@ -18,7 +18,13 @@ fn cancelled() -> &'static Mutex<HashSet<String>> {
     SET.get_or_init(Default::default)
 }
 
-/// Arrête la vérification en cours de cette review, s'il y en a une.
+/// Début d'une boucle : oublie l'interruption de la précédente.
+pub fn reset(key: &str) {
+    cancelled().lock().unwrap().remove(key);
+}
+
+/// Arrête la vérification en cours de cette review, et celles qui suivraient dans la même boucle
+/// (« Interrompre » cliqué pendant le calcul du diff, juste avant la vérification).
 pub fn cancel(key: &str) {
     cancelled().lock().unwrap().insert(key.to_string());
 }
@@ -26,8 +32,7 @@ pub fn cancel(key: &str) {
 /// Lance `command` dans `cwd` et attend sa fin (au plus `timeout`). `key` : identifiant de la
 /// review, pour [`cancel`].
 pub fn run(key: &str, command: &str, cwd: &Path, timeout: Duration) -> Outcome {
-    cancelled().lock().unwrap().remove(key);
-    runner::run(command, cwd, timeout, || cancelled().lock().unwrap().remove(key))
+    runner::run(command, cwd, timeout, || cancelled().lock().unwrap().contains(key))
 }
 
 /// Section du message au reviewer. Vide pour une vérification interrompue.
@@ -59,6 +64,16 @@ pub fn report(command: &str, outcome: &Outcome) -> String {
 mod tests {
     use super::*;
     use crate::checks::runner::MAX_OUTPUT_CHARS;
+
+    #[test]
+    fn cancel_before_the_check_starts_is_kept_until_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        cancel("k");
+        let slow = if cfg!(windows) { "ping -n 5 127.0.0.1 > nul" } else { "sleep 5" };
+        assert_eq!(run("k", slow, dir.path(), TIMEOUT), Outcome::Cancelled);
+        reset("k");
+        assert_eq!(run("k", "echo ok", dir.path(), TIMEOUT), Outcome::Passed);
+    }
 
     #[test]
     fn report_success_failure_timeout() {

@@ -6,7 +6,7 @@ On décide donc que **taper `/pair-review` vaut consentement pour toute la boucl
 
 - **Elle est bornée.** Elle compte au plus N itérations (3 par défaut, réglable). Au-delà, la fenêtre de diff s'ouvre avec les remarques non résolues.
 - **Elle est visible.** La conversation du reviewer apparaît comme enfant de celle de l'auteur, et les messages tapés par l'app sont marqués `[Review]`.
-- **Elle est interruptible.** Pendant la boucle, la saisie de l'auteur est verrouillée et propose « Interrompre », qui arrête la boucle après le tour en cours.
+- **Elle est interruptible.** Pendant la boucle, la saisie de l'auteur est verrouillée et propose « Interrompre », qui arrête aussitôt la boucle et le tour lancé par l'app (Échap). Attendre la fin du tour, comme au début, bloquait la review quand cette fin ne venait jamais (message non parti, permission en attente).
 - **Elle ne touche jamais aux permissions.** Si une conversation demande une permission (état *action requise*), la boucle se met en pause et l'utilisateur prend la main.
 
 Dans la fenêtre de diff, chaque commentaire de l'utilisateur est un clic explicite. L'app tape ensuite chez l'auteur, au fil d'une file d'attente, ce qui reste dans l'esprit de l'ADR 0002.

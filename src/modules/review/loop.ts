@@ -8,7 +8,7 @@
 // - startReview(...)          `/pair-review` dans une conversation (l'auteur)
 // - startQueueReview(...)     review de la file du Chantier, lancée par l'app en fin de ticket
 //                             (mode file : travail du ticket seul, pas de fenêtre de diff)
-// - interruptReview(id)       « Interrompre » : arrêt après le tour en cours (ou de la vérification)
+// - interruptReview(id)       « Interrompre » : arrêt immédiat (tour ou vérification en cours compris)
 // - useReviewRun(id)          boucle en cours pour cet auteur (verrou de la saisie, bandeau)
 // - isInReviewLoop(id)        auteur ou reviewer d'une boucle en cours (notifications système)
 // - useReviews()              toutes les reviews, tenues à jour (évènement `review-changed`)
@@ -101,7 +101,7 @@ export interface LoopRun {
   iteration: number;
   /** Review de la file du Chantier (`Review.queue`). */
   queue: boolean;
-  /** « Interrompre » demandé : arrêt après le tour en cours. */
+  /** « Interrompre » demandé : la boucle est en train de s'arrêter. */
   interrupting: boolean;
   /** Mode file : conversation arrêtée par la limite d'utilisation, que la boucle attend. */
   limited?: LoopLimit | null;
@@ -115,8 +115,8 @@ export interface LoopLimit {
   prompt: string;
 }
 
-/** Attentes de la limite en cours (par auteur), abandonnées par « Interrompre ». */
-const limitWaits = new Map<string, AbortController>();
+/** Abandon de l'échange en cours de chaque boucle (par auteur), par « Interrompre ». */
+const aborts = new Map<string, AbortController>();
 
 let runs: ReadonlyMap<string, LoopRun> = new Map();
 const runListeners = new Set<() => void>();
@@ -193,10 +193,13 @@ export function onLoopFinished(f: FinishedListener): () => void {
   };
 }
 
-/** « Interrompre » : la boucle s'arrête après le tour en cours ; une vérification en cours est arrêtée. */
+/**
+ * « Interrompre » : la boucle s'arrête sans attendre la fin du tour, qui peut ne jamais venir.
+ * Le tour lancé par l'app est arrêté (Échap), comme une vérification en cours.
+ */
 export function interruptReview(authorId: string) {
   patchRun(authorId, { interrupting: true });
-  limitWaits.get(authorId)?.abort();
+  aborts.get(authorId)?.abort();
   void api.reviewCancelCheck(authorId).catch(() => {});
 }
 
@@ -293,6 +296,7 @@ async function finish(authorId: string, reason: ReviewStopReason) {
   const queue = runs.get(authorId)?.queue ?? review?.queue ?? false;
   // Mode file, approuvée : la conversation du reviewer est fermée (elle reste dans la liste).
   if (queue && reason === "approved" && review) await killTerminal(review.reviewerId).catch(() => {});
+  aborts.delete(authorId);
   setRun(authorId, null);
   finishedListeners.forEach((f) => f(authorId, reason, review));
   const waiter = queueWaiters.get(authorId);
@@ -338,6 +342,10 @@ const LAST_USER_MESSAGE = "";
 /** `first` : premier message au reviewer (vérification comprise, d'où l'étape « checking »). */
 async function runLoop(review: Review, first: () => Promise<string>): Promise<void> {
   const { authorId, reviewerId, cwd } = review;
+  const abort = new AbortController();
+  aborts.set(authorId, abort);
+  // « Interrompre » déjà demandé (vérification de « Repasser par le reviewer »).
+  if (runs.get(authorId)?.interrupting) abort.abort();
   const interrupted = () => runs.get(authorId)?.interrupting ?? false;
   /**
    * Message auquel lire la réponse après un échange. Après un arrêt sur la limite, la réponse
@@ -345,19 +353,16 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
    * l'utilisateur) : la lecture prend alors la réponse au dernier message de l'utilisateur.
    */
   let anchor = "";
-  /** Fin d'un échange en échec : « Interrompre » pendant l'attente de la limite compte comme tel. */
+  /** Fin d'un échange en échec : « Interrompre » pendant l'échange compte comme tel. */
   const fail = (reason: ReviewStopReason) => finish(authorId, interrupted() ? "interrupted" : reason);
   const exchange = async (id: string, prompt: string, first = false) => {
     anchor = prompt;
-    let outcome = await talkOutcome(id, cwd, prompt, first);
+    let outcome = await talkOutcome(id, cwd, prompt, first, abort.signal);
     // Mode file : la limite d'utilisation n'arrête pas la boucle, elle attend la reprise.
     while (outcome === "limit" && runs.get(authorId)?.queue && !interrupted()) {
       anchor = LAST_USER_MESSAGE;
       patchRun(authorId, { limited: { role: id === reviewerId ? "reviewer" : "author", sessionId: id, prompt } });
-      const abort = new AbortController();
-      limitWaits.set(authorId, abort);
       outcome = await waitTurn(id, abort.signal);
-      limitWaits.delete(authorId);
     }
     patchRun(authorId, { limited: null });
     return outcome === "done";
@@ -377,6 +382,7 @@ async function runLoop(review: Review, first: () => Promise<string>): Promise<vo
     const turn = await readWithRetry(() => api.reviewReviewerTurn(authorId, read), (t) => t.kind !== "noReply", reviewerId);
     if (turn.kind !== "verdict") {
       // Conclusion illisible : on la redemande une fois.
+      if (interrupted()) return finish(authorId, "interrupted");
       if (reformatted) return finish(authorId, "invalidVerdict");
       reformatted = true;
       prompt = await api.reviewReformatMessage();
