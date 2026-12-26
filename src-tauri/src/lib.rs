@@ -13,6 +13,7 @@ mod archive_purge;
 mod actions;
 mod attachments;
 mod auth;
+mod changes;
 mod chantier;
 mod chantier_convention;
 mod chantier_queue;
@@ -1501,6 +1502,8 @@ pub fn run() {
             worktrees::commands::is_git_repo,
             mcp::commands::mcp_servers,
             worktrees::commands::worktree_offer,
+            changes::commands::changes_files,
+            changes::commands::changes_turns,
             vcs::commands::vcs_detect,
             vcs::commands::vcs_commit,
             chantier_queues_load,

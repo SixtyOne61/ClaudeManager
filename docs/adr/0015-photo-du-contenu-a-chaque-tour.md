@@ -2,7 +2,7 @@
 
 Pour montrer les *Changements* d'une conversation ou d'un seul tour, il faut savoir ce que contenaient les fichiers avant. Le `.jsonl` ne suffit pas : l'agent modifie souvent les fichiers par le shell, ce qui n'y laisse aucune trace exploitable fichier par fichier.
 
-En git, l'app prend donc une **photo de tour** au début et à la fin de chaque tour : le commit `HEAD`, et le contenu des fichiers déjà modifiés ou non suivis. Un fichier absent de la photo était identique à `HEAD`, son contenu se relit dans git. Cela étend la photo des vérifications (ADR 0013), qui ne gardait que la date et la taille, et seulement si elles étaient actives.
+En git, l'app prend donc une **photo de tour** au début et à la fin de chaque tour : le commit `HEAD`, et le contenu des fichiers déjà modifiés ou non suivis. Un fichier absent de la photo était identique à `HEAD`, son contenu se relit dans git. La photo de fin garde aussi les fichiers de celle de début encore présents, même commités ou ignorés pendant le tour. Cela étend la photo des vérifications (ADR 0013), qui ne gardait que la date et la taille, et seulement si elles étaient actives.
 
 Les copies sont dans le dossier de l'app, jamais dans le dépôt. Un contenu inchangé d'une photo à l'autre n'est gardé qu'une fois.
 

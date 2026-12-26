@@ -124,17 +124,17 @@ pub fn adopt(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, change: &
 /// Fichiers modifiés par une conversation : chemins des appels d'outils Edit, MultiEdit, Write
 /// et NotebookEdit de son `.jsonl` (tout le fichier, dans l'ordre, sans doublon).
 pub fn edited_files(transcript: &Path) -> Vec<String> {
-    edited_files_since(transcript, 0)
+    edited_files_in(transcript, 0..u64::MAX)
 }
 
-/// Comme [`edited_files`], limité aux appels écrits à partir de `since` (ms depuis 1970 ; 0 :
-/// tout le fichier). Une ligne sans horodatage n'est gardée que pour 0.
-pub fn edited_files_since(transcript: &Path, since: u64) -> Vec<String> {
+/// Comme [`edited_files`], limité aux appels écrits dans `during` (ms depuis 1970). Une ligne sans
+/// horodatage n'est gardée que si `during` commence à 0.
+pub fn edited_files_in(transcript: &Path, during: std::ops::Range<u64>) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
     let mut out: Vec<String> = Vec::new();
     for line in text.lines().filter(|l| l.contains("\"tool_use\"")) {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if since > 0 && v["timestamp"].as_str().and_then(crate::messages::iso_ms).is_none_or(|at| at < since) {
+        if during.start > 0 && v["timestamp"].as_str().and_then(crate::messages::iso_ms).is_none_or(|at| !during.contains(&at)) {
             continue;
         }
         let Some(items) = v["message"]["content"].as_array() else { continue };

@@ -98,6 +98,9 @@ export default {
   "error.vcs.noDiffTool": "Aucun outil de diff externe ne correspond à {path} (réglages du projet).",
   "error.vcs.diffToolFailed": "L'outil de diff s'est arrêté en erreur (code {code}) :\n{detail}",
   "error.vcs.unrealDiffFailed": "L'éditeur Unreal n'a pas pu ouvrir le diff :\n{detail}",
+  "error.changes.noPhoto": "Ce tour n'a pas été photographié : ses changements sont inconnus.",
+  "error.changes.commitGone": "Le commit {commit}, nécessaire à ces changements, n'existe plus dans le dépôt (historique réécrit puis nettoyé). Le diff ne peut plus être calculé.",
+  "error.changes.repoGone": "Le dossier {path} n'existe plus ou n'est plus un dépôt git.",
   "error.export.notFound": "Fichier de la conversation introuvable.",
   "error.export.writeFailed": "Impossible d'écrire {path} : {detail}",
 } as const satisfies Record<string, string>;

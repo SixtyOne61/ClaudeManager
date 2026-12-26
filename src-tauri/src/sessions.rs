@@ -352,7 +352,7 @@ pub fn clean_prompt(raw: &str) -> Option<String> {
 }
 
 /// Tronque proprement (sur une frontière de caractère) avec une ellipse.
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }

@@ -43,7 +43,8 @@ fn whole(path: &str, content: &str, add: bool) -> String {
 const DIFF_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Diff unifié entre deux contenus (3 lignes de contexte), pour ce que le gestionnaire de versions
-/// ne sait pas comparer. `ignore_ws` : lignes qui ne diffèrent que par des blancs vues comme égales.
+/// ne sait pas comparer. `ignore_ws` : lignes qui ne diffèrent que par des blancs vues comme égales,
+/// et blocs qui n'ajoutent ou ne retirent que des lignes vides omis (comme git).
 pub fn unified(path: &str, old: &str, new: &str, ignore_ws: bool) -> String {
     let lines = |s: &str| s.lines().map(str::to_string).collect::<Vec<_>>();
     let (old, new) = (lines(old), lines(new));
@@ -54,6 +55,10 @@ pub fn unified(path: &str, old: &str, new: &str, ignore_ws: bool) -> String {
     let range = |start: usize, end: usize| format!("{},{}", if start == end { start } else { start + 1 }, end - start);
     for group in similar::group_diff_ops(ops, 3) {
         let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+        let blank = |l: &[String]| l.iter().all(|x| x.trim().is_empty());
+        if ignore_ws && group.iter().all(|op| matches!(op, similar::DiffOp::Equal { .. }) || (blank(&old[op.old_range()]) && blank(&new[op.new_range()]))) {
+            continue;
+        }
         s.push_str(&format!("@@ -{} +{} @@\n", range(first.old_range().start, last.old_range().end), range(first.new_range().start, last.new_range().end)));
         for op in &group {
             let equal = matches!(op, similar::DiffOp::Equal { .. });
@@ -72,6 +77,13 @@ pub fn unified(path: &str, old: &str, new: &str, ignore_ws: bool) -> String {
 pub fn with_header(path: &str, body: &str) -> String {
     let hunks = body.find("\n@@").map(|i| &body[i + 1..]).or_else(|| body.starts_with("@@").then_some(body)).unwrap_or("");
     format!("--- a/{path}\n+++ b/{path}\n{hunks}")
+}
+
+/// Lignes ajoutées et retirées d'un diff unifié d'un seul fichier.
+pub fn count(diff: &str) -> (usize, usize) {
+    // Les deux lignes d'en-tête commencent aussi par `-` et `+`.
+    let lines = || diff.lines().skip_while(|l| !l.starts_with("@@"));
+    (lines().filter(|l| l.starts_with('+')).count(), lines().filter(|l| l.starts_with('-')).count())
 }
 
 pub fn has_hunks(diff: &str) -> bool {
@@ -202,6 +214,15 @@ mod tests {
         assert!(!has_hunks(&unified("f", "a\r\nb\r\n", "a\nb\n", false)));
         assert!(has_hunks(&unified("f", "a b\n", "a  b\n", false)));
         assert!(!has_hunks(&unified("f", "a b\n", "a  b\n", true)));
+        assert!(!has_hunks(&unified("f", "a\nb\n", "a\n\nb\n", true)));
+        assert!(has_hunks(&unified("f", "a\nb\n", "a\n\nc\nb\n", true)));
+    }
+
+    #[test]
+    fn counts_lines() {
+        assert_eq!(count(&unified("f", "a\n-- x\n", "a\n++ y\nz\n", false)), (2, 1));
+        assert_eq!(count(&added("f", "a\nb\n")), (2, 0));
+        assert_eq!(count("--- a/f\n+++ b/f\n"), (0, 0));
     }
 
     #[test]

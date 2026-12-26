@@ -137,6 +137,71 @@ pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
     Ok(out.split('\0').filter_map(|e| e.get(3..)).filter(|p| !p.is_empty()).map(str::to_string).collect())
 }
 
+/// Le dépôt a-t-il encore ce commit ? (réécrit puis nettoyé par git : non)
+pub fn has_commit(root: &Path, commit: &str) -> Result<bool, String> {
+    verify(root, &format!("{commit}^{{commit}}"))
+}
+
+/// Contenu d'un fichier dans un commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blob {
+    /// Pas de fichier de ce nom (ou un sous-module).
+    Absent,
+    /// Plus gros que la limite demandée.
+    TooBig,
+    Bytes(Vec<u8>),
+}
+
+/// Contenus de fichiers `(commit, chemin)` tels que git les garde (sans filtre : ni fins de
+/// ligne converties, ni git LFS), dans l'ordre demandé. Deux processus git en tout.
+pub fn blobs(root: &Path, wanted: &[(&str, &str)], max_bytes: u64) -> Result<Vec<Blob>, String> {
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let batch = |mode: &str, lines: &mut dyn Iterator<Item = String>| -> Result<Vec<u8>, String> {
+        let input: String = lines.map(|l| l + "\n").collect();
+        let out = super::run_bytes("git", &["cat-file", mode], root, Some(&input))?;
+        if out.status.success() { Ok(out.stdout) } else { Err(ui_err("vcs.commandFailed", json!({ "detail": String::from_utf8_lossy(&out.stderr).trim() }))) }
+    };
+    let bad = || ui_err("vcs.commandFailed", json!({ "detail": "git cat-file" }));
+    // « <objet> blob <taille> », ou « <demande> missing ».
+    let checked = batch("--batch-check", &mut wanted.iter().map(|(rev, path)| format!("{rev}:{path}")))?;
+    let found: Vec<Option<(String, u64)>> = String::from_utf8_lossy(&checked)
+        .lines()
+        .map(|l| {
+            let mut parts = l.rsplitn(3, ' ');
+            let (size, kind, id) = (parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
+            (kind == "blob").then(|| (id.to_string(), size))
+        })
+        .collect();
+    if found.len() != wanted.len() {
+        return Err(bad());
+    }
+    let read = |f: &&(String, u64)| f.1 <= max_bytes;
+    let raw = batch("--batch", &mut found.iter().flatten().filter(read).map(|(id, _)| id.clone()))?;
+    // Pour chaque objet : une ligne d'en-tête, son contenu, un retour à la ligne.
+    let mut rest = raw.as_slice();
+    found
+        .iter()
+        .map(|f| match f {
+            None => Ok(Blob::Absent),
+            Some((_, size)) if *size > max_bytes => Ok(Blob::TooBig),
+            Some((_, size)) => {
+                let start = rest.iter().position(|&b| b == b'\n').ok_or_else(bad)? + 1;
+                let end = start + *size as usize;
+                let bytes = rest.get(start..end).ok_or_else(bad)?.to_vec();
+                rest = rest.get(end + 1..).unwrap_or_default();
+                Ok(Blob::Bytes(bytes))
+            }
+        })
+        .collect()
+}
+
+/// Fichiers qui diffèrent entre deux commits (`None` : dépôt encore sans commit).
+pub fn paths_since(root: &Path, from: Option<&str>, to: Option<&str>) -> Result<Vec<String>, String> {
+    paths_between(root, from.unwrap_or(EMPTY_TREE), to.unwrap_or(EMPTY_TREE))
+}
+
 /// Fichiers qui diffèrent entre deux commits.
 pub fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
     let out = git_ok(root, &["diff", "--no-renames", "--name-only", "-z", from, to])?;

@@ -220,14 +220,14 @@ fn changed_since(before: &Photo) -> Vec<PathBuf> {
     paths.into_iter().filter(changed).map(|p| before.repo.join(p)).collect()
 }
 
-/// Fichiers modifiés par les outils d'édition depuis `since`, sous-agents compris (leurs fils
+/// Fichiers modifiés par les outils d'édition pendant `during`, sous-agents compris (leurs fils
 /// sont dans `<conversation>/subagents/`).
-fn edited(transcript: &Path, since: u64) -> Vec<PathBuf> {
+pub fn edited(transcript: &Path, during: std::ops::Range<u64>) -> Vec<PathBuf> {
     let agents = std::fs::read_dir(transcript.with_extension("").join("subagents")).into_iter().flatten().flatten().map(|e| e.path());
-    let recent = agents.filter(|p| p.extension().is_some_and(|x| x == "jsonl") && crate::sessions::file_stamp(p).is_some_and(|(m, _)| m >= since));
+    let recent = agents.filter(|p| p.extension().is_some_and(|x| x == "jsonl") && crate::sessions::file_stamp(p).is_some_and(|(m, _)| m >= during.start));
     std::iter::once(transcript.to_path_buf())
         .chain(recent)
-        .flat_map(|t| vcs::changelist::edited_files_since(&t, since))
+        .flat_map(|t| vcs::changelist::edited_files_in(&t, during.clone()))
         .map(PathBuf::from)
         .collect()
 }
@@ -237,7 +237,7 @@ impl TurnStart {
     /// (séparateurs `/`). Ceux d'ailleurs, ou d'un worktree rangé dessous, ne comptent pas.
     pub fn changed_files(&self) -> Vec<String> {
         let root = self.root.replace('\\', "/");
-        let mut paths = self.transcript.as_deref().map(|t| edited(t, self.started_at)).unwrap_or_default();
+        let mut paths = self.transcript.as_deref().map(|t| edited(t, self.started_at..u64::MAX)).unwrap_or_default();
         paths.extend(self.snapshot.as_ref().map(changed_since).unwrap_or_default());
         let rel: BTreeSet<String> = paths
             .iter()

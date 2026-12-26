@@ -2,7 +2,9 @@
 //! pour les vérifications de fin de tour (checks/turn.rs) et les Changements.
 //!
 //! Une photo garde le commit `HEAD` et les fichiers modifiés ou non suivis (non ignorés). Un
-//! fichier absent de la photo était identique à `HEAD`.
+//! fichier absent de la photo était identique à `HEAD`. La photo de fin garde aussi les fichiers de
+//! celle de début encore sur le disque, même commités ou ignorés depuis : sans cela, on ne saurait
+//! pas s'ils ont changé.
 //!
 //! `%APPDATA%\claude-manager\turns\<conversation>\` :
 //! - `<début du tour>-start.json` et `<début du tour>-end.json` ([`Photo`]). Un `-start.json` vide
@@ -24,7 +26,7 @@ use std::path::{Path, PathBuf};
 pub type Stamp = Option<(u64, u64)>;
 
 /// Au-delà, le contenu n'est pas gardé.
-const MAX_CONTENT_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_CONTENT_BYTES: u64 = 5 * 1024 * 1024;
 /// Un fichier modifié si peu de temps avant la photo précédente est relu : il a pu changer juste
 /// après sans que sa date ne bouge (précision de 2 s sur certains disques).
 const RACY_MS: u64 = 2000;
@@ -55,13 +57,13 @@ pub struct Photo {
     pub repo: PathBuf,
     /// `None` : dépôt sans commit.
     pub head: Option<String>,
-    /// Fichiers modifiés, supprimés ou non suivis, relatifs à la racine du dépôt.
+    /// Fichiers modifiés, supprimés ou non suivis, relatifs à la racine du dépôt (et, à la fin d'un
+    /// tour, ceux de la photo de début encore présents).
     pub files: BTreeMap<String, Entry>,
 }
 
 /// Photos d'un tour.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Lu par les Changements (ticket 02).
 pub struct Turn {
     /// ms depuis 1970.
     pub started_at: u64,
@@ -113,14 +115,18 @@ fn started(dir: &Path) -> Vec<u64> {
 
 /// État actuel de l'arbre de travail du dépôt qui contient `root`, sans lire les contenus.
 pub fn look(root: &Path) -> Option<Photo> {
-    let repo = vcs::git::detect(root)?.root;
+    look_at(vcs::git::detect(root)?.root).ok()
+}
+
+/// [`look`] à la racine d'un dépôt, avec l'erreur de git.
+pub fn look_at(repo: PathBuf) -> Result<Photo, String> {
     let taken_at = now_ms();
     let entry = |p: String| {
         let stamp = crate::sessions::file_stamp(&repo.join(&p));
         (p, Entry { stamp, content: Content::Missing })
     };
-    let files = vcs::git::dirty_paths(&repo).ok()?.into_iter().map(entry).collect();
-    Some(Photo { taken_at, head: vcs::git::head_commit(&repo), files, repo })
+    let files = vcs::git::dirty_paths(&repo)?.into_iter().map(entry).collect();
+    Ok(Photo { taken_at, head: vcs::git::head_commit(&repo), files, repo })
 }
 
 /// Range un contenu dans `contents`, s'il n'y est pas déjà.
@@ -139,24 +145,41 @@ fn keep(contents: &Path, bytes: &[u8]) -> std::io::Result<String> {
     Ok(hash)
 }
 
-fn read_content(path: &Path, contents: &Path) -> Content {
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return Content::Missing };
+/// Contenu d'un fichier du disque, ou pourquoi il n'est pas gardé ([`Content::Opaque`] ou
+/// [`Content::Missing`]).
+pub fn read_text(path: &Path) -> Result<Vec<u8>, Content> {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| Content::Missing)?;
     if !meta.is_file() {
-        return Content::Missing;
+        return Err(Content::Missing);
     }
     if meta.len() > MAX_CONTENT_BYTES {
-        return Content::Opaque;
+        return Err(Content::Opaque);
     }
     match std::fs::read(path) {
-        Ok(bytes) if is_binary(&bytes) => Content::Opaque,
-        Ok(bytes) => keep(contents, &bytes).map_or(Content::Missing, Content::Kept),
-        Err(_) => Content::Missing,
+        Ok(bytes) if is_binary(&bytes) => Err(Content::Opaque),
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(Content::Missing),
     }
 }
 
-/// Photo avec les contenus. Un fichier inchangé depuis `previous` n'est pas relu.
-fn capture(dir: &Path, root: &Path, previous: Option<&Photo>) -> Option<Photo> {
+fn read_content(path: &Path, contents: &Path) -> Content {
+    match read_text(path) {
+        Ok(bytes) => keep(contents, &bytes).map_or(Content::Missing, Content::Kept),
+        Err(content) => content,
+    }
+}
+
+/// Photo avec les contenus. Un fichier inchangé depuis `previous` n'est pas relu. `also` : photo
+/// dont les fichiers encore présents sont gardés aussi.
+fn capture(dir: &Path, root: &Path, previous: Option<&Photo>, also: Option<&Photo>) -> Option<Photo> {
     let mut photo = look(root)?;
+    for path in also.iter().flat_map(|p| p.files.keys()) {
+        let full = photo.repo.join(path);
+        if full.is_file() && !photo.files.contains_key(path) {
+            let stamp = crate::sessions::file_stamp(&full);
+            photo.files.insert(path.clone(), Entry { stamp, content: Content::Missing });
+        }
+    }
     let contents = dir.join("contents");
     std::fs::create_dir_all(&contents).ok()?;
     let previous = previous.filter(|p| p.repo == photo.repo);
@@ -187,7 +210,7 @@ pub fn start(app_dir: &Path, session_id: &str, root: &Path, at: u64) {
     if std::fs::create_dir_all(&dir).is_err() || std::fs::File::create_new(photo_file(&dir, at, Moment::Start)).is_err() {
         return;
     }
-    if let Some(photo) = capture(&dir, root, previous.as_ref()) {
+    if let Some(photo) = capture(&dir, root, previous.as_ref(), None) {
         write_photo(&dir, at, Moment::Start, &photo);
     }
 }
@@ -200,7 +223,7 @@ pub fn end(app_dir: &Path, session_id: &str) {
         return;
     }
     let Some(before) = read_photo(&dir, at, Moment::Start) else { return };
-    let Some(photo) = capture(&dir, &before.repo, Some(&before)) else { return };
+    let Some(photo) = capture(&dir, &before.repo, Some(&before), Some(&before)) else { return };
     // Un nouveau tour a commencé pendant la photo : elle peut contenir son travail.
     if started(&dir).last() == Some(&at) {
         write_photo(&dir, at, Moment::End, &photo);
@@ -213,7 +236,6 @@ pub fn at_start(app_dir: &Path, session_id: &str, at: u64) -> Option<Photo> {
 }
 
 /// Tours connus de la conversation, dans l'ordre.
-#[allow(dead_code)] // Lu par les Changements (ticket 02).
 pub fn turns(app_dir: &Path, session_id: &str) -> Vec<Turn> {
     let Some(dir) = dir(app_dir, session_id) else { return Vec::new() };
     let mut out: Vec<Turn> = started(&dir)
@@ -231,7 +253,6 @@ pub fn turns(app_dir: &Path, session_id: &str) -> Vec<Turn> {
 }
 
 /// Contenu gardé sous `hash` ([`Content::Kept`]).
-#[allow(dead_code)] // Lu par les Changements (ticket 02).
 pub fn content(app_dir: &Path, session_id: &str, hash: &str) -> Option<Vec<u8>> {
     if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -364,7 +385,8 @@ mod tests {
         let t = turns(app, ID).remove(0);
         let (a, b) = (t.start.unwrap(), t.end.unwrap());
         assert_eq!(text(app, &a, "dirty.ts"), "avant\n");
-        assert!(b.files.is_empty() && a.head != b.head);
+        assert_eq!(text(app, &b, "dirty.ts"), "pendant\n");
+        assert!(b.files.len() == 1 && a.head != b.head);
     }
 
     #[test]

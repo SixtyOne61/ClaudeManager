@@ -1,0 +1,731 @@
+//! Changements d'une conversation en git : ce qu'elle a modifié, en entier ou pendant un tour,
+//! calculé à partir de ses photos de tour (turn_photo.rs, ADR 0015).
+//!
+//! - Toute la conversation : de la première photo à l'état actuel des fichiers. Un tour : de sa
+//!   photo de début à sa photo de fin, ou à l'état actuel pour le dernier tour s'il n'en a pas.
+//! - Contenu d'un fichier à une photo : la copie de la photo, sinon le fichier dans son `HEAD`.
+//! - Un fichier revenu à son contenu de départ n'est pas listé.
+//! - Un binaire, ou un fichier trop gros pour être copié, est listé sans diff.
+
+use crate::fsutil::path_key;
+use crate::jsonl::{str_at, Lines};
+use crate::sessions::{classify_user, clean_prompt, content_text, file_stamp, UserKind};
+use crate::turn_photo::{self, Content, Entry, Photo, Stamp, Turn};
+use crate::ui_error::ui_err;
+use crate::vcs::diff;
+use crate::vcs::git::{self, Blob};
+use crate::vcs::{FileDiff, Status};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+
+/// Longueur maximale du début de la demande.
+const PROMPT_MAX_CHARS: usize = 200;
+/// Le premier tour connu peut commencer à l'heure de son hook, un peu après l'heure du message.
+const FIRST_PROMPT_MARGIN_MS: u64 = 2000;
+/// Un fichier git LFS est remplacé dans le commit par ce petit texte.
+const LFS_POINTER: &[u8] = b"version https://git-lfs.github.com/spec/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    /// Touché par un outil d'édition de la conversation ou d'un de ses sous-agents.
+    Tools,
+    /// Shell, autre conversation, utilisateur… : on ne sait pas.
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChangedFile {
+    #[serde(flatten)]
+    pub file: FileDiff,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Changes {
+    /// Racine du dépôt où la conversation travaille (`None` : aucun tour photographié). Un fichier
+    /// d'un autre dépôt (conversation passée dans un worktree) a son chemin complet.
+    pub root: Option<PathBuf>,
+    pub files: Vec<ChangedFile>,
+    /// Autres dépôts où elle a travaillé, supprimés depuis (worktree) : changements inconnus.
+    pub gone: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Stats {
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnInfo {
+    /// Identifiant du tour, à redonner à [`files`].
+    pub id: u64,
+    /// ms depuis 1970 : heure de la demande, à défaut celle de la photo.
+    pub started_at: u64,
+    /// `None` : tour en cours, ou dernier tour sans photo de fin.
+    pub ended_at: Option<u64>,
+    /// Début de la demande, sur une ligne. `None` : tour ouvert sans message (tâche de fond).
+    pub prompt: Option<String>,
+    /// `None` : changements inconnus, voir `error`.
+    pub stats: Option<Stats>,
+    pub error: Option<String>,
+}
+
+/// Contenu d'un fichier à un moment donné.
+enum Side {
+    Absent,
+    /// Binaire, trop gros ou illisible ; date et taille si on les connaît.
+    Opaque(Stamp),
+    Text { bytes: Vec<u8>, from_git: bool },
+}
+
+/// Un fichier changé, avec ses deux contenus.
+struct Delta {
+    path: String,
+    before: Side,
+    after: Side,
+}
+
+fn disk_side(path: &Path) -> Side {
+    match turn_photo::read_text(path) {
+        Ok(bytes) => Side::Text { bytes, from_git: false },
+        // Un dossier est un sous-module ou un dépôt imbriqué, pas un fichier.
+        Err(_) if path.is_dir() => Side::Absent,
+        Err(_) => file_stamp(path).map_or(Side::Absent, |s| Side::Opaque(Some(s))),
+    }
+}
+
+/// Fichier présent dans la photo.
+fn photo_side(app_dir: &Path, session_id: &str, path: &Path, entry: &Entry) -> Side {
+    match &entry.content {
+        Content::Kept(hash) => match turn_photo::content(app_dir, session_id, hash) {
+            Some(bytes) => Side::Text { bytes, from_git: false },
+            None => Side::Opaque(entry.stamp),
+        },
+        Content::Missing if entry.stamp.is_none() || path.is_dir() => Side::Absent,
+        Content::Missing | Content::Opaque => Side::Opaque(entry.stamp),
+    }
+}
+
+/// Fichier absent de la photo : identique à celui du commit. `disk` : son chemin, si c'est l'état
+/// actuel qu'on lit.
+fn git_side(blob: Blob, disk: Option<&Path>) -> Side {
+    match blob {
+        // Ni dans le commit ni signalé par git, mais sur le disque : ignoré depuis.
+        Blob::Absent => disk.map_or(Side::Absent, disk_side),
+        Blob::Bytes(bytes) if !diff::is_binary(&bytes) && !bytes.starts_with(LFS_POINTER) => Side::Text { bytes, from_git: true },
+        Blob::TooBig | Blob::Bytes(_) => Side::Opaque(disk.and_then(file_stamp)),
+    }
+}
+
+fn same_lines(a: &[u8], b: &[u8]) -> bool {
+    let norm = |x: &[u8]| String::from_utf8_lossy(x).replace("\r\n", "\n");
+    norm(a) == norm(b)
+}
+
+/// `same_head` : les deux photos ont le même commit.
+fn unchanged(before: &Side, after: &Side, same_head: bool) -> bool {
+    match (before, after) {
+        (Side::Absent, Side::Absent) => true,
+        (Side::Opaque(Some(a)), Side::Opaque(Some(b))) => a == b,
+        (Side::Text { bytes: a, from_git: ga }, Side::Text { bytes: b, from_git: gb }) => {
+            // git peut garder d'autres fins de ligne que le disque (`core.autocrlf`) : fichier
+            // déjà modifié, puis commité tel quel. À commit égal, c'est git qui dit le fichier
+            // modifié, fins de ligne comprises.
+            a == b || (!same_head && (*ga || *gb) && same_lines(a, b))
+        }
+        _ => false,
+    }
+}
+
+/// Fichiers qui diffèrent entre la photo `start` et la photo `end` (`None` : l'état actuel).
+fn compare(app_dir: &Path, session_id: &str, start: &Photo, end: Option<&Photo>) -> Result<Vec<Delta>, String> {
+    let repo = &start.repo;
+    if !repo.join(".git").exists() {
+        return Err(ui_err("changes.repoGone", json!({ "path": repo })));
+    }
+    let live = end.is_none();
+    let now;
+    let end = match end {
+        Some(photo) => photo,
+        None => {
+            now = turn_photo::look_at(repo.clone())?;
+            &now
+        }
+    };
+    let same_head = start.head == end.head;
+    let check_commits = || -> Result<(), String> {
+        let other = end.head.as_ref().filter(|_| !same_head);
+        for commit in start.head.iter().chain(other) {
+            if !git::has_commit(repo, commit)? {
+                return Err(ui_err("changes.commitGone", json!({ "commit": commit.get(..7).unwrap_or(commit) })));
+            }
+        }
+        Ok(())
+    };
+
+    let mut paths: BTreeSet<String> = start.files.keys().chain(end.files.keys()).cloned().collect();
+    if !same_head {
+        check_commits()?;
+        paths.extend(git::paths_since(repo, start.head.as_deref(), end.head.as_deref())?);
+    }
+    // Même copie des deux côtés : inutile de la relire. Un `/` final est un dépôt imbriqué.
+    let same_entry = |p: &String| match (start.files.get(p), end.files.get(p)) {
+        (Some(a), Some(b)) if !live => a.content == b.content && (matches!(a.content, Content::Kept(_)) || a.stamp == b.stamp),
+        _ => false,
+    };
+    paths.retain(|p| !p.ends_with('/') && !same_entry(p));
+
+    // Fichiers à lire dans git, pour chaque côté.
+    let missing = |photo: &Photo| -> Vec<String> { paths.iter().filter(|p| photo.head.is_some() && !photo.files.contains_key(*p)).cloned().collect() };
+    let (before, after) = (missing(start), missing(end));
+    if same_head && !(before.is_empty() && after.is_empty()) {
+        check_commits()?;
+    }
+    let of = |photo: &'_ Photo| photo.head.clone().unwrap_or_default();
+    let (start_head, end_head) = (of(start), of(end));
+    let wanted: Vec<(&str, &str)> =
+        before.iter().map(|p| (start_head.as_str(), p.as_str())).chain(after.iter().map(|p| (end_head.as_str(), p.as_str()))).collect();
+    let mut blobs = git::blobs(repo, &wanted, turn_photo::MAX_CONTENT_BYTES)?;
+    let mut after: HashMap<String, Blob> = after.iter().cloned().zip(blobs.split_off(before.len())).collect();
+    let mut before: HashMap<String, Blob> = before.iter().cloned().zip(blobs).collect();
+
+    let mut out = Vec::new();
+    for path in paths {
+        let full = repo.join(&path);
+        let side = |photo: &Photo, blobs: &mut HashMap<String, Blob>, live: bool| match photo.files.get(&path) {
+            Some(_) if live => disk_side(&full),
+            Some(entry) => photo_side(app_dir, session_id, &full, entry),
+            None => git_side(blobs.remove(&path).unwrap_or(Blob::Absent), live.then_some(full.as_path())),
+        };
+        let (before, after) = (side(start, &mut before, false), side(end, &mut after, live));
+        if !unchanged(&before, &after, same_head) {
+            out.push(Delta { path, before, after });
+        }
+    }
+    Ok(out)
+}
+
+impl Delta {
+    /// `shown` : chemin à afficher. `ignore_ws` / `full` : voir [`crate::vcs::files_view`].
+    fn into_diff(self, shown: String, ignore_ws: bool, full: &[String]) -> FileDiff {
+        let status = match (&self.before, &self.after) {
+            (Side::Absent, _) => Status::Added,
+            (_, Side::Absent) => Status::Deleted,
+            _ => Status::Modified,
+        };
+        let mut out = FileDiff { path: shown, status, binary: false, diff: None, view: None, ws_only: false, external_diff: false };
+        // `None` : contenu inconnu.
+        let text = |side: &Side| match side {
+            Side::Absent => Some(String::new()),
+            Side::Opaque(_) => None,
+            Side::Text { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
+        };
+        let (Some(old), Some(new)) = (text(&self.before), text(&self.after)) else {
+            out.binary = true;
+            return out;
+        };
+        let raw = match status {
+            Status::Added => diff::added(&out.path, &new),
+            Status::Deleted => diff::deleted(&out.path, &old),
+            Status::Modified => diff::unified(&out.path, &old, &new, false),
+        };
+        if ignore_ws || !full.is_empty() {
+            let mut view = raw.clone();
+            if status == Status::Modified {
+                if ignore_ws {
+                    view = diff::unified(&out.path, &old, &new, true);
+                    // Y compris les seules fins de ligne, que le diff brut ne montre pas.
+                    out.ws_only = !diff::has_hunks(&view);
+                }
+                if full.contains(&out.path) {
+                    view = diff::expand_full(&out.path, &view, &new);
+                }
+            }
+            out.view = Some(view);
+        }
+        out.diff = Some(raw);
+        out
+    }
+}
+
+/// Temps du tour `i` : jusqu'au début du suivant.
+fn span(turns: &[Turn], i: usize) -> Range<u64> {
+    turns[i].started_at..turns.get(i + 1).map_or(u64::MAX, |t| t.started_at)
+}
+
+/// Photos de début et de fin du tour `i` (fin `None` : l'état actuel).
+fn bounds(turns: &[Turn], i: usize) -> Result<(&Photo, Option<&Photo>), String> {
+    let turn = &turns[i];
+    match (&turn.start, &turn.end) {
+        (Some(start), Some(end)) => Ok((start, Some(end))),
+        (Some(start), None) if i + 1 == turns.len() => Ok((start, None)),
+        _ => Err(ui_err("changes.noPhoto", json!({}))),
+    }
+}
+
+/// Fichiers changés par la conversation, ou pendant le tour `turn` ([`TurnInfo::id`]).
+/// `transcript` : son `.jsonl`, pour l'origine des fichiers.
+pub fn files(app_dir: &Path, session_id: &str, transcript: Option<&Path>, turn: Option<u64>, ignore_ws: bool, full: &[String]) -> Result<Changes, String> {
+    let turns = turn_photo::turns(app_dir, session_id);
+    let edited = |during: Range<u64>| -> HashSet<String> {
+        let paths = transcript.map(|t| crate::checks::turn::edited(t, during)).unwrap_or_default();
+        paths.iter().map(|p| path_key(&p.to_string_lossy())).collect()
+    };
+    let changed = |root: &Path, repo: &Path, deltas: Vec<Delta>, edited: &HashSet<String>| -> Vec<ChangedFile> {
+        let of = |d: Delta| {
+            let local = repo.join(&d.path);
+            let origin = if edited.contains(&path_key(&local.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
+            let shown = if repo == root { d.path.clone() } else { local.to_string_lossy().replace('\\', "/") };
+            ChangedFile { file: d.into_diff(shown, ignore_ws, full), origin }
+        };
+        deltas.into_iter().map(of).collect()
+    };
+
+    if let Some(id) = turn {
+        let i = turns.iter().position(|t| t.started_at == id).ok_or_else(|| ui_err("changes.noPhoto", json!({})))?;
+        let (start, end) = bounds(&turns, i)?;
+        let deltas = compare(app_dir, session_id, start, end)?;
+        let files = changed(&start.repo, &start.repo, deltas, &edited(span(&turns, i)));
+        return Ok(Changes { root: Some(start.repo.clone()), files, gone: Vec::new() });
+    }
+
+    let starts: Vec<(u64, &Photo)> = turns.iter().filter_map(|t| Some((t.started_at, t.start.as_ref()?))).collect();
+    let (Some((since, _)), Some((_, last))) = (starts.first(), starts.last()) else { return Ok(Changes::default()) };
+    let root = &last.repo;
+    let edited = edited(*since..u64::MAX);
+    let mut out = Changes { root: Some(root.clone()), ..Default::default() };
+    // Première photo de chaque dépôt.
+    let mut seen: HashSet<String> = HashSet::new();
+    for (_, start) in &starts {
+        if !seen.insert(path_key(&start.repo.to_string_lossy())) {
+            continue;
+        }
+        let current = path_key(&start.repo.to_string_lossy()) == path_key(&root.to_string_lossy());
+        if !current && !start.repo.join(".git").exists() {
+            out.gone.push(start.repo.clone());
+            continue;
+        }
+        let deltas = compare(app_dir, session_id, start, None)?;
+        out.files.extend(changed(if current { &start.repo } else { root }, &start.repo, deltas, &edited));
+    }
+    Ok(out)
+}
+
+/// Demandes de l'utilisateur : heure et texte sur une ligne. Sans les commandes `/…` exécutées par
+/// Claude Code lui-même (`/model`, `/compact`…), reconnues à leur sortie.
+fn prompts(transcript: &Path) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    let mut after_command = false;
+    let Some(mut lines) = Lines::open(transcript) else { return out };
+    while let Some((_, _, line)) = lines.next_line() {
+        if !line.contains("\"user\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let flag = |k: &str| v[k] == true;
+        if v["type"] != "user" || flag("isMeta") || flag("isSidechain") || flag("isCompactSummary") {
+            continue;
+        }
+        let raw = content_text(&v["message"]["content"]);
+        let kind = classify_user(&raw);
+        if matches!(kind, Some(UserKind::CommandOutput(_))) && after_command {
+            out.pop();
+        }
+        after_command = false;
+        let Some(at) = str_at(&v, "timestamp").and_then(crate::messages::iso_ms) else { continue };
+        if let Some(text) = clean_prompt(&raw) {
+            after_command = matches!(kind, Some(UserKind::Command(..)));
+            out.push((at, text));
+        }
+    }
+    out
+}
+
+/// Totaux des tours finis : leurs photos ne changent plus. Par dossier de l'app, conversation et
+/// tour.
+type StatsCache = HashMap<(PathBuf, String, u64), Stats>;
+static FINISHED: LazyLock<Mutex<StatsCache>> = LazyLock::new(Mutex::default);
+
+fn stats(app_dir: &Path, session_id: &str, turns: &[Turn], i: usize) -> Result<Stats, String> {
+    let (start, end) = bounds(turns, i)?;
+    let key = (app_dir.to_path_buf(), session_id.to_string(), turns[i].started_at);
+    if end.is_some()
+        && let Some(known) = FINISHED.lock().unwrap().get(&key)
+    {
+        return Ok(*known);
+    }
+    let mut out = Stats { files: 0, added: 0, removed: 0 };
+    for delta in compare(app_dir, session_id, start, end)? {
+        let path = delta.path.clone();
+        let file = delta.into_diff(path, false, &[]);
+        let (added, removed) = file.diff.as_deref().map(diff::count).unwrap_or_default();
+        out = Stats { files: out.files + 1, added: out.added + added, removed: out.removed + removed };
+    }
+    if end.is_some() {
+        FINISHED.lock().unwrap().insert(key, out);
+    }
+    Ok(out)
+}
+
+/// Tours de la conversation, dans l'ordre. Un tour dont les changements sont inconnus est listé
+/// avec la raison.
+pub fn turns(app_dir: &Path, session_id: &str, transcript: Option<&Path>) -> Vec<TurnInfo> {
+    let turns = turn_photo::turns(app_dir, session_id);
+    let prompts = transcript.map(prompts).unwrap_or_default();
+    let info = |i: usize| {
+        let turn = &turns[i];
+        let mut during = span(&turns, i);
+        if i == 0 {
+            during.start = during.start.saturating_sub(FIRST_PROMPT_MARGIN_MS);
+        }
+        let prompt = prompts.iter().find(|(at, _)| during.contains(at));
+        // Le tour suivant commence, pour l'app, à la fin de celui-ci.
+        let next = turns.get(i + 1).map(|t| t.started_at);
+        let (stats, error) = match stats(app_dir, session_id, &turns, i) {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
+        };
+        TurnInfo {
+            id: turn.started_at,
+            started_at: prompt.map(|(at, _)| *at).or(turn.start.as_ref().map(|p| p.taken_at)).unwrap_or(turn.started_at),
+            ended_at: turn.end.as_ref().map(|p| p.taken_at).into_iter().chain(next).min(),
+            prompt: prompt.map(|(_, text)| crate::sessions::truncate(text, PROMPT_MAX_CHARS)),
+            stats,
+            error,
+        }
+    };
+    (0..turns.len()).map(info).collect()
+}
+
+pub mod commands {
+    use super::*;
+    use tauri::{AppHandle, Manager};
+
+    fn transcript(app: &AppHandle, session_id: &str) -> Option<PathBuf> {
+        crate::actions::validate_session_id(session_id).ok()?;
+        crate::conversation::locate(app.state::<crate::AppState>().scanner.root(), session_id, None)
+    }
+
+    /// Voir [`files`]. `turn` absent : toute la conversation.
+    #[tauri::command(async)]
+    pub fn changes_files(app: AppHandle, session_id: String, turn: Option<u64>, ignore_ws: Option<bool>, full: Option<Vec<String>>) -> Result<Changes, String> {
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        files(app_dir, &session_id, transcript(&app, &session_id).as_deref(), turn, ignore_ws.unwrap_or(false), &full.unwrap_or_default())
+    }
+
+    /// Voir [`turns`].
+    #[tauri::command(async)]
+    pub fn changes_turns(app: AppHandle, session_id: String) -> Vec<TurnInfo> {
+        let app_dir = &app.state::<crate::AppState>().paths.app_dir;
+        turns(app_dir, &session_id, transcript(&app, &session_id).as_deref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::turn_photo::{end, start};
+    use std::fs;
+
+    const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
+
+    struct Fixture {
+        tmp: tempfile::TempDir,
+        app: tempfile::TempDir,
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = crate::vcs::run("git", args, dir, None).unwrap();
+        assert!(out.ok, "git {args:?}: {}", out.raw());
+    }
+
+    impl Fixture {
+        /// Dépôt `r` avec `a.ts`, `b.ts` et `c.ts`.
+        fn new() -> Self {
+            let f = Self { tmp: tempfile::tempdir().unwrap(), app: tempfile::tempdir().unwrap() };
+            fs::create_dir(f.repo()).unwrap();
+            git(&f.repo(), &["init", "-q", "-b", "main"]);
+            for (k, v) in [("user.email", "t@t"), ("user.name", "t"), ("core.autocrlf", "false")] {
+                git(&f.repo(), &["config", k, v]);
+            }
+            for name in ["a.ts", "b.ts", "c.ts"] {
+                f.write(name, "un\ndeux\n");
+            }
+            f.commit();
+            f
+        }
+
+        fn repo(&self) -> PathBuf {
+            self.tmp.path().join("r")
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.repo().join(name), text).unwrap();
+        }
+
+        fn commit(&self) {
+            git(&self.repo(), &["add", "-A"]);
+            git(&self.repo(), &["commit", "-q", "-m", "x"]);
+        }
+
+        fn transcript(&self) -> PathBuf {
+            self.tmp.path().join(format!("{ID}.jsonl"))
+        }
+
+        fn turn(&self, at: u64, work: impl FnOnce()) {
+            start(self.app.path(), ID, &self.repo(), at);
+            work();
+            end(self.app.path(), ID);
+        }
+
+        fn files(&self, turn: Option<u64>) -> Vec<ChangedFile> {
+            files(self.app.path(), ID, Some(&self.transcript()), turn, false, &[]).unwrap().files
+        }
+
+        /// `chemin:état:+ajouts-retraits` de chaque fichier.
+        fn list(&self, turn: Option<u64>) -> Vec<String> {
+            let line = |f: &ChangedFile| {
+                let (a, r) = f.file.diff.as_deref().map(diff::count).unwrap_or_default();
+                format!("{}:{:?}:+{a}-{r}", f.file.path, f.file.status)
+            };
+            self.files(turn).iter().map(line).collect()
+        }
+    }
+
+    /// Ligne d'un appel d'outil, `s` secondes après 1970.
+    fn edit_line(path: &Path, s: u32) -> String {
+        json!({"type": "assistant", "timestamp": format!("1970-01-01T00:00:{s:02}.000Z"), "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": path}}]}}).to_string() + "\n"
+    }
+
+    fn user_line(text: &str, s: u32) -> String {
+        json!({"type": "user", "timestamp": format!("1970-01-01T00:00:{s:02}.000Z"), "message": {"content": text}}).to_string() + "\n"
+    }
+
+    #[test]
+    fn origin_from_tools_subagents_or_unknown() {
+        let f = Fixture::new();
+        let sub = f.transcript().with_extension("").join("subagents");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(f.transcript(), edit_line(&f.repo().join("a.ts"), 11)).unwrap();
+        fs::write(sub.join("agent-1.jsonl"), edit_line(&f.repo().join("b.ts"), 12)).unwrap();
+        f.turn(10_000, || ["a.ts", "b.ts", "c.ts", "new.ts"].iter().for_each(|n| f.write(n, "un\nDEUX\n")));
+        // Au tour suivant, a.ts n'est changé que par le shell.
+        f.turn(20_000, || f.write("a.ts", "un\ntrois\n"));
+        let origins = |turn| f.files(turn).into_iter().map(|c| (c.file.path, c.origin)).collect::<Vec<_>>();
+        let of = |p: &str, o| (p.to_string(), o);
+        let all = [of("a.ts", Origin::Tools), of("b.ts", Origin::Tools), of("c.ts", Origin::Uncertain), of("new.ts", Origin::Uncertain)];
+        assert_eq!(origins(None), all);
+        assert_eq!(origins(Some(10_000)), all);
+        assert_eq!(origins(Some(20_000)), [of("a.ts", Origin::Uncertain)]);
+        let json = serde_json::to_value(&f.files(Some(20_000))[0]).unwrap();
+        assert_eq!((json["path"].as_str(), json["origin"].as_str(), json["status"].as_str()), (Some("a.ts"), Some("uncertain"), Some("modified")));
+    }
+
+    #[test]
+    fn already_dirty_file_shows_only_the_turn() {
+        let f = Fixture::new();
+        f.write("a.ts", "un\ndeux\navant\n");
+        f.write("b.ts", "avant\n");
+        f.write("new.ts", "avant\n");
+        fs::remove_file(f.repo().join("c.ts")).unwrap();
+        f.turn(1, || {
+            f.write("a.ts", "un\ndeux\navant\npendant\n");
+            fs::remove_file(f.repo().join("new.ts")).unwrap();
+        });
+        assert_eq!(f.list(Some(1)), ["a.ts:Modified:+1-0", "new.ts:Deleted:+0-1"]);
+        assert_eq!(f.list(None), f.list(Some(1)));
+    }
+
+    #[test]
+    fn commit_during_the_turn() {
+        let f = Fixture::new();
+        f.write("b.ts", "déjà modifié\n");
+        f.write("new.ts", "déjà là\r\n");
+        // Commité avec d'autres fins de ligne : inchangé quand même.
+        git(&f.repo(), &["config", "core.autocrlf", "input"]);
+        f.turn(1, || {
+            f.write("a.ts", "un\n");
+            f.write("été 1.ts", "x\n");
+            f.commit();
+        });
+        assert_eq!(f.list(Some(1)), ["a.ts:Modified:+0-1", "été 1.ts:Added:+1-0"]);
+        assert_eq!(f.list(None), f.list(Some(1)));
+    }
+
+    #[test]
+    fn two_turns_on_one_file_then_back_to_the_start() {
+        let f = Fixture::new();
+        f.turn(1, || f.write("a.ts", "un\ndeux\ntrois\n"));
+        f.turn(2, || f.write("a.ts", "un\ndeux\ntrois\nquatre\n"));
+        assert_eq!(f.list(Some(1)), ["a.ts:Modified:+1-0"]);
+        assert_eq!(f.list(Some(2)), ["a.ts:Modified:+1-0"]);
+        assert_eq!(f.list(None), ["a.ts:Modified:+2-0"]);
+        // Modifié entre deux tours : dans la conversation, dans aucun tour.
+        f.write("b.ts", "entre\n");
+        f.turn(3, || f.write("a.ts", "un\ndeux\n"));
+        assert_eq!(f.list(Some(3)), ["a.ts:Modified:+0-2"]);
+        assert_eq!(f.list(None), ["b.ts:Modified:+1-2"]);
+    }
+
+    #[test]
+    fn turn_in_progress_reads_the_disk() {
+        let f = Fixture::new();
+        start(f.app.path(), ID, &f.repo(), 1);
+        f.write("a.ts", "un\n");
+        assert_eq!(f.list(Some(1)), ["a.ts:Modified:+0-1"]);
+        let infos = turns(f.app.path(), ID, None);
+        assert_eq!((infos[0].ended_at, infos[0].stats.unwrap().removed), (None, 1));
+        // Pas gardé en mémoire : le tour continue.
+        f.write("a.ts", "");
+        assert_eq!(turns(f.app.path(), ID, None)[0].stats.unwrap().removed, 2);
+    }
+
+    #[test]
+    fn binary_has_no_diff() {
+        let f = Fixture::new();
+        fs::write(f.repo().join("old.bin"), b"\0avant").unwrap();
+        f.turn(1, || fs::write(f.repo().join("i.png"), b"\0x").unwrap());
+        let got = f.files(None);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].file.path == "i.png" && got[0].file.binary && got[0].file.diff.is_none());
+        // Binaire déjà là, commité tel quel : toujours inchangé.
+        f.commit();
+        assert_eq!(f.list(None), ["i.png:Added:+0-0"]);
+    }
+
+    #[test]
+    fn finished_turn_knows_files_committed_or_ignored_meanwhile() {
+        let f = Fixture::new();
+        f.write("note.txt", "a\n");
+        fs::write(f.repo().join("old.bin"), b"\0avant").unwrap();
+        // Ignoré pendant le tour, mais toujours là.
+        f.turn(1, || f.write(".gitignore", "note.txt\n"));
+        // Binaire déjà modifié, commité tel quel.
+        f.turn(2, || f.commit());
+        f.turn(3, || ());
+        assert_eq!(f.list(Some(1)), [".gitignore:Added:+1-0"]);
+        assert!(f.list(Some(2)).is_empty());
+        assert_eq!(f.list(None), [".gitignore:Added:+1-0"]);
+    }
+
+    #[test]
+    fn view_options() {
+        let f = Fixture::new();
+        f.turn(1, || {
+            f.write("a.ts", "un\n\n  deux\n");
+            f.write("b.ts", "un\n  deux\ntrois\n");
+        });
+        let got = files(f.app.path(), ID, None, None, true, &["b.ts".to_string()]).unwrap().files;
+        let (a, b) = (&got[0].file, &got[1].file);
+        assert!(a.ws_only && diff::has_hunks(a.diff.as_deref().unwrap()) && !diff::has_hunks(a.view.as_deref().unwrap()));
+        assert!(!b.ws_only);
+        assert_eq!(b.view.as_deref(), Some("--- a/b.ts\n+++ b/b.ts\n@@ -1,2 +1,3 @@\n un\n   deux\n+trois\n"));
+        assert_eq!(diff::count(b.diff.as_deref().unwrap()), (2, 1));
+    }
+
+    #[test]
+    fn conversation_moved_to_a_worktree() {
+        let f = Fixture::new();
+        f.turn(1, || f.write("a.ts", "un\n"));
+        let wt = f.repo().join(".claude").join("worktrees").join("w");
+        git(&f.repo(), &["worktree", "add", "-q", "-b", "w", wt.to_str().unwrap()]);
+        start(f.app.path(), ID, &wt, 2);
+        fs::write(wt.join("b.ts"), "un\n").unwrap();
+        fs::write(f.transcript(), edit_line(&wt.join("b.ts"), 0)).unwrap();
+        end(f.app.path(), ID);
+        assert_eq!(f.list(Some(2)), ["b.ts:Modified:+0-1"]);
+        let all = files(f.app.path(), ID, Some(&f.transcript()), None, false, &[]).unwrap();
+        assert_eq!(all.root.as_deref(), Some(wt.as_path()));
+        let main = f.repo().join("a.ts").to_string_lossy().replace('\\', "/");
+        assert_eq!(all.files.iter().map(|c| c.file.path.clone()).collect::<Vec<_>>(), [main, "b.ts".to_string()]);
+        // Revenue au dépôt principal, worktree supprimé.
+        f.turn(3, || ());
+        fs::remove_dir_all(&wt).unwrap();
+        let all = files(f.app.path(), ID, None, None, false, &[]).unwrap();
+        assert_eq!((all.files.len(), all.gone), (1, vec![wt]));
+        assert!(files(f.app.path(), ID, None, Some(2), false, &[]).unwrap_err().contains("changes.repoGone"));
+    }
+
+    #[test]
+    fn start_commit_gone() {
+        let f = Fixture::new();
+        f.turn(1, || f.write("a.ts", "un\n"));
+        f.commit();
+        // Historique réécrit, puis nettoyé.
+        git(&f.repo(), &["checkout", "-q", "--orphan", "neuf"]);
+        git(&f.repo(), &["commit", "-q", "-m", "neuf"]);
+        git(&f.repo(), &["branch", "-D", "main"]);
+        git(&f.repo(), &["reflog", "expire", "--expire=now", "--all"]);
+        git(&f.repo(), &["gc", "-q", "--prune=now"]);
+        for turn in [None, Some(1)] {
+            let err = files(f.app.path(), ID, None, turn, false, &[]).unwrap_err();
+            assert!(err.contains("changes.commitGone"), "{err}");
+        }
+        let info = &turns(f.app.path(), ID, None)[0];
+        assert!(info.stats.is_none() && info.error.as_deref().unwrap().contains("changes.commitGone"));
+    }
+
+    #[test]
+    fn repo_without_commit() {
+        let f = Fixture::new();
+        git(&f.repo(), &["checkout", "-q", "--orphan", "vide"]);
+        git(&f.repo(), &["rm", "-rqf", "."]);
+        f.write("avant.ts", "x\n");
+        f.turn(1, || {
+            f.write("a.ts", "un\n");
+            f.commit();
+        });
+        assert_eq!(f.list(Some(1)), ["a.ts:Added:+1-0"]);
+        assert_eq!(f.list(None), ["a.ts:Added:+1-0"]);
+    }
+
+    #[test]
+    fn turns_with_their_request() {
+        let f = Fixture::new();
+        fs::write(
+            f.transcript(),
+            [
+                user_line("Avant les photos", 1),
+                user_line("Corrige\nle menu", 9),
+                user_line("Et la barre", 12),
+                user_line("<command-name>/model</command-name>", 21),
+                user_line("<local-command-stdout>Set model</local-command-stdout>", 21),
+                user_line("<command-name>/pair-review</command-name><command-args>vite</command-args>", 22),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        f.turn(10_000, || {
+            f.write("a.ts", "un\ntrois\n");
+            f.write("b.ts", "un\n");
+        });
+        f.turn(20_000, || ());
+        // Ouvert par une tâche de fond.
+        f.turn(30_000, || ());
+        // Photo de début ratée.
+        fs::write(f.app.path().join("turns").join(ID).join("40000-start.json"), "").unwrap();
+        let got = turns(f.app.path(), ID, Some(&f.transcript()));
+        assert_eq!(got.iter().map(|t| t.id).collect::<Vec<_>>(), [10_000, 20_000, 30_000, 40_000]);
+        assert_eq!(got.iter().map(|t| t.prompt.as_deref()).collect::<Vec<_>>(), [Some("Corrige le menu"), Some("/pair-review vite"), None, None]);
+        assert_eq!((got[0].started_at, got[0].ended_at), (9_000, Some(20_000)));
+        assert_eq!(got[0].stats, Some(Stats { files: 2, added: 1, removed: 2 }));
+        assert_eq!(got[1].stats, Some(Stats { files: 0, added: 0, removed: 0 }));
+        assert!(got[3].error.as_deref().unwrap().contains("changes.noPhoto"));
+    }
+
+    #[test]
+    fn no_photo_no_changes() {
+        let f = Fixture::new();
+        let got = files(f.app.path(), ID, None, None, false, &[]).unwrap();
+        assert!(got.root.is_none() && got.files.is_empty());
+        assert!(files(f.app.path(), ID, None, Some(1), false, &[]).unwrap_err().contains("changes.noPhoto"));
+    }
+}

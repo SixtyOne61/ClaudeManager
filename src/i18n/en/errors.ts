@@ -98,6 +98,9 @@ export default {
   "error.vcs.noDiffTool": "No external diff tool matches {path} (project settings).",
   "error.vcs.diffToolFailed": "The diff tool exited with an error (code {code}):\n{detail}",
   "error.vcs.unrealDiffFailed": "The Unreal editor couldn't open the diff:\n{detail}",
+  "error.changes.noPhoto": "This turn has no snapshot: its changes are unknown.",
+  "error.changes.commitGone": "Commit {commit}, needed to compute these changes, no longer exists in the repository (history rewritten, then cleaned up). The diff can no longer be computed.",
+  "error.changes.repoGone": "The folder {path} no longer exists or is no longer a git repository.",
   "error.export.notFound": "Conversation file not found.",
   "error.export.writeFailed": "Could not write {path}: {detail}",
 } as const satisfies Record<string, string>;
