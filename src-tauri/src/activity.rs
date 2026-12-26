@@ -68,7 +68,8 @@ pub const HOOK_SUBCOMMAND: &str = "hook";
 pub const EVT_ACTIVITY: &str = "conversation-activity";
 /// Nom du fichier de réglages passé à `claude --settings`.
 const SETTINGS_FILE: &str = "hooks-settings.json";
-/// Délai maximal d'un hook, en secondes (il dure normalement quelques millisecondes).
+/// Délai maximal d'un hook, en secondes (il dure normalement quelques millisecondes, un peu plus
+/// au début et à la fin d'un tour, pour la photo).
 const HOOK_TIMEOUT_S: u32 = 10;
 
 /// État affiché d'une conversation.
@@ -429,8 +430,16 @@ pub fn on_transcript_changed(session_id: &str, transcript: &Path) {
     }
     let Some(tail) = read_tail(transcript, TRANSCRIPT_TAIL_BYTES) else { return };
     if let Some(next) = last_interrupt_ms(&tail).and_then(|at| after_interrupt(&prev, at)) {
-        let _ = write_activity(&dir, &next);
+        interrupt(&dir, &next);
     }
+}
+
+/// Écrit l'état d'un tour interrompu et photographie sa fin (aucun hook ne le fait), sans
+/// attendre git.
+fn interrupt(dir: &Path, next: &Activity) {
+    let _ = write_activity(dir, next);
+    let id = next.session_id.clone();
+    std::thread::spawn(move || crate::turn_photo::end(&AppPaths::detect().app_dir, &id));
 }
 
 /// Interruption lue à l'écran par l'interface (rien dans le `.jsonl`) ; `at` : moment de
@@ -439,7 +448,7 @@ pub fn on_transcript_changed(session_id: &str, transcript: &Path) {
 pub fn activity_interrupted(session_id: String, at: u64) {
     let dir = state_dir(&AppPaths::detect().app_dir);
     if let Some(next) = read_activity(&dir, &session_id).and_then(|prev| after_interrupt(&prev, at)) {
-        let _ = write_activity(&dir, &next);
+        interrupt(&dir, &next);
     }
 }
 
@@ -469,7 +478,7 @@ pub fn run_hook() {
         let prev = read_activity(&dir, &a.session_id);
         let a = next_activity(&input, prev.as_ref(), a);
         let _ = write_activity(&dir, &a);
-        // Vérifications de fin de tour : photo du début de tour, consigne à la création. Seule
+        // Photos de tour, et consigne des vérifications à la création. Seule
         // sortie du hook : Claude Code l'ajoute au contexte de la conversation.
         if let Some(out) = crate::checks::turn::on_hook(&input, prev.as_ref(), &a) {
             println!("{out}");

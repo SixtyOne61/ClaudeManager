@@ -47,6 +47,7 @@ mod skills;
 mod subagents;
 mod suggestions;
 mod system_notify;
+mod turn_photo;
 mod ui_error;
 mod usage;
 mod vcs;
@@ -146,7 +147,7 @@ fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) ->
         let mut keep: HashSet<&str> = listed.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
         keep.extend(open.iter().map(String::as_str));
         keep.extend(cfg.archives.iter().map(|a| a.session_id.as_str()));
-        purge_forgotten_conversations(&app, &state.paths.app_dir, &keep);
+        purge_forgotten_conversations(&app, &state.paths.app_dir, &keep, &cfg.archives);
     }
 
     let found: HashSet<String> = projects.iter().map(|p| p.key.clone()).collect();
@@ -179,9 +180,10 @@ fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) ->
 static LAST_PURGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Oublie les conversations qui n'existent plus (ni sur le disque, ni ouvertes, ni archivées) :
-/// leurs fichiers d'état, de contexte, de changelist et de début de tour (inchangés depuis un jour) et leurs
-/// entrées en mémoire. Au plus une fois par heure.
-fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet<&str>) {
+/// leurs fichiers d'état, de contexte, de changelist, de début de tour et leurs photos de tour
+/// (inchangés depuis un jour) et leurs entrées en mémoire. Les conversations archivées n'ont plus
+/// de photos : celles restées après un échec sont supprimées ici. Au plus une fois par heure.
+fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet<&str>, archives: &[ArchiveEntry]) {
     use std::sync::atomic::Ordering;
     let now = fsutil::now_ms();
     let last = LAST_PURGE.load(Ordering::Relaxed);
@@ -191,6 +193,10 @@ fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet
     let kept = |id: &str| keep.contains(id);
     for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir), checks::turn::dir(app_dir)] {
         fsutil::remove_stale_session_files(&dir, kept, fsutil::DAY_MS);
+    }
+    turn_photo::purge(app_dir, kept, fsutil::DAY_MS);
+    for a in archives {
+        turn_photo::remove(app_dir, &a.session_id);
     }
     vcs::ticket::purge(app_dir);
     app.state::<context::ContextStore>().retain(kept, now.saturating_sub(fsutil::DAY_MS));
@@ -579,6 +585,7 @@ fn archive_one(state: &AppState, project_key: &str, session_id: &str, force: boo
         ..Default::default()
     };
     let entry = actions::archive(&files, &state.paths.archive_dir, entry)?;
+    turn_photo::remove(&state.paths.app_dir, &session_id);
     state.scanner.forget(&files.file);
 
     let mut cfg = state.config.lock().unwrap();
@@ -689,6 +696,7 @@ fn trash_session(state: State<AppState>, project_key: String, session_id: String
     let mut paths = vec![files.file.clone()];
     paths.extend(files.dir.clone());
     actions::to_trash(&paths)?;
+    turn_photo::remove(&state.paths.app_dir, &session_id);
     state.scanner.forget(&files.file);
     Ok(())
 }

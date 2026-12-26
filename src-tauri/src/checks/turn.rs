@@ -1,32 +1,26 @@
-//! Côté hook (processus lancé par Claude Code, voir activity.rs) : photo du début de chaque tour
-//! et consigne donnée à la création d'une conversation. Et la lecture, en fin de tour, des
-//! fichiers que l'agent a modifiés depuis.
+//! Côté hook (processus lancé par Claude Code, voir activity.rs) : photos du début et de la fin
+//! de chaque tour (turn_photo.rs) et consigne donnée à la création d'une conversation. Et la
+//! lecture, en fin de tour, des fichiers que l'agent a modifiés depuis son début.
 //!
 //! `%APPDATA%\claude-manager\checks\<conversation>.json` ([`TurnStart`]) n'est écrit que si les
-//! vérifications sont actives dans le projet, ou sans photo si elles restent à proposer. Un tour commence au premier évènement de l'agent
-//! après une fin de tour ([`crate::activity::turn_over`]) : un message tapé pendant que l'agent
-//! travaille ne remet pas la photo à zéro.
+//! vérifications sont actives dans le projet, ou restent à proposer (elles ne lisent alors pas la
+//! photo). Un tour commence au premier évènement de l'agent après une fin de tour
+//! ([`crate::activity::turn_over`]) : un message tapé pendant que l'agent travaille n'en ouvre pas.
 
 use super::{consigne, ProjectChecks};
 use crate::activity::{turn_over, Activity, State};
 use crate::config::{AppPaths, Config};
+use crate::turn_photo::{self, look, Photo};
 use crate::vcs;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-/// Date et taille d'un fichier (`None` : absent).
-type Stamp = Option<(u64, u64)>;
-
-/// État de l'arbre de travail git au début du tour.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
-    repo: PathBuf,
-    head: Option<String>,
-    /// Fichiers déjà modifiés ou non suivis, relatifs à la racine du dépôt.
-    files: BTreeMap<String, Stamp>,
-}
+/// Temps laissé aux photos : au-delà, le hook se termine sans elles, avant que Claude Code ne
+/// l'arrête (`HOOK_TIMEOUT_S`, activity.rs).
+const PHOTO_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -36,8 +30,11 @@ pub struct TurnStart {
     /// Dossier de la conversation (son worktree s'il y en a un).
     pub root: String,
     pub transcript: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snapshot: Option<Snapshot>,
+    /// Les vérifications lisent la photo du début du tour.
+    pub uses_photo: bool,
+    /// Photo du début du tour, lue par [`load`] si `uses_photo`.
+    #[serde(skip)]
+    pub snapshot: Option<Photo>,
     /// Conversation lancée par la file du Chantier, ou reviewer : jamais de vérification. Retenu
     /// même quand la file est vidée ou la review close.
     pub excluded: bool,
@@ -53,6 +50,15 @@ fn file(app_dir: &Path, session_id: &str) -> Option<PathBuf> {
 }
 
 pub fn load(app_dir: &Path, session_id: &str) -> Option<TurnStart> {
+    let mut turn = read(app_dir, session_id)?;
+    if turn.uses_photo {
+        turn.snapshot = turn_photo::at_start(app_dir, session_id, turn.started_at);
+    }
+    Some(turn)
+}
+
+/// Comme [`load`], sans la photo.
+fn read(app_dir: &Path, session_id: &str) -> Option<TurnStart> {
     serde_json::from_str(&std::fs::read_to_string(file(app_dir, session_id)?).ok()?).ok()
 }
 
@@ -64,19 +70,25 @@ fn save(app_dir: &Path, session_id: &str, t: &TurnStart) {
 
 /// Conversation lancée par la file du Chantier (`queues.json`), ou reviewer d'une review.
 pub fn is_excluded(app_dir: &Path, session_id: &str) -> bool {
-    load(app_dir, session_id).is_some_and(|t| t.excluded)
-        || in_queues(&crate::chantier_queue::load(app_dir), session_id)
+    read(app_dir, session_id).is_some_and(|t| t.excluded)
+        || in_queues(&crate::chantier_queue::load(app_dir), |it| it["sessionId"] == session_id)
+        || is_reviewer(app_dir, session_id)
+}
+
+/// Reviewer d'une review ou d'un ticket de la file, tant que celle-ci le retient.
+pub fn is_reviewer(app_dir: &Path, session_id: &str) -> bool {
+    in_queues(&crate::chantier_queue::load(app_dir), |it| it["review"]["reviewerId"] == session_id)
         || crate::review::state::list(app_dir).iter().any(|r| r.reviewer_id == session_id)
 }
 
-fn in_queues(queues: &Value, session_id: &str) -> bool {
+fn in_queues(queues: &Value, found: impl Fn(&Value) -> bool) -> bool {
     queues
         .as_object()
         .into_iter()
         .flat_map(|q| q.values())
         .filter_map(|q| q["items"].as_array())
         .flatten()
-        .any(|it| it["sessionId"] == session_id || it["review"]["reviewerId"] == session_id)
+        .any(found)
 }
 
 /// Hand off : la suite d'une conversation exclue l'est aussi.
@@ -107,6 +119,11 @@ struct HookInput {
 /// que le hook doit écrire sur sa sortie.
 pub fn on_hook(input: &str, prev: Option<&Activity>, next: &Activity) -> Option<String> {
     let created = next.event == "SessionStart";
+    if closes_turn(prev, next) {
+        let id = next.session_id.clone();
+        within(PHOTO_TIMEOUT, move || turn_photo::end(&AppPaths::detect().app_dir, &id));
+        return None;
+    }
     if !created && !opens_turn(prev, next) {
         return None;
     }
@@ -117,12 +134,29 @@ pub fn on_hook(input: &str, prev: Option<&Activity>, next: &Activity) -> Option<
     if created {
         return (h.source.as_deref() == Some("startup")).then(|| session_context(&paths.app_dir, &cfg, &next.session_id, &root)).flatten();
     }
-    start_turn(&paths.app_dir, &cfg, &next.session_id, &root, h.transcript_path, turn_start_at(prev, next));
+    let (id, at) = (next.session_id.clone(), turn_start_at(prev, next));
+    within(PHOTO_TIMEOUT, move || start_turn(&paths.app_dir, &cfg, &id, &root, h.transcript_path, at));
     None
+}
+
+/// Attend la fin de `work`, au plus `timeout` : le hook se termine ensuite, et `work` avec lui.
+fn within(timeout: Duration, work: impl FnOnce() + Send + 'static) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        work();
+        let _ = tx.send(());
+    });
+    let _ = rx.recv_timeout(timeout);
 }
 
 fn opens_turn(prev: Option<&Activity>, next: &Activity) -> bool {
     next.state == State::Running && prev.is_none_or(turn_over)
+}
+
+/// Fin de tour vue par un hook : `Stop`, erreur d'API, conversation quittée en plein travail…
+/// Pas `SessionStart` : une reprise ne dit rien de l'état des fichiers à la fin du tour.
+fn closes_turn(prev: Option<&Activity>, next: &Activity) -> bool {
+    next.event != "SessionStart" && turn_over(next) && prev.is_some_and(|p| !turn_over(p))
 }
 
 /// Début du tour ouvert par `next` : la fin du précédent. L'heure du hook ne convient pas : un
@@ -148,52 +182,42 @@ fn session_context(app_dir: &Path, cfg: &Config, session_id: &str, root: &str) -
 }
 
 fn start_turn(app_dir: &Path, cfg: &Config, session_id: &str, root: &str, transcript: Option<PathBuf>, at: u64) {
+    // Avant la photo : si git est trop lent, il reste aux vérifications les fichiers du `.jsonl`.
+    note_turn(app_dir, cfg, session_id, root, transcript, at);
+    let forced = vcs::project_pref(cfg, root, |p| p.vcs);
+    if !matches!(forced, Some(vcs::Kind::P4 | vcs::Kind::None)) {
+        turn_photo::start(app_dir, session_id, Path::new(root), at);
+    }
+}
+
+/// Début de tour, pour les vérifications.
+fn note_turn(app_dir: &Path, cfg: &Config, session_id: &str, root: &str, transcript: Option<PathBuf>, at: u64) {
     let active = ProjectChecks::of(cfg, root).is_some();
     if !active && !ProjectChecks::undecided(cfg, root) {
         // Réglage coupé depuis : la photo d'un ancien tour ne doit plus servir.
-        if load(app_dir, session_id).is_some_and(|t| !t.excluded) {
+        if read(app_dir, session_id).is_some_and(|t| !t.excluded) {
             let _ = file(app_dir, session_id).map(std::fs::remove_file);
         }
         return;
     }
-    let mut turn = TurnStart { started_at: at, root: root.to_string(), transcript, snapshot: None, excluded: is_excluded(app_dir, session_id) };
-    // Écrit avant la photo : si git est trop lent et que Claude Code arrête le hook, il reste les
-    // fichiers du `.jsonl`.
+    let excluded = is_excluded(app_dir, session_id);
+    // Liste à proposer (`active` faux) : seuls les fichiers du `.jsonl` comptent.
+    let turn = TurnStart { started_at: at, root: root.to_string(), transcript, uses_photo: active && !excluded, snapshot: None, excluded };
     save(app_dir, session_id, &turn);
-    if !active {
-        // Liste à proposer : les fichiers du `.jsonl` suffisent, sans lancer git à chaque tour.
-        return;
-    }
-    let forced = vcs::project_pref(cfg, root, |p| p.vcs);
-    if !turn.excluded && !matches!(forced, Some(vcs::Kind::P4 | vcs::Kind::None)) {
-        turn.snapshot = snapshot(Path::new(root));
-        if turn.snapshot.is_some() {
-            save(app_dir, session_id, &turn);
-        }
-    }
-}
-
-fn stamp(repo: &Path, rel: &str) -> Stamp {
-    crate::sessions::file_stamp(&repo.join(rel))
-}
-
-fn snapshot(root: &Path) -> Option<Snapshot> {
-    let repo = vcs::git::detect(root)?.root;
-    let files = vcs::git::dirty_paths(&repo).ok()?.into_iter().map(|p| (p.clone(), stamp(&repo, &p))).collect();
-    Some(Snapshot { head: vcs::git::head_commit(&repo), files, repo })
 }
 
 /// Fichiers dont le contenu a changé depuis la photo (chemins complets), y compris commités ou
 /// remis en état pendant le tour.
-fn changed_since(before: &Snapshot) -> Vec<PathBuf> {
-    let Some(now) = snapshot(&before.repo) else { return Vec::new() };
+fn changed_since(before: &Photo) -> Vec<PathBuf> {
+    let Some(now) = look(&before.repo) else { return Vec::new() };
     let mut paths: BTreeSet<String> = before.files.keys().chain(now.files.keys()).cloned().collect();
     if let (Some(a), Some(b)) = (&before.head, &now.head) {
         if a != b {
             paths.extend(vcs::git::paths_between(&before.repo, a, b).unwrap_or_default());
         }
     }
-    paths.into_iter().filter(|p| before.files.get(p).is_none_or(|s| *s != stamp(&before.repo, p))).map(|p| before.repo.join(p)).collect()
+    let changed = |p: &String| before.files.get(p).is_none_or(|e| e.stamp != crate::sessions::file_stamp(&before.repo.join(p)));
+    paths.into_iter().filter(changed).map(|p| before.repo.join(p)).collect()
 }
 
 /// Fichiers modifiés par les outils d'édition depuis `since`, sous-agents compris (leurs fils
@@ -263,6 +287,57 @@ mod tests {
         assert_eq!(turn_starts(&[("Stop", ""), ("PreToolUse", edit), ("PostToolUse", edit)]), [10]);
     }
 
+    /// Évènements qui ferment un tour, parmi `steps`.
+    fn turn_ends(steps: &[(&str, &str)]) -> Vec<String> {
+        let (mut prev, mut ends) = (None::<Activity>, Vec::new());
+        for (event, extra) in steps {
+            let input = format!(r#"{{"session_id":"{ID}","cwd":"/p","hook_event_name":"{event}"{extra}}}"#);
+            let Some(a) = crate::activity::activity_from_hook(&input, 1) else { continue };
+            let next = crate::activity::next_activity(&input, prev.as_ref(), a);
+            if closes_turn(prev.as_ref(), &next) {
+                ends.push(event.to_string());
+            }
+            prev = Some(next);
+        }
+        ends
+    }
+
+    #[test]
+    fn every_kind_of_turn_end_is_seen_once() {
+        let ask = r#","tool_name":"Bash""#;
+        let idle = r#","notification_type":"idle_prompt""#;
+        assert_eq!(turn_ends(&[("SessionStart", ""), ("UserPromptSubmit", ""), ("PermissionRequest", ask), ("PostToolUse", ask), ("Stop", ""), ("Notification", idle), ("SessionEnd", "")]), ["Stop"]);
+        assert_eq!(turn_ends(&[("UserPromptSubmit", ""), ("StopFailure", ""), ("UserPromptSubmit", ""), ("SessionEnd", "")]), ["StopFailure", "SessionEnd"]);
+        assert_eq!(turn_ends(&[("UserPromptSubmit", ""), ("SessionStart", r#","source":"compact""#), ("SessionStart", r#","source":"resume""#)]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn slow_work_does_not_hold_the_hook() {
+        let start = std::time::Instant::now();
+        within(Duration::from_millis(20), || std::thread::sleep(Duration::from_secs(5)));
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn photo_taken_whatever_the_checks() {
+        let tmp = repo();
+        let app = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_string_lossy().to_string();
+        start_turn(app.path(), &config(tmp.path(), false), ID, &root, None, 1);
+        // Conversation de la file du Chantier : une photo, que les vérifications ne lisent pas.
+        crate::chantier_queue::save(app.path(), &json!({"p": {"items": [{"sessionId": ID, "review": {"reviewerId": ID2}}]}})).unwrap();
+        start_turn(app.path(), &config(tmp.path(), true), ID, &root, None, 2);
+        assert_eq!(turn_photo::turns(app.path(), ID).iter().filter(|t| t.start.is_some()).count(), 2);
+        assert!(load(app.path(), ID).is_some_and(|t| t.excluded && t.snapshot.is_none()));
+        start_turn(app.path(), &config(tmp.path(), true), ID2, &root, None, 3);
+        assert!(turn_photo::turns(app.path(), ID2).is_empty());
+        // Projet réglé sur Perforce : pas de photo.
+        let mut cfg = config(tmp.path(), true);
+        cfg.projects.values_mut().for_each(|p| p.vcs = Some(vcs::Kind::P4));
+        start_turn(app.path(), &cfg, ID, &root, None, 4);
+        assert_eq!(turn_photo::turns(app.path(), ID).len(), 2);
+    }
+
     const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
     const ID2: &str = "223e4567-e89b-12d3-a456-426614174000";
 
@@ -302,7 +377,7 @@ mod tests {
         fs::write(d.join("a.ts"), "avant le tour\n").unwrap();
         fs::write(d.join("b.ts"), "avant\n").unwrap();
         fs::write(d.join("new-before.ts"), "x\n").unwrap();
-        let turn = TurnStart { started_at: 1, root: d.to_string_lossy().into(), snapshot: snapshot(d), ..Default::default() };
+        let turn = TurnStart { started_at: 1, root: d.to_string_lossy().into(), snapshot: look(d), ..Default::default() };
         assert_eq!(turn.changed_files(), Vec::<String>::new());
         // Pendant le tour, par le shell : modification, suppression, création, commit de tout.
         fs::write(d.join("b.ts"), "pendant le tour\n").unwrap();

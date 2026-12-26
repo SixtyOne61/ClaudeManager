@@ -40,6 +40,8 @@ tauri-plugin-single-instance = "2"
 ignore = "0.4"
 # Diff du travail d'un seul ticket en Perforce (vcs/ticket.rs) : p4 ne compare qu'au dépôt.
 similar = "2"
+# Contenus des photos de tour, gardés une seule fois (turn_photo.rs).
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 # Notifications système avec retour du clic (system_notify.rs).
