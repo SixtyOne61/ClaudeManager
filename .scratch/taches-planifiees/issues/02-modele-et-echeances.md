@@ -1,6 +1,6 @@
 # Modèle, échéances et transitions
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Spec : [../spec.md](../spec.md), « Échéances »
@@ -19,3 +19,11 @@ Un module pur, sans interface ni disque, dans `src/modules/scheduledTasks/`.
 ## Vérifications
 
 - Tests : les trois fréquences, le 31 en avril, février, changements d'heure d'été et d'hiver, plusieurs échéances manquées, chaque transition, chaque règle de validité.
+
+## Comments
+
+- Fait dans `src/modules/scheduledTasks/` : `task.ts` (tâche, validité), `schedule.ts` (échéances), `runs.ts` (exécutions, comptes rendus, transitions). Tests : `src/__tests__/scheduledTasks.test.ts`.
+- Plusieurs échéances manquées : l'heure prévue retenue est la plus récente.
+- Changement d'heure : 2 h 30 devient 3 h 30 le jour du passage à l'heure d'été ; le jour du passage à l'heure d'hiver, seule la première 2 h 30 compte.
+- App fermée : seule l'exécution démarrée devient *Échouée*. Celles qui étaient *En attente* n'ont rien lancé et le restent (`afterRestart`).
+- Ordre d'enregistrement à respecter par les tickets 04 et 06 : `takeDue` puis `start` sont enregistrés avant le lancement de la conversation.

@@ -1,0 +1,153 @@
+// Exécutions des tâches planifiées et leurs comptes rendus (spec, « Déroulement d'une
+// exécution » et « Le compte rendu ») : transitions pures, sans React ni appel à l'app.
+//
+// - newRuns(task, scheduledFor, now, newId)   exécutions à ajouter : une par projet, ou une seule (global)
+// - isTaskActive(runs, taskId)                la tâche tourne ou attend déjà
+// - nextRun(runs)                             prochaine exécution à démarrer, null si une autre est engagée
+// - reduceRuns(runs, id, event)               transitions
+// - afterRestart(runs, now)                   l'app a redémarré
+//
+// `runs` va de la plus ancienne à la plus récente. Une seule exécution est engagée à la fois,
+// toutes tâches confondues : celle qui attend une réponse ou la limite retient les suivantes.
+
+import type { ScheduledTask, TaskAction } from "./task";
+
+type FailReason =
+  | { code: "folderMissing" }
+  | { code: "launchFailed"; error: string }
+  | { code: "commitFailed"; error: string }
+  /** Le tour de Claude a fini sur une erreur. */
+  | { code: "turnError" }
+  /** Conversation fermée pendant l'exécution. */
+  | { code: "closed" }
+  /** Arrêtée par l'utilisateur. */
+  | { code: "stopped" }
+  /** App fermée pendant l'exécution. */
+  | { code: "appClosed" };
+
+/** La branche de l'exécution précédente n'est pas encore traitée. */
+type SkipReason = { code: "branchPending"; branch: string };
+
+type RunStatus =
+  | { kind: "waiting" }
+  | { kind: "running" }
+  /** *Attend ta réponse* : permission, question, ou écran non reconnu. */
+  | { kind: "waitingUser" }
+  /** `until` : heure de reprise (ms) ; `known` : remise à zéro connue (sinon nouvel essai). */
+  | { kind: "waitingLimit"; until: number; known: boolean }
+  | { kind: "done" }
+  | { kind: "failed"; reason: FailReason }
+  | { kind: "skipped"; reason: SkipReason };
+
+/** Fichiers changés alors que l'action ne devait pas y toucher (état git avant / après). */
+type ReportWarning = { code: "filesChanged"; project: string; files: string[] };
+
+interface Report {
+  /** Dernier message de Claude, tel quel. */
+  text: string;
+  /** *Modifier le code* : branche du worktree, et hash du commit (null : rien à commiter). */
+  branch?: string;
+  commit?: string | null;
+  warnings: ReportWarning[];
+}
+
+export interface Run {
+  id: string;
+  taskId: string;
+  /** Nom et action au moment de l'exécution : la tâche peut changer ou être supprimée ensuite. */
+  taskName: string;
+  action: TaskAction;
+  /** Un seul projet, ou tous ceux de la tâche si `global`. */
+  projects: string[];
+  global: boolean;
+  /** Heure prévue (ms) ; null : « Lancer maintenant ». */
+  scheduledFor: number | null;
+  createdAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  /** Conversation de l'exécution, dès sa création. */
+  sessionId?: string;
+  status: RunStatus;
+  /** Présent quand l'exécution est *Terminée*. */
+  report?: Report;
+}
+
+type RunEvent =
+  /** À enregistrer **avant** de lancer la conversation, pour ne jamais lancer deux fois. */
+  | { type: "start"; now: number }
+  | { type: "launched"; sessionId: string }
+  | { type: "needsUser" }
+  /** La conversation travaille de nouveau. */
+  | { type: "working" }
+  /** Limite atteinte, ou encore atteinte au moment de reprendre. */
+  | { type: "rateLimited"; until: number; known: boolean }
+  | { type: "finish"; report: Report; now: number }
+  | { type: "fail"; reason: FailReason; now: number }
+  | { type: "skip"; reason: SkipReason; now: number };
+
+export function newRuns(task: ScheduledTask, scheduledFor: number | null, now: number, newId: () => string): Run[] {
+  const global = task.reportScope === "global";
+  const groups = global ? (task.projects.length > 0 ? [task.projects] : []) : task.projects.map((p) => [p]);
+  return groups.map((projects) => ({
+    id: newId(),
+    taskId: task.id,
+    taskName: task.name,
+    action: task.action,
+    projects: [...projects],
+    global,
+    scheduledFor,
+    createdAt: now,
+    status: { kind: "waiting" },
+  }));
+}
+
+/** Démarrée et pas finie : elle retient toutes les autres. */
+const isEngaged = (r: Run) => r.status.kind === "running" || r.status.kind === "waitingUser" || r.status.kind === "waitingLimit";
+
+export const isTaskActive = (runs: Run[], taskId: string) => runs.some((r) => r.taskId === taskId && (r.status.kind === "waiting" || isEngaged(r)));
+
+export function nextRun(runs: Run[]): Run | null {
+  if (runs.some(isEngaged)) return null;
+  return runs.find((r) => r.status.kind === "waiting") ?? null;
+}
+
+/** Même objet si l'événement ne s'applique pas à l'état de l'exécution. */
+function reduce(r: Run, ev: RunEvent): Run {
+  const waiting = r.status.kind === "waiting";
+  const engaged = isEngaged(r);
+  switch (ev.type) {
+    case "start":
+      return waiting ? { ...r, status: { kind: "running" }, startedAt: ev.now } : r;
+    case "launched":
+      return engaged ? { ...r, sessionId: ev.sessionId } : r;
+    case "needsUser":
+      return engaged && r.status.kind !== "waitingUser" ? { ...r, status: { kind: "waitingUser" } } : r;
+    case "working":
+      return engaged && r.status.kind !== "running" ? { ...r, status: { kind: "running" } } : r;
+    case "rateLimited":
+      return engaged ? { ...r, status: { kind: "waitingLimit", until: ev.until, known: ev.known } } : r;
+    case "finish":
+      // Aussi depuis une attente : le retour au travail peut passer inaperçu avant la fin du tour.
+      return engaged ? { ...r, status: { kind: "done" }, report: ev.report, endedAt: ev.now } : r;
+    case "fail":
+      return waiting || engaged ? { ...r, status: { kind: "failed", reason: ev.reason }, endedAt: ev.now } : r;
+    case "skip":
+      return waiting ? { ...r, status: { kind: "skipped", reason: ev.reason }, endedAt: ev.now } : r;
+  }
+}
+
+/** Même tableau si rien ne change. `start` est refusé tant qu'une autre exécution est engagée. */
+export function reduceRuns(runs: Run[], id: string, ev: RunEvent): Run[] {
+  const run = runs.find((r) => r.id === id);
+  if (!run || (ev.type === "start" && runs.some(isEngaged))) return runs;
+  const next = reduce(run, ev);
+  return next === run ? runs : runs.map((r) => (r === run ? next : r));
+}
+
+/**
+ * L'exécution engagée à la fermeture de l'app est *Échouée* et ne repart pas seule. Celles qui
+ * attendaient leur tour n'ont rien lancé : elles attendent toujours.
+ */
+export function afterRestart(runs: Run[], now: number): Run[] {
+  return runs.reduce((all, r) => (isEngaged(r) ? reduceRuns(all, r.id, { type: "fail", reason: { code: "appClosed" }, now }) : all), runs);
+}
