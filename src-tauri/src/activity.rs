@@ -41,7 +41,8 @@
 //!   conversation (ADR 0008).
 //! - Un travail lancé en arrière-plan pendant le tour (commande ou sous-agent en fond,
 //!   `Monitor`, `ScheduleWakeup`, `CronCreate`) marque l'état ([`Activity::background`]) :
-//!   l'agent « à toi » attend en fait ce travail, l'onglet n'est pas mis en veille.
+//!   l'agent « à toi » attend en fait ce travail, l'onglet n'est pas mis en veille. À la fin de
+//!   chaque tour, `Stop` donne la liste de ce qui tourne encore : c'est elle qui fait foi.
 //! - Claude Code ne lance pas `Stop` quand l'utilisateur interrompt le tour (Échap, bouton
 //!   Arrêter) : l'état resterait « en cours ». L'app relit donc la fin du `.jsonl` à chaque
 //!   changement ([`on_transcript_changed`]) : une ligne `[Request interrupted…]` plus récente
@@ -114,12 +115,15 @@ pub struct Activity {
     /// conversation (ADR 0008). Absente des fichiers d'avant les cartes de permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<PermissionRequest>,
-    /// L'agent a lancé du travail en arrière-plan pendant ce tour (ou le dernier tour fini) :
-    /// commande ou sous-agent en fond, `Monitor`, `ScheduleWakeup`, `CronCreate`. À la fin
-    /// du tour, il attend ce travail et non le prochain message : l'onglet n'est pas mis en
+    /// Du travail lancé par l'agent tourne en arrière-plan : commande ou sous-agent en fond,
+    /// `Monitor`, `ScheduleWakeup`, `CronCreate`. À la fin du tour, il attend ce travail et non le prochain message : l'onglet n'est pas mis en
     /// veille (src/sleep.ts). Voir [`carry_background`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+    /// [`Activity::background`] vient de la liste donnée par `Stop`, pas d'un appel d'outil vu
+    /// passer : la marque reste alors d'un tour à l'autre, jusqu'au `Stop` suivant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_listed: bool,
 }
 
 /// Résumé d'une demande de permission, lu dans l'entrée du hook `PermissionRequest`.
@@ -204,21 +208,47 @@ pub fn turn_over(a: &Activity) -> bool {
     a.state != State::Running && matches!(a.kind, Kind::Turn | Kind::Error | Kind::Start | Kind::End)
 }
 
-/// Reporte [`Activity::background`] d'un hook au suivant. Un tour commence au premier
-/// évènement de l'agent qui suit une fin de tour (`Stop`, `StopFailure`, lancement) : la
-/// marque repart alors de zéro, et seul un nouveau lancement en arrière-plan la remet. Les
-/// notifications (`idle_prompt`…) ne sont pas l'agent : elles gardent la marque telle quelle.
+/// Travail encore en cours ou programmé d'après l'entrée du hook `Stop` (`background_tasks`,
+/// `session_crons`). `None` si Claude Code ne donne pas ces listes (ancienne version).
+fn listed_background(h: &HookInput) -> Option<bool> {
+    let lists = [&h.background_tasks, &h.session_crons];
+    let mut known = lists.iter().filter_map(|l| l.as_ref()?.as_array()).peekable();
+    known.peek()?;
+    Some(known.any(|l| !l.is_empty()))
+}
+
+/// État après un `Stop` : ses listes, quand il les donne, remplacent la marque déduite des
+/// appels d'outils. Un travail lancé plusieurs tours plus tôt reste ainsi signalé.
+fn apply_listed_background(input: &str, mut next: Activity) -> Activity {
+    if next.event != "Stop" {
+        return next;
+    }
+    if let Some(running) = serde_json::from_str(input).ok().and_then(|h| listed_background(&h)) {
+        next.background = running;
+        next.background_listed = running;
+    }
+    next
+}
+
+/// Reporte [`Activity::background`] d'un hook au suivant. Une marque donnée par `Stop`
+/// ([`Activity::background_listed`]) reste jusqu'au `Stop` suivant, qui la confirme ou l'enlève
+/// ([`apply_listed_background`]) : elle survit donc à un tour interrompu ou en erreur.
 ///
-/// Limite connue : si l'utilisateur écrit pendant l'attente et que le tour qui suit ne
-/// relance rien en arrière-plan, la marque tombe alors que l'ancien travail tourne encore.
+/// Sinon (ancienne version de Claude Code, ou travail lancé pendant ce tour), un tour commence
+/// au premier évènement de l'agent qui suit une fin de tour (`Stop`, `StopFailure`, lancement) :
+/// la marque repart alors de zéro, et seul un nouveau lancement en arrière-plan la remet. Les
+/// notifications (`idle_prompt`…) ne sont pas l'agent : elles gardent la marque telle quelle.
 pub fn carry_background(prev: Option<&Activity>, mut next: Activity) -> Activity {
-    let prev = prev.filter(|p| p.session_id == next.session_id);
+    let prev = prev.filter(|p| p.session_id == next.session_id && p.background);
     let carried = match next.event.as_str() {
-        "SessionStart" | "SessionEnd" => false,
-        "Notification" => prev.is_some_and(|p| p.background),
-        _ => prev.is_some_and(|p| p.background && !turn_over(p)),
+        "SessionStart" | "SessionEnd" => None,
+        "Notification" => prev,
+        _ => prev.filter(|p| p.background_listed || !turn_over(p)),
     };
-    next.background |= carried;
+    if let Some(p) = carried {
+        next.background = true;
+        next.background_listed = p.background_listed;
+    }
     next
 }
 
@@ -241,6 +271,8 @@ struct HookInput {
     tool_use_id: Option<String>,
     error: Option<String>,
     reason: Option<String>,
+    background_tasks: Option<Value>,
+    session_crons: Option<Value>,
 }
 
 /// Traduit l'entrée JSON d'un hook en état. `None` : évènement sans effet sur l'état
@@ -277,7 +309,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
         "SessionEnd" => (State::Ended, Kind::End, h.reason),
         _ => return None,
     };
-    Some(Activity { session_id, state, kind, event, detail, at, request, background })
+    Some(Activity { session_id, state, kind, event, detail, at, request, background, background_listed: false })
 }
 
 /// Types de notification suivis (filtre des hooks `Notification`, pour ne pas lancer
@@ -382,7 +414,7 @@ pub fn after_interrupt(prev: &Activity, interrupted: u64) -> Option<Activity> {
     if !stale || interrupted < prev.at {
         return None;
     }
-    let next = Activity { session_id: prev.session_id.clone(), state: State::Waiting, kind: Kind::Turn, event: "Interrupt".into(), detail: None, at: interrupted, request: None, background: false };
+    let next = Activity { session_id: prev.session_id.clone(), state: State::Waiting, kind: Kind::Turn, event: "Interrupt".into(), detail: None, at: interrupted, request: None, background: false, background_listed: false };
     Some(carry_background(Some(prev), next))
 }
 
@@ -458,7 +490,7 @@ pub fn next_activity(input: &str, prev: Option<&Activity>, a: Activity) -> Activ
             return Activity { at: a.at, ..p.clone() };
         }
     }
-    carry_background(prev, carry_request(prev, a))
+    apply_listed_background(input, carry_background(prev, carry_request(prev, a)))
 }
 
 /// Prépare un lancement de `claude` dans le terminal intégré : écrit le fichier de
@@ -483,7 +515,7 @@ pub fn settings_args() -> Vec<String> {
 /// (question de confiance du dossier, ou attente du premier message), qui remplace un
 /// éventuel état périmé d'un lancement précédent. Le hook `SessionStart` suivra.
 pub fn on_launched(session_id: &str) {
-    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None, background: false };
+    let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None, background: false, background_listed: false };
     let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
 }
 
@@ -617,7 +649,8 @@ mod tests {
         steps
             .iter()
             .map(|(event, extra)| {
-                let next = carry_background(prev.as_ref(), hook(event, extra).unwrap());
+                let input = format!(r#"{{"session_id":"{ID}","hook_event_name":"{event}"{extra}}}"#);
+                let next = next_activity(&input, prev.as_ref(), activity_from_hook(&input, 42).unwrap());
                 let b = next.background;
                 prev = Some(next);
                 b
@@ -670,6 +703,38 @@ mod tests {
         assert_eq!(marks, vec![true, true, true, true, true]);
         // Relance de la conversation : le travail de l'ancien processus est perdu.
         assert_eq!(background_marks(&[("PostToolUse", bg), ("Stop", ""), ("SessionStart", "")]), vec![true, true, false]);
+    }
+
+    #[test]
+    fn stop_lists_running_background_work() {
+        let bg = r#","tool_name":"Bash","tool_input":{"command":"gh run watch","run_in_background":true}"#;
+        let read = r#","tool_name":"Read","tool_input":{"file_path":"x"}"#;
+        let running = r#","background_tasks":[{"id":"b1","type":"shell","status":"running","description":"x","command":"gh run watch"}],"session_crons":[]"#;
+        let cron = r#","background_tasks":[],"session_crons":[{"id":"c1","schedule":"*/5 * * * *","recurring":true,"prompt":"x"}]"#;
+        let none = r#","background_tasks":[],"session_crons":[]"#;
+        // L'utilisateur écrit pendant l'attente : la tâche tourne toujours, la marque reste.
+        let marks = background_marks(&[
+            ("PostToolUse", bg),
+            ("Stop", running),
+            ("UserPromptSubmit", ""),
+            ("PostToolUse", read),
+            ("Stop", running),
+            ("Notification", r#","notification_type":"idle_prompt""#),
+            // Tour en erreur : pas de liste, on garde ce que le dernier Stop a dit.
+            ("UserPromptSubmit", ""),
+            ("StopFailure", r#","error":"rate_limit""#),
+            // La tâche est finie.
+            ("PreToolUse", read),
+            ("Stop", none),
+            ("UserPromptSubmit", ""),
+        ]);
+        assert_eq!(marks, vec![true, true, true, true, true, true, true, true, true, false, false]);
+        // Lancée et finie dans le même tour : plus rien à attendre.
+        assert_eq!(background_marks(&[("PostToolUse", bg), ("Stop", none)]), vec![true, false]);
+        // Réveil programmé, et travail que les appels d'outils n'ont pas montré.
+        assert_eq!(background_marks(&[("UserPromptSubmit", ""), ("Stop", cron)]), vec![false, true]);
+        // Relance de la conversation : le travail de l'ancien processus est perdu.
+        assert_eq!(background_marks(&[("Stop", running), ("SessionStart", "")]), vec![true, false]);
     }
 
     #[test]

@@ -51,7 +51,7 @@ export interface Activity {
   at: number;
   /** Demande de permission en attente (outil et paramètres), pour la carte de permission (ADR 0008). */
   request?: PermissionRequest | null;
-  /** Travail lancé en arrière-plan pendant ce tour (ou le dernier) : en fin de tour, l'agent
+  /** Du travail lancé par l'agent tourne en arrière-plan : en fin de tour, l'agent
    *  attend ce travail, pas le prochain message ; l'onglet n'est pas mis en veille (src/sleep.ts). */
   background?: boolean;
 }
