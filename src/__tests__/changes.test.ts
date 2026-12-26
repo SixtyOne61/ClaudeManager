@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ChangedFile, ChangesTurn } from "../api";
-import { byOrigin, turnLabel } from "../changes";
+import { byOrigin, changedTurns, placeTurns, turnLabel, turnLineText } from "../changes";
+import { groupEntries, type ConversationEntry } from "../conversation";
 import { setLanguage } from "../i18n";
 import { EN } from "../i18n/en";
 
@@ -10,8 +11,9 @@ const turn = (x: Partial<ChangesTurn>): ChangesTurn => ({
   startedAt: new Date(2026, 11, 26, 14, 32).getTime(),
   endedAt: null,
   prompt: "Corrige le menu",
-  stats: { files: 2, added: 12, removed: 3 },
+  stats: { files: 2, added: 12, removed: 3, uncertain: 0 },
   error: null,
+  replyLines: null,
   ...x,
 });
 
@@ -21,8 +23,8 @@ describe("turnLabel", () => {
 
   it("donne l'heure, la demande et les totaux", () => {
     expect(turnLabel(turn({}), false, now)).toBe("14:32 — Corrige le menu (2 fichiers · +12 −3)");
-    expect(turnLabel(turn({ stats: { files: 1, added: 1, removed: 0 } }), true, now)).toBe("14:32 — Corrige le menu (en cours, 1 fichier · +1 −0)");
-    expect(turnLabel(turn({ stats: { files: 0, added: 0, removed: 0 } }), false, now)).toBe("14:32 — Corrige le menu (aucun changement)");
+    expect(turnLabel(turn({ stats: { files: 1, added: 1, removed: 0, uncertain: 0 } }), true, now)).toBe("14:32 — Corrige le menu (en cours, 1 fichier · +1 −0)");
+    expect(turnLabel(turn({ stats: { files: 0, added: 0, removed: 0, uncertain: 0 } }), false, now)).toBe("14:32 — Corrige le menu (aucun changement)");
   });
 
   it("ajoute la date d'un autre jour, et coupe une longue demande", () => {
@@ -36,7 +38,7 @@ describe("turnLabel", () => {
 
   it("suit la langue", () => {
     setLanguage("en", EN);
-    expect(turnLabel(turn({ stats: { files: 1, added: 0, removed: 4 } }), false, now)).toMatch(/— Corrige le menu \(1 file · \+0 −4\)$/);
+    expect(turnLabel(turn({ stats: { files: 1, added: 0, removed: 4, uncertain: 0 } }), false, now)).toMatch(/— Corrige le menu \(1 file · \+0 −4\)$/);
   });
 });
 
@@ -45,4 +47,55 @@ it("byOrigin garde tous les fichiers et leur ordre", () => {
   const { tools, uncertain } = byOrigin([f("a", "tools"), f("b", "uncertain"), f("c", "tools"), f("d", "uncertain")]);
   expect(tools.map((x) => x.path)).toEqual(["a", "c"]);
   expect(uncertain.map((x) => x.path)).toEqual(["b", "d"]);
+});
+
+describe("turnLineText", () => {
+  afterEach(() => setLanguage("fr"));
+  const stats = (files: number, uncertain = 0) => ({ files, added: 12, removed: 3, uncertain });
+
+  it("accorde en français", () => {
+    expect(turnLineText(stats(1))).toBe("1 fichier modifié · +12 −3");
+    expect(turnLineText(stats(5, 4))).toBe("5 fichiers modifiés · +12 −3");
+    expect(turnLineText(stats(1, 1))).toBe("1 fichier modifié, d'origine incertaine · +12 −3");
+    expect(turnLineText(stats(2, 2))).toBe("2 fichiers modifiés, d'origine incertaine · +12 −3");
+  });
+
+  it("accorde en anglais", () => {
+    setLanguage("en", EN);
+    expect(turnLineText(stats(1))).toBe("1 file changed · +12 −3");
+    expect(turnLineText(stats(5))).toBe("5 files changed · +12 −3");
+    expect(turnLineText(stats(1, 1))).toBe("1 file changed, of uncertain origin · +12 −3");
+    expect(turnLineText(stats(2, 2))).toBe("2 files changed, of uncertain origin · +12 −3");
+  });
+});
+
+describe("lignes de fin de tour", () => {
+  const done = (id: number, replyLines: [number, number] | null, more: Partial<ChangesTurn> = {}) => turn({ id, endedAt: 1, replyLines, ...more });
+
+  it("rien sans changement, sans réponse, sans photo ni pendant le tour", () => {
+    const none = done(2, [1, 2], { stats: { files: 0, added: 0, removed: 0, uncertain: 0 } });
+    const list = [done(1, [1, 2]), none, done(3, null), done(4, [3, 4], { stats: null }), done(5, [5, 6], { endedAt: null })];
+    expect(changedTurns(list, true).map((x) => x.id)).toEqual([1]);
+    // Tour fini, photo de fin pas encore prise ou ratée.
+    expect(changedTurns(list, false).map((x) => x.id)).toEqual([1, 5]);
+  });
+
+  const user = (line: number): ConversationEntry => ({ kind: "user", line, uuid: null, text: "x", command: false });
+  const text = (line: number): ConversationEntry => ({ kind: "assistant", line, uuid: null, text: "x" });
+  const tool = (line: number): ConversationEntry => ({ kind: "tool", line, uuid: null, id: `t${line}`, name: "Bash", title: "", detail: null, path: null, diff: null, diffTruncated: false });
+  const places = (entries: ConversationEntry[], turns: ChangesTurn[]) =>
+    [...placeTurns(groupEntries(entries), turns)].map(([block, list]) => [block, list.map((x) => [x.item, x.turn.id])]);
+
+  it("après le dernier élément de la réponse, même coupée par un message", () => {
+    const entries = [user(1), text(2), tool(3), user(4), tool(5), text(6), user(7), text(8)];
+    expect(places(entries, [done(1, [2, 6]), done(2, [8, 8])])).toEqual([[3, [[1, 1]]], [5, [[0, 2]]]]);
+  });
+
+  it("au milieu d'un bloc quand le tour suivant s'est ouvert sans message", () => {
+    expect(places([user(1), text(2), text(3), tool(4), text(5)], [done(1, [2, 2]), done(2, [3, 5])])).toEqual([[1, [[0, 1], [3, 2]]]]);
+  });
+
+  it("ignore une réponse pas affichée (début d'un gros fichier)", () => {
+    expect(places([user(20), text(21)], [done(1, [2, 6]), done(2, [21, 22]), done(3, [30, 31])])).toEqual([[1, [[0, 2]]]]);
+  });
 });

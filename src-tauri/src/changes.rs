@@ -19,9 +19,10 @@ use crate::ui_error::ui_err;
 use crate::config::{tool_for, ExternalDiffTool};
 use crate::vcs::git::{self, Blob};
 use crate::vcs::{self, changelist, diff, external, ticket, FileDiff, Repo, Scope, Status};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,8 @@ pub struct Stats {
     pub files: usize,
     pub added: usize,
     pub removed: usize,
+    /// Fichiers d'origine incertaine, parmi `files`.
+    pub uncertain: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,6 +84,9 @@ pub struct TurnInfo {
     /// `None` : changements inconnus, voir `error`.
     pub stats: Option<Stats>,
     pub error: Option<String>,
+    /// Première et dernière lignes du `.jsonl` écrites par l'agent pendant le tour : place de la
+    /// ligne de fin de tour dans la conversation. `None` : pas de réponse.
+    pub reply_lines: Option<(u32, u32)>,
 }
 
 /// Contenu d'un fichier à un moment donné.
@@ -450,13 +456,41 @@ fn p4_open_external(app_dir: &Path, repo: &Repo, session_id: &str, file: &str, t
     external::open_in(tool, repo, project_dir, &sides_dir(session_id, None, &local), file, before.as_deref())
 }
 
-/// Demandes de l'utilisateur : heure et texte sur une ligne. Sans les commandes `/…` exécutées par
-/// Claude Code lui-même (`/model`, `/compact`…), reconnues à leur sortie.
-fn prompts(transcript: &Path) -> Vec<(u64, String)> {
-    let mut out: Vec<(u64, String)> = Vec::new();
+/// Ce que la liste des tours lit dans le `.jsonl`, avec l'heure de chaque élément.
+#[derive(Default)]
+struct Dialogue {
+    /// Demandes de l'utilisateur, sur une ligne. Sans les commandes `/…` exécutées par Claude Code
+    /// lui-même (`/model`, `/compact`…), reconnues à leur sortie.
+    prompts: Vec<(u64, String)>,
+    /// Numéros des lignes écrites par l'agent, sans ses sous-agents.
+    replies: Vec<(u64, u32)>,
+}
+
+/// En-tête d'une ligne du `.jsonl` : le reste n'est pas décodé.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Head {
+    r#type: Option<String>,
+    timestamp: Option<String>,
+    is_sidechain: Option<bool>,
+}
+
+fn dialogue(transcript: &Path) -> Dialogue {
+    let mut out = Dialogue::default();
     let mut after_command = false;
     let Some(mut lines) = Lines::open(transcript) else { return out };
-    while let Some((_, _, line)) = lines.next_line() {
+    while let Some((_, number, line)) = lines.next_line() {
+        if line.contains("\"assistant\"")
+            && let Ok(head) = serde_json::from_str::<Head>(line)
+            && head.r#type.as_deref() == Some("assistant")
+        {
+            if head.is_sidechain != Some(true)
+                && let Some(at) = head.timestamp.as_deref().and_then(crate::messages::iso_ms)
+            {
+                out.replies.push((at, number));
+            }
+            continue;
+        }
         if !line.contains("\"user\"") {
             continue;
         }
@@ -468,13 +502,13 @@ fn prompts(transcript: &Path) -> Vec<(u64, String)> {
         let raw = content_text(&v["message"]["content"]);
         let kind = classify_user(&raw);
         if matches!(kind, Some(UserKind::CommandOutput(_))) && after_command {
-            out.pop();
+            out.prompts.pop();
         }
         after_command = false;
         let Some(at) = str_at(&v, "timestamp").and_then(crate::messages::iso_ms) else { continue };
         if let Some(text) = clean_prompt(&raw) {
             after_command = matches!(kind, Some(UserKind::Command(..)));
-            out.push((at, text));
+            out.prompts.push((at, text));
         }
     }
     out
@@ -485,7 +519,11 @@ fn prompts(transcript: &Path) -> Vec<(u64, String)> {
 type StatsCache = HashMap<(PathBuf, String, u64), Stats>;
 static FINISHED: LazyLock<Mutex<StatsCache>> = LazyLock::new(Mutex::default);
 
-fn stats(app_dir: &Path, session_id: &str, turns: &[Turn], i: usize) -> Result<Stats, String> {
+/// Modifications des outils d'édition, lues une seule fois, au premier tour qui en a besoin.
+type Edits = OnceCell<Vec<(u64, String)>>;
+
+/// `edits` : à partager entre les tours, calculés dans l'ordre.
+fn stats(app_dir: &Path, session_id: &str, transcript: Option<&Path>, turns: &[Turn], i: usize, edits: &Edits) -> Result<Stats, String> {
     let (start, end) = bounds(turns, i)?;
     let key = (app_dir.to_path_buf(), session_id.to_string(), turns[i].started_at);
     if end.is_some()
@@ -493,14 +531,24 @@ fn stats(app_dir: &Path, session_id: &str, turns: &[Turn], i: usize) -> Result<S
     {
         return Ok(*known);
     }
-    let mut out = Stats { files: 0, added: 0, removed: 0 };
+    let mut out = Stats { files: 0, added: 0, removed: 0, uncertain: 0 };
+    let during = span(turns, i);
+    let by_tools = |path: &Path| {
+        let read = |t| crate::checks::turn::edits(t, during.start..u64::MAX).into_iter().map(|(at, p)| (at, path_key(&p.to_string_lossy()))).collect();
+        let key = path_key(&path.to_string_lossy());
+        edits.get_or_init(|| transcript.map(read).unwrap_or_default()).iter().any(|(at, p)| during.contains(at) && *p == key)
+    };
     for delta in compare(app_dir, session_id, start, end)? {
         let path = delta.path.clone();
+        out.files += 1;
+        out.uncertain += usize::from(!by_tools(&start.repo.join(&path)));
         let file = delta.into_diff(path, false, &[]);
         let (added, removed) = file.diff.as_deref().map(diff::count).unwrap_or_default();
-        out = Stats { files: out.files + 1, added: out.added + added, removed: out.removed + removed };
+        out.added += added;
+        out.removed += removed;
     }
-    if end.is_some() {
+    // Sans `.jsonl`, l'origine des fichiers n'est pas connue : à refaire.
+    if end.is_some() && transcript.is_some() {
         FINISHED.lock().unwrap().insert(key, out);
     }
     Ok(out)
@@ -510,7 +558,8 @@ fn stats(app_dir: &Path, session_id: &str, turns: &[Turn], i: usize) -> Result<S
 /// avec la raison.
 pub fn turns(app_dir: &Path, session_id: &str, transcript: Option<&Path>) -> Vec<TurnInfo> {
     let turns = turn_photo::turns(app_dir, session_id);
-    let prompts = transcript.map(prompts).unwrap_or_default();
+    let Dialogue { prompts, replies } = transcript.map(dialogue).unwrap_or_default();
+    let edits = Edits::new();
     let info = |i: usize| {
         let turn = &turns[i];
         let mut during = span(&turns, i);
@@ -520,17 +569,20 @@ pub fn turns(app_dir: &Path, session_id: &str, transcript: Option<&Path>) -> Vec
         let prompt = prompts.iter().find(|(at, _)| during.contains(at));
         // Le tour suivant commence, pour l'app, à la fin de celui-ci.
         let next = turns.get(i + 1).map(|t| t.started_at);
-        let (stats, error) = match stats(app_dir, session_id, &turns, i) {
+        let (stats, error) = match stats(app_dir, session_id, transcript, &turns, i, &edits) {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
         };
+        let ended_at = turn.end.as_ref().map(|p| p.taken_at).into_iter().chain(next).min();
+        let mut lines = replies.iter().filter(|(at, _)| during.contains(at) && ended_at.is_none_or(|end| *at <= end)).map(|(_, line)| *line);
         TurnInfo {
             id: turn.started_at,
             started_at: prompt.map(|(at, _)| *at).or(turn.start.as_ref().map(|p| p.taken_at)).unwrap_or(turn.started_at),
-            ended_at: turn.end.as_ref().map(|p| p.taken_at).into_iter().chain(next).min(),
+            ended_at,
             prompt: prompt.map(|(_, text)| crate::sessions::truncate(text, PROMPT_MAX_CHARS)),
             stats,
             error,
+            reply_lines: lines.next().map(|first| (first, lines.next_back().unwrap_or(first))),
         }
     };
     (0..turns.len()).map(info).collect()
@@ -878,9 +930,31 @@ mod tests {
         assert_eq!(got.iter().map(|t| t.id).collect::<Vec<_>>(), [10_000, 20_000, 30_000, 40_000]);
         assert_eq!(got.iter().map(|t| t.prompt.as_deref()).collect::<Vec<_>>(), [Some("Corrige le menu"), Some("/pair-review vite"), None, None]);
         assert_eq!((got[0].started_at, got[0].ended_at), (9_000, Some(20_000)));
-        assert_eq!(got[0].stats, Some(Stats { files: 2, added: 1, removed: 2 }));
-        assert_eq!(got[1].stats, Some(Stats { files: 0, added: 0, removed: 0 }));
+        assert_eq!(got[0].stats, Some(Stats { files: 2, added: 1, removed: 2, uncertain: 2 }));
+        assert_eq!(got[1].stats, Some(Stats { files: 0, added: 0, removed: 0, uncertain: 0 }));
         assert!(got[3].error.as_deref().unwrap().contains("changes.noPhoto"));
+    }
+
+    #[test]
+    fn turns_with_their_reply_and_origin() {
+        let f = Fixture::new();
+        let text = |s: u32, side: bool| json!({"type": "assistant", "isSidechain": side, "timestamp": format!("1970-01-01T00:00:{s:02}.000Z"), "message": {"content": [{"type": "text", "text": "dit \"user\""}]}}).to_string() + "\n";
+        let lines = [user_line("Corrige", 10), text(11, false), edit_line(&f.repo().join("a.ts"), 12), text(13, false), text(14, true), user_line("Encore", 21), text(22, false), user_line("Et ?", 31)];
+        fs::write(f.transcript(), lines.concat()).unwrap();
+        f.turn(10_000, || {
+            f.write("a.ts", "un\n");
+            f.write("b.ts", "un\n");
+        });
+        // a.ts n'est touché que par le shell.
+        f.turn(20_000, || f.write("a.ts", "deux\n"));
+        f.turn(30_000, || ());
+        let got = turns(f.app.path(), ID, Some(&f.transcript()));
+        assert_eq!(got.iter().map(|t| t.reply_lines).collect::<Vec<_>>(), [Some((1, 3)), Some((6, 6)), None]);
+        let origins = |t: &TurnInfo| t.stats.map(|s| (s.files, s.uncertain));
+        assert_eq!(got.iter().map(origins).collect::<Vec<_>>(), [Some((2, 1)), Some((1, 1)), Some((0, 0))]);
+        assert_eq!(serde_json::to_value(&got[0]).unwrap()["replyLines"], json!([1, 3]));
+        // Totaux gardés en mémoire : mêmes réponses.
+        assert_eq!(turns(f.app.path(), ID, Some(&f.transcript())), got);
     }
 
     #[test]

@@ -403,6 +403,9 @@ span.session-check { visibility: hidden !important; }
 .conv-new-marker { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 11px; font-weight: 600; }
 .conv-new-marker::before { content: ""; flex: 1; border-top: 1px solid var(--accent); opacity: 0.7; }
 .conv-claude > .conv-new-marker { margin: 4px 0; }
+/* Ligne de fin de tour : ce que le tour a modifié (src/changes.ts). */
+.conv-turn-line { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted); }
+.conv-turn-line .link-btn { font-weight: 600; }
 .conv-notice { align-self: center; color: var(--text-muted); font-size: 12px; white-space: pre-wrap; text-align: center; max-width: 100%; }
 /* Longues conversations : un bloc hors de l'écran n'est pas dessiné, il garde sa dernière
    hauteur connue (ou une estimation tant qu'il n'a jamais été dessiné). Le bloc rogne ce qui

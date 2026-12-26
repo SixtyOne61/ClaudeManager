@@ -133,26 +133,29 @@ pub fn adopt(app_dir: &Path, session_id: &str, cwd: &str, repo: &Repo, change: &
 /// Fichiers modifiés par une conversation : chemins des appels d'outils Edit, MultiEdit, Write
 /// et NotebookEdit de son `.jsonl` (tout le fichier, dans l'ordre, sans doublon).
 pub fn edited_files(transcript: &Path) -> Vec<String> {
-    edited_files_in(transcript, 0..u64::MAX)
+    let mut out: Vec<String> = Vec::new();
+    for (_, p) in edits_in(transcript, 0..u64::MAX) {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
-/// Comme [`edited_files`], limité aux appels écrits dans `during` (ms depuis 1970). Une ligne sans
-/// horodatage n'est gardée que si `during` commence à 0.
-pub fn edited_files_in(transcript: &Path, during: std::ops::Range<u64>) -> Vec<String> {
+/// Chaque modification de [`edited_files`] écrite dans `during`, avec son heure (ms depuis 1970 ; 0
+/// si la ligne n'en a pas).
+pub fn edits_in(transcript: &Path, during: std::ops::Range<u64>) -> Vec<(u64, String)> {
     let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
-    let mut out: Vec<String> = Vec::new();
+    let mut out = Vec::new();
     for line in text.lines().filter(|l| l.contains("\"tool_use\"")) {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if during.start > 0 && v["timestamp"].as_str().and_then(crate::messages::iso_ms).is_none_or(|at| !during.contains(&at)) {
+        let at = v["timestamp"].as_str().and_then(crate::messages::iso_ms).unwrap_or(0);
+        if !during.contains(&at) {
             continue;
         }
         let Some(items) = v["message"]["content"].as_array() else { continue };
         for item in items.iter().filter(|i| i["type"] == "tool_use") {
-            if let Some(p) = file_of(item["name"].as_str().unwrap_or(""), &item["input"]) {
-                if !out.contains(&p) {
-                    out.push(p);
-                }
-            }
+            out.extend(file_of(item["name"].as_str().unwrap_or(""), &item["input"]).map(|p| (at, p)));
         }
     }
     out

@@ -499,6 +499,7 @@ export default function App() {
       activateChecks: get("host.activateChecks"),
       answerDrifts: get("host.answerDrifts"),
       askChecks: get("host.askChecks"),
+      openTurn: get("host.openTurn"),
       openReview: get("host.openReview"),
       openReviewer: get("host.openReviewer"),
       addPrompt: get("host.addPrompt"),
@@ -926,8 +927,8 @@ export default function App() {
   };
 
 
-  const openChanges = (sessionId: string, cwd: string | null, title: string) => {
-    if (cwd) void openChangesWindow({ sessionId, cwd, title }).catch(showError);
+  const openChanges = (sessionId: string, cwd: string | null, title: string, turn: number | null = null) => {
+    if (cwd) void openChangesWindow({ sessionId, cwd, title, turn }).catch(showError);
   };
 
   /**
@@ -1566,6 +1567,7 @@ export default function App() {
     api.checksAnswered(sessionId).catch(showError);
   });
   stable.fn("host.askChecks", (projectKey: string) => void askChecks(projectKey).catch(showError));
+  stable.fn("host.openTurn", (term: OpenTerminal, turn: number) => openChanges(term.sessionId, term.cwd, term.title, turn));
   stable.fn("host.openReview", (id: string) => void openReviewWindow(id).catch(showError));
   stable.fn("host.openReviewer", openReviewer);
   stable.fn("host.addPrompt", (id: string) => {

@@ -534,6 +534,7 @@ function fakeReply(id: string, text: string) {
     }, 400);
     return;
   }
+  const first = next();
   const steps: (() => void)[] = [
     () => {
       fakeTurns.set(id, (fakeTurns.get(id) ?? 0) + 1);
@@ -551,7 +552,12 @@ function fakeReply(id: string, text: string) {
       const tool = [...t].reverse().find((e) => e.kind === "tool")!;
       t.push({ kind: "toolResult", line: next(), toolUseId: (tool as { id: string }).id, text: "1\tfunction toggleMenu() {}", isError: false, truncated: false, size: 0, offset: 0, partial: false });
     },
-    () => t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: "C'est fait. *Réponse fictive* du faux backend." }),
+    () => {
+      t.push({ kind: "assistant", line: next(), uuid: `m${next()}`, text: "C'est fait. *Réponse fictive* du faux backend." });
+      const turn = { id: Date.now(), startedAt: Date.now() - 2400, endedAt: null as number | null, prompt: text, first, last: next() - 1 };
+      fakeReplyTurns.set(id, [...(fakeReplyTurns.get(id) ?? []), turn]);
+      setTimeout(() => (turn.endedAt = Date.now()), 2000);
+    },
   ];
   steps.forEach((s, i) =>
     setTimeout(() => {
@@ -933,12 +939,24 @@ function bumpContext(key: string) {
 
 // ---- Changements (voir src/changes.ts) : `?changes=<id>&cwd=…&title=…` ------------------
 // Un dossier qui finit par « p4 » est en Perforce.
-function fakeChangesTurns() {
+// Lignes de fin de tour : tour 1 au milieu de la réponse de démonstration, tour 4 (origine
+// incertaine) à sa fin, puis un tour par réponse fictive, « photographié » 2 s après sa fin.
+const fakeReplyTurns = new Map<string, { id: number; startedAt: number; endedAt: number | null; prompt: string; first: number; last: number }[]>();
+
+function fakeChangesTurns(id: string) {
   const at = (minutes: number) => Date.now() - minutes * 60_000;
+  // Grosse conversation : un tour par réponse.
+  const big = transcripts.get(id);
+  if (big && big.length >= 3000) {
+    const starts = big.filter((e) => e.kind === "user").map((e) => e.line);
+    return starts.map((line, i) => ({ id: i + 1, startedAt: at(5000 - i), endedAt: at(4999 - i), prompt: `Étape ${i + 1}`, stats: { files: 3, added: i, removed: 1, uncertain: 0 }, error: null, replyLines: [line + 1, (starts[i + 1] ?? Infinity) - 1] }));
+  }
   return [
-    { id: 1, startedAt: at(3000), endedAt: at(2990), prompt: "Corrige le menu, il reste ouvert quand on clique à côté", stats: { files: 2, added: 3, removed: 1 }, error: null },
-    { id: 2, startedAt: at(40), endedAt: at(35), prompt: "Merci !", stats: { files: 0, added: 0, removed: 0 }, error: null },
-    { id: 3, startedAt: at(20), endedAt: at(10), prompt: null, stats: null, error: "Ce tour n'a pas été photographié (fictif)." },
+    { id: 1, startedAt: at(3000), endedAt: at(2990), prompt: "Corrige le menu, il reste ouvert quand on clique à côté", stats: { files: 2, added: 3, removed: 1, uncertain: 0 }, error: null, replyLines: [4, 8] },
+    { id: 2, startedAt: at(40), endedAt: at(35), prompt: "Merci !", stats: { files: 0, added: 0, removed: 0, uncertain: 0 }, error: null, replyLines: null },
+    { id: 3, startedAt: at(20), endedAt: at(10), prompt: null, stats: null, error: "Ce tour n'a pas été photographié (fictif).", replyLines: null },
+    { id: 4, startedAt: at(9), endedAt: at(8), prompt: "Mets à jour les dépendances", stats: { files: 1, added: 1, removed: 1, uncertain: 1 }, error: null, replyLines: [9, 12] },
+    ...(fakeReplyTurns.get(id) ?? []).map(({ first, last, ...x }) => ({ ...x, stats: { files: 4, added: 1204, removed: 2, uncertain: 2 }, error: null, replyLines: [first, last] })),
   ];
 }
 
@@ -1596,7 +1614,7 @@ export function installDevMock() {
     }
     if (cmd === "vcs_commit") return "abc1234";
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
-    if (cmd === "changes_turns") return fakeChangesTurns();
+    if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));
     if (cmd === "changes_files") return fakeChanges(a);
     if (cmd === "vcs_out_of_changelist") return fakeLoose;
     if (cmd === "changes_add_to_changelist") {

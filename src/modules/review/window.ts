@@ -9,6 +9,6 @@ export function reviewWindowAuthor(): string | null {
   return new URLSearchParams(window.location.search).get("review");
 }
 
-export function openReviewWindow(authorId: string): Promise<void> {
-  return openAppWindow(`review-${authorId}`, { review: authorId }, t("review.window.title"));
+export async function openReviewWindow(authorId: string): Promise<void> {
+  await openAppWindow(`review-${authorId}`, { review: authorId }, t("review.window.title"));
 }

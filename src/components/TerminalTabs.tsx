@@ -261,6 +261,7 @@ export interface ConversationHost {
   activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
   answerDrifts: (sessionId: string, projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => void;
   askChecks: (projectKey: string) => void;
+  openTurn: (t: OpenTerminal, turn: number) => void;
   openReview: (authorId: string) => void;
   openReviewer: (reviewerId: string, cwd: string) => void;
   addPrompt: (sessionId: string) => void;
@@ -344,6 +345,7 @@ const TerminalSlot = memo(
         activateChecks: host.activateChecks,
         answerDrifts: (projectKey, drifts, accepted) => host.answerDrifts(id, projectKey, drifts, accepted),
         askChecks: host.askChecks,
+        openTurn: (turn: number) => host.openTurn(term, turn),
         openReview: host.openReview,
         openReviewer: host.openReviewer,
         addPrompt: () => host.addPrompt(id),

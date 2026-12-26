@@ -223,12 +223,17 @@ fn changed_since(before: &Photo) -> Vec<PathBuf> {
 /// Fichiers modifiés par les outils d'édition pendant `during`, sous-agents compris (leurs fils
 /// sont dans `<conversation>/subagents/`).
 pub fn edited(transcript: &Path, during: std::ops::Range<u64>) -> Vec<PathBuf> {
+    edits(transcript, during).into_iter().map(|(_, p)| p).collect()
+}
+
+/// Chaque modification de [`edited`], avec son heure.
+pub fn edits(transcript: &Path, during: std::ops::Range<u64>) -> Vec<(u64, PathBuf)> {
     let agents = std::fs::read_dir(transcript.with_extension("").join("subagents")).into_iter().flatten().flatten().map(|e| e.path());
     let recent = agents.filter(|p| p.extension().is_some_and(|x| x == "jsonl") && crate::sessions::file_stamp(p).is_some_and(|(m, _)| m >= during.start));
     std::iter::once(transcript.to_path_buf())
         .chain(recent)
-        .flat_map(|t| vcs::changelist::edited_files_in(&t, during.clone()))
-        .map(PathBuf::from)
+        .flat_map(|t| vcs::changelist::edits_in(&t, during.clone()))
+        .map(|(at, p)| (at, PathBuf::from(p)))
         .collect()
 }
 

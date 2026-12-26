@@ -1,4 +1,4 @@
-// Textes : changes — fenêtre Changements (src/components/ChangesWindow.tsx).
+// Textes : changes — fenêtre Changements (src/components/ChangesWindow.tsx) et ligne de fin de tour.
 
 export default {
   "changes.menu": "Changements",
@@ -13,6 +13,10 @@ export default {
   "changes.turn.none": "aucun changement",
   "changes.turn.unknown": "changements inconnus",
   "changes.turn.stats": "{count, plural, one {# fichier} other {# fichiers}} · +{added} −{removed}",
+  "changes.line": "{count, plural, one {# fichier modifié} other {# fichiers modifiés}} · +{added} −{removed}",
+  "changes.line.uncertain": "{count, plural, one {# fichier modifié, d'origine incertaine} other {# fichiers modifiés, d'origine incertaine}} · +{added} −{removed}",
+  "changes.line.view": "Voir",
+  "changes.line.viewTitle": "Ouvrir les changements de ce tour",
   "changes.uncertain": "Origine incertaine ({count})",
   "changes.uncertainHelp": "Les outils d'édition de la conversation n'ont pas touché ces fichiers. Ils ont été modifiés par l'agent avec une commande shell, par une autre conversation du même dossier, ou par toi.",
   "changes.binaryHelp": "Fichier binaire, ou trop gros : pas de diff.",

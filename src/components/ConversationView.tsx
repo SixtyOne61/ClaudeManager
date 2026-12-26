@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { composeMessage, isImagePath, splitAttachments } from "../attachments";
-import { Brain, ChevronDown, ChevronRight, CircleDot, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
+import { Brain, ChevronDown, ChevronRight, CircleDot, FileDiff as FileDiffIcon, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
 import {
   latestTodos,
   messageKey,
@@ -27,6 +27,7 @@ import {
   type ToolResultEntry,
   ToolResultSource,
 } from "../conversation";
+import type { ChangesTurn } from "../api";
 import { ConversationLinksContext, resolvePeer, useMessagingDirectory } from "../messages";
 import { renderMarkdown } from "../markdown";
 import { onMarkdownClick } from "../markdownLinks";
@@ -44,6 +45,7 @@ import { isRunnableLang } from "../runner";
 import { t } from "../i18n";
 import { tSplit } from "../i18n/rich";
 import { baseName, formatTokens } from "../format";
+import { placeTurns, turnLineText, useChangedTurns, type PlacedTurn } from "../changes";
 import { markerPosition, useNewMarker, useWindowFocused } from "../newMarker";
 
 
@@ -51,6 +53,8 @@ import { markerPosition, useNewMarker, useWindowFocused } from "../newMarker";
 const CwdContext = createContext<string | null>(null);
 /** Identifiant de la conversation : copie d'une image jointe disparue (visionneuse). */
 const SessionContext = createContext<string | null>(null);
+/** « Voir » d'une ligne de fin de tour : ouvre les Changements sur ce tour. */
+const OpenTurnContext = createContext<((turn: number) => void) | null>(null);
 /** Réglage *Affichage* « Afficher le raisonnement de Claude » (fourni par App, oui par défaut). */
 export const ShowThinkingContext = createContext(true);
 
@@ -71,9 +75,11 @@ interface Props {
   onEdit?: (m: EditableMessage) => void;
   /** Messages remplacés par une modification (repères `messageKey`). */
   replaced?: ReadonlySet<string>;
+  /** Ouvre les Changements d'un tour (stable). */
+  onOpenTurn?: (turn: number) => void;
 }
 
-export function ConversationView({ data, focus, hidden, active = true, cwd = null, sessionId = null, editable = null, onEdit, replaced }: Props) {
+export function ConversationView({ data, focus, hidden, active = true, cwd = null, sessionId = null, editable = null, onEdit, replaced, onOpenTurn }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   /** Texte complet des résultats d'outils, demandé au dépliage (voir useToolResultText). */
@@ -100,6 +106,10 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
   const focused = useWindowFocused();
   const newLine = useNewMarker(sessionId, data.entries, data.exists !== null, active && !hidden, focused);
   const marker = useMemo(() => (newLine == null ? null : markerPosition(blocks, newLine)), [blocks, newLine]);
+
+  // Ligne de fin de tour, sous la réponse des tours qui ont changé des fichiers.
+  const changed = useChangedTurns(sessionId, cwd, active);
+  const turnLines = useMemo(() => placeTurns(blocks, changed), [blocks, changed]);
 
   // Résultat de la recherche globale attendu (voir plus bas). Effet de mise en page, déclaré
   // avant celui de la ligne « Nouveau » : celui-ci doit le voir dès le rendu qui l'apporte.
@@ -185,6 +195,7 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
       }}
       onClick={onMarkdownClick}
     >
+      <OpenTurnContext.Provider value={onOpenTurn ?? null}>
       <CwdContext.Provider value={cwd}>
       <SessionContext.Provider value={sessionId}>
       <ToolResultSource.Provider value={resultSource}>
@@ -195,17 +206,18 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
         {data.exists && data.entries.length === 0 && <div className="conv-empty">{t("conversation.view.noMessages")}</div>}
         {blocks.map((b, i) => {
           const divider = marker && marker.block === i && marker.item == null ? <NewMarker key={`new-${b.key}`} /> : null;
-          const block = renderBlock(b, marker && marker.block === i ? marker.item : null);
+          const block = renderBlock(b, marker && marker.block === i ? marker.item : null, turnLines.get(i));
           return divider ? [divider, block] : block;
         })}
       </div>
       </ToolResultSource.Provider>
       </SessionContext.Provider>
       </CwdContext.Provider>
+      </OpenTurnContext.Provider>
     </div>
   );
 
-  function renderBlock(b: (typeof blocks)[number], newAt: number | null) {
+  function renderBlock(b: (typeof blocks)[number], newAt: number | null, turns: PlacedTurn[] | undefined) {
           switch (b.kind) {
             case "user":
               return (
@@ -222,7 +234,7 @@ export function ConversationView({ data, focus, hidden, active = true, cwd = nul
             case "message":
               return <CrossMessage key={b.key} entry={b.entry} />;
             case "claude":
-              return <ClaudeTurn key={b.key} items={b.items} newAt={newAt} />;
+              return <ClaudeTurn key={b.key} items={b.items} newAt={newAt} turns={turns} />;
           }
   }
 }
@@ -354,8 +366,36 @@ const AssistantText = memo(function AssistantText({ line, uuid, text }: { line: 
   );
 });
 
+/** Ligne de fin de tour : ce que le tour a modifié. */
+function TurnLine({ turn }: { turn: ChangesTurn }) {
+  const open = useContext(OpenTurnContext);
+  const { stats } = turn;
+  if (!stats) return null;
+  return (
+    <div className="conv-turn-line">
+      <FileDiffIcon size={13} />
+      <span title={stats.uncertain === stats.files ? t("changes.uncertainHelp") : undefined}>{turnLineText(stats)}</span>
+      {open && (
+        <button className="link-btn" onClick={() => open(turn.id)} title={t("changes.line.viewTitle")}>
+          {t("changes.line.view")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const sameTurns = (a: PlacedTurn[] = [], b: PlacedTurn[] = []) => a.length === b.length && a.every((x, i) => x.item === b[i].item && x.turn === b[i].turn);
+
+interface ClaudeTurnProps {
+  items: ClaudeItem[];
+  /** Ligne « Nouveau » avant cet élément. */
+  newAt: number | null;
+  /** Lignes de fin de tour. */
+  turns: PlacedTurn[] | undefined;
+}
+
 /** Tour de Claude : étiquette « Claude », puis ses textes et groupes d'actions. */
-const ClaudeTurn = memo(function ClaudeTurn({ items, newAt = null }: { items: ClaudeItem[]; /** Ligne « Nouveau » avant cet élément. */ newAt?: number | null }) {
+const ClaudeTurn = memo(function ClaudeTurn({ items, newAt, turns }: ClaudeTurnProps) {
   return (
     <div className="conv-claude">
       <div className="conv-claude-head">
@@ -375,10 +415,11 @@ const ClaudeTurn = memo(function ClaudeTurn({ items, newAt = null }: { items: Cl
         ) : (
           <ActionGroup key={it.key} actions={it.actions} />
         ),
+        turns?.map((x) => x.item === i && <TurnLine key={`turn-${x.turn.id}`} turn={x.turn} />),
       ])}
     </div>
   );
-});
+}, (a, b) => a.items === b.items && a.newAt === b.newAt && sameTurns(a.turns, b.turns));
 
 /**
  * Raisonnement de Claude, à sa place dans la réponse : replié par défaut, discret. Sans

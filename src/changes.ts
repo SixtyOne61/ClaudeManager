@@ -3,31 +3,54 @@
 //
 // - useVcsKind(dossier)          gestionnaire de versions du dossier
 // - useHasChanges(dossier)       la conversation de ce dossier peut avoir des Changements (git, p4)
-// - openChangesWindow(…)         une fenêtre par conversation, `?changes=<id>`
+// - openChangesWindow(…)         une fenêtre par conversation, `?changes=<id>`, sur un tour ou en entier
+// - onChangesScope(id, f)        étendue demandée à la fenêtre alors qu'elle était déjà ouverte
 // - changesWindowTarget()        conversation affichée, si la page est une fenêtre de Changements
 // - byOrigin(fichiers)           sépare les fichiers d'origine incertaine
 // - turnLabel(tour)              un tour dans la liste « Étendue »
+// - useChangedTurns(id, …)       tours à signaler sous leur réponse (git seulement)
+// - placeTurns(blocs, tours)     où afficher leur ligne dans la conversation
+// - turnLineText(totaux)         texte de cette ligne
 
-import { useEffect, useState } from "react";
-import { api, type ChangedFile, type ChangesTurn, type VcsKind } from "./api";
+import { useEffect, useMemo, useState } from "react";
+import { emit, listen } from "@tauri-apps/api/event";
+import { getActivity, isAgentBusy, subscribeActivity } from "./activity";
+import { api, type ChangedFile, type ChangesStats, type ChangesTurn, type VcsKind } from "./api";
 import { openAppWindow } from "./appWindow";
+import type { ConversationBlock } from "./conversation";
 import { locale, t } from "./i18n";
+import { itemLines } from "./newMarker";
 
 export interface ChangesTarget {
   sessionId: string;
   /** Dossier de la conversation. */
   cwd: string;
   title: string;
+  /** Tour affiché à l'ouverture ; null : toute la conversation. */
+  turn: number | null;
 }
 
-export function openChangesWindow({ sessionId, cwd, title }: ChangesTarget): Promise<void> {
-  return openAppWindow(`changes-${sessionId}`, { changes: sessionId, cwd, title }, t("changes.windowTitle", { title }));
+const EVT_SCOPE = "changes-scope";
+type Scope = Pick<ChangesTarget, "sessionId" | "turn">;
+
+export async function openChangesWindow({ sessionId, cwd, title, turn }: ChangesTarget): Promise<void> {
+  const params = { changes: sessionId, cwd, title, ...(turn === null ? {} : { turn: String(turn) }) };
+  const wasOpen = await openAppWindow(`changes-${sessionId}`, params, t("changes.windowTitle", { title }));
+  if (wasOpen) await emit(EVT_SCOPE, { sessionId, turn } satisfies Scope);
+}
+
+export function onChangesScope(sessionId: string, f: (turn: number | null) => void): () => void {
+  const unlisten = listen<Scope>(EVT_SCOPE, (e) => {
+    if (e.payload.sessionId === sessionId) f(e.payload.turn);
+  });
+  return () => void unlisten.then((off) => off());
 }
 
 export function changesWindowTarget(): ChangesTarget | null {
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get("changes");
-  return sessionId ? { sessionId, cwd: params.get("cwd") ?? "", title: params.get("title") ?? "" } : null;
+  if (!sessionId) return null;
+  return { sessionId, cwd: params.get("cwd") ?? "", title: params.get("title") ?? "", turn: Number(params.get("turn")) || null };
 }
 
 /** Dernière réponse connue par dossier, affichée en attendant la nouvelle. */
@@ -81,4 +104,111 @@ export function turnLabel(turn: ChangesTurn, running: boolean, now = new Date())
       ? t("changes.turn.none")
       : t("changes.turn.stats", { count: stats.files, added: stats.added, removed: stats.removed });
   return `${time} — ${short} (${running ? `${t("changes.turn.running")}, ` : ""}${result})`;
+}
+
+/** Texte de la ligne de fin de tour. */
+export function turnLineText({ files, added, removed, uncertain }: ChangesStats): string {
+  return t(uncertain === files ? "changes.line.uncertain" : "changes.line", { count: files, added, removed });
+}
+
+/** Un tour dont la ligne s'affiche après l'élément `item` d'un bloc de Claude. */
+export interface PlacedTurn {
+  item: number;
+  turn: ChangesTurn;
+}
+
+/**
+ * Place des lignes de fin de tour, par indice de bloc : après le dernier élément de la réponse du
+ * tour. Un bloc peut en avoir plusieurs, quand un tour s'est ouvert sans message de l'utilisateur.
+ * Un tour dont la réponse n'est pas affichée (début d'un gros fichier) n'a pas de ligne.
+ */
+export function placeTurns(blocks: ConversationBlock[], turns: ChangesTurn[]): Map<number, PlacedTurn[]> {
+  const placed = new Map<number, PlacedTurn[]>();
+  /** Le dernier élément rencontré l'emporte. */
+  const last: ({ block: number; item: number } | null)[] = turns.map(() => null);
+  let from = 0;
+  blocks.forEach((b, block) => {
+    if (b.kind !== "claude" || from >= turns.length) return;
+    b.items.forEach((it, item) => {
+      const lines = itemLines(it);
+      while (from < turns.length && turns[from].replyLines![1] < lines[0]) from++;
+      for (let i = from; i < turns.length && turns[i].replyLines![0] <= lines[lines.length - 1]; i++) last[i] = { block, item };
+    });
+  });
+  last.forEach((at, i) => {
+    if (!at) return;
+    const list = placed.get(at.block) ?? [];
+    list.push({ item: at.item, turn: turns[i] });
+    placed.set(at.block, list);
+  });
+  return placed;
+}
+
+/** Tours à signaler : ceux qui ont changé des fichiers, sans le tour en cours (`busy`). */
+export function changedTurns(turns: ChangesTurn[], busy: boolean): ChangesTurn[] {
+  return turns.filter((x) => x.stats && x.stats.files > 0 && x.replyLines && !(busy && x.endedAt === null));
+}
+
+/** Relectures après une fin de tour : elle est annoncée avant la photo de fin (8 s au plus) et
+ *  parfois avant les dernières lignes du `.jsonl`. */
+const RELOAD_DELAYS_MS = [1500, 3000, 6000];
+
+const NO_TURNS: ChangesTurn[] = [];
+
+/**
+ * Tours à signaler dans la conversation, lus à son premier affichage (`shown`) puis à chaque fin de
+ * tour, sans rien retarder. Un tour inchangé garde le même objet. Vide hors de git.
+ */
+export function useChangedTurns(sessionId: string | null, cwd: string | null, shown: boolean): ChangesTurn[] {
+  const git = useVcsKind(cwd) === "git";
+  const [seen, setSeen] = useState(shown);
+  if (shown && !seen) setSeen(true);
+  const [turns, setTurns] = useState(NO_TURNS);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!sessionId || !git || !seen) return;
+    let gen = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = (delays: number[]) => {
+      const mine = ++gen;
+      clearTimeout(timer);
+      const read = async (left: number[]) => {
+        const list = await api.changesTurns(sessionId).catch(() => null);
+        if (mine !== gen) return;
+        if (list) setTurns((old) => keepSame(old, list));
+        const [delay, ...rest] = left;
+        const ended = list?.[list.length - 1]?.endedAt != null;
+        // Une relecture au moins, puis jusqu'à la photo de fin.
+        if (delay !== undefined && (left === delays || !ended)) timer = setTimeout(() => void read(rest), delay);
+      };
+      void read(delays);
+    };
+    let wasBusy = isAgentBusy(getActivity(sessionId));
+    setBusy(wasBusy);
+    load([]);
+    const off = subscribeActivity(sessionId, (a) => {
+      const now = isAgentBusy(a);
+      if (now === wasBusy) return;
+      wasBusy = now;
+      setBusy(now);
+      if (!now) load(RELOAD_DELAYS_MS);
+    });
+    return () => {
+      gen++;
+      clearTimeout(timer);
+      off();
+    };
+  }, [sessionId, git, seen]);
+
+  return useMemo(() => (git ? changedTurns(turns, busy) : NO_TURNS), [git, turns, busy]);
+}
+
+/** `next`, avec les objets de `old` pour les tours inchangés : leurs blocs ne sont pas redessinés. */
+function keepSame(old: ChangesTurn[], next: ChangesTurn[]): ChangesTurn[] {
+  const before = new Map(old.map((x) => [x.id, x]));
+  return next.map((x) => {
+    const known = before.get(x.id);
+    return known && JSON.stringify(known) === JSON.stringify(x) ? known : x;
+  });
 }

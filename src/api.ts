@@ -220,6 +220,14 @@ export interface Changes {
   gone: string[];
 }
 
+export interface ChangesStats {
+  files: number;
+  added: number;
+  removed: number;
+  /** Fichiers d'origine incertaine, parmi `files`. */
+  uncertain: number;
+}
+
 export interface ChangesTurn {
   id: number;
   /** Millisecondes depuis 1970. */
@@ -228,8 +236,10 @@ export interface ChangesTurn {
   /** Début de la demande (null : tour ouvert sans message). */
   prompt: string | null;
   /** null : changements inconnus, `error` dit pourquoi. */
-  stats: { files: number; added: number; removed: number } | null;
+  stats: ChangesStats | null;
   error: string | null;
+  /** Première et dernière lignes du `.jsonl` écrites par Claude pendant le tour (null : pas de réponse). */
+  replyLines: [number, number] | null;
 }
 
 /** Changelist p4 en attente (`change` : numéro ou `default`). */

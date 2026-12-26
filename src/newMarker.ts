@@ -70,7 +70,8 @@ export function firstNewLine(entries: ConversationEntry[], seen: number): number
   return first;
 }
 
-function itemLines(it: ClaudeItem): number[] {
+/** Lignes du `.jsonl` d'un élément de tour, dans l'ordre. */
+export function itemLines(it: ClaudeItem): number[] {
   return it.kind === "actions" ? it.actions.map((a) => a.tool.line) : [it.entry.line];
 }
 

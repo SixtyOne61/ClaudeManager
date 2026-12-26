@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileDiff as FileDiffIcon, Loader2 } from "lucide-react";
 import { api, errorMessage, type ChangedFile, type Changes, type ChangesTurn } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { byOrigin, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
+import { byOrigin, onChangesScope, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
 import { parseUnified } from "../diff";
 import { t } from "../i18n";
 import { applyLanguage } from "../i18n/translate";
@@ -30,11 +30,11 @@ export function ChangesWindow({ target }: { target: ChangesTarget }) {
   return ready ? <ChangesScreen target={target} /> : null;
 }
 
-function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesTarget }) {
+function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }: { target: ChangesTarget }) {
   const options = useDiffOptions();
   const { ignoreWs, fullFiles, mode } = options;
   /** Tour affiché ; null : toute la conversation. */
-  const [turn, setTurn] = useState<number | null>(null);
+  const [turn, setTurn] = useState<number | null>(initialTurn);
   const [turns, setTurns] = useState<ChangesTurn[]>([]);
   const [changes, setChanges] = useState<Changes | null>(null);
   const [loading, setLoading] = useState(false);
@@ -101,6 +101,12 @@ function ChangesScreen({ target: { sessionId, cwd, title } }: { target: ChangesT
     setError(null);
     setOpenError(null);
   };
+  // « Voir » ou « Changements » cliqué dans la fenêtre principale, celle-ci étant déjà ouverte.
+  const onScope = useRef(chooseTurn);
+  onScope.current = (next) => {
+    if (next !== turn) chooseTurn(next);
+  };
+  useEffect(() => onChangesScope(sessionId, (next) => onScope.current(next)), [sessionId]);
 
   const external = useExternalDiff((path) => api.changesOpenExternalDiff(sessionId, cwd, turn, path), (e) => setOpenError(errorMessage(e)));
 

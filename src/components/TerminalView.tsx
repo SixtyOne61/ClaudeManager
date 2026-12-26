@@ -124,6 +124,8 @@ export interface TerminalActions {
   answerDrifts: (projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => void;
   /** Fait chercher les vérifications du projet par Claude. */
   askChecks: (projectKey: string) => void;
+  /** Ouvre les Changements de cette conversation sur un tour. */
+  openTurn: (turn: number) => void;
   /** Ouvre la fenêtre de diff de la review de cette conversation. */
   openReview: (authorId: string) => void;
   /** Ouvre la conversation reviewer d'une review. */
@@ -222,6 +224,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     activateChecks: onActivateChecks,
     answerDrifts: onAnswerDrifts,
     askChecks: onAskChecks,
+    openTurn: onOpenTurn,
     openReview: onOpenReview,
     openReviewer: onOpenReviewer,
     addPrompt: onAddPrompt,
@@ -763,6 +766,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
           editable={state.kind === "running" ? editable : null}
           onEdit={startEdit}
           replaced={replaced}
+          onOpenTurn={onOpenTurn}
         />
       </div>
       {grill && formVisible && (
