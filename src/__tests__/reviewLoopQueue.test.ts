@@ -29,7 +29,7 @@ vi.mock("../pty", () => ({ killTerminal: pty.killTerminal, startReviewerTerminal
 vi.mock("../modules/review/turns", () => ({ talkOutcome, waitTurn }));
 vi.mock("../async", async (importOriginal) => ({ ...(await importOriginal<typeof import("../async")>()), readWithRetry: (read: () => Promise<unknown>) => read() }));
 
-import { interruptReview, onLoopFinished, opensDiffWindow, reviewLimit, startQueueReview, startReview, subscribeReviewRun, type LoopRun } from "../modules/review/loop";
+import { interruptReview, isLoopActive, onLoopFinished, opensDiffWindow, reviewLimit, startQueueReview, startReview, subscribeReviewRun, waitLoopEnd, type LoopRun } from "../modules/review/loop";
 
 const AUTHOR = "author-1";
 let authorSeq = 0;
@@ -261,4 +261,17 @@ describe("limite d'utilisation pendant une review de file", () => {
     expect(await reason).toBe("reviewerStart");
     expect(waitTurn).not.toHaveBeenCalled();
   });
+});
+
+it("boucle active dès la préparation de la review, jusqu'à son échec", async () => {
+  const req = request();
+  let fail = (_: string) => {};
+  api.reviewStart.mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+  const started = startReview(req);
+  expect(isLoopActive(req.authorId)).toBe(true);
+  const ended = waitLoopEnd(req.authorId);
+  fail("rien à relire");
+  await expect(started).rejects.toBe("rien à relire");
+  await ended;
+  expect(isLoopActive(req.authorId)).toBe(false);
 });

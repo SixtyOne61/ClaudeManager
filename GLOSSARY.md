@@ -131,7 +131,7 @@ Un agent de Claude Code (`.claude/agents/<nom>.md` du projet, ou `~/.claude/agen
 _Éviter_ : profil de reviewer, persona, agent (seul)
 
 **Fil de commentaire** :
-Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer ou par l'utilisateur. Chaque message porte la couleur de son émetteur (reviewer, auteur ou humain). Il est *ouvert*, *résolu* (seul l'utilisateur résout) ou *obsolète* (son code n'existe plus).
+Un échange ancré sur un fichier et des lignes du diff, ouvert par le reviewer ou par l'utilisateur dans une review, ou par l'utilisateur dans les *Changements* (les deux restent séparés). Chaque message porte la couleur de son émetteur (reviewer, auteur ou humain). Il est *ouvert*, *résolu* (seul l'utilisateur résout) ou *obsolète* (son code n'existe plus).
 _Éviter_ : remarque (seul), thread, annotation
 
 **Changelist de conversation** :
@@ -153,7 +153,7 @@ _Éviter_ : valider, merger, publier
 ## Changements
 
 **Changements** :
-Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On n'y pousse rien. En Perforce, toute la conversation seulement : les fichiers de ses outils d'édition et ceux de sa changelist. Les commentaires et la relecture guidée sont prévus : voir `.scratch/changements/spec.md`.
+Ce qu'une conversation a modifié (anglais : *Changes*), en entier ou pendant un seul tour, consultable à tout moment dans sa propre fenêtre, sans reviewer ni *Approuver*. On n'y pousse rien. En Perforce, toute la conversation seulement : les fichiers de ses outils d'édition et ceux de sa changelist. On peut y ouvrir des *fils de commentaire*. La relecture guidée est prévue : voir `.scratch/changements/spec.md`.
 _Éviter_ : review, diff (seul), modifications
 
 **Photo de tour** :

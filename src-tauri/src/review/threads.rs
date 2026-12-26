@@ -7,9 +7,33 @@
 //! le fichier : le fil suit ses lignes si elles ont bougé, il est marqué **obsolète** s'il ne
 //! les retrouve plus (ou si son fichier a quitté la changelist), et redevient ouvert s'il les
 //! retrouve.
+//!
+//! Les fils des Changements (changes_threads.rs), hors review, suivent les mêmes règles : ils
+//! passent par [`ThreadList`].
 
 use super::state::{Review, Speaker, Thread, ThreadMessage, ThreadStatus};
 use std::path::Path;
+
+/// Ce qui porte des fils : une review, ou les Changements d'une conversation.
+pub trait ThreadList {
+    fn threads(&mut self) -> &mut Vec<Thread>;
+    /// Numéro du dernier fil de l'utilisateur.
+    fn last_comment(&mut self) -> &mut u32;
+
+    fn find(&mut self, id: &str) -> Option<&mut Thread> {
+        self.threads().iter_mut().find(|t| t.id.eq_ignore_ascii_case(id))
+    }
+}
+
+impl ThreadList for Review {
+    fn threads(&mut self) -> &mut Vec<Thread> {
+        &mut self.threads
+    }
+
+    fn last_comment(&mut self) -> &mut u32 {
+        &mut self.next_comment
+    }
+}
 
 /// Lignes du fichier `root/path` (sans fin de ligne), ou `None` s'il n'existe pas.
 pub fn file_lines(root: &Path, path: &str) -> Option<Vec<String>> {
@@ -42,6 +66,11 @@ fn same(a: &str, b: &str) -> bool {
 
 /// Position (ligne de début, à partir de 1) de `anchor` dans `lines` la plus proche de `near`.
 fn find(lines: &[String], anchor: &[String], near: u32) -> Option<u32> {
+    find_by(lines, anchor, near, same)
+}
+
+/// [`find`], avec une autre comparaison des lignes.
+pub fn find_by(lines: &[String], anchor: &[String], near: u32, same: impl Fn(&str, &str) -> bool) -> Option<u32> {
     if anchor.is_empty() || anchor.len() > lines.len() {
         return None;
     }
@@ -54,9 +83,9 @@ fn find(lines: &[String], anchor: &[String], near: u32) -> Option<u32> {
 /// Ré-ancre les fils après un changement du code. `files` : chemins encore dans la changelist
 /// cible ; `read` : lignes actuelles d'un fichier. Les fils résolus ne bougent pas. Renvoie
 /// `true` si un fil a changé.
-pub fn reanchor(review: &mut Review, files: &[String], read: impl Fn(&str) -> Option<Vec<String>>) -> bool {
+pub fn reanchor(list: &mut impl ThreadList, files: &[String], read: impl Fn(&str) -> Option<Vec<String>>) -> bool {
     let mut changed = false;
-    for t in review.threads.iter_mut().filter(|t| t.status != ThreadStatus::Resolved) {
+    for t in list.threads().iter_mut().filter(|t| t.status != ThreadStatus::Resolved) {
         let before = (t.lines, t.status);
         let in_changelist = files.iter().any(|f| f == &t.file);
         let found = match (t.lines, in_changelist) {
@@ -79,10 +108,10 @@ pub fn reanchor(review: &mut Review, files: &[String], read: impl Fn(&str) -> Op
 }
 
 /// Nouveau fil de l'utilisateur (`cN`), à transmettre à l'auteur.
-pub fn add_comment(review: &mut Review, file: &str, lines: Option<(u32, u32)>, text: &str, now: u64) -> String {
-    review.next_comment += 1;
-    let id = format!("c{}", review.next_comment);
-    review.threads.push(Thread {
+pub fn add_comment(list: &mut impl ThreadList, file: &str, lines: Option<(u32, u32)>, text: &str, now: u64) -> String {
+    *list.last_comment() += 1;
+    let id = format!("c{}", list.last_comment());
+    list.threads().push(Thread {
         id: id.clone(),
         file: file.to_string(),
         lines: lines.map(|(a, b)| (a.min(b), a.max(b))),
@@ -94,8 +123,8 @@ pub fn add_comment(review: &mut Review, file: &str, lines: Option<(u32, u32)>, t
 }
 
 /// Réponse de l'utilisateur dans un fil : elle part chez l'auteur. `false` : fil inconnu.
-pub fn reply(review: &mut Review, id: &str, text: &str, now: u64) -> bool {
-    let Some(t) = review.thread_mut(id) else { return false };
+pub fn reply(list: &mut impl ThreadList, id: &str, text: &str, now: u64) -> bool {
+    let Some(t) = list.find(id) else { return false };
     t.messages.push(ThreadMessage { speaker: Speaker::User, text: text.trim().to_string(), at: now });
     t.pending_for_author = true;
     t.resolution_proposed = false;
@@ -106,24 +135,28 @@ pub fn reply(review: &mut Review, id: &str, text: &str, now: u64) -> bool {
 }
 
 /// Marque qui propose la résolution dans sa réponse.
-const PROPOSE_MARK: &str = "(résolution proposée)";
+pub const PROPOSE_MARK: &str = "(résolution proposée)";
 
 /// Message tapé chez l'auteur pour un fil : son dernier message de l'utilisateur.
 pub fn author_prompt(t: &Thread) -> String {
-    let last = t.messages.iter().rev().find(|m| m.speaker == Speaker::User).map(|m| m.text.as_str()).unwrap_or("");
     format!(
         "[Review #{}] {} — {}\n\n(Commentaire de l'utilisateur dans la review de ton travail. Réponds-lui, et corrige si tu le juges utile. Si le point te semble réglé, termine ta réponse par « {PROPOSE_MARK} ».)",
         t.id,
         t.location(),
-        last
+        last_comment(t)
     )
 }
 
-pub fn record_author_reply(review: &mut Review, id: &str, reply: &str, now: u64) -> bool {
-    let Some(t) = review.thread_mut(id) else { return false };
+/// Dernier message de l'utilisateur dans un fil.
+pub fn last_comment(t: &Thread) -> &str {
+    t.messages.iter().rev().find(|m| m.speaker == Speaker::User).map_or("", |m| m.text.as_str())
+}
+
+pub fn record_author_reply(list: &mut impl ThreadList, id: &str, reply: &str, now: u64) -> bool {
+    let Some(t) = list.find(id) else { return false };
     let mut text = reply.trim().to_string();
-    let prefix = format!("[Review #{}]", t.id);
-    if let Some(rest) = text.strip_prefix(&prefix) {
+    let prefixes = [format!("[Review #{}]", t.id), format!("[Changements #{}]", t.id)];
+    if let Some(rest) = prefixes.iter().find_map(|p| text.strip_prefix(p)) {
         text = rest.trim_start_matches([' ', ':', '—', '-']).trim().to_string();
     }
     let (rest, proposed) = strip_propose_mark(&text);
@@ -159,8 +192,8 @@ fn strip_propose_mark(text: &str) -> (String, bool) {
 }
 
 /// Résout ou rouvre un fil (seul l'utilisateur résout).
-pub fn set_resolved(review: &mut Review, id: &str, resolved: bool) -> bool {
-    let Some(t) = review.thread_mut(id) else { return false };
+pub fn set_resolved(list: &mut impl ThreadList, id: &str, resolved: bool) -> bool {
+    let Some(t) = list.find(id) else { return false };
     t.status = if resolved { ThreadStatus::Resolved } else { ThreadStatus::Open };
     if !resolved {
         t.resolution_proposed = false;

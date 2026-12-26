@@ -11,6 +11,8 @@
 // - interruptReview(id)       « Interrompre » : arrêt immédiat (tour ou vérification en cours compris)
 // - useReviewRun(id)          boucle en cours pour cet auteur (verrou de la saisie, bandeau)
 // - isInReviewLoop(id)        auteur ou reviewer d'une boucle en cours (notifications système)
+// - isLoopActive(id)          pareil, dès la préparation de la review (messages à retenir)
+// - waitLoopEnd(id)           attend que `isLoopActive` soit faux
 // - useReviews()              toutes les reviews, tenues à jour (évènement `review-changed`)
 // - reviewOfAuthor / reviewOfReviewer   review d'une conversation, dans un sens ou l'autre
 // - onLoopFinished(f)         appelé à la fin de chaque boucle (ouverture de la fenêtre de diff,
@@ -179,6 +181,25 @@ export function isInReviewLoop(sessionId: string): boolean {
   return r !== null && runs.has(r.authorId);
 }
 
+/** Auteurs dont la review se prépare (diff en cours de calcul) : la boucle n'a pas encore d'étape. */
+const launching = new Set<string>();
+
+export function isLoopActive(sessionId: string): boolean {
+  return launching.has(sessionId) || isInReviewLoop(sessionId);
+}
+
+export function waitLoopEnd(sessionId: string): Promise<void> {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (isLoopActive(sessionId)) return;
+      off();
+      resolve();
+    };
+    const off = subscribeRuns(check);
+    check();
+  });
+}
+
 /**
  * La fin de cette boucle ouvre-t-elle la fenêtre de diff ? Oui pour `/pair-review`, jamais pour
  * une review de la file du Chantier (elle reste ouvrable depuis la conversation).
@@ -228,9 +249,16 @@ export async function startReview(req: StartRequest): Promise<Config> {
 async function launch(req: StartRequest, queue: boolean): Promise<{ review: Review; config: Config }> {
   if (runs.has(req.authorId)) throw '{"uiError":"review.alreadyRunning","params":{}}';
   const reviewerId = newId();
-  const started = await api.reviewStart(req.authorId, reviewerId, req.cwd, req.projectKey, req.agent, queue);
-  setReview(started.review);
-  setRun(req.authorId, { step: "checking", iteration: 0, queue, interrupting: false });
+  launching.add(req.authorId);
+  let started: { review: Review; config: Config };
+  try {
+    started = await api.reviewStart(req.authorId, reviewerId, req.cwd, req.projectKey, req.agent, queue);
+    setReview(started.review);
+    setRun(req.authorId, { step: "checking", iteration: 0, queue, interrupting: false });
+  } finally {
+    launching.delete(req.authorId);
+    runListeners.forEach((f) => f());
+  }
   runLoop(started.review, () => api.reviewFirstMessage(req.authorId)).catch(() => finish(req.authorId, "failed"));
   return started;
 }

@@ -27,4 +27,10 @@ export default {
   "changes.emptyTurn": "No files changed during this turn.",
   "changes.noTurn": "Changes unknown: no turn of this conversation was tracked. The app tracks them from the next message sent, in a folder under git. Reviewer conversations are not tracked.",
   "changes.gone": "Changes unknown in {path}: this folder, where the conversation worked, has been deleted.",
+  "changes.thread.author": "Claude",
+  "changes.thread.answering": "Claude is replying…",
+  "changes.thread.placeholder": "Your comment: it is sent to the conversation as soon as it is free (Ctrl+Enter)…",
+  "changes.reviewLoop": "A review is running on this conversation: you can comment once its automatic loop ends.",
+  "changes.otherThreads": "Threads on files that are no longer in the changes",
+  "changes.openThreads": "{count, plural, one {# open thread} other {# open threads}}",
 } as const satisfies Record<string, string>;

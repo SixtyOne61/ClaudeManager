@@ -62,6 +62,7 @@ import {
 import { SettingsDialog, type SettingsTab } from "./components/Settings";
 import type { ReviewersFocus } from "./modules/review/ReviewSettings";
 import { InputError, ShowThinkingContext } from "./components/ConversationView";
+import { startThreadSender } from "./changeThreads";
 import { reviewEnabled } from "./modules/review/settings";
 import { EVT_REVIEW_RESUME, knownReviews, onLoopFinished, opensDiffWindow, recoverOrphanLoops, resumeReview, reviewerTitle, reviewOfReviewer, startReview } from "./modules/review/loop";
 import { openChangesWindow, useHasChanges } from "./changes";
@@ -447,6 +448,8 @@ export default function App() {
     const off = listen<string>(EVT_REVIEW_RESUME, (e) => void resumeReview(e.payload).catch(showError));
     return () => void off.then((f) => f());
   }, []);
+  // Commentaires des Changements : envoyés d'ici, pour survivre à la fermeture de leur fenêtre.
+  useEffect(startThreadSender, []);
   // Review approuvée (poussée ou soumise) : archivage du reviewer.
   useEffect(() => {
     const archiveReviewer = stable.get<(reviewerId: string) => Promise<void>>("archiveReviewer");

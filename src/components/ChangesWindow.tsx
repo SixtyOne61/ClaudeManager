@@ -2,16 +2,24 @@
 // modifié, en entier ou pendant un tour. Même affichage que la review (DiffView.tsx), sans
 // reviewer ni Approuver. Le diff se rafraîchit à la fin de chaque tour. En Perforce : toute la
 // conversation seulement, avec l'encart « Hors changelist » de la review.
+//
+// Commenter : comme dans une review, mais par des fils à part (src/changeThreads.ts), bloqués
+// pendant la boucle automatique d'une review de cette conversation.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileDiff as FileDiffIcon, Loader2 } from "lucide-react";
-import { api, errorMessage, type ChangedFile, type Changes, type ChangesTurn } from "../api";
+import { FileDiff as FileDiffIcon, Loader2, MessageSquarePlus } from "lucide-react";
+import { api, errorMessage, type Changes, type ChangesTurn, type ReviewThread } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
 import { byOrigin, onChangesScope, turnLabel, useVcsKind, type ChangesTarget } from "../changes";
+import { findShown, fullPath, onThreadsChanged, placeThread, samePath, shownText, useThreadQueue } from "../changeThreads";
 import { parseUnified } from "../diff";
 import { t } from "../i18n";
 import { applyLanguage } from "../i18n/translate";
-import { DiffFiles, DiffToolbar, FileDiff, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
+import { CommentedFile, location, newDraft, type CommentCtx, type Draft } from "../modules/review/CommentedFile";
+import { useReviews } from "../modules/review/loop";
+import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
+import { EMPTY_QUEUE } from "../modules/review/turns";
+import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
@@ -94,8 +102,81 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
     setLooseSearch((n) => n + 1);
   };
 
+  const [threads, setThreads] = useState<ReviewThread[]>([]);
+  /** `anchor` : texte des lignes commentées, tel qu'affiché. */
+  const [draft, setDraft] = useState<(Draft & { anchor: string[] }) | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const { queue, send } = useThreadQueue(sessionId, cwd);
+  const locked = [...useReviews().values()].some((r) => r.phase === "loop" && (r.authorId === sessionId || r.reviewerId === sessionId));
+
+  const root = changes?.root ?? "";
+  const rowsOf = (list: Changes | null, path: string) => {
+    const file = list?.files.find((f) => f.path === path);
+    return parseUnified(file?.view ?? file?.diff);
+  };
+  // Relus avec les fichiers. Eux seuls disent, pour toute la conversation, si un fil a encore son code.
+  useEffect(() => {
+    if (!changes) return;
+    let live = true;
+    const read = turn === null ? api.changesReanchor(sessionId, changes.files.map((f) => fullPath(changes.root ?? "", f.path))) : api.changesThreads(sessionId);
+    read.then((list) => live && setThreads(list)).catch((e) => live && setCommentError(errorMessage(e)));
+    // Le commentaire en cours de rédaction suit ses lignes.
+    setDraft((d) => {
+      if (!d?.lines) return d;
+      const start = findShown(rowsOf(changes, d.file), d.anchor, d.lines[0]);
+      return start === null ? d : { ...d, lines: [start, start + d.lines[1] - d.lines[0]] };
+    });
+    return () => {
+      live = false;
+    };
+  }, [sessionId, changes, turn]);
+  useEffect(() => onThreadsChanged(sessionId, setThreads), [sessionId]);
+
+  const onGutter = (file: string, line: number, extend: boolean) =>
+    setDraft((d) => {
+      const rows = rowsOf(changes, file);
+      if (extend && d?.file === file && d.lines) {
+        const lines: [number, number] = [Math.min(d.lines[0], line), Math.max(d.lines[1], line)];
+        const anchor = shownText(rows, lines);
+        // Des lignes entre les deux ne sont pas affichées : la plage repart de celle-ci.
+        if (anchor) return { ...d, lines, anchor };
+      }
+      return { ...newDraft(file, [line, line]), body: d?.file === file ? d.body : { text: "" }, anchor: shownText(rows, [line, line]) ?? [] };
+    });
+  const submit = async (text: string) => {
+    if (!draft) return;
+    try {
+      const { threadId } = await api.changesAddComment(sessionId, fullPath(root, draft.file), draft.lines && { range: draft.lines, text: draft.anchor }, text);
+      setDraft(null);
+      send(threadId);
+    } catch (e) {
+      setCommentError(errorMessage(e));
+    }
+  };
+
+  const typed = useRef(new Map<string, string>()).current;
+  const host: ThreadHost = {
+    locked,
+    queue: queue ?? EMPTY_QUEUE,
+    labels: { author: t("changes.thread.author"), answering: t("changes.thread.answering"), commentPlaceholder: t("changes.thread.placeholder") },
+    typed,
+    reply: async (threadId, text) => {
+      await api.changesReply(sessionId, threadId, text);
+      send(threadId);
+    },
+    setResolved: (threadId, resolved) => api.changesSetResolved(sessionId, threadId, resolved),
+    resend: queue ? send : undefined,
+    onError: setCommentError,
+  };
+  const ctx: CommentCtx = { host, draft, onGutter, onDraft: (d) => d === null && setDraft(null), onSubmit: submit };
+  const threadsOf = (path: string) => threads.filter((th) => samePath(th.file, fullPath(root, path)));
+  // Un tour ne montre que les fils de ses fichiers.
+  const orphans = changes && turn === null ? threads.filter((th) => !changes.files.some((f) => samePath(th.file, fullPath(root, f.path)))) : [];
+  const openThreads = threads.filter((th) => th.status === "open").length;
+
   const chooseTurn = (next: number | null) => {
     setTurn(next);
+    setDraft(null);
     // Les fichiers d'une autre étendue ne restent pas sous le nouveau choix.
     setChanges(null);
     setError(null);
@@ -143,6 +224,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             ))}
           </select>
         )}
+        {openThreads > 0 && <span className="review-tag">{t("changes.openThreads", { count: openThreads })}</span>}
         <span className="review-header-spacer" />
         <DiffToolbar options={options} loading={loading} onReload={refresh} />
       </header>
@@ -151,13 +233,21 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
         options={options}
         loading={loading}
         external={external}
-        error={openError ?? error}
-        onDismissError={() => setOpenError(null)}
+        error={commentError ?? openError ?? error}
+        onDismissError={() => {
+          setCommentError(null);
+          setOpenError(null);
+        }}
         empty={t(isP4 ? "changes.emptyP4" : changes?.root == null ? "changes.noTurn" : turn === null ? "changes.emptyAll" : "changes.emptyTurn")}
         aside={isP4 && <LooseFiles key={looseSearch} cwd={cwd} add={(files) => api.changesAddToChangelist(sessionId, cwd, files)} onAdded={loadFiles} />}
         before={
           <>
             {isP4 && <p className="changes-note">{t("changes.p4Note")}</p>}
+            {locked && (
+              <div className="banner changes-gone" role="status">
+                {t("changes.reviewLoop")}
+              </div>
+            )}
             {!changes && loading && (
               <div className="review-empty changes-loading">
                 <Loader2 size={14} className="spin" /> {t("changes.loading")}
@@ -168,16 +258,40 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
                 {t("changes.gone", { path })}
               </div>
             ))}
+            {orphans.length > 0 && (
+              <section className="review-file">
+                <div className="review-file-header">{t("changes.otherThreads")}</div>
+                <div className="review-threads">
+                  {orphans.map((th) => (
+                    <ThreadView key={th.id} host={host} thread={th} place={location(th.file, th.lines)} />
+                  ))}
+                </div>
+              </section>
+            )}
           </>
         }
-        body={(f) => <FileBody file={f} mode={mode} />}
+        count={(f) => {
+          const open = threadsOf(f.path).filter((th) => th.status === "open").length;
+          return open > 0 && <span className="review-tag count">{open}</span>;
+        }}
+        actions={(f) =>
+          !locked && (
+            <button className="link-btn" onClick={() => setDraft({ ...newDraft(f.path, null), anchor: [] })}>
+              <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
+            </button>
+          )
+        }
+        body={(f) => (
+          <CommentedFile
+            file={f}
+            threads={threadsOf(f.path)}
+            mode={mode}
+            binaryHelp={t(f.externalDiff ? "changes.binaryExternalHelp" : "changes.binaryHelp")}
+            ctx={ctx}
+            placeOf={(th, rows) => placeThread(th, rows, turn === null)}
+          />
+        )}
       />
     </div>
   );
-}
-
-function FileBody({ file, mode }: { file: ChangedFile; mode: "unified" | "split" }) {
-  const shown = file.view ?? file.diff;
-  const rows = useMemo(() => parseUnified(shown), [shown]);
-  return <FileDiff file={file} rows={rows} mode={mode} binaryHelp={t(file.externalDiff ? "changes.binaryExternalHelp" : "changes.binaryHelp")} />;
 }

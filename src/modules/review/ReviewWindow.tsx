@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
-import { FileDiff as FileDiffIcon, Loader2, MessageSquarePlus, Plus, Repeat } from "lucide-react";
+import { FileDiff as FileDiffIcon, Loader2, MessageSquarePlus, Repeat } from "lucide-react";
 import {
   api,
   errorMessage,
@@ -23,13 +23,13 @@ import {
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { baseName } from "../../format";
-import { parseUnified } from "../../diff";
-import { DiffFiles, DiffToolbar, FileDiff, useDiffOptions, useExternalDiff, useTurnEnd } from "../../components/DiffView";
+import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useTurnEnd } from "../../components/DiffView";
 import { LooseFiles } from "../../components/LooseFiles";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
-import { CommentComposer, ThreadView, sendThreadToAuthor } from "./ThreadView";
+import { CommentedFile, newDraft, type CommentCtx, type Draft } from "./CommentedFile";
+import { ThreadView, type ThreadHost } from "./ThreadView";
 import { ApproveBar } from "./ApproveBar";
 
 export function ReviewWindow({ authorId }: { authorId: string }) {
@@ -52,10 +52,13 @@ export function ReviewWindow({ authorId }: { authorId: string }) {
   return <ReviewScreen review={review} />;
 }
 
-/** Commentaire en cours de rédaction : fichier et plage (null : le fichier entier). */
-interface Draft {
-  file: string;
-  lines: [number, number] | null;
+/** Envoie le dernier message de l'utilisateur d'un fil à l'auteur (via sa file d'attente). */
+function sendThreadToAuthor(review: Review, threadId: string): Promise<boolean> {
+  return enqueueAuthor(review.authorId, review.cwd, {
+    task: { kind: "thread", threadId },
+    prompt: () => api.reviewThreadPrompt(review.authorId, threadId),
+    record: (prompt) => api.reviewThreadReplyRead(review.authorId, threadId, prompt),
+  });
 }
 
 function ReviewScreen({ review }: { review: Review }) {
@@ -118,8 +121,8 @@ function ReviewScreen({ review }: { review: Review }) {
   /** « + » dans la marge : nouvelle ligne, ou (Maj) extension de la plage en cours. */
   const onGutter = (file: string, line: number, extend: boolean) => {
     setDraft((d) => {
-      if (extend && d?.file === file && d.lines) return { file, lines: [Math.min(d.lines[0], line), Math.max(d.lines[1], line)] };
-      return { file, lines: [line, line] };
+      if (extend && d?.file === file && d.lines) return { ...d, lines: [Math.min(d.lines[0], line), Math.max(d.lines[1], line)] };
+      return newDraft(file, [line, line]);
     });
   };
 
@@ -142,7 +145,18 @@ function ReviewScreen({ review }: { review: Review }) {
   const orphanThreads = review.threads.filter((th) => !files?.some((f) => f.path === th.file));
   const unresolved = review.threads.filter((th) => th.status === "open").length;
 
-  const ctx: FileCtx = { review, draft, locked, onGutter, onDraft: setDraft, onSubmit: submit, onError: setError };
+  const queue = useAuthorQueue(authorId);
+  const typed = useRef(new Map<string, string>()).current;
+  const host: ThreadHost = {
+    locked,
+    queue,
+    labels: { author: t("review.thread.author"), answering: t("review.thread.answering"), commentPlaceholder: t("review.thread.commentPlaceholder") },
+    typed,
+    reply: async (threadId, text) => void sendThreadToAuthor(await api.reviewReply(authorId, threadId, text), threadId),
+    setResolved: (threadId, resolved) => api.reviewSetResolved(authorId, threadId, resolved),
+    onError: setError,
+  };
+  const ctx: CommentCtx = { host, draft, onGutter, onDraft: setDraft, onSubmit: submit };
 
   return (
     <div className="review-window">
@@ -186,7 +200,7 @@ function ReviewScreen({ review }: { review: Review }) {
                 <div className="review-file-header">{t("review.window.otherThreads")}</div>
                 <div className="review-threads">
                   {orphanThreads.map((th) => (
-                    <ThreadView key={th.id} review={review} thread={th} onError={setError} />
+                    <ThreadView key={th.id} host={host} thread={th} />
                   ))}
                 </div>
               </section>
@@ -206,101 +220,26 @@ function ReviewScreen({ review }: { review: Review }) {
         }}
         actions={(f) =>
           !locked && (
-            <button className="link-btn" onClick={() => setDraft({ file: f.path, lines: null })}>
+            <button className="link-btn" onClick={() => setDraft(newDraft(f.path, null))}>
               <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
             </button>
           )
         }
-        body={(f) => <FileBody file={f} threads={threadsByFile.get(f.path) ?? []} mode={mode} ctx={ctx} />}
+        body={(f) => (
+          <CommentedFile
+            file={f}
+            threads={threadsByFile.get(f.path) ?? []}
+            mode={mode}
+            binaryHelp={t(f.externalDiff ? "review.window.binaryExternalHelp" : "review.window.binaryHelp")}
+            ctx={ctx}
+          />
+        )}
       />
       <footer className="review-footer">
         {/* Review de la file du Chantier : la file commit elle-même, rien n'est poussé ni soumis. */}
         {review.queue ? <p className="review-queue-note">{t(isP4 ? "review.window.queueNoteP4" : "review.window.queueNote")}</p> : <CommitMessage review={review} />}
       </footer>
     </div>
-  );
-}
-
-interface FileCtx {
-  review: Review;
-  draft: Draft | null;
-  locked: boolean;
-  onGutter: (file: string, line: number, extend: boolean) => void;
-  onDraft: (d: Draft | null) => void;
-  onSubmit: (text: string) => void;
-  onError: (m: string) => void;
-}
-
-function location(d: Draft): string {
-  if (!d.lines) return d.file;
-  return d.lines[0] === d.lines[1] ? `${d.file}:${d.lines[0]}` : `${d.file}:${d.lines[0]}-${d.lines[1]}`;
-}
-
-function FileBody({ file, threads, mode, ctx }: { file: VcsFileDiff; threads: ReviewThread[]; mode: "unified" | "split"; ctx: FileCtx }) {
-  const shownDiff = file.view ?? file.diff;
-  const rows = useMemo(() => parseUnified(shownDiff), [shownDiff]);
-  const draft = ctx.draft?.file === file.path ? ctx.draft : null;
-  const shown = useMemo(() => new Set(rows.flatMap((r) => (r.new !== null ? [r.new] : []))), [rows]);
-
-  // Fils par dernière ligne commentée ; les autres (fichier entier, lignes hors du diff,
-  // obsolètes) vont en tête ou en fin de fichier.
-  const byEnd = new Map<number, ReviewThread[]>();
-  const top: ReviewThread[] = [];
-  const bottom: ReviewThread[] = [];
-  for (const th of threads) {
-    if (!th.lines) top.push(th);
-    else if (th.status === "obsolete" || !shown.has(th.lines[1])) bottom.push(th);
-    else byEnd.set(th.lines[1], [...(byEnd.get(th.lines[1]) ?? []), th]);
-  }
-
-  const after = (line: number | null) => {
-    if (line === null) return null;
-    const list = byEnd.get(line) ?? [];
-    const composer = draft?.lines && draft.lines[1] === line;
-    if (!list.length && !composer) return null;
-    return (
-      <div className="review-threads">
-        {list.map((th) => (
-          <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
-        ))}
-        {composer && <CommentComposer location={location(draft)} onSubmit={ctx.onSubmit} onCancel={() => ctx.onDraft(null)} />}
-      </div>
-    );
-  };
-  const selected = (line: number | null) => line !== null && !!draft?.lines && line >= draft.lines[0] && line <= draft.lines[1];
-  const gutter = (line: number | null) =>
-    line !== null && !ctx.locked ? (
-      <button className="review-gutter-btn" onClick={(e) => ctx.onGutter(file.path, line, e.shiftKey)} title={t("review.window.commentLine")}>
-        <Plus size={11} />
-      </button>
-    ) : null;
-
-  return (
-    <>
-      {(top.length > 0 || (draft && !draft.lines)) && (
-        <div className="review-threads">
-          {top.map((th) => (
-            <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
-          ))}
-          {draft && !draft.lines && <CommentComposer location={location(draft)} onSubmit={ctx.onSubmit} onCancel={() => ctx.onDraft(null)} />}
-        </div>
-      )}
-      <FileDiff
-        file={file}
-        rows={rows}
-        mode={mode}
-        binaryHelp={t(file.externalDiff ? "review.window.binaryExternalHelp" : "review.window.binaryHelp")}
-        slots={{ after, selected, gutter }}
-      />
-      {bottom.length > 0 && (
-        <div className="review-threads">
-          <div className="review-threads-title">{t("review.window.detachedThreads")}</div>
-          {bottom.map((th) => (
-            <ThreadView key={th.id} review={ctx.review} thread={th} onError={ctx.onError} />
-          ))}
-        </div>
-      )}
-    </>
   );
 }
 

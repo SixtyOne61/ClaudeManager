@@ -101,6 +101,8 @@ export default {
   "error.changes.noPhoto": "Ce tour n'a pas été photographié : ses changements sont inconnus.",
   "error.changes.commitGone": "Le commit {commit}, nécessaire à ces changements, n'existe plus dans le dépôt (historique réécrit puis nettoyé). Le diff ne peut plus être calculé.",
   "error.changes.repoGone": "Le dossier {path} n'existe plus ou n'est plus un dépôt git.",
+  "error.changes.reviewLoop": "Une review est en cours sur cette conversation : les commentaires reprennent quand sa boucle automatique est finie.",
+  "error.changes.threadsUnreadable": "Impossible de lire les commentaires de cette conversation ({path}) : {detail}",
   "error.export.notFound": "Fichier de la conversation introuvable.",
   "error.export.writeFailed": "Impossible d'écrire {path} : {detail}",
 } as const satisfies Record<string, string>;

@@ -101,6 +101,8 @@ export default {
   "error.changes.noPhoto": "This turn has no snapshot: its changes are unknown.",
   "error.changes.commitGone": "Commit {commit}, needed to compute these changes, no longer exists in the repository (history rewritten, then cleaned up). The diff can no longer be computed.",
   "error.changes.repoGone": "The folder {path} no longer exists or is no longer a git repository.",
+  "error.changes.reviewLoop": "A review is running on this conversation: comments are available again once its automatic loop ends.",
+  "error.changes.threadsUnreadable": "Cannot read this conversation's comments ({path}): {detail}",
   "error.export.notFound": "Conversation file not found.",
   "error.export.writeFailed": "Could not write {path}: {detail}",
 } as const satisfies Record<string, string>;

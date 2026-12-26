@@ -14,6 +14,7 @@ mod actions;
 mod attachments;
 mod auth;
 mod changes;
+mod changes_threads;
 mod chantier;
 mod chantier_convention;
 mod chantier_queue;
@@ -1506,6 +1507,13 @@ pub fn run() {
             changes::commands::changes_turns,
             changes::commands::changes_open_external_diff,
             changes::commands::changes_add_to_changelist,
+            changes_threads::commands::changes_threads,
+            changes_threads::commands::changes_reanchor,
+            changes_threads::commands::changes_add_comment,
+            changes_threads::commands::changes_reply,
+            changes_threads::commands::changes_set_resolved,
+            changes_threads::commands::changes_thread_prompt,
+            changes_threads::commands::changes_thread_reply_read,
             vcs::commands::vcs_detect,
             vcs::commands::vcs_commit,
             chantier_queues_load,

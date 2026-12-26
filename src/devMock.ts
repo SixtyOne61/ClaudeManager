@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { ERR_ACTIVE, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
+import { ERR_ACTIVE, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { SkillFile } from "./skillFiles";
@@ -974,6 +974,39 @@ function fakeChanges(a: Record<string, unknown>) {
   return { root: "C:/fictif", files: a.turn === 2 ? [] : a.turn === 1 ? files.slice(0, 2) : files, gone: a.turn || /p4$/i.test(String(a.path)) ? [] : ["C:/fictif/.claude/worktrees/ancien"] };
 }
 
+/** Fils de commentaire (src/changeThreads.ts) : gardés en mémoire, réponse fictive. */
+const fakeThreads = new Map<string, ReviewThread[]>();
+
+function fakeChangesThreads(cmd: string, a: Record<string, unknown>) {
+  const id = String(a.sessionId);
+  const list = fakeThreads.get(id) ?? [];
+  if (cmd === "changes_threads" || cmd === "changes_reanchor") return list;
+  if (cmd === "changes_thread_prompt") return `[Changements #${a.threadId}] Commentaire fictif`;
+  const say = (speaker: "user" | "author", text: unknown) => ({ speaker, text: String(text), at: Date.now() });
+  const patch = (f: (th: ReviewThread) => ReviewThread) => list.map((th) => (th.id === a.threadId ? f(th) : th));
+  const publish = (next: ReviewThread[]) => {
+    fakeThreads.set(id, next);
+    void emit("changes-threads", { sessionId: id, threads: next });
+    return next;
+  };
+  if (cmd === "changes_add_comment") {
+    const threadId = `c${list.length + 1}`;
+    const lines = a.lines as { range: [number, number]; text: string[] } | null;
+    const thread: ReviewThread = {
+      id: threadId, file: String(a.file), lines: lines?.range ?? null, anchor: lines?.text, severity: null, status: "open",
+      resolutionProposed: false, messages: [say("user", a.text)], pendingForAuthor: true, pendingForReviewer: false,
+    };
+    return { threads: publish([...list, thread]), threadId };
+  }
+  if (cmd === "changes_reply") publish(patch((th) => ({ ...th, status: "open", pendingForAuthor: true, messages: [...th.messages, say("user", a.text)] })));
+  if (cmd === "changes_set_resolved") publish(patch((th) => ({ ...th, status: a.resolved ? "resolved" : "open" })));
+  if (cmd === "changes_thread_reply_read") {
+    publish(patch((th) => ({ ...th, pendingForAuthor: false, resolutionProposed: true, messages: [...th.messages, say("author", "C'est corrigé (réponse **fictive**).")] })));
+    return true;
+  }
+  return null;
+}
+
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
 // Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
 // en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
@@ -1616,6 +1649,7 @@ export function installDevMock() {
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));
     if (cmd === "changes_files") return fakeChanges(a);
+    if (/^changes_(thread|reanchor|add_comment|reply|set_resolved)/.test(cmd)) return fakeChangesThreads(cmd, a);
     if (cmd === "vcs_out_of_changelist") return fakeLoose;
     if (cmd === "changes_add_to_changelist") {
       fakeLoose = fakeLoose.filter((f) => !(a.files as string[]).includes(f.localPath));
@@ -1970,4 +2004,6 @@ export function installDevMock() {
     }
   }, { shouldMockEvents: true }); // `listen`/`emit` simulés : le faux terminal émet ses évènements.
   startDemoActivity();
+  // Fenêtre des Changements seule : pas de fenêtre principale pour envoyer les commentaires.
+  if (new URLSearchParams(window.location.search).has("changes")) void import("./changeThreads").then((m) => m.startThreadSender());
 }

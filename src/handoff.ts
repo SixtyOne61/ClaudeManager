@@ -204,9 +204,9 @@ const READY_DELAY_MS = 800;
 /**
  * Étape 2 : tape le premier message de la suite dès que Claude Code y a démarré (hook
  * `SessionStart`). Renvoie false si le terminal s'est fermé ou n'a pas démarré à temps, ou à
- * l'abandon de `signal` (rien n'est alors tapé).
+ * l'abandon de `signal` (rien n'est alors tapé). `held` : vrai au moment de taper, rien ne l'est.
  */
-export function sendWhenReady(sessionId: string, text: string, signal?: AbortSignal): Promise<boolean> {
+export function sendWhenReady(sessionId: string, text: string, signal?: AbortSignal, held?: () => boolean): Promise<boolean> {
   return new Promise((resolve) => {
     let seen = false;
     let done = false;
@@ -219,7 +219,7 @@ export function sendWhenReady(sessionId: string, text: string, signal?: AbortSig
       signal?.removeEventListener("abort", onAbort);
       if (!ok) return resolve(false);
       await sleep(READY_DELAY_MS);
-      if (signal?.aborted) return resolve(false);
+      if (signal?.aborted || held?.()) return resolve(false);
       try {
         await sendMessage(sessionId, text);
         resolve(true);

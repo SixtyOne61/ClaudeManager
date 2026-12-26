@@ -10,6 +10,7 @@
 //! - `<début du tour>-start.json` et `<début du tour>-end.json` ([`Photo`]). Un `-start.json` vide
 //!   est un tour sans photo : git trop lent ou en erreur ;
 //! - `contents\<sha256>` : contenus des fichiers, chacun une seule fois ;
+//! - `threads.json` : fils de commentaire des Changements (changes_threads.rs) ;
 //! - `reviewer` : conversation reviewer, jamais photographiée.
 //!
 //! Le hook prend les photos ; l'app prend celle de fin d'un tour interrompu, qui n'a pas de hook.
@@ -82,7 +83,8 @@ fn root_dir(app_dir: &Path) -> PathBuf {
     app_dir.join("turns")
 }
 
-fn dir(app_dir: &Path, session_id: &str) -> Option<PathBuf> {
+/// Dossier des photos d'une conversation (`None` : identifiant invalide).
+pub fn dir(app_dir: &Path, session_id: &str) -> Option<PathBuf> {
     crate::actions::validate_session_id(session_id).ok()?;
     Some(root_dir(app_dir).join(session_id))
 }

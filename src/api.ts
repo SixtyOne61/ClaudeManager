@@ -1002,6 +1002,18 @@ export const api = {
   /** Ajoute des fichiers (chemins locaux) à la changelist p4 de la conversation, créée au besoin. */
   changesAddToChangelist: (sessionId: string, path: string, files: string[]) =>
     invoke<void>("changes_add_to_changelist", { sessionId, path, files }),
+  /** Fils de commentaire des Changements (src/changeThreads.ts). `ReviewThread.file` y est un chemin complet. */
+  changesThreads: (sessionId: string) => invoke<ReviewThread[]>("changes_threads", { sessionId }),
+  /** Les fils suivent leurs lignes ; `files` : chemins complets des fichiers changés par toute la conversation. */
+  changesReanchor: (sessionId: string, files: string[]) => invoke<ReviewThread[]>("changes_reanchor", { sessionId, files }),
+  /** `lines` : plage commentée et son texte affiché (null : fichier entier). */
+  changesAddComment: (sessionId: string, file: string, lines: { range: [number, number]; text: string[] } | null, text: string) =>
+    invoke<{ threads: ReviewThread[]; threadId: string }>("changes_add_comment", { sessionId, file, lines, text }),
+  changesReply: (sessionId: string, threadId: string, text: string) => invoke<void>("changes_reply", { sessionId, threadId, text }),
+  changesSetResolved: (sessionId: string, threadId: string, resolved: boolean) => invoke<void>("changes_set_resolved", { sessionId, threadId, resolved }),
+  changesThreadPrompt: (sessionId: string, threadId: string, cwd: string) => invoke<string>("changes_thread_prompt", { sessionId, threadId, cwd }),
+  changesThreadReplyRead: (sessionId: string, threadId: string, cwd: string, prompt: string) =>
+    invoke<boolean>("changes_thread_reply_read", { sessionId, threadId, cwd, prompt }),
   archiveSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<Config>("archive_session", { projectKey, sessionId, force }),
   restoreArchive: (sessionId: string) => invoke<Config>("restore_archive", { sessionId }),

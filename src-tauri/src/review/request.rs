@@ -55,6 +55,8 @@ fn part_of(e: &Entry) -> Option<(u32, Part)> {
     if text.is_empty() || typed_by_app(text) {
         return None;
     }
+    // Commentaire des Changements : la demande de l'utilisateur, sans ce que l'app y ajoute.
+    let text = crate::changes_threads::user_part(text).unwrap_or(text);
     let part = match crate::handoff::summary_in_first_message(text) {
         Some(summary) => Part::Handoff(cut(summary, MAX_HANDOFF_CHARS)),
         None => Part::Message(cut(text, MAX_MESSAGE_CHARS)),
@@ -138,8 +140,10 @@ mod tests {
             user("[Review #c1] a.rs:3 — pourquoi ?"),
             user(&format!("{} Cette conversation est terminée.", crate::skills::MARKER)),
             user("  En CSV aussi  "),
+            user("[Changements #c1] a.rs:3 — Renomme.\n\nPartout.\n\nLe code commenté n'existe plus tel quel. C'était :\n> let x;\n\n(Commentaire de l'utilisateur sur ce que cette conversation a modifié. Réponds-lui.)"),
         ];
-        assert_eq!(user_request(&[], &entries), [Part::Message("Ajoute un bouton Exporter".into()), Part::Message("En CSV aussi".into())]);
+        let kept = ["Ajoute un bouton Exporter", "En CSV aussi", "a.rs:3 — Renomme.\n\nPartout."];
+        assert_eq!(user_request(&[], &entries), kept.map(|m| Part::Message(m.into())));
     }
 
     #[test]

@@ -511,7 +511,7 @@ pub mod commands {
     }
 
     /// Dernière réponse d'une conversation à `prompt` (voir `handoff::last_reply`).
-    fn last_reply(app: &AppHandle, session_id: &str, cwd: &str, prompt: &str) -> Option<String> {
+    pub(crate) fn last_reply(app: &AppHandle, session_id: &str, cwd: &str, prompt: &str) -> Option<String> {
         let state = app.state::<crate::AppState>();
         let path = crate::conversation::locate(state.scanner.root(), session_id, Some(cwd))?;
         let chunk = crate::conversation::read_chunk(&path, 0, 0);
