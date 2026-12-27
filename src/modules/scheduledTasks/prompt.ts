@@ -1,6 +1,7 @@
 // Ce qu'une exécution envoie à Claude, et ce qu'elle lui refuse. Textes envoyés à la
 // conversation : non traduits.
 
+import type { CleanSetup } from "../../api";
 import type { ScheduledTask } from "./task";
 
 /**
@@ -40,11 +41,48 @@ function editRules({ path, branch }: { path: string; branch: string }): string[]
   ];
 }
 
+/** Ce qu'une exécution *Nettoyer sur place* doit savoir. */
+export interface CleanScope extends CleanSetup {
+  /** Dossier du projet. */
+  path: string;
+  /** Worktrees que l'app garde pour ses propres exécutions *Modifier le code*. */
+  worktrees: string[];
+}
+
+const codeList = (items: string[]) => items.map((x) => `  - \`${x}\``).join("\n");
+
+/**
+ * Commande de mise à la Corbeille (src-tauri/src/trash_command.rs). Sous Windows, PowerShell n'attend la
+ * fin de l'app, qui n'a pas de console, que si sa sortie est lue.
+ */
+function trashRule(exe: string, mac: boolean): string {
+  const bash = `\`"${mac ? exe : exe.replace(/\\/g, "/")}" trash "<chemin>"\``;
+  const command = mac ? bash : `${bash} avec l'outil Bash, ou \`& "${exe}" trash "<chemin>" | Out-String\` avec PowerShell (garde \`| Out-String\`)`;
+  return `Supprime **uniquement** en mettant à la Corbeille, avec cette commande : ${command}. Elle accepte plusieurs chemins, sans caractère générique, et affiche pour chacun sa taille. Jamais de suppression définitive : ni \`rm\`, ni \`del\`, ni \`Remove-Item\`, ni \`git clean\`, ni \`git worktree remove\`, ni commande de nettoyage d'un outil (\`cargo clean\`, \`npm cache clean\`…), et ne vide pas la Corbeille.`;
+}
+
+function cleanRules({ path, exe, dataDirs, open, worktrees }: CleanScope, mac: boolean): string[] {
+  return [
+    `Tu nettoies sur place le projet \`${path}\`. Ne supprime rien en dehors de ce dossier et des données de Claude Code de ce projet${dataDirs.length > 0 ? ` :\n${codeList(dataDirs)}` : "."}`,
+    "Dans les données de Claude Code, ne supprime que de vieilles conversations (fichier `<identifiant>.jsonl` et dossier du même nom). Ne touche jamais au dossier `memory`, la mémoire du projet, ni à rien d'autre.",
+    trashRule(exe, mac),
+    "Si la commande échoue (ligne `ERREUR`, code de sortie 1), par exemple pour un dossier trop gros pour la Corbeille, l'élément est resté en place : laisse-le, n'essaie pas de le supprimer autrement ni par morceaux, et signale-le dans le compte rendu.",
+    "Ne supprime, ne modifie et ne déplace aucun fichier suivi par git, et ne fais pas de commit. Avant de supprimer un dossier, vérifie qu'il n'en contient aucun (`git ls-files -- \"<chemin>\"` ne doit rien afficher).",
+    `Ne touche pas aux conversations ouvertes (fichier \`<identifiant>.jsonl\` et dossier du même nom), ni au worktree où l'une d'elles tourne${open.length > 0 ? ` :\n${codeList(open)}\n  Cette liste` : ". La liste des conversations ouvertes, vide,"} date du lancement : ne touche pas non plus à une conversation modifiée depuis, dont celle-ci.`,
+    `Ne touche pas à un worktree qui a du travail non commité (\`git status\`) ou des commits non fusionnés${worktrees.length > 0 ? `, ni à ceux-ci, gardés par Claude Manager :\n${codeList(worktrees)}` : "."}`,
+    "Dans le compte rendu, liste chaque élément mis à la Corbeille avec son chemin et sa taille, et ceux qui ont été refusés. Rappelle que l'espace disque n'est libéré qu'une fois la Corbeille vidée.",
+    "S'il n'y a rien à nettoyer, ne supprime rien et dis-le.",
+  ];
+}
+
 const message = (task: ScheduledTask, rules: string[]) =>
   `${task.prompt.trim()}\n\n---\n\nCette conversation est lancée par une tâche planifiée de Claude Manager, sans personne devant l'écran.\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
 
 /** Premier message d'une exécution *Modifier le code*. */
 export const editPrompt = (task: ScheduledTask, worktree: { path: string; branch: string }): string => message(task, [...editRules(worktree), REPORT]);
+
+/** Premier message d'une exécution *Nettoyer sur place*. */
+export const cleanPrompt = (task: ScheduledTask, scope: CleanScope, mac: boolean): string => message(task, [...cleanRules(scope, mac), REPORT]);
 
 /** Premier message d'une exécution *Rapport*. `scope` : compte rendu global seulement. */
 export const reportPrompt = (task: ScheduledTask, scope?: GlobalScope): string => message(task, [...(scope ? scopeRules(scope) : []), READ_ONLY, REPORT]);

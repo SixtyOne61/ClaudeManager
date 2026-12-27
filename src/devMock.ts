@@ -1675,8 +1675,9 @@ export function installDevMock() {
     // Tâches planifiées : gardées d'un rechargement à l'autre, le temps de l'onglet.
     if (cmd === "scheduled_tasks_load") return JSON.parse(sessionStorage.getItem("mock.scheduledTasks") ?? "null");
     if (cmd === "scheduled_tasks_save") return void sessionStorage.setItem("mock.scheduledTasks", JSON.stringify(a.data));
-    if (cmd === "scheduled_git_state") return { repo: String(a.path), head: "abc1234", files: {} };
+    if (cmd === "scheduled_git_state") return { repo: String(a.path), head: "abc1234", files: {}, untracked: [] };
     if (cmd === "scheduled_git_changes") return [];
+    if (cmd === "scheduled_clean_setup") return { exe: "C:\\ClaudeManager\\claude-manager.exe", dataDirs: [], open: [] };
     if (cmd === "scheduled_worktree_create") {
       const path = `${a.path}\\.claude\\worktrees\\${a.name}`;
       return { name: a.name, repo: a.path, path, cwd: path, branch: `worktree-${a.name}`, base: "abc1234def", baseBranch: "main" };

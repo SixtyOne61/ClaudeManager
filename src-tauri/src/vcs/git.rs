@@ -133,8 +133,14 @@ pub fn head_commit(root: &Path) -> Option<String> {
 /// Fichiers modifiés, supprimés ou non suivis (non ignorés), relatifs à la racine. Sans prendre
 /// `index.lock` : ne gêne pas une commande git lancée au même moment.
 pub fn dirty_paths(root: &Path) -> Result<Vec<String>, String> {
+    Ok(dirty_entries(root)?.into_iter().map(|(path, _)| path).collect())
+}
+
+/// Comme [`dirty_paths`], avec `true` pour un fichier suivi par git. Un fichier retiré de l'index mais
+/// encore sur le disque y est deux fois : suivi, puis non suivi.
+pub fn dirty_entries(root: &Path) -> Result<Vec<(String, bool)>, String> {
     let out = git_ok(root, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
-    Ok(out.split('\0').filter_map(|e| e.get(3..)).filter(|p| !p.is_empty()).map(str::to_string).collect())
+    Ok(out.split('\0').filter_map(|e| Some((e.get(3..).filter(|p| !p.is_empty())?.to_string(), !e.starts_with("??")))).collect())
 }
 
 /// Le dépôt a-t-il encore ce commit ? (réécrit puis nettoyé par git : non)

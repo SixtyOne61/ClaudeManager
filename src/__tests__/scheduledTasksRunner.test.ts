@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   scheduledReport: vi.fn(),
   scheduledGitState: vi.fn(),
   scheduledGitChanges: vi.fn(),
+  scheduledCleanSetup: vi.fn(),
   scheduledWorktreeCreate: vi.fn(),
   scheduledWorktreeCommit: vi.fn(),
   scheduledWorktreeHasWork: vi.fn(),
@@ -60,13 +61,14 @@ const launch = vi.fn();
 const close = vi.fn();
 const enabled = vi.fn();
 const projectPath = vi.fn();
+const openConversations = vi.fn();
 
 /** Lance l'app sur le contenu de `disk`. */
 async function boot() {
   vi.resetModules();
   store = await import("../modules/scheduledTasks/store");
   runner = await import("../modules/scheduledTasks/runner");
-  stop = runner.startRunner({ enabled, config: () => null, projectName: (key) => `Projet ${key}`, projectPath, noProject: () => ({ key: "none", path: "C:/app/no-project" }), launch, close });
+  stop = runner.startRunner({ enabled, config: () => null, projectName: (key) => `Projet ${key}`, projectPath, noProject: () => ({ key: "none", path: "C:/app/no-project" }), launch, close, openConversations });
   await vi.advanceTimersByTimeAsync(10);
 }
 async function runNow(t = disk.tasks[0]) {
@@ -103,6 +105,7 @@ beforeEach(async () => {
   api.keepAwake.mockResolvedValue(undefined);
   enabled.mockReturnValue(true);
   projectPath.mockReturnValue("C:/a");
+  openConversations.mockReturnValue([]);
   launch.mockImplementation(async (_k, _p, _t, _o, started: (id: string) => void) => {
     terminals.add("s1");
     started("s1");
@@ -185,7 +188,7 @@ describe("déroulement", () => {
     api.scheduledGitChanges.mockResolvedValueOnce(["src/a.ts"]);
     await runNow();
     await becomes({}, 3_000);
-    expect(api.scheduledGitChanges).toHaveBeenCalledWith(GIT);
+    expect(api.scheduledGitChanges).toHaveBeenCalledWith(GIT, false);
     expect(run().report!.warnings).toEqual([{ code: "filesChanged", project: "a", files: ["src/a.ts"] }]);
 
     api.scheduledGitChanges.mockRejectedValueOnce("git");
@@ -202,11 +205,11 @@ describe("déroulement", () => {
     expect(api.scheduledGitChanges).not.toHaveBeenCalled();
   });
 
-  it("ne lance pas deux fois la même tâche, ni une tâche hors de cette tranche", async () => {
+  it("ne lance pas deux fois la même tâche, ni une tâche impossible", async () => {
     await runNow();
     await runNow();
     await runNow(task({ id: "t2", projects: [] }));
-    await runNow(task({ id: "t3", action: "cleanInPlace" }));
+    await runNow(task({ id: "t3", action: "cleanInPlace", reportScope: "global" }));
     expect(store.getScheduledTasks()!.runs).toHaveLength(1);
   });
 });
@@ -448,6 +451,103 @@ describe("modifier le code", () => {
   });
 });
 
+describe("nettoyer sur place", () => {
+  /** `other` : une conversation ouverte dans le projet, dans cet état. */
+  const clean = async (over: Partial<ScheduledTask> = {}, other: Partial<Activity> | null = null) => {
+    stop();
+    disk = { tasks: [task({ name: "Ménage", action: "cleanInPlace", ...over })], runs: [] };
+    api.scheduledCleanSetup.mockResolvedValue({ exe: "C:\\App\\cm.exe", dataDirs: ["C:\\data\\a"], open: ["dehors", "autre"] });
+    openConversations.mockReturnValue([{ sessionId: "autre", project: "a" }, { sessionId: "veille", project: "b" }]);
+    if (other) otherBecomes(other);
+    await boot();
+    await runNow();
+  };
+  const otherBecomes = (a: Partial<Activity>) => {
+    const next: Activity = { sessionId: "autre", state: "waiting", kind: "turn", event: "Stop", at: 0, ...a };
+    activity.current.set("autre", next);
+    activity.listener?.("autre", null, next);
+  };
+
+  it("dans le dossier du projet, avec les conversations ouvertes et la commande de Corbeille", async () => {
+    await clean();
+    expect(api.scheduledCleanSetup).toHaveBeenCalledWith("a");
+    const [key, path, prompt, options] = launch.mock.calls[0];
+    expect([key, path]).toEqual(["a", "C:/a"]);
+    expect(options.inWorktree).toBeUndefined();
+    expect(options.disallowedTools).toBeUndefined();
+    for (const id of ["autre", "veille", "dehors"]) expect(prompt.split(`- \`${id}\``)).toHaveLength(2);
+    expect(prompt).toContain('"C:/App/cm.exe" trash');
+    expect(prompt).toContain("C:\\data\\a");
+  });
+
+  it("fichier suivi changé : avertissement ; les fichiers non suivis ne comptent pas", async () => {
+    api.scheduledGitChanges.mockResolvedValue(["src/a.ts"]);
+    await clean();
+    await becomes({}, 3_000);
+    expect(api.scheduledGitChanges).toHaveBeenCalledWith(GIT, true);
+    expect(run()).toMatchObject({ status: { kind: "done" }, report: { warnings: [{ code: "filesChanged", project: "a", files: ["src/a.ts"] }] } });
+  });
+
+  it.each([
+    ["en cours", working],
+    ["qui attend une tâche de fond", { background: true }],
+  ] as [string, Partial<Activity>][])("conversation du projet %s : attend sa fin", async (_name, a) => {
+    await clean({}, a);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(run().status.kind).toBe("waiting");
+    expect(runner.isHeld(run())).toBe(true);
+    expect(launch).not.toHaveBeenCalled();
+    otherBecomes({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(run().status.kind).toBe("running");
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("conversation qui se met au travail pendant la préparation : attend de nouveau, puis part", async () => {
+    await clean({ projects: [] });
+    api.scheduledCleanSetup.mockImplementationOnce(async () => {
+      otherBecomes(working);
+      return { exe: "cm", dataDirs: [], open: [] };
+    });
+    await runNow(task({ action: "cleanInPlace" }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run().status.kind).toBe("waiting");
+    expect(run().startedAt).toBeUndefined();
+    expect(disk.runs[0].status.kind).toBe("waiting");
+    expect(api.scheduledCleanSetup).toHaveBeenCalledTimes(1);
+    expect(launch).not.toHaveBeenCalled();
+    otherBecomes({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(run().status.kind).toBe("running");
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("conversation en cours dans un autre projet : n'attend pas", async () => {
+    await clean({ projects: ["b"] }, working);
+    expect(run().status.kind).toBe("running");
+  });
+
+  it("pendant qu'un projet est occupé, les suivants passent devant", async () => {
+    await clean({ projects: ["a", "b"] }, working);
+    expect(kindsOf()).toEqual(["waiting", "running"]);
+    otherBecomes({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(kindsOf()).toEqual(["waiting", "running"]);
+    await becomes({}, 3_000);
+    expect(kindsOf()).toEqual(["running", "done"]);
+  });
+
+  it("projet qui n'est plus en git, ou état git illisible : échec, rien n'est lancé", async () => {
+    api.scheduledGitState.mockResolvedValueOnce(null);
+    await clean();
+    expect(run().status).toMatchObject({ kind: "failed", reason: { code: "launchFailed" } });
+    api.scheduledGitState.mockRejectedValueOnce("git");
+    await runNow();
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "launchFailed", error: "git" } });
+    expect(launch).not.toHaveBeenCalled();
+  });
+});
+
 describe("notifications", () => {
   it("compte rendu prêt : une seule", async () => {
     await runNow();
@@ -610,8 +710,8 @@ describe("échéances", () => {
     expect(runs().map((r) => r.scheduledFor)).toEqual([null, at("2026-06-02 09:00")]);
   });
 
-  it("tâche inactive ou pas encore prise en charge : rien ne se lance", async () => {
-    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", action: "cleanInPlace" }]);
+  it("tâche inactive ou impossible à lancer : rien ne se lance", async () => {
+    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", action: "cleanInPlace", reportScope: "global" }]);
     expect(runs()).toEqual([]);
     expect(disk.tasks.map((x) => x.handledUntil)).toEqual([at("2026-06-01 10:00"), at("2026-06-02 09:00")]);
   });

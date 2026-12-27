@@ -541,6 +541,17 @@ export interface GitState {
   repo: string;
   head: string | null;
   files: Record<string, string>;
+  untracked: string[];
+}
+
+/** Ce que la consigne d'une exécution *Nettoyer sur place* doit savoir (voir `CleanSetup` dans scheduled_tasks.rs). */
+export interface CleanSetup {
+  /** Exécutable de l'app, dont la sous-commande `trash` met à la Corbeille ou échoue. */
+  exe: string;
+  /** Dossiers des conversations du projet et de ses worktrees. */
+  dataDirs: string[];
+  /** Conversations ouvertes dans n'importe quel terminal, y compris hors de l'app. */
+  open: string[];
 }
 
 /** Worktree d'une exécution *Modifier le code*, rendu tel quel au backend (voir src-tauri/src/vcs/worktree.rs). */
@@ -1147,8 +1158,9 @@ export const api = {
   scheduledReport: (sessionId: string, cwd: string) => invoke<string | null>("scheduled_report", { sessionId, cwd }),
   /** État git du projet ; null : pas en git. Erreur `pty.folderMissing` si le dossier n'existe pas. */
   scheduledGitState: (path: string) => invoke<GitState | null>("scheduled_git_state", { path }),
-  /** Fichiers dont l'état git a changé depuis `before`. */
-  scheduledGitChanges: (before: GitState) => invoke<string[]>("scheduled_git_changes", { before }),
+  /** Fichiers dont l'état git a changé depuis `before` ; `trackedOnly` : sans ceux que git ne suit pas. */
+  scheduledGitChanges: (before: GitState, trackedOnly: boolean) => invoke<string[]>("scheduled_git_changes", { before, trackedOnly }),
+  scheduledCleanSetup: (project: string) => invoke<CleanSetup>("scheduled_clean_setup", { project }),
   /** Nouveau worktree du projet, sur une nouvelle branche qui part de son `HEAD` local. */
   scheduledWorktreeCreate: (path: string, name: string) => invoke<TaskWorktree>("scheduled_worktree_create", { path, name }),
   /** Commite tout le worktree, sans pousser ; hash court du dernier commit de la branche, null : rien n'a changé. */

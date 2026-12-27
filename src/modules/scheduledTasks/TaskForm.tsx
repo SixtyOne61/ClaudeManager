@@ -140,6 +140,11 @@ export function TaskForm({ config, projects, task, onSubmit, onClose }: Props) {
               </label>
             );
           })}
+          {action === "cleanInPlace" && (
+            <small className="task-warning">
+              <TriangleAlert size={13} /> {t("scheduledTasks.form.trashNotice")}
+            </small>
+          )}
         </fieldset>
 
         <fieldset className="field task-fieldset">

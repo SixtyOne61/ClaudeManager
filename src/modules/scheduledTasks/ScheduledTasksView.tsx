@@ -4,14 +4,15 @@
 
 import { useEffect, useState } from "react";
 import { CalendarClock, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import { useActivities } from "../../activity";
 import type { Config, ProjectInfo } from "../../api";
 import { confirmWarning } from "../../confirm";
 import { projectLabel, relativeDate } from "../../format";
 import { t } from "../../i18n";
 import { toast } from "../../toasts";
-import { STATUS_LABEL, dueText, frequencyText, problemText, reasonText } from "./labels";
+import { dueText, frequencyText, problemText, reasonText, statusText } from "./labels";
 import { ReportsList } from "./ReportsList";
-import { canRun, runNow, stopRun, stopTask } from "./runner";
+import { canRun, isHeld, runNow, stopRun, stopTask } from "./runner";
 import { activeRuns, shownRun, type Run } from "./runs";
 import { nextDue } from "./schedule";
 import { loadScheduledTasks, setTaskEnabled, storeTask, updateScheduledTasks, useScheduledTasks } from "./store";
@@ -32,6 +33,8 @@ interface Props {
 
 export function ScheduledTasksView({ config, projects, conversationExists, onOpenConversation, onOpenChanges, onError }: Props) {
   const data = useScheduledTasks();
+  // Une exécution peut attendre la fin des conversations d'un projet (`isHeld`).
+  useActivities();
   const [failed, setFailed] = useState(false);
   const [part, setPart] = useState<"tasks" | "reports">("tasks");
   /** Formulaire ouvert (`task` null : nouvelle tâche). */
@@ -183,7 +186,7 @@ function TaskRow(props: {
   // Une exécution par projet : dire lequel.
   const one = run && !run.global && task.projects.length > 1 ? props.projectName(run.projects[0]) : null;
   const failure = reason && one ? t("scheduledTasks.row.ofProject", { project: one, text: reason }) : reason;
-  const status = run ? t(STATUS_LABEL[run.status.kind]) : "";
+  const status = run ? statusText(run.status, isHeld(run)) : "";
   return (
     <div className={"task-row" + (task.enabled ? "" : " off")}>
       <label
@@ -213,7 +216,6 @@ function TaskRow(props: {
             ? t("scheduledTasks.row.last", { status, date: relativeDate(run.endedAt ?? run.startedAt ?? run.createdAt, now) })
             : t("scheduledTasks.row.never")}
         </span>
-        {task.enabled && !canRun(task) && <span className="task-warning">{t("scheduledTasks.row.notYet")}</span>}
         {failure && (
           <span className="task-failure" title={failure}>
             {failure}
@@ -225,7 +227,7 @@ function TaskRow(props: {
           <Square size={14} />
         </button>
       ) : (
-        <button className="icon-btn" title={t(canRun(task) ? "scheduledTasks.row.run" : "scheduledTasks.row.runUnavailable")} disabled={!canRun(task)} onClick={props.onRun}>
+        <button className="icon-btn" title={t(canRun(task) ? "scheduledTasks.row.run" : "scheduledTasks.row.noProject")} disabled={!canRun(task)} onClick={props.onRun}>
           <Play size={14} />
         </button>
       )}

@@ -49,6 +49,9 @@ tauri-winrt-notification = "0.8"
 # Sous-commande `statusline` : sortie standard non héritée par la ligne d'état de l'utilisateur.
 # `Win32_System_Power` : ordinateur tenu éveillé pendant une file de tickets (chantier_queue.rs).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power"] }
+# Sous-commande `trash` (trash_command.rs) : `IFileOperation`, avec refus de toute suppression définitive.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows-core = "0.62"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

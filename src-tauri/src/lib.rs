@@ -54,6 +54,7 @@ mod skills;
 mod subagents;
 mod suggestions;
 mod system_notify;
+mod trash_command;
 mod turn_photo;
 mod ui_error;
 mod usage;
@@ -1308,19 +1309,22 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
     });
 }
 
-/// Sous-commandes appelées par Claude Code, à traiter avant tout démarrage de Tauri :
+/// Sous-commandes appelées par Claude Code ou par Claude, à traiter avant tout démarrage de Tauri :
 /// - `hook` (hooks, voir activity.rs) : écrit l'état de la conversation ;
 /// - `statusline` (ligne d'état, voir limits.rs) : écrit les limites d'utilisation et
-///   affiche la ligne d'état.
+///   affiche la ligne d'état ;
+/// - `trash <chemin>…` (voir trash_command.rs) : met à la Corbeille, ou échoue.
 ///
-/// Renvoie vrai si la ligne de commande était l'une d'elles.
-pub fn run_subcommand() -> bool {
+/// Renvoie le code de sortie si la ligne de commande était l'une d'elles : toujours 0 pour les deux
+/// premières, même en cas d'erreur.
+pub fn run_subcommand() -> Option<i32> {
     match std::env::args().nth(1).as_deref() {
         Some(activity::HOOK_SUBCOMMAND) => activity::run_hook(),
         Some(limits::STATUSLINE_SUBCOMMAND) => limits::run_statusline(),
-        _ => return false,
+        Some(trash_command::TRASH_SUBCOMMAND) => return Some(trash_command::run(std::env::args_os().skip(2))),
+        _ => return None,
     }
-    true
+    Some(0)
 }
 
 #[cfg(test)]
@@ -1541,6 +1545,7 @@ pub fn run() {
             scheduled_tasks::commands::scheduled_report,
             scheduled_tasks::commands::scheduled_git_state,
             scheduled_tasks::commands::scheduled_git_changes,
+            scheduled_tasks::commands::scheduled_clean_setup,
             scheduled_tasks::commands::scheduled_worktree_create,
             scheduled_tasks::commands::scheduled_worktree_commit,
             scheduled_tasks::commands::scheduled_worktree_has_work,

@@ -91,7 +91,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : l'action *Nettoyer sur place* ne se lance pas encore).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : pas encore de modèles de tâches ni de reprise seule après la limite d'utilisation).
 _Éviter_ : plugin, extension, add-on
 
 ## Chantier
@@ -115,7 +115,7 @@ _Éviter_ : file d'attente, planification (voir *Tâche planifiée*), batch, pip
 ## Tâches planifiées
 
 **Tâche planifiée** :
-Une consigne que l'app confie à Claude à intervalle régulier, sur un ou plusieurs projets (anglais : *Scheduled task*), par exemple retirer le code inutilisé ou résumer la semaine. Son **action** est *Rapport* (lecture seule), *Modifier le code* (dans un worktree, commité sur une branche dédiée, sans push) ou *Nettoyer sur place* (vers la Corbeille). L'activer vaut accord pour ses exécutions ; l'app ne répond jamais à une permission à la place de l'utilisateur. En construction : voir `.scratch/taches-planifiees/spec.md` et ADR 0016.
+Une consigne que l'app confie à Claude à intervalle régulier, sur un ou plusieurs projets (anglais : *Scheduled task*), par exemple retirer le code inutilisé ou résumer la semaine. Son **action** est *Rapport* (lecture seule), *Modifier le code* (dans un worktree, commité sur une branche dédiée, sans push) ou *Nettoyer sur place* (fichiers générés, caches et données de Claude Code vers la Corbeille, quand aucune conversation du projet n'est *en cours*). L'activer vaut accord pour ses exécutions ; l'app ne répond jamais à une permission à la place de l'utilisateur. En construction : voir `.scratch/taches-planifiees/spec.md` et ADR 0016.
 _Éviter_ : tâche (seul : un élément de la liste de tâches d'une conversation), routine, cron, automatisation, futur prompt (lancé à la main, une seule fois)
 
 **Exécution** :

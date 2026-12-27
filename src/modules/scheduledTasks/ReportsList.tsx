@@ -11,8 +11,8 @@ import { useHighlighter } from "../../highlight";
 import { t } from "../../i18n";
 import { renderMarkdown } from "../../markdown";
 import { onMarkdownClick } from "../../markdownLinks";
-import { STATUS_LABEL, dueText, reasonText, warningText } from "./labels";
-import { checkWorktree, closeBranch, deleteRun } from "./runner";
+import { dueText, reasonText, statusText, warningText } from "./labels";
+import { checkWorktree, closeBranch, deleteRun, isHeld } from "./runner";
 import { conversationOf, filterRuns, hasLiveWorktree, isBranchPending, isTaskActive, isUnread, markRead, type Run, type RunWorktree } from "./runs";
 import { updateRuns } from "./store";
 
@@ -142,7 +142,7 @@ function RunRow(props: {
           {unread && <span className="report-unread" role="img" aria-label={t("scheduledTasks.reports.unread")} title={t("scheduledTasks.reports.unread")} />}
         </button>
         <div className="task-facts">
-          <span>{t(STATUS_LABEL[run.status.kind])}</span>
+          <span>{statusText(run.status, isHeld(run))}</span>
           {reason && (
             <span className="task-failure" title={reason}>
               {reason}

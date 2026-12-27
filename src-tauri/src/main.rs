@@ -3,9 +3,9 @@
 
 fn main() {
     // `claude-manager.exe hook` / `statusline` : appelés par Claude Code (hooks, ligne
-    // d'état). Pas de fenêtre, et toujours un code de sortie 0, même en cas d'erreur.
-    if claude_manager_lib::run_subcommand() {
-        std::process::exit(0);
+    // d'état) ; `trash` : par Claude, dans une tâche planifiée. Pas de fenêtre.
+    if let Some(code) = claude_manager_lib::run_subcommand() {
+        std::process::exit(code);
     }
     claude_manager_lib::run()
 }

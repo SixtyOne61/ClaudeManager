@@ -1,5 +1,4 @@
-// Exécution des tâches planifiées (spec, « Déroulement d'une exécution », et ADR 0016). Pour
-// l'instant : *Rapport* et *Modifier le code* (voir `canRun`).
+// Exécution des tâches planifiées (spec, « Déroulement d'une exécution », et ADR 0016).
 //
 // Un compte rendu par projet : une exécution par projet, l'une après l'autre ; l'échec de l'une
 // n'arrête pas les suivantes. Un seul, global : une exécution pour tous, dans une conversation hors
@@ -10,6 +9,11 @@
 // refusé → *Échouée*, travail conservé. La branche reste à traiter ou à jeter par l'utilisateur, et
 // l'exécution suivante de la tâche sur ce projet est *Sautée* d'ici là. Sans aucun changement, rien
 // n'est à traiter : le worktree reste pour « Discuter », jusqu'à cette exécution suivante.
+//
+// *Nettoyer sur place* : dans le dossier du projet, une fois qu'aucune de ses conversations n'est *en
+// cours* ni n'attend une tâche de fond (`isHeld`) ; d'ici là, les exécutions suivantes passent devant.
+// La Corbeille et ce qu'il faut épargner sont une consigne (prompt.ts) : seuls les fichiers suivis par
+// git sont vérifiés à la fin.
 //
 // Tourne au niveau de l'app, vue Tâches planifiées ouverte ou non :
 // - les échéances sont vérifiées au démarrage, à chaque minute et à la sortie de veille
@@ -35,7 +39,8 @@
 //
 // - startRunner(host)   démarre le suivi ; renvoie l'arrêt
 // - checkDue()          à appeler aussi quand le module est activé ou désactivé
-// - canRun(task)        la tâche est-elle déjà prise en charge ?
+// - canRun(task)        la tâche peut-elle se lancer ?
+// - isHeld(run)         attend la fin des conversations en cours du projet (*Nettoyer sur place*)
 // - runNow(task)        ajoute l'exécution, sans toucher à l'échéance suivante
 // - stopRun(id)         « Arrêter » (la confirmation est demandée par la vue)
 // - stopTask(taskId)    « Arrêter » depuis la tâche : aussi ses projets qui attendent leur tour
@@ -43,20 +48,20 @@
 // - closeBranch(run, d) « Branche traitée », ou « Jeter » (`d` ; la vue demande confirmation)
 // - deleteRun(run)      « Supprimer » un compte rendu, avec son worktree s'il est resté sans changement
 
-import { awaitsBackground, getActivity, onActivityChange, type Activity } from "../../activity";
+import { activityDisplay, awaitsBackground, getActivity, onActivityChange, type Activity } from "../../activity";
 import { api, errorMessage, isUiError, type Config, type GitState, type WorktreeInfo } from "../../api";
 import { readWithRetry } from "../../async";
 import { t } from "../../i18n";
 import { notifySystem } from "../../notify";
 import { isTerminalRunning, type NewSessionOptions } from "../../pty";
 import { createFollower, TURN_SETTLE_MS } from "../../unattended";
-import { newId } from "../../util";
+import { isMac, newId } from "../../util";
 import { failText, runDate } from "./labels";
-import { REPORT_DENIED_TOOLS, editPrompt, reportPrompt } from "./prompt";
+import { REPORT_DENIED_TOOLS, cleanPrompt, editPrompt, reportPrompt } from "./prompt";
 import { activeRuns, hasLiveWorktree, isBranchPending, isEngaged, isTaskActive, newRuns, nextRun, removeRun, type FailReason, type ReportWarning, type Run } from "./runs";
 import { skipDue, takeDue } from "./schedule";
 import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateData, updateRuns } from "./store";
-import type { ScheduledTask } from "./task";
+import { globalAllowed, type ScheduledTask } from "./task";
 
 /** Ce que l'app fournit au suivi des exécutions. */
 export interface RunHost {
@@ -68,6 +73,8 @@ export interface RunHost {
   projectPath: (key: string) => string | null;
   /** Entrée « Hors projet » (dossier créé au lancement s'il manque). */
   noProject: () => { key: string; path: string } | null;
+  /** Conversations ouvertes dans l'app, en veille comprise, avec leur projet (null : inconnu). */
+  openConversations: () => { sessionId: string; project: string | null }[];
   /**
    * Lance la conversation sans afficher son onglet et lui envoie `prompt`. `started` reçoit son
    * identifiant dès sa création ; renvoie null une fois le message envoyé, sinon l'erreur.
@@ -117,7 +124,19 @@ function fail(id: string, reason: FailReason): boolean {
   return applied;
 }
 
-export const canRun = (task: ScheduledTask) => (task.action === "report" || (task.action === "editCode" && task.reportScope === "perProject")) && task.projects.length > 0;
+export const canRun = (task: ScheduledTask) => (task.reportScope === "perProject" || globalAllowed(task.action)) && task.projects.length > 0;
+
+const isCleanWaiting = (r: Run) => r.action === "cleanInPlace" && r.status.kind === "waiting";
+
+/** Une conversation d'un projet de l'exécution travaille, ou attend une tâche de fond (un build). */
+const isProjectBusy = (run: Run): boolean =>
+  !!host?.openConversations().some(({ sessionId, project }) => {
+    const activity = getActivity(sessionId);
+    return project !== null && run.projects.includes(project) && (activityDisplay(activity) === "running" || awaitsBackground(activity));
+  });
+
+/** Un build peut tourner dans le projet : son `target` ne doit pas être vidé. */
+export const isHeld = (run: Run): boolean => isCleanWaiting(run) && isProjectBusy(run);
 
 /** Rejetée si l'enregistrement échoue. Sans effet si la tâche tourne ou attend déjà. */
 export const runNow = (task: ScheduledTask): Promise<void> =>
@@ -135,7 +154,7 @@ export function stopTask(taskId: string) {
 }
 
 /**
- * Lance les échéances arrivées ou manquées. Celle d'une tâche pas encore prise en charge (`canRun`)
+ * Lance les échéances arrivées ou manquées. Celle d'une tâche qui ne peut pas se lancer (`canRun`)
  * est notée traitée sans rien lancer : elle ne serait pas rattrapée des semaines plus tard.
  */
 export async function checkDue(): Promise<void> {
@@ -171,7 +190,7 @@ function driveRuns() {
   const revoked = (r: Run) => r.status.kind === "waiting" && (r.scheduledFor === null ? !taskOf(r) : !taskOf(r)?.enabled);
   // Le changement rappelle `driveRuns`.
   if (data.runs.some(revoked)) return void updateRuns((runs) => runs.filter((r) => !revoked(r))).catch(warnNotSaved);
-  const run = nextRun(data.runs);
+  const run = nextRun(data.runs, isHeld);
   const task = run && taskOf(run);
   if (!run || !task) return;
   const { applied, saved } = dispatchRun(run.id, { type: "start", now: Date.now() });
@@ -210,7 +229,8 @@ async function start(run: Run, task: ScheduledTask, saved: Promise<void>) {
     fail(run.id, { code: "launchFailed", error: errorMessage(e) });
     return;
   }
-  const ready = run.action === "editCode" ? await prepareEdit(run, task) : await prepareReport(run, task);
+  const prepare = { report: prepareReport, editCode: prepareEdit, cleanInPlace: prepareClean }[run.action];
+  const ready = await prepare(run, task);
   if (!host || !ready) return;
   started.set(run.id, { cwd: ready.cwd, projects: ready.projects, warnings: ready.warnings });
   const options = { name: `${run.taskName} · ${runDate(Date.now())}`, permissionMode: task.permissionMode, ...ready.options };
@@ -254,6 +274,36 @@ async function prepareReport(run: Run, task: ScheduledTask): Promise<Ready | nul
     : reportPrompt(task);
   const options = { disallowedTools: REPORT_DENIED_TOOLS, ...(run.global ? { addDirs: found.map((p) => p.path) } : {}) };
   return { key: place.key, cwd: place.path, prompt, options, projects: found, warnings };
+}
+
+/** null : exécution arrêtée entre-temps, *Échouée*, ou de nouveau *En attente*. */
+async function prepareClean(run: Run, task: ScheduledTask): Promise<Ready | null> {
+  const failed = (reason: FailReason) => {
+    fail(run.id, reason);
+    return null;
+  };
+  const [key] = run.projects;
+  const { found, unread } = await openProjects(run.projects);
+  if (!host || !engagedRun(run.id)) return null;
+  if (found.length === 0) return failed({ code: "folderMissing" });
+  const [project] = found;
+  // Sans état git, rien ne dirait si un fichier suivi a été supprimé.
+  if (unread.length > 0) return failed({ code: "launchFailed", error: unread[0].error });
+  if (!project.git) return failed({ code: "launchFailed", error: t("error.scheduledTasks.notGit", { path: project.path }) });
+  try {
+    const setup = await api.scheduledCleanSetup(key);
+    if (!host || !engagedRun(run.id)) return null;
+    // Une conversation a pu se mettre au travail pendant ces lectures.
+    if (isProjectBusy(run)) {
+      dispatchRun(run.id, { type: "hold" });
+      return null;
+    }
+    const open = [...new Set([...host.openConversations().map((c) => c.sessionId), ...setup.open])];
+    const worktrees = (getScheduledTasks()?.runs ?? []).filter(hasLiveWorktree).filter((r) => r.projects.includes(key)).map((r) => r.worktree.path);
+    return { key, cwd: project.path, prompt: cleanPrompt(task, { ...setup, open, path: project.path, worktrees }, isMac), options: {}, projects: found, warnings: [] };
+  } catch (e) {
+    return failed({ code: "launchFailed", error: errorMessage(e) });
+  }
 }
 
 /** Nom du worktree, dont vient celui de la branche : « menage-2026-12-27-1a2b ». */
@@ -380,12 +430,13 @@ export async function deleteRun({ id }: Run): Promise<void> {
 /** L'agent a fini son tour et n'attend rien. */
 const isOver = (a: Activity | null) => a?.state === "waiting" && a.kind === "turn" && a.event !== "Interrupt" && !awaitsBackground(a);
 
-async function gitWarnings(projects: StartedProject[]): Promise<ReportWarning[]> {
+/** `trackedOnly` : un nettoyage peut supprimer des fichiers que git ne suit pas. */
+async function gitWarnings(projects: StartedProject[], trackedOnly: boolean): Promise<ReportWarning[]> {
   const warnings: ReportWarning[] = [];
   for (const { key: project, git } of projects) {
     if (!git) continue;
     try {
-      const files = await api.scheduledGitChanges(git);
+      const files = await api.scheduledGitChanges(git, trackedOnly);
       if (files.length > 0) warnings.push({ code: "filesChanged", project, files });
     } catch {
       warnings.push({ code: "notCompared", project });
@@ -419,7 +470,7 @@ async function conclude(run: Run, sessionId: string) {
     }
   }
   const text = await readWithRetry(() => api.scheduledReport(sessionId, from.cwd), Boolean, sessionId).catch(() => null);
-  const warnings = [...from.warnings, ...(await gitWarnings(from.projects))];
+  const warnings = [...from.warnings, ...(await gitWarnings(from.projects, run.action === "cleanInPlace"))];
   // Elle retravaille, ou a été arrêtée ou fermée : traité ailleurs.
   if (!over()) return;
   if (text) {
@@ -467,14 +518,21 @@ export function startRunner(h: RunHost): () => void {
   // Ouverture de l'app : les échéances manquées sont rattrapées, sauf si le module est désactivé.
   wasEnabled = h.enabled();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const onChange = () => {
-    for (const id of started.keys()) if (!engagedRun(id)) started.delete(id);
-    holdAwake(!!getScheduledTasks()?.runs.some((r) => r.status.kind === "running" || r.status.kind === "waitingLimit"));
+  const driveSoon = () => {
     clearTimeout(timer);
     timer = setTimeout(driveRuns, 0);
   };
+  const onChange = () => {
+    for (const id of started.keys()) if (!engagedRun(id)) started.delete(id);
+    holdAwake(!!getScheduledTasks()?.runs.some((r) => r.status.kind === "running" || r.status.kind === "waitingLimit"));
+    driveSoon();
+  };
   const offStore = subscribeScheduledTasks(onChange);
-  const offActivity = onActivityChange((sessionId, _prev, next) => onActivity(sessionId, next));
+  const offActivity = onActivityChange((sessionId, _prev, next) => {
+    onActivity(sessionId, next);
+    // La dernière conversation en cours du projet a peut-être fini.
+    if (getScheduledTasks()?.runs.some(isCleanWaiting)) driveSoon();
+  });
   // Illisible : la vue le signale et propose de réessayer.
   loadScheduledTasks().then(
     () => {

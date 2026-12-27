@@ -9,6 +9,7 @@
 //! - [`last_message`] : le compte rendu, c'est-à-dire le dernier message de Claude ;
 //! - [`git_state`] puis [`git_changes`] : fichiers changés pendant une exécution qui ne devait pas
 //!   y toucher ;
+//! - [`CleanSetup`] : ce que la consigne d'une exécution *Nettoyer sur place* doit savoir ;
 //! - `scheduled_worktree_*` : worktree d'une exécution *Modifier le code* (voir vcs/worktree.rs).
 
 use crate::jsonl::{str_at, Lines};
@@ -102,6 +103,8 @@ pub struct GitState {
     head: Option<String>,
     /// Fichiers modifiés, supprimés ou non suivis (non ignorés), avec l'empreinte de leur contenu.
     files: BTreeMap<String, String>,
+    /// Ceux de `files` qui ne sont pas suivis par git.
+    untracked: BTreeSet<String>,
 }
 
 /// Empreinte d'un fichier : son contenu, ou sa date et sa taille s'il est trop gros.
@@ -116,24 +119,73 @@ fn fingerprint(path: &Path) -> String {
 }
 
 pub fn git_state(repo: &Path) -> Result<GitState, String> {
-    let files = git::dirty_paths(repo)?.into_iter().map(|p| (p.clone(), fingerprint(&repo.join(&p)))).collect();
-    Ok(GitState { repo: repo.to_path_buf(), head: git::head_commit(repo), files })
+    let dirty = git::dirty_entries(repo)?;
+    let tracked: BTreeSet<&String> = dirty.iter().filter(|(_, tracked)| *tracked).map(|(p, _)| p).collect();
+    let untracked = dirty.iter().map(|(p, _)| p).filter(|p| !tracked.contains(p)).cloned().collect();
+    let files = dirty.into_iter().map(|(p, _)| (p.clone(), fingerprint(&repo.join(&p)))).collect();
+    Ok(GitState { repo: repo.to_path_buf(), head: git::head_commit(repo), files, untracked })
 }
 
 /// Fichiers dont l'état git a changé depuis `before` (modifiés, créés, supprimés, commités ou
-/// remis comme avant), relatifs à la racine du dépôt.
-pub fn git_changes(before: &GitState) -> Result<Vec<String>, String> {
+/// remis comme avant), relatifs à la racine du dépôt. `tracked_only` : sans ceux que git ne suivait
+/// pas avant, et ne suit pas après (un log supprimé par un nettoyage).
+pub fn git_changes(before: &GitState, tracked_only: bool) -> Result<Vec<String>, String> {
     let after = git_state(&before.repo)?;
-    let mut paths: BTreeSet<String> =
-        before.files.keys().chain(after.files.keys()).filter(|p| before.files.get(*p) != after.files.get(*p)).cloned().collect();
+    let tracked = |s: &GitState, p: &String| s.files.contains_key(p) && !s.untracked.contains(p);
+    let mut paths: BTreeSet<String> = before
+        .files
+        .keys()
+        .chain(after.files.keys())
+        .filter(|p| before.files.get(*p) != after.files.get(*p))
+        .filter(|p| !tracked_only || tracked(before, p) || tracked(&after, p))
+        .cloned()
+        .collect();
     if before.head != after.head {
         paths.extend(git::paths_since(&before.repo, before.head.as_deref(), after.head.as_deref())?);
     }
     Ok(paths.into_iter().collect())
 }
 
+/// Ce que la consigne d'une exécution *Nettoyer sur place* doit savoir.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanSetup {
+    /// Cet exécutable, qui met à la Corbeille (voir trash_command.rs).
+    exe: String,
+    /// Dossiers des conversations du projet et de ses worktrees dans `~/.claude/projects`.
+    data_dirs: Vec<String>,
+    /// Conversations ouvertes dans n'importe quel terminal, y compris hors de l'app.
+    open: Vec<String>,
+}
+
+/// Conversations des processus `claude` en cours, lues dans `~/.claude/sessions/<pid>.json` (format non
+/// documenté, voir ADR 0002). Celle d'un processus tué peut y rester : elle est épargnée pour rien.
+fn open_conversations(sessions_dir: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(sessions_dir).into_iter().flatten().flatten().map(|e| e.path());
+    let ids: BTreeSet<String> = files
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| serde_json::from_slice::<Value>(&std::fs::read(p).ok()?).ok())
+        .filter_map(|v| str_at(&v, "sessionId").map(str::to_string))
+        .collect();
+    ids.into_iter().collect()
+}
+
+/// `claude_dir` : `~/.claude`.
+fn clean_setup(exe: &Path, claude_dir: &Path, projects_root: &Path, key: &str) -> CleanSetup {
+    CleanSetup {
+        exe: crate::activity::exe_for_hook(exe),
+        data_dirs: crate::worktrees::storage_keys(projects_root, key)
+            .iter()
+            .map(|k| projects_root.join(k))
+            .filter(|d| d.is_dir())
+            .map(|d| d.to_string_lossy().to_string())
+            .collect(),
+        open: open_conversations(&claude_dir.join("sessions")),
+    }
+}
+
 pub mod commands {
-    use super::GitState;
+    use super::{CleanSetup, GitState};
     use crate::ui_error::ui_err;
     use crate::vcs::worktree::{self, Worktree};
     use serde_json::json;
@@ -161,8 +213,15 @@ pub mod commands {
 
     /// Fichiers changés depuis `before` (voir [`super::git_changes`]).
     #[tauri::command(async)]
-    pub fn scheduled_git_changes(before: GitState) -> Result<Vec<String>, String> {
-        super::git_changes(&before)
+    pub fn scheduled_git_changes(before: GitState, tracked_only: bool) -> Result<Vec<String>, String> {
+        super::git_changes(&before, tracked_only)
+    }
+
+    /// Voir [`CleanSetup`]. `project` : clé du projet.
+    #[tauri::command(async)]
+    pub fn scheduled_clean_setup(state: State<crate::AppState>, project: String) -> Result<CleanSetup, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(super::clean_setup(&exe, crate::claude_dir(&state), state.scanner.root(), &project))
     }
 
     /// Nouveau worktree du projet `path`, depuis son `HEAD` local (voir [`worktree::create`]).
@@ -274,7 +333,7 @@ mod tests {
         write("deja", "2");
         write("intact", "2");
         let before = git_state(d).unwrap();
-        assert_eq!(git_changes(&before), Ok(vec![]));
+        assert_eq!(git_changes(&before, false), Ok(vec![]));
         // L'interface garde l'état en JSON.
         let before: GitState = serde_json::from_value(serde_json::to_value(&before).unwrap()).unwrap();
 
@@ -284,7 +343,54 @@ mod tests {
         std::fs::remove_file(d.join("suivi")).unwrap();
         write("commite", "2");
         run(&["commit", "-qm", "deux", "commite"]);
-        assert_eq!(git_changes(&before).unwrap(), ["commite", "deja", "nouveau", "suivi"]);
+        assert_eq!(git_changes(&before, false).unwrap(), ["commite", "deja", "nouveau", "suivi"]);
+    }
+
+    #[test]
+    fn git_changes_of_tracked_files_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let run = |args: &[&str]| assert!(crate::vcs::run("git", args, d, None).unwrap().ok, "git {args:?}");
+        run(&["init", "-q", "-b", "main"]);
+        for (k, v) in [("user.email", "t@t"), ("user.name", "t"), ("core.autocrlf", "false")] {
+            run(&["config", k, v]);
+        }
+        for f in ["suivi", "modifie", "retire", "build.log"] {
+            std::fs::write(d.join(f), "1").unwrap();
+        }
+        run(&["add", "suivi", "modifie", "retire"]);
+        run(&["commit", "-qm", "un"]);
+        std::fs::write(d.join("modifie"), "2").unwrap();
+        let before = git_state(d).unwrap();
+        // Nettoyés ou créés, jamais suivis par git.
+        std::fs::remove_file(d.join("build.log")).unwrap();
+        std::fs::write(d.join("nouveau.log"), "1").unwrap();
+        assert_eq!(git_changes(&before, true), Ok(vec![]));
+        assert_eq!(git_changes(&before, false).unwrap(), ["build.log", "nouveau.log"]);
+        // Suivis : supprimé, déjà modifié puis supprimé, sorti de l'index mais encore là.
+        std::fs::remove_file(d.join("suivi")).unwrap();
+        std::fs::remove_file(d.join("modifie")).unwrap();
+        run(&["rm", "-q", "--cached", "retire"]);
+        assert_eq!(git_changes(&before, true).unwrap(), ["modifie", "retire", "suivi"]);
+    }
+
+    #[test]
+    fn clean_setup_lists_data_and_open_conversations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path().join("projects");
+        for d in ["C--P", "C--P--claude-worktrees-w1", "C--Autre"] {
+            std::fs::create_dir_all(projects.join(d)).unwrap();
+        }
+        let sessions = tmp.path().join("sessions");
+        std::fs::create_dir(&sessions).unwrap();
+        std::fs::write(sessions.join("1.json"), r#"{"sessionId":"s2","name":"n2"}"#).unwrap();
+        std::fs::write(sessions.join("2.json"), r#"{"sessionId":"s1"}"#).unwrap();
+        let setup = clean_setup(Path::new(r"\\?\C:\App\cm.exe"), tmp.path(), &projects, "C--P");
+        assert_eq!(setup.exe, r"C:\App\cm.exe");
+        assert_eq!(setup.open, ["s1", "s2"]);
+        let mut dirs = setup.data_dirs;
+        dirs.sort();
+        assert_eq!(dirs, ["C--P", "C--P--claude-worktrees-w1"].map(|d| projects.join(d).to_string_lossy().to_string()));
     }
 
     #[test]

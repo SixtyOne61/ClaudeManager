@@ -505,6 +505,7 @@ export default function App() {
     if (!ready) return;
     const launch = stable.get<RunHost["launch"]>("runs.launch");
     const close = stable.get<RunHost["close"]>("runs.close");
+    const openConversations = stable.get<RunHost["openConversations"]>("runs.openConversations");
     return startRunner({
       enabled: () => scheduledTasksEnabled(getConfig()),
       config: getConfig,
@@ -516,6 +517,7 @@ export default function App() {
       },
       launch: (...args) => launch(...args) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
       close,
+      openConversations: () => openConversations() ?? [],
     });
   }, [stable, ready]);
   // Module réactivé : les exécutions qui attendaient leur tour repartent, sans rattraper les
@@ -1456,6 +1458,14 @@ export default function App() {
   const normPath = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
   const samePath = (a: string, b: string) => normPath(a) === normPath(b);
   const projectAt = (path: string) => [...projects.values()].find((p) => p.path && samePath(p.path, path));
+
+  // Onglets (en veille compris) et terminaux sans onglet.
+  stable.fn("runs.openConversations", () =>
+    [...new Set([...terminals.map((x) => x.sessionId), ...getActivities().keys()])].map((sessionId) => {
+      const cwd = terminals.find((x) => x.sessionId === sessionId)?.cwd;
+      return { sessionId, project: findSession(sessionId)?.p.key ?? (cwd ? projectAt(cwd)?.key : undefined) ?? null };
+    }),
+  );
 
   /**
    * Créer : nouvelle conversation dans le projet visé (ou celui de la dernière demande pour un

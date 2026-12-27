@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VcsKind } from "../api";
+import { cleanPrompt } from "../modules/scheduledTasks/prompt";
 import { afterRestart, conversationOf, filterRuns, isTaskActive, markRead, newRuns, nextRun, pruneRuns, reduceRuns, removeRun, shownRun, unreadCount, type Run } from "../modules/scheduledTasks/runs";
 import { lastDue, nextDue, saveTask, takeDue } from "../modules/scheduledTasks/schedule";
 import { actionAllowed, globalAllowed, taskProblems, type Frequency, type ScheduledTask } from "../modules/scheduledTasks/task";
@@ -270,6 +271,36 @@ describe("transitions", () => {
     }
     const ended = [...inState("done"), ...inState("skipped")];
     expect(afterRestart(ended, 9)).toBe(ended);
+  });
+});
+
+describe("consigne de Nettoyer sur place", () => {
+  const scope = { path: "C:\\P", exe: "C:\\Mes apps\\cm.exe", dataDirs: ["C:\\data\\P"], open: ["id-1", "id-2"], worktrees: ["C:\\P\\.claude\\worktrees\\w1"] };
+  const t1 = task({ action: "cleanInPlace", prompt: "Vide les caches" });
+
+  it("impose la Corbeille et ce qu'il faut épargner", () => {
+    const p = cleanPrompt(t1, scope, false);
+    expect(p).toMatch(/^Vide les caches\n/);
+    // PowerShell n'attend l'app que si sa sortie est lue.
+    expect(p).toContain('`"C:/Mes apps/cm.exe" trash "<chemin>"` avec l\'outil Bash');
+    expect(p).toContain('`& "C:\\Mes apps\\cm.exe" trash "<chemin>" | Out-String`');
+    expect(p).toContain("Jamais de suppression définitive");
+    expect(p).toContain("ne supprime que de vieilles conversations");
+    expect(p).toContain("Ne touche jamais au dossier `memory`");
+    expect(p).toContain("aucun fichier suivi par git");
+    expect(p).toContain("  - `id-1`\n  - `id-2`\n");
+    expect(p).toContain("travail non commité (`git status`) ou des commits non fusionnés");
+    expect(p).toContain("  - `C:\\P\\.claude\\worktrees\\w1`");
+    expect(p).toContain("liste chaque élément mis à la Corbeille avec son chemin et sa taille");
+    expect(p).toContain("Finis par un compte rendu");
+  });
+
+  it("macOS : une seule commande ; rien d'ouvert : la règle reste", () => {
+    const p = cleanPrompt(t1, { ...scope, exe: "/Applications/CM.app/cm", dataDirs: [], open: [], worktrees: [] }, true);
+    expect(p).toContain('`"/Applications/CM.app/cm" trash "<chemin>"`');
+    expect(p).not.toContain("PowerShell");
+    expect(p).toContain("Ne touche pas aux conversations ouvertes");
+    expect(p).toContain("une conversation modifiée depuis, dont celle-ci");
   });
 });
 

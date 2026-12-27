@@ -20,7 +20,7 @@ export const PERMISSION_MODES: { id: PermissionMode; label: MessageKey; hint: Me
   { id: "bypassPermissions", label: "conversation.footer.mode.bypassPermissions", hint: "conversation.footer.mode.bypassPermissions.hint" },
 ];
 
-export const STATUS_LABEL: Record<RunStatus["kind"], MessageKey> = {
+const STATUS_LABEL: Record<RunStatus["kind"], MessageKey> = {
   waiting: "scheduledTasks.status.waiting",
   running: "scheduledTasks.status.running",
   waitingUser: "scheduledTasks.status.waitingUser",
@@ -29,6 +29,9 @@ export const STATUS_LABEL: Record<RunStatus["kind"], MessageKey> = {
   failed: "scheduledTasks.status.failed",
   skipped: "scheduledTasks.status.skipped",
 };
+
+/** `held` : attend la fin des conversations en cours du projet. */
+export const statusText = (s: RunStatus, held: boolean) => t(held ? "scheduledTasks.status.held" : STATUS_LABEL[s.kind]);
 
 /** Du lundi au dimanche, en valeurs de `Date.getDay()`. */
 export const WEEK = [1, 2, 3, 4, 5, 6, 0];

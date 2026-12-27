@@ -6,7 +6,7 @@
 // - shownRun(runs, taskId)                  exécution qui représente la tâche dans la liste
 // - activeRuns(runs, taskId)                ce que « Arrêter » arrête depuis la tâche
 // - isEngaged(run)                          démarrée et pas finie
-// - nextRun(runs)                             prochaine exécution à démarrer, null si une autre est engagée
+// - nextRun(runs, held)                       prochaine exécution à démarrer, null si une autre est engagée
 // - reduceRuns(runs, id, event)               transitions
 // - afterRestart(runs, now)                   l'app a redémarré
 // - isUnread, unreadCount, markRead           comptes rendus non lus
@@ -108,6 +108,8 @@ export interface Run {
 export type RunEvent =
   /** À enregistrer **avant** de lancer la conversation, pour ne jamais lancer deux fois. */
   | { type: "start"; now: number }
+  /** Démarrée trop tôt, conversation pas encore lancée : elle attend de nouveau. */
+  | { type: "hold" }
   | { type: "worktree"; worktree: TaskWorktree }
   | { type: "launched"; sessionId: string }
   | { type: "needsUser" }
@@ -158,9 +160,10 @@ export function shownRun(runs: Run[], taskId: string): Run | undefined {
   return own.find((r) => r.createdAt === last.createdAt && r.status.kind !== "done") ?? last;
 }
 
-export function nextRun(runs: Run[]): Run | null {
+/** `held` : exécutions qui ne peuvent pas encore partir ; les suivantes passent devant. */
+export function nextRun(runs: Run[], held: (r: Run) => boolean = () => false): Run | null {
   if (runs.some(isEngaged)) return null;
-  return runs.find((r) => r.status.kind === "waiting") ?? null;
+  return runs.find((r) => r.status.kind === "waiting" && !held(r)) ?? null;
 }
 
 export const hasLiveWorktree = (r: Run): r is Run & { worktree: RunWorktree } => !!r.worktree && r.worktree.state !== "treated" && r.worktree.state !== "discarded";
@@ -174,6 +177,11 @@ function reduce(r: Run, ev: RunEvent): Run {
   switch (ev.type) {
     case "start":
       return waiting ? { ...r, status: { kind: "running" }, startedAt: ev.now } : r;
+    case "hold": {
+      if (!engaged || r.sessionId) return r;
+      const { startedAt: _, ...rest } = r;
+      return { ...rest, status: { kind: "waiting" } };
+    }
     case "worktree":
       return engaged ? { ...r, worktree: { ...ev.worktree, state: "open" } } : r;
     case "launched":
