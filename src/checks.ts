@@ -3,6 +3,7 @@
 // décide et lance ; ici, l'état affiché, le réglage du projet et le message d'erreurs.
 //
 // - useTurnChecks(id)          vérifications à afficher dans une conversation (null : aucune)
+// - isChecking(c)              en cours, ou en attente d'une autre conversation du même dossier
 // - errorsToSend(c)            message pour Claude, au clic ou par la correction automatique (null : rien à envoyer)
 // - projectChecks / setProjectChecks   réglage d'un projet
 // - editCheck(c, patch)        une commande changée doit être validée de nouveau
@@ -46,6 +47,8 @@ function subscribe(f: () => void) {
 export function useTurnChecks(sessionId: string): TurnChecks | null {
   return useSyncExternalStore(subscribe, () => checks.get(sessionId) ?? null);
 }
+
+export const isChecking = (c: TurnChecks | null) => c?.state === "waiting" || c?.state === "running";
 
 /** Sortie envoyée à Claude au plus, toutes commandes comprises (en caractères). */
 export const MAX_SENT_OUTPUT = 8_000;

@@ -38,7 +38,7 @@ Le terminal affiché dans Claude Manager où tourne la conversation, avec Claude
 _Éviter_ : console, shell, chat
 
 **Veille** :
-Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni pendant l'exécution d'une tâche planifiée, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet).
+Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni pendant l'exécution d'une tâche planifiée, ni pendant les vérifications de fin de tour ou une correction automatique, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet).
 _Éviter_ : suspendu, hibernation, endormi
 
 **Worktree** :
@@ -49,7 +49,7 @@ Une bonne pratique que l'app propose quand elle repère une situation (contexte 
 _Éviter_ : alerte, avertissement, notification, conseil
 
 **Notification système** :
-Une notification Windows / macOS envoyée quand une conversation dont le terminal intégré tourne passe à l'état *à toi* (fin de tour) ou *action requise* alors que l'utilisateur ne la regarde pas (autre onglet affiché, ou app sans le focus). Une seule par conversation et par changement d'état, aucune pour les tours tapés par l'app elle-même (sauf *action requise*). Désactivable dans les réglages (onglet *Affichage*). Elle ne fait que prévenir : contrairement à une *Suggestion*, elle ne propose aucune action.
+Une notification Windows / macOS envoyée quand une conversation dont le terminal intégré tourne passe à l'état *à toi* (fin de tour) ou *action requise* alors que l'utilisateur ne la regarde pas (autre onglet affiché, ou app sans le focus). Une seule par conversation et par changement d'état, aucune pour les tours tapés par l'app elle-même (sauf *action requise*). Si la *correction automatique* est active, celle de fin de tour attend les vérifications puis la correction, et dit l'issue. Désactivable dans les réglages (onglet *Affichage*). Elle ne fait que prévenir : contrairement à une *Suggestion*, elle ne propose aucune action.
 _Éviter_ : alerte, toast, suggestion, notification (seul, ambigu avec les notifications des hooks de Claude Code)
 
 **Carte de permission** :

@@ -1,6 +1,6 @@
 # Notifications, veille et README
 
-Status: ready-for-agent
+Status: done
 Blocked by: 03
 
 Spec : [../spec.md](../spec.md), « Principes »

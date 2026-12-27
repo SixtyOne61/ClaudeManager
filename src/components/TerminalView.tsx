@@ -40,7 +40,8 @@
 // Mise en veille (src/sleep.ts) : un onglet en arrière-plan dont l'agent attend le prochain
 // message depuis `sleepAfterMs` voit son `claude` arrêté pour libérer la mémoire ; il est
 // relancé (`--resume`) dès que l'onglet est réaffiché. Jamais pendant un tour, une permission
-// ou une question en attente, un hand off ou une boucle de review (auteur ou reviewer).
+// ou une question en attente, un hand off, une boucle de review (auteur ou reviewer), les
+// vérifications de fin de tour ou une correction automatique.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -77,8 +78,9 @@ import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import type { OpenTerminal } from "./TerminalTabs";
 import { tSplit } from "../i18n/rich";
-import { haltAutoFix, noteTerminalInput, noteUserMessage, registerAutoFix, type AutoFixPort } from "../autoFixLoop";
+import { haltAutoFix, noteTerminalInput, noteUserMessage, registerAutoFix, useAutoFix, type AutoFixPort } from "../autoFixLoop";
 import type { AutoFixContext } from "../autoFix";
+import { isChecking, useTurnChecks } from "../checks";
 import { ChecksBanner } from "./ChecksBanner";
 import { ChecksDrift } from "./ChecksDrift";
 import { ChecksProposal } from "./ChecksProposal";
@@ -637,11 +639,15 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     start();
   };
 
-  /** Dernier moment où l'onglet était affiché. */
-  const shownAt = useRef(Date.now());
+  // Vérifications de fin de tour ou correction automatique en cours : la main n'est pas encore rendue.
+  const turnChecks = useTurnChecks(sessionId);
+  const fixing = useAutoFix(sessionId)?.phase === "fixing";
+  const checking = isChecking(turnChecks) || fixing;
+  /** Dernier moment où l'onglet était affiché, ou ses vérifications en cours. */
+  const idleFrom = useRef(Date.now());
   useEffect(() => {
-    shownAt.current = Date.now();
-  }, [active]);
+    idleFrom.current = Date.now();
+  }, [active, checking]);
 
   // Onglet inactif dont l'agent attend le prochain message : `claude` est arrêté après le délai.
   const canSleep =
@@ -651,12 +657,13 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     activityDisplay(activity) === "yours" &&
     // L'agent attend un travail lancé en arrière-plan : l'arrêter le perdrait.
     !awaitsBackground(activity) &&
+    !checking &&
     !handoffPhase &&
     !reviewRun &&
     !reviewerRun;
   useEffect(() => {
     if (!canSleep || sleepAfterMs === null) return;
-    const idleSince = Math.max(shownAt.current, activity?.at ?? 0);
+    const idleSince = Math.max(idleFrom.current, activity?.at ?? 0);
     const timer = setTimeout(() => {
       sleepingRef.current = true;
       setAsleep(sessionId, true);

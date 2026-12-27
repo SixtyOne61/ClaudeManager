@@ -10,7 +10,7 @@ import { Check, ChevronDown, ChevronRight, CircleSlash, Hourglass, Loader2, Send
 import { api, type TurnCheckResult, type TurnCheckState, type TurnChecks } from "../api";
 import type { AutoFixStop } from "../autoFix";
 import { closeAutoFix, interruptAutoFix, isAutoFixing, useAutoFix, type AutoFixView } from "../autoFixLoop";
-import { errorsToSend, useTurnChecks } from "../checks";
+import { errorsToSend, isChecking, useTurnChecks } from "../checks";
 import { t, type MessageKey } from "../i18n";
 
 const STATE: Record<TurnCheckState, MessageKey> = {
@@ -62,15 +62,13 @@ const STOP: Partial<Record<AutoFixStop, MessageKey>> = {
 export function bannerText(checks: TurnChecks | null, fix: AutoFixView | null): string {
   if (fix?.phase === "fixing") {
     const progress = t("checks.autoFix.progress", { n: fix.sent, max: fix.max });
-    return checks && isActive(checks) ? `${progress} · ${checksSummary(checks)}` : progress;
+    return checks && isChecking(checks) ? `${progress} · ${checksSummary(checks)}` : progress;
   }
   if (!checks) return "";
   if (fix?.cause === "passed" && checks.state === "passed") return t("checks.autoFix.passed", { count: fix.sent });
   const why = fix && STOP[fix.cause];
   return why ? `${checksSummary(checks)} · ${t(why, { count: fix.sent })}` : checksSummary(checks);
 }
-
-const isActive = (c: TurnChecks) => c.state === "waiting" || c.state === "running";
 
 function StateIcon({ state }: { state: TurnCheckState }) {
   if (state === "running") return <Loader2 size={13} className="spin" />;
@@ -123,7 +121,7 @@ export function ChecksBanner({ sessionId, canSend, onSend, onSettings }: Props) 
   const checks = current ?? (fix?.phase === "stopped" ? fix.failed : null);
   if (!checks && !fixing) return null;
 
-  const active = fixing || (!!checks && isActive(checks));
+  const active = fixing || isChecking(checks);
   const state = fixing ? "running" : checks?.state;
   // Pendant une correction, l'échec affiché est celui qui vient d'être envoyé.
   const failed = state === "failed" ? checks : null;

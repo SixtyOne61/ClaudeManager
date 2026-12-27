@@ -566,10 +566,12 @@ pub fn start_watcher(app: AppHandle, app_dir: &Path) {
                 continue;
             }
             let a = effective(&dir, &id);
+            // L'état d'abord : l'interface doit connaître la fin du tour avant le résultat de ses
+            // vérifications (la notification de fin de tour l'attend, src/notify.ts).
+            emit(&app, &id, a.clone());
             if let Some(a) = &a {
                 crate::checks::on_activity(&app, a);
             }
-            emit(&app, &id, a);
         }
     });
 }

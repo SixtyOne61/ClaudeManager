@@ -9,13 +9,15 @@
 // - interruptAutoFix(id)            « Interrompre » : arrête aussi les vérifications et le tour
 // - useAutoFix(id) / isAutoFixing   correction en cours ou arrêtée, pour le bandeau
 // - closeAutoFix(id)                bandeau fermé
+// - awaitsTurnOutcome(id)           la fin de tour attend ses vérifications, puis la correction
+// - onTurnSettled(f)                la main revient à l'utilisateur, avec l'issue (src/notify.ts)
 
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { awaitsBackground, getActivity, isAgentBusy, isAwaitingPermission, onActivityChange, type Activity } from "./activity";
 import { api, type TurnChecks, type TurnUnchecked } from "./api";
 import { autoFixDecision, type AutoFixContext, type AutoFixStop } from "./autoFix";
-import { errorsToSend } from "./checks";
+import { errorsToSend, isChecking } from "./checks";
 import { sendInterrupt } from "./conversation";
 
 /** Ce que la conversation ouverte fournit, lu à la fin des vérifications. */
@@ -30,6 +32,9 @@ export type AutoFixView =
   | { phase: "fixing"; sent: number; max: number }
   /** `failed` : dernier échec connu, quand le tour n'a pas donné de nouveau résultat. */
   | { phase: "stopped"; cause: AutoFixStop; sent: number; failed: TurnChecks | null };
+
+/** Issue d'une correction automatique (null : pas de correction, ou échec pas relancé). */
+export type TurnOutcome = "passed" | "failed" | null;
 
 /** Correction depuis le dernier message de l'utilisateur (objet remplacé à chacun d'eux). */
 interface Loop {
@@ -53,6 +58,7 @@ const ports = new Map<string, AutoFixPort>();
 const loops = new Map<string, Loop>();
 let views: ReadonlyMap<string, AutoFixView> = new Map();
 const listeners = new Set<() => void>();
+const settledListeners = new Set<(sessionId: string, outcome: TurnOutcome) => void>();
 let started = false;
 
 function show(sessionId: string, view: AutoFixView | null) {
@@ -62,6 +68,17 @@ function show(sessionId: string, view: AutoFixView | null) {
   else next.delete(sessionId);
   views = next;
   listeners.forEach((f) => f());
+}
+
+function settle(sessionId: string, outcome: TurnOutcome) {
+  settledListeners.forEach((f) => f(sessionId, outcome));
+}
+
+function outcomeOf(cause: AutoFixStop, checks: TurnChecks | null, sent: number): TurnOutcome {
+  if (sent === 0) return null;
+  if (cause === "passed") return "passed";
+  // `unchanged` : l'échec envoyé reste entier. Sinon, seul un nouvel échec permet de le dire.
+  return cause === "unchanged" || checks?.results.some((r) => r.state === "failed" || r.state === "timedOut") ? "failed" : null;
 }
 
 function begin(sessionId: string, since: number) {
@@ -113,21 +130,32 @@ async function onResult(turn: TurnChecks | TurnUnchecked) {
   const id = turn.sessionId;
   const loop = loops.get(id);
   const port = ports.get(id);
-  if (!loop || !port || loop.halted || loop.handled === turn.at || turn.at < loop.since) return;
+  if (!loop || !port || loop.halted || loop.handled === turn.at) return;
+  if (turn.at < loop.since) {
+    // Message envoyé depuis. S'il n'a pas lancé de tour (commande locale, Entrée à vide), la fin de
+    // tour attend encore d'être signalée ; sinon, elle ne compte déjà plus.
+    if (!("state" in turn) || !isChecking(turn)) settle(id, null);
+    return;
+  }
   const ctx = port.context();
-  if (!ctx) return;
+  if (!ctx) return settle(id, null);
   const decision = autoFixDecision(turn, { ...ctx, draft: ctx.draft || loop.terminalDraft, sent: loop.sent, activity: getActivity(id) });
   if (!decision) return;
   loop.handled = turn.at;
   const checks = "state" in turn ? turn : null;
-  const stop = (cause: AutoFixStop) => show(id, { phase: "stopped", cause, sent: loop.sent, failed: checks ? null : loop.failed });
+  const stop = (cause: AutoFixStop) => {
+    show(id, { phase: "stopped", cause, sent: loop.sent, failed: checks ? null : loop.failed });
+    settle(id, outcomeOf(cause, checks, loop.sent));
+  };
   if (decision.action === "stop") {
     const { cause } = decision;
     // L'état de la conversation, ou le bandeau des vérifications, le dit déjà.
     if (cause === "interrupted" || cause === "error") return haltAutoFix(id);
     // Aucune correction : seule une condition d'envoi manquante est à expliquer.
     const untold = !checks || cause === "passed" || cause === "notRunnable" || cause === "disabled";
-    return loop.sent === 0 && untold ? show(id, null) : stop(cause);
+    if (loop.sent > 0 || !untold) return stop(cause);
+    show(id, null);
+    return settle(id, null);
   }
   const text = checks && errorsToSend(checks);
   if (!text) return;
@@ -171,6 +199,7 @@ export function haltAutoFix(sessionId: string) {
   const loop = loops.get(sessionId);
   if (loop) loop.halted = true;
   show(sessionId, null);
+  settle(sessionId, null);
 }
 
 export function interruptAutoFix(sessionId: string) {
@@ -187,6 +216,19 @@ export function closeAutoFix(sessionId: string) {
 }
 
 export const isAutoFixing = (sessionId: string) => views.get(sessionId)?.phase === "fixing";
+
+/** Option active et tour suivi : le résultat des vérifications, ou leur absence, sera signalé. */
+export function awaitsTurnOutcome(sessionId: string): boolean {
+  const loop = loops.get(sessionId);
+  return !!loop && !loop.halted && !!ports.get(sessionId)?.context()?.settings.enabled;
+}
+
+export function onTurnSettled(f: (sessionId: string, outcome: TurnOutcome) => void): () => void {
+  settledListeners.add(f);
+  return () => {
+    settledListeners.delete(f);
+  };
+}
 
 function subscribe(f: () => void) {
   listeners.add(f);

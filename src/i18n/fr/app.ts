@@ -160,6 +160,8 @@ export default {
 
   // Notifications système (src/notify.ts), sous le titre de la conversation
   "app.notification.turnEnd": "A fini son tour",
+  "app.notification.fixed": "Vérifications réussies après correction automatique",
+  "app.notification.notFixed": "Vérifications toujours en échec après correction automatique",
   "app.notification.permission": "Attend ta permission",
   "app.notification.question": "Attend ta réponse",
   "app.notification.error": "Tour interrompu par une erreur : relance ton message",

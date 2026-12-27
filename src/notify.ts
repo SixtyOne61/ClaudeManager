@@ -13,14 +13,15 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { activityDisplay, getActivity, onActivityChange, type ActivityDisplay } from "./activity";
+import { activityDisplay, getActivity, onActivityChange, type Activity, type ActivityDisplay } from "./activity";
 import { api, type Config } from "./api";
+import { awaitsTurnOutcome, onTurnSettled, type TurnOutcome } from "./autoFixLoop";
 import { isHandoffRunning } from "./handoff";
 import { isAnalysing } from "./modules/skills/analysis";
 import { isInReviewLoop } from "./modules/review/loop";
 import { isQueueConversation } from "./modules/chantier/queueStore";
 import { isRunConversation } from "./modules/scheduledTasks/store";
-import { notificationBodyKey, notificationFor, notificationSettings } from "./notifications";
+import { notificationBodyKey, notificationFor, notificationSettings, type NotifyContext } from "./notifications";
 import { t } from "./i18n";
 
 /** Clic sur une notification d'une conversation (contenu : son identifiant), voir system_notify.rs. */
@@ -55,6 +56,9 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
   /** Dernière notification sans retour du clic, envoyée alors que la fenêtre n'avait pas le focus. */
   let last: { sessionId: string; display: ActivityDisplay; at: number } | null = null;
 
+  /** Fins de tour qui attendent les vérifications, puis la correction automatique. */
+  const held = new Map<string, { prev: Activity | null; next: Activity | null }>();
+
   const win = getCurrentWindow();
   win.isFocused().then((f) => (focused = f)).catch(() => {});
   const offFocus = win
@@ -70,21 +74,20 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
 
   const offClick = listen<string>(EVT_CLICKED, ({ payload }) => target()?.openTab(payload)).catch(() => () => {});
 
-  const offActivity = onActivityChange((sessionId, prev, next) => {
-    const tg = target();
-    if (!tg) return;
-    const kind = notificationFor(prev, next, {
-      settings: notificationSettings(tg.config),
-      watched: focused && tg.activeTab === sessionId,
-      appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
-      // Erreur d'une tâche planifiée : son échec, ou l'attente de la limite d'utilisation, est signalé
-      // par le suivi des exécutions. Suppose d'être prévenu avant ce suivi
-      // (ordre des effets dans App.tsx) : après lui, l'exécution est finie et n'est plus reconnue.
-      silent: isAnalysing(sessionId) || (isRunConversation(sessionId) && next?.kind === "error"),
-    });
-    if (!kind) return;
+  const contextOf = (tg: NotifyTarget, sessionId: string, next: Activity | null): NotifyContext => ({
+    settings: notificationSettings(tg.config),
+    watched: focused && tg.activeTab === sessionId,
+    appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
+    // Erreur d'une tâche planifiée : son échec, ou l'attente de la limite d'utilisation, est signalé
+    // par le suivi des exécutions. Suppose d'être prévenu avant ce suivi
+    // (ordre des effets dans App.tsx) : après lui, l'exécution est finie et n'est plus reconnue.
+    silent: isAnalysing(sessionId) || (isRunConversation(sessionId) && next?.kind === "error"),
+  });
+
+  const notify = (tg: NotifyTarget, sessionId: string, prev: Activity | null, next: Activity | null, outcome: TurnOutcome) => {
+    if (!notificationFor(prev, next, contextOf(tg, sessionId, next))) return;
     const title = tg.titleOf(sessionId) ?? t("app.notification.untitled");
-    const body = t(notificationBodyKey(next));
+    const body = t(notificationBodyKey(next, outcome));
     const display = activityDisplay(next);
     api
       .notifySystem(title, body, sessionId)
@@ -92,10 +95,30 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
         if (!clickReported && !focused) last = { sessionId, display, at: Date.now() };
       })
       .catch(() => {}); // notification refusée par le système : rien d'autre à faire
+  };
+
+  const offActivity = onActivityChange((sessionId, prev, next) => {
+    // L'agent retravaille (tour de correction, message de l'utilisateur), ou conversation fermée.
+    if (activityDisplay(next) !== "yours") held.delete(sessionId);
+    const tg = target();
+    if (!tg) return;
+    // Les vérifications ne suivent qu'un `Stop` (checks/mod.rs), pas une interruption. Onglet
+    // regardé ou non : cela compte quand la main revient, pas maintenant.
+    const turnEnd = next?.event === "Stop" && notificationFor(prev, next, { ...contextOf(tg, sessionId, next), watched: false }) === "turnEnd";
+    if (turnEnd && awaitsTurnOutcome(sessionId)) held.set(sessionId, { prev, next });
+    else notify(tg, sessionId, prev, next, null);
+  });
+
+  const offSettled = onTurnSettled((sessionId, outcome) => {
+    const turn = held.get(sessionId);
+    held.delete(sessionId);
+    const tg = target();
+    if (turn && tg && activityDisplay(getActivity(sessionId)) === "yours") notify(tg, sessionId, turn.prev, turn.next, outcome);
   });
 
   return () => {
     offActivity();
+    offSettled();
     void offFocus.then((f) => f());
     void offClick.then((f) => f());
   };

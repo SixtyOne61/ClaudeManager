@@ -160,6 +160,8 @@ export default {
 
   // System notifications (src/notify.ts), under the conversation title
   "app.notification.turnEnd": "Finished its turn",
+  "app.notification.fixed": "Checks passed after auto-fix",
+  "app.notification.notFixed": "Checks still failing after auto-fix",
   "app.notification.permission": "Waiting for your permission",
   "app.notification.question": "Waiting for your answer",
   "app.notification.error": "Turn interrupted by an error: resend your message",

@@ -8,13 +8,16 @@
 // Pas de fin de tour pour les tours tapés par l'app elle-même (résumé de passation, boucle de
 // review) ; *action requise* est toujours signalée, sauf pendant l'analyse de fin de
 // conversation (la conversation est déjà fermée pour l'utilisateur).
+// Correction automatique active : la fin de tour attend les vérifications, puis la correction
+// (src/notify.ts), et le texte dit l'issue s'il y a eu correction.
 //
 // - notificationSettings(cfg)        réglages (tout coupé tant que la configuration n'est pas lue)
 // - notificationFor(prev, next, ctx) notification à envoyer pour ce changement d'état, ou null
-// - notificationBodyKey(a)           texte de la notification selon la raison de l'état
+// - notificationBodyKey(a, outcome)  texte de la notification selon la raison de l'état et l'issue de la correction
 
 import type { Config } from "./api";
 import { activityDisplay, type Activity } from "./activity";
+import type { TurnOutcome } from "./autoFixLoop";
 import type { MessageKey } from "./i18n";
 
 interface NotificationSettings {
@@ -66,7 +69,7 @@ export function notificationFor(prev: Activity | null | undefined, next: Activit
 }
 
 /** Texte de la notification (après le titre de la conversation). */
-export function notificationBodyKey(a: Activity | null | undefined): MessageKey {
+export function notificationBodyKey(a: Activity | null | undefined, outcome: TurnOutcome = null): MessageKey {
   switch (a?.kind) {
     case "permission":
       return "app.notification.permission";
@@ -75,6 +78,7 @@ export function notificationBodyKey(a: Activity | null | undefined): MessageKey 
     case "error":
       return "app.notification.error";
     default:
+      if (outcome) return outcome === "passed" ? "app.notification.fixed" : "app.notification.notFixed";
       return "app.notification.turnEnd";
   }
 }
