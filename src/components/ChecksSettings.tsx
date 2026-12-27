@@ -7,8 +7,10 @@ import { useEffect, useRef, useState } from "react";
 import { Plus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { api, type CheckSuspension, type Config, type ProjectCheck, type ProjectInfo } from "../api";
 import { editCheck, liftRefusal, parsePatterns, projectChecks, setProjectChecks } from "../checks";
+import { AUTO_FIX_MAX, AUTO_FIX_MIN, autoFixSettings } from "../autoFix";
 import { showError } from "../toasts";
 import { ScriptChanges } from "./ChecksDrift";
+import { NumberSetting } from "./NumberSetting";
 import { t } from "../i18n";
 
 type OnChange = (change: (c: Config) => Config) => void;
@@ -50,6 +52,29 @@ export function ChecksSettings(props: { config: Config; projects: ProjectInfo[];
               {t("checks.settings.enabled")}
             </label>
             <small className="settings-rule-help">{t("checks.settings.enabledHelp")}</small>
+          </div>
+          <div className="settings-rule">
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={!!checks.autoFix}
+                disabled={!checks.enabled}
+                onChange={(e) => onChange((c) => setProjectChecks(c, project.key, { autoFix: e.target.checked }))}
+              />
+              {t("checks.settings.autoFix")}
+            </label>
+            <small className="settings-rule-help">{t("checks.settings.autoFixHelp")}</small>
+            <NumberSetting
+              key={project.key}
+              before={t("checks.settings.autoFixBefore")}
+              after={t("checks.settings.autoFixAfter")}
+              min={AUTO_FIX_MIN}
+              max={AUTO_FIX_MAX}
+              step={1}
+              value={autoFixSettings(checks).max}
+              disabled={!checks.enabled || !checks.autoFix}
+              onCommit={(n) => onChange((c) => setProjectChecks(c, project.key, { autoFixMax: n }))}
+            />
           </div>
           <CheckList
             key={project.key}

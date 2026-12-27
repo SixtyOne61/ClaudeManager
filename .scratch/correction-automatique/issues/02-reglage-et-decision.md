@@ -1,6 +1,6 @@
 # Réglage par projet et règles de décision
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Spec : [../spec.md](../spec.md), « Conditions d'envoi » et « Causes d'arrêt »

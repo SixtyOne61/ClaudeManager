@@ -17,7 +17,8 @@
 //! proposée par le moteur de suggestions ([`propose`]) ; rien n'est lancé avant sa validation.
 //!
 //! Jamais pour une conversation de la file du Chantier, un reviewer, ni pendant une boucle de
-//! review. Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
+//! review. Un tour suivi où il n'y a rien à lancer est signalé à l'interface ([`TurnUnchecked`]) :
+//! il arrête une correction automatique (ADR 0017). Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
 
 pub mod ask;
 pub mod detect;
@@ -38,6 +39,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Évènement : les vérifications d'une conversation ont changé ([`TurnChecksEvent`]).
 const EVT_CHECKS: &str = "turn-checks-changed";
+/// Évènement : un tour suivi est fini sans rien à vérifier ([`TurnUnchecked`]).
+const EVT_UNCHECKED: &str = "turn-unchecked";
 
 /// Réglage d'un projet (`ProjectPrefs::checks`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -51,6 +54,35 @@ pub struct ProjectChecks {
     /// Écarts refusés ([`drift::Drift::key`]) : pas reproposés tant qu'ils ne changent pas.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
+    /// Correction automatique : l'app envoie elle-même les erreurs à Claude (ADR 0017).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto_fix: bool,
+    #[serde(skip_serializing_if = "AutoFixMax::is_default")]
+    pub auto_fix_max: AutoFixMax,
+}
+
+/// Nombre maximal d'envois de la correction automatique, toujours de 1 à 5 (mêmes bornes dans
+/// src/autoFix.ts).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(from = "f64")]
+pub struct AutoFixMax(u8);
+
+impl Default for AutoFixMax {
+    fn default() -> Self {
+        Self(2)
+    }
+}
+
+impl From<f64> for AutoFixMax {
+    fn from(n: f64) -> Self {
+        Self(n.clamp(1.0, 5.0) as u8)
+    }
+}
+
+impl AutoFixMax {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -84,7 +116,7 @@ impl Check {
 
 impl ProjectChecks {
     pub fn is_empty(&self) -> bool {
-        !self.enabled && self.items.is_empty() && !self.dismissed && self.refused.is_empty()
+        *self == Self::default()
     }
 
     /// Une liste peut être proposée au projet du dossier `root` : aucune commande, pas de refus,
@@ -113,6 +145,11 @@ impl ProjectChecks {
 /// si un fichier quelconque a changé.
 fn select(checks: &ProjectChecks, files: &[String], retry: &[CheckId]) -> Vec<Check> {
     checks.items.iter().filter(|c| c.validated && (c.triggered_by(files) || (!files.is_empty() && retry.contains(&c.id())))).cloned().collect()
+}
+
+/// Un échec envoyé à Claude (`retry`) ne fait pas partie des commandes relancées.
+fn misses(retry: &[CheckId], selected: &[Check]) -> bool {
+    retry.iter().any(|id| !selected.iter().any(|c| c.id() == *id))
 }
 
 /// Texte ajouté au contexte d'une nouvelle conversation.
@@ -175,6 +212,10 @@ pub struct TurnChecks {
     pub at: u64,
     pub state: RunState,
     pub results: Vec<CheckResult>,
+    /// Une commande à lancer a été suspendue entre-temps, ou un échec envoyé à Claude n'a pas pu
+    /// être relancé (suspendu ou retiré) : même si le reste réussit, le bilan est incomplet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missed: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -183,6 +224,17 @@ struct TurnChecksEvent {
     session_id: String,
     /// `None` : plus rien à afficher.
     checks: Option<TurnChecks>,
+}
+
+/// Tour suivi, fini sans vérification à lancer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnUnchecked {
+    session_id: String,
+    /// Fin du tour (ms depuis 1970).
+    at: u64,
+    /// L'agent a modifié au moins un fichier pendant ce tour.
+    changed: bool,
 }
 
 /// Dossier d'une vérification sous `root`. `None` : absent, ou hors de `root`.
@@ -339,6 +391,12 @@ impl Inner {
 
     fn is_current(&self, id: &str, job: &Arc<Job>) -> bool {
         self.jobs.get(id).is_some_and(|j| Arc::ptr_eq(j, job))
+    }
+
+    /// Rien à lancer à la fin de ce tour : ce qu'il faut en dire à l'interface. `None` si un
+    /// nouveau tour a pris la suite.
+    fn unchecked(&self, id: &str, job: &Arc<Job>, at: u64, changed: bool) -> Option<TurnUnchecked> {
+        self.is_current(id, job).then(|| TurnUnchecked { session_id: id.into(), at, changed })
     }
 }
 
@@ -525,6 +583,8 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     }
     let Some(checks) = checks else { return propose(app, id, &turn) };
     let files = turn.changed_files();
+    // Avant d'y ajouter les fichiers d'un tour précédent, restés à vérifier.
+    let changed = !files.is_empty();
     let files = manager.inner.lock().unwrap().files_known(id, job, files);
     let retry = manager.inner.lock().unwrap().retry.get(id).cloned().unwrap_or_default();
     let root = Path::new(&turn.root);
@@ -534,10 +594,14 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     runnable.items.retain(|c| drift::suspension(root, c, &checks.refused, manager.is_broken(&turn.root, c)).is_none());
     let selected = select(&runnable, &files, &retry);
     if selected.is_empty() {
+        let inner = manager.inner.lock().unwrap();
+        if let Some(turn) = inner.unchecked(id, job, at, changed) {
+            let _ = app.emit(EVT_UNCHECKED, turn);
+        }
         return;
     }
     let results = selected.iter().map(|c| CheckResult { command: c.command.clone(), dir: c.dir.clone(), state: CheckState::Pending, code: None, output: String::new() });
-    let mut view = TurnChecks { session_id: id.into(), at, state: RunState::Waiting, results: results.collect() };
+    let mut view = TurnChecks { session_id: id.into(), at, state: RunState::Waiting, results: results.collect(), missed: misses(&retry, &selected) };
     // Affiche l'avancement, sauf si un nouveau tour a pris la suite.
     let show = |view: &TurnChecks| {
         let mut inner = manager.inner.lock().unwrap();
@@ -565,6 +629,7 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
         // Script changé pendant les vérifications précédentes.
         if drift::status(root, check) != drift::Status::Same {
             view.results[i].state = CheckState::Cancelled;
+            view.missed = true;
             stale = true;
             continue;
         }
@@ -734,7 +799,7 @@ mod tests {
         let r = |command: &str, state| CheckResult { command: command.into(), dir: String::new(), state, code: None, output: String::new() };
         let results = vec![r("a", CheckState::Failed), r("b", CheckState::Passed), r("c", CheckState::NotRunnable)];
         let mut inner = Inner::default();
-        inner.views.insert("s".into(), TurnChecks { session_id: "s".into(), at: 1, state: RunState::Failed, results });
+        inner.views.insert("s".into(), TurnChecks { session_id: "s".into(), at: 1, state: RunState::Failed, results, missed: false });
         inner.sent("s");
         assert_eq!(inner.retry["s"], [("a".to_string(), String::new())]);
         // Relance arrêtée par un nouveau tour : encore à faire.
@@ -800,6 +865,49 @@ mod tests {
     }
 
     #[test]
+    fn auto_fix_is_off_in_an_older_config_and_bounded() {
+        let read = |json: &str| serde_json::from_str::<ProjectChecks>(json).unwrap();
+        let old = read(r#"{"enabled":true,"items":[]}"#);
+        assert_eq!((old.auto_fix, old.auto_fix_max), (false, AutoFixMax(2)));
+        // Le fichier d'un projet qui n'y touche pas ne change pas.
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"enabled":true,"items":[]}"#);
+        for (saved, max) in [("0", 1), ("-3", 1), ("1", 1), ("4", 4), ("5", 5), ("6", 5), ("1000", 5), ("2.7", 2)] {
+            assert_eq!(read(&format!(r#"{{"autoFixMax":{saved}}}"#)).auto_fix_max, AutoFixMax(max), "{saved}");
+        }
+    }
+
+    #[test]
+    fn auto_fix_setting_alone_is_kept() {
+        for checks in [ProjectChecks { auto_fix: true, ..Default::default() }, ProjectChecks { auto_fix_max: AutoFixMax(4), ..Default::default() }] {
+            let mut cfg = Config::default();
+            cfg.projects.insert("p".into(), crate::config::ProjectPrefs { checks: checks.clone(), ..Default::default() });
+            let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(back.projects["p"].checks, checks);
+        }
+        assert!(ProjectChecks::default().is_empty());
+    }
+
+    #[test]
+    fn turn_without_checks_is_reported() {
+        let mut inner = Inner::default();
+        let job = inner.stop("s", 7).unwrap();
+        let told = inner.unchecked("s", &job, 7, false).unwrap();
+        assert_eq!(serde_json::to_value(&told).unwrap(), serde_json::json!({ "sessionId": "s", "at": 7, "changed": false }));
+        assert!(inner.unchecked("s", &job, 7, true).unwrap().changed);
+        // L'agent a déjà repris : ce tour n'est plus à signaler.
+        inner.new_turn("s");
+        assert_eq!(inner.unchecked("s", &job, 7, false), None);
+    }
+
+    #[test]
+    fn a_sent_failure_left_out_is_noticed() {
+        let id = |command: &str| (command.to_string(), String::new());
+        let selected = [check("npm test", &["*.ts"], true)];
+        assert!(!misses(&[], &selected) && !misses(&[id("npm test")], &selected));
+        assert!(misses(&[id("npm test"), id("cargo test")], &selected));
+    }
+
+    #[test]
     fn missing_command_is_not_a_failure() {
         let tmp = tempfile::tempdir().unwrap();
         let run = |command: &str, dir: &str| run_check(tmp.path(), &Check { command: command.into(), dir: dir.into(), ..Default::default() }, || false);
@@ -839,7 +947,7 @@ mod tests {
 
     #[test]
     fn failure_stays_until_the_next_checks() {
-        let view = |state| TurnChecks { session_id: "s".into(), at: 1, state, results: Vec::new() };
+        let view = |state| TurnChecks { session_id: "s".into(), at: 1, state, results: Vec::new(), missed: false };
         let mut inner = Inner::default();
         inner.views.insert("s".into(), view(RunState::Failed));
         assert!(!inner.new_turn("s"));

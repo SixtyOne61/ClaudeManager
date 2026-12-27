@@ -108,6 +108,10 @@ export interface ProjectChecks {
   dismissed?: boolean;
   /** Écarts refusés (`CheckDrift.key`) : pas reproposés tant qu'ils ne changent pas. */
   refused?: string[];
+  /** Correction automatique (absent : coupée, voir src/autoFix.ts). */
+  autoFix?: boolean;
+  /** Envois au plus, de 1 à 5 (absent : 2). */
+  autoFixMax?: number;
 }
 
 /** Commande lancée par l'app à la fin d'un tour qui a modifié un fichier correspondant. */
@@ -161,6 +165,16 @@ export interface TurnChecks {
   /** `waiting` : une autre conversation vérifie le même dossier. */
   state: "waiting" | "running" | "passed" | "failed" | "cancelled";
   results: TurnCheckResult[];
+  /** Une commande à lancer a été suspendue entre-temps, ou un échec envoyé à Claude n'a pas pu être relancé. */
+  missed?: boolean;
+}
+
+/** Tour suivi, fini sans vérification à lancer (évènement `turn-unchecked`). */
+export interface TurnUnchecked {
+  sessionId: string;
+  at: number;
+  /** L'agent a modifié au moins un fichier pendant ce tour. */
+  changed: boolean;
 }
 
 /** Outil de diff externe : glob sur le chemin relatif → commande avec `{old}` et `{new}`. */
