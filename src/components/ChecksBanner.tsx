@@ -2,10 +2,14 @@
 // en cours (« Interrompre »), réussies, interrompues, ou en échec avec la fin de la sortie
 // dépliable et « Envoyer les erreurs à Claude ». Une commande impossible à lancer est « à
 // corriger », avec un lien vers le réglage : ce n'est pas un échec des tests.
+// Correction automatique (src/autoFixLoop.ts) : où elle en est, avec « Interrompre », puis
+// pourquoi elle s'est arrêtée.
 
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleSlash, Hourglass, Loader2, Send, Settings, Square, TriangleAlert, Wrench, X } from "lucide-react";
 import { api, type TurnCheckResult, type TurnCheckState, type TurnChecks } from "../api";
+import type { AutoFixStop } from "../autoFix";
+import { closeAutoFix, interruptAutoFix, isAutoFixing, useAutoFix, type AutoFixView } from "../autoFixLoop";
 import { errorsToSend, useTurnChecks } from "../checks";
 import { t, type MessageKey } from "../i18n";
 
@@ -41,6 +45,32 @@ export function checksSummary(c: TurnChecks): string {
     }
   }
 }
+
+/** Pourquoi la correction s'est arrêtée (absent : rien à en dire, le reste du bandeau suffit). */
+const STOP: Partial<Record<AutoFixStop, MessageKey>> = {
+  max: "checks.autoFix.stop.max",
+  unchanged: "checks.autoFix.stop.unchanged",
+  notRunnable: "checks.autoFix.stop.notRunnable",
+  disabled: "checks.autoFix.stop.disabled",
+  timedOut: "checks.autoFix.stop.timedOut",
+  notYours: "checks.autoFix.stop.notYours",
+  draft: "checks.autoFix.stop.draft",
+  sharedFolder: "checks.autoFix.stop.sharedFolder",
+};
+
+/** Texte du bandeau, correction automatique comprise. */
+export function bannerText(checks: TurnChecks | null, fix: AutoFixView | null): string {
+  if (fix?.phase === "fixing") {
+    const progress = t("checks.autoFix.progress", { n: fix.sent, max: fix.max });
+    return checks && isActive(checks) ? `${progress} · ${checksSummary(checks)}` : progress;
+  }
+  if (!checks) return "";
+  if (fix?.cause === "passed" && checks.state === "passed") return t("checks.autoFix.passed", { count: fix.sent });
+  const why = fix && STOP[fix.cause];
+  return why ? `${checksSummary(checks)} · ${t(why, { count: fix.sent })}` : checksSummary(checks);
+}
+
+const isActive = (c: TurnChecks) => c.state === "waiting" || c.state === "running";
 
 function StateIcon({ state }: { state: TurnCheckState }) {
   if (state === "running") return <Loader2 size={13} className="spin" />;
@@ -83,16 +113,28 @@ interface Props {
 }
 
 export function ChecksBanner({ sessionId, canSend, onSend, onSettings }: Props) {
-  const checks = useTurnChecks(sessionId);
+  const current = useTurnChecks(sessionId);
+  const fix = useAutoFix(sessionId);
   const [sending, setSending] = useState(false);
   // Onglet fermé : personne ne verra le résultat.
   useEffect(() => () => void api.turnChecksCancel(sessionId).catch(() => {}), [sessionId]);
-  if (!checks) return null;
+  const fixing = fix?.phase === "fixing";
+  // Tour de correction sans nouveau résultat : l'échec envoyé reste à régler.
+  const checks = current ?? (fix?.phase === "stopped" ? fix.failed : null);
+  if (!checks && !fixing) return null;
 
-  const active = checks.state === "waiting" || checks.state === "running";
-  const errors = checks.state === "failed" ? errorsToSend(checks) : null;
-  const dismiss = (sent: boolean) => api.turnChecksDismiss(sessionId, sent).catch(() => {});
+  const active = fixing || (!!checks && isActive(checks));
+  const state = fixing ? "running" : checks?.state;
+  // Pendant une correction, l'échec affiché est celui qui vient d'être envoyé.
+  const failed = state === "failed" ? checks : null;
+  const errors = failed && errorsToSend(failed);
+  const dismiss = (sent: boolean) => {
+    closeAutoFix(sessionId);
+    return api.turnChecksDismiss(sessionId, sent).catch(() => {});
+  };
   const send = async (text: string) => {
+    // La correction automatique vient d'envoyer ce résultat.
+    if (isAutoFixing(sessionId)) return;
     setSending(true);
     try {
       await onSend(text);
@@ -105,16 +147,16 @@ export function ChecksBanner({ sessionId, canSend, onSend, onSettings }: Props) 
   };
 
   return (
-    <div className={"checks-banner " + checks.state} role="status">
+    <div className={"checks-banner " + state} role="status">
       <div className="checks-banner-head">
-        {active ? <Loader2 size={14} className="spin" /> : checks.state === "passed" ? <Check size={14} /> : checks.state === "failed" ? <TriangleAlert size={14} /> : <CircleSlash size={14} />}
-        <span className="checks-banner-text">{checksSummary(checks)}</span>
+        {active ? <Loader2 size={14} className="spin" /> : state === "passed" ? <Check size={14} /> : state === "failed" ? <TriangleAlert size={14} /> : <CircleSlash size={14} />}
+        <span className="checks-banner-text">{bannerText(checks, fix)}</span>
         {active && (
-          <button className="btn small ghost" onClick={() => api.turnChecksCancel(sessionId).catch(() => {})}>
+          <button className="btn small ghost" onClick={() => interruptAutoFix(sessionId)}>
             <Square size={12} /> {t("checks.banner.interrupt")}
           </button>
         )}
-        {checks.results.some((r) => r.state === "notRunnable") && (
+        {!fixing && checks?.results.some((r) => r.state === "notRunnable") && (
           <button className="btn small" onClick={onSettings}>
             <Settings size={12} /> {t("checks.banner.fix")}
           </button>
@@ -130,10 +172,10 @@ export function ChecksBanner({ sessionId, canSend, onSend, onSettings }: Props) 
           </button>
         )}
       </div>
-      {checks.state === "failed" && (
+      {failed && (
         <ul className="checks-results">
-          {checks.results.map((r, i) => (
-            <ResultRow key={`${checks.at}-${i}`} result={r} />
+          {failed.results.map((r, i) => (
+            <ResultRow key={`${failed.at}-${i}`} result={r} />
           ))}
         </ul>
       )}

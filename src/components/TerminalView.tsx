@@ -77,6 +77,8 @@ import { t } from "../i18n";
 import type { SlashEntry } from "../slashCommands";
 import type { OpenTerminal } from "./TerminalTabs";
 import { tSplit } from "../i18n/rich";
+import { haltAutoFix, noteTerminalInput, noteUserMessage, registerAutoFix, type AutoFixPort } from "../autoFixLoop";
+import type { AutoFixContext } from "../autoFix";
 import { ChecksBanner } from "./ChecksBanner";
 import { ChecksDrift } from "./ChecksDrift";
 import { ChecksProposal } from "./ChecksProposal";
@@ -118,6 +120,9 @@ export interface TerminalActions {
   manageReviewers: (create: boolean) => void;
   /** Réglage des vérifications de fin de tour du projet (commande « à corriger »). */
   openChecksSettings: () => void;
+  /** Correction automatique : réglage du projet, et dossier où une autre conversation travaille.
+   *  null : conversation d'une tâche planifiée, exclue. */
+  autoFix: () => Pick<AutoFixContext, "settings" | "sharedFolder"> | null;
   /** Active les vérifications trouvées dans le projet (voir ChecksProposal). */
   activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
   /** Répond aux écarts proposés (voir ChecksDrift). */
@@ -221,6 +226,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     review: onReview,
     manageReviewers: onManageReviewers,
     openChecksSettings: onChecksSettings,
+    autoFix: onAutoFix,
     activateChecks: onActivateChecks,
     answerDrifts: onAnswerDrifts,
     askChecks: onAskChecks,
@@ -338,7 +344,10 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       stopWatch = watchInterrupt(sessionId, screenLines);
     };
     interruptedRef.current = watch;
-    const off = onInterrupt(sessionId, watch);
+    const off = onInterrupt(sessionId, () => {
+      haltAutoFix(sessionId);
+      watch();
+    });
     return () => {
       off();
       stopWatch();
@@ -441,10 +450,12 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     else dispatchUp({ type: "fallback", reason: "permission" });
     throw new Error("permission pending");
   };
-  /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu. */
-  const send = async (text: string, opts?: { quiet?: boolean }) => {
+  /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu.
+   *  `auto` : message de la correction automatique, pas de l'utilisateur. */
+  const send = async (text: string, opts?: { quiet?: boolean; auto?: boolean }) => {
     guardPermission();
     guardConfirm();
+    if (!opts?.quiet && !opts?.auto) noteUserMessage(sessionId);
     const review = onReview && parsePairReview(text);
     if (onReview && review) {
       await onReview(review.agent);
@@ -470,6 +481,21 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     if (isCommand && !opts?.quiet) dispatchUp({ type: "raise", reason: "command" });
     else if (isCommand) watchConfirm(/^\/model\b/.test(text));
   };
+  // Correction automatique : lue à la fin des vérifications, onglet affiché ou non.
+  const draftRef = useRef(false);
+  const onDraft = useCallback((draft: boolean) => void (draftRef.current = draft), []);
+  const autoFixPort = useRef<AutoFixPort>(null!);
+  autoFixPort.current = {
+    context: () => {
+      const project = onAutoFix();
+      return project && { ...project, editing: !!editing || !!grill || !!handoffPhase || !!reviewRun, draft: draftRef.current };
+    },
+    send: (text) => send(text, { auto: true }),
+  };
+  useEffect(
+    () => registerAutoFix(sessionId, { context: () => autoFixPort.current.context(), send: (text) => autoFixPort.current.send(text) }),
+    [sessionId],
+  );
   const terminalShown = up !== null;
   /** Carte de permission à la place de la zone de saisie (le terminal remonté montre déjà la boîte). */
   const permissionVisible = permissionCardVisible(perm) && !terminalShown;
@@ -543,8 +569,10 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       if (!d.startsWith("\x1b")) onTypingRef.current?.();
       if (d === ESC && getActivity(sessionId)?.state === "running") {
         markInterrupted(sessionId);
+        haltAutoFix(sessionId);
         interruptedRef.current();
       }
+      noteTerminalInput(sessionId, d);
       ptyApi.write(sessionId, d).catch(() => {});
     });
     const resizeSub = term.onResize(({ cols, rows }) => ptyApi.resize(sessionId, cols, rows).catch(() => {}));
@@ -820,6 +848,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
         editing={editing}
         onCancelEdit={() => setEditing(null)}
         onTyping={() => onTypingRef.current()}
+        onDraft={onDraft}
         focusSignal={inputFocus}
         appCommands={appCommands(!!onReview, !!onCheckSkill)}
         onManageReviewers={onReview ? onManageReviewers : undefined}

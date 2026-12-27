@@ -1,5 +1,6 @@
 //! Vérifications de fin de tour (tests, build…) lancées par l'app à la place de l'agent : un
-//! succès ne coûte aucun jeton, un échec n'est envoyé à Claude que sur un clic (ADR 0013).
+//! succès ne coûte aucun jeton, un échec n'est envoyé à Claude que sur un clic
+//! (ADR 0013) ou, si le projet l'active, par la correction automatique (ADR 0017, src/autoFixLoop.ts).
 //!
 //! 1. Hook, au début du tour : photo de l'arbre de travail (turn.rs).
 //! 2. Hook `Stop`, vu par l'app ([`on_activity`], appelé par l'observateur des états) : fichiers
@@ -17,7 +18,7 @@
 //! proposée par le moteur de suggestions ([`propose`]) ; rien n'est lancé avant sa validation.
 //!
 //! Jamais pour une conversation de la file du Chantier, un reviewer, ni pendant une boucle de
-//! review. Un tour suivi où il n'y a rien à lancer est signalé à l'interface ([`TurnUnchecked`]) :
+//! review. Un tour où il n'y a rien à lancer, même réglage coupé, est signalé à l'interface ([`TurnUnchecked`]) :
 //! il arrête une correction automatique (ADR 0017). Les résultats ne vivent qu'en mémoire (rien dans le `.jsonl`).
 
 pub mod ask;
@@ -39,7 +40,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Évènement : les vérifications d'une conversation ont changé ([`TurnChecksEvent`]).
 const EVT_CHECKS: &str = "turn-checks-changed";
-/// Évènement : un tour suivi est fini sans rien à vérifier ([`TurnUnchecked`]).
+/// Évènement : un tour est fini sans rien à vérifier ([`TurnUnchecked`]).
 const EVT_UNCHECKED: &str = "turn-unchecked";
 
 /// Réglage d'un projet (`ProjectPrefs::checks`).
@@ -226,14 +227,14 @@ struct TurnChecksEvent {
     checks: Option<TurnChecks>,
 }
 
-/// Tour suivi, fini sans vérification à lancer.
+/// Tour fini sans vérification à lancer, y compris quand elles sont coupées.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TurnUnchecked {
     session_id: String,
     /// Fin du tour (ms depuis 1970).
     at: u64,
-    /// L'agent a modifié au moins un fichier pendant ce tour.
+    /// L'agent a modifié au moins un fichier pendant ce tour, ou on ne le sait pas (tour pas suivi).
     changed: bool,
 }
 
@@ -553,9 +554,13 @@ pub fn on_activity(app: &AppHandle, a: &Activity) {
         let Some(job) = manager.inner.lock().unwrap().stop(&a.session_id, a.at) else { return };
         let (app, id, at) = (app.clone(), a.session_id.clone(), a.at);
         std::thread::spawn(move || {
-            run_turn(&app, &id, at, &job);
+            let launched = run_turn(&app, &id, at, &job);
             let manager = app.state::<TurnChecksManager>();
             let mut inner = manager.inner.lock().unwrap();
+            // Sans ce signal, une correction automatique resterait affichée en cours.
+            if let Some(turn) = launched.err().and_then(|changed| inner.unchecked(&id, &job, at, changed)) {
+                let _ = app.emit(EVT_UNCHECKED, turn);
+            }
             if inner.is_current(&id, &job) {
                 inner.jobs.remove(&id);
             }
@@ -563,11 +568,12 @@ pub fn on_activity(app: &AppHandle, a: &Activity) {
     }
 }
 
-fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
+/// `Err` : rien à lancer, avec [`TurnUnchecked::changed`].
+fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) -> Result<(), bool> {
     let manager = app.state::<TurnChecksManager>();
     let state = app.state::<crate::AppState>();
     let app_dir = &state.paths.app_dir;
-    let Some(turn) = turn::load(app_dir, id).filter(|t| !t.excluded && t.started_at < at) else { return };
+    let Some(turn) = turn::load(app_dir, id).filter(|t| !t.excluded && t.started_at < at) else { return Err(true) };
     // `saved` : la liste entière, pour les écarts (une commande décochée n'est pas à reproposer) ;
     // `checks` : seulement ce qui peut être lancé.
     let (saved, checks, undecided) = {
@@ -575,13 +581,16 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
         (ProjectChecks::saved(&cfg, &turn.root).unwrap_or_default(), ProjectChecks::of(&cfg, &turn.root), ProjectChecks::undecided(&cfg, &turn.root))
     };
     if checks.is_none() && !undecided {
-        return;
+        return Err(true);
     }
     let in_loop = crate::review::state::load(app_dir, id).is_some_and(|r| r.phase == crate::review::state::Phase::Loop);
     if in_loop || turn::is_excluded(app_dir, id) {
-        return;
+        return Err(true);
     }
-    let Some(checks) = checks else { return propose(app, id, &turn) };
+    let Some(checks) = checks else {
+        propose(app, id, &turn);
+        return Err(true);
+    };
     let files = turn.changed_files();
     // Avant d'y ajouter les fichiers d'un tour précédent, restés à vérifier.
     let changed = !files.is_empty();
@@ -594,11 +603,7 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     runnable.items.retain(|c| drift::suspension(root, c, &checks.refused, manager.is_broken(&turn.root, c)).is_none());
     let selected = select(&runnable, &files, &retry);
     if selected.is_empty() {
-        let inner = manager.inner.lock().unwrap();
-        if let Some(turn) = inner.unchecked(id, job, at, changed) {
-            let _ = app.emit(EVT_UNCHECKED, turn);
-        }
-        return;
+        return Err(changed);
     }
     let results = selected.iter().map(|c| CheckResult { command: c.command.clone(), dir: c.dir.clone(), state: CheckState::Pending, code: None, output: String::new() });
     let mut view = TurnChecks { session_id: id.into(), at, state: RunState::Waiting, results: results.collect(), missed: misses(&retry, &selected) };
@@ -648,6 +653,7 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) {
     manager.inner.lock().unwrap().finished(id, job);
     view.state = finish(&mut view.results);
     show(&view);
+    Ok(())
 }
 
 /// Bilan : une commande qui n'a pas tourné est notée interrompue.

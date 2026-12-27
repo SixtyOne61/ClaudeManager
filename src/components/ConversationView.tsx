@@ -587,6 +587,8 @@ interface InputProps {
   onCancelEdit?: () => void;
   /** L'utilisateur tape un message (règle « conversation ancienne », voir src/suggestions.ts). */
   onTyping?: () => void;
+  /** La zone contient un texte ou une pièce jointe, ou n'en contient plus. */
+  onDraft?: (draft: boolean) => void;
   /** Commandes de l'app proposées dans le menu `/…` (ex. `/pair-review`). */
   appCommands?: SlashEntry[];
   /** Module Review activé : menu des reviewers après `/pair-review `, dont la dernière ligne
@@ -611,7 +613,7 @@ interface CacheGuard {
   onMute: () => void;
 }
 
-export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, appCommands, onManageReviewers, cacheGuard, focusSignal }: InputProps) {
+export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, onDraft, appCommands, onManageReviewers, cacheGuard, focusSignal }: InputProps) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   /** Envoi refusé (voir `InputError`), effacé dès que le texte change. */
@@ -724,6 +726,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
   };
 
   const canSend = !!(text.trim() || attachments.length);
+  useEffect(() => onDraft?.(canSend), [onDraft, canSend]);
   /** Carte « cache expiré » affichée : jetons à relire, et la case « Ne plus prévenir ». */
   const [cacheCard, setCacheCard] = useState<number | null>(null);
   const [cacheMute, setCacheMute] = useState(false);

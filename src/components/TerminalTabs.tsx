@@ -269,6 +269,7 @@ export interface ConversationHost {
   review: (t: OpenTerminal, agent: string | null) => Promise<void>;
   manageReviewers: (t: OpenTerminal, create: boolean) => void;
   openChecksSettings: (t: OpenTerminal) => void;
+  autoFix: (t: OpenTerminal) => ReturnType<TerminalActions["autoFix"]>;
   activateChecks: (projectKey: string, items: ProjectCheck[]) => void;
   answerDrifts: (sessionId: string, projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => void;
   askChecks: (projectKey: string) => void;
@@ -353,6 +354,7 @@ const TerminalSlot = memo(
         review: review ? (agent: string | null) => host.review(term, agent) : undefined,
         manageReviewers: (create: boolean) => host.manageReviewers(term, create),
         openChecksSettings: () => host.openChecksSettings(term),
+        autoFix: () => host.autoFix(term),
         activateChecks: host.activateChecks,
         answerDrifts: (projectKey, drifts, accepted) => host.answerDrifts(id, projectKey, drifts, accepted),
         askChecks: host.askChecks,

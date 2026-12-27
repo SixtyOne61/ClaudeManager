@@ -13,6 +13,7 @@
 // - subscribeScheduledTasks(f)  appelé à chaque changement
 // - isRunConversation(id)       conversation de l'exécution engagée (jamais en veille, pas de
 //                               notification de fin de tour : c'est l'app qui l'a lancée)
+// - isTaskConversation(id)      même une fois l'exécution finie (jamais de correction automatique)
 // - useScheduledTasks()         tâches et exécutions (composants React) ; null : pas encore lues
 //
 // Si la lecture échoue, rien n'est enregistré : le fichier garde son contenu, et le prochain
@@ -144,6 +145,8 @@ export function subscribeScheduledTasks(f: () => void): () => void {
 export const getScheduledTasks = () => state;
 
 export const isRunConversation = (sessionId: string) => !!state?.runs.some((r) => r.sessionId === sessionId && isEngaged(r));
+
+export const isTaskConversation = (sessionId: string) => !!state?.runs.some((r) => r.sessionId === sessionId);
 
 export function useScheduledTasks(): ScheduledTasks | null {
   return useSyncExternalStore(subscribeScheduledTasks, getScheduledTasks);

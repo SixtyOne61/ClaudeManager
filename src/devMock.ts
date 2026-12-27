@@ -101,6 +101,7 @@ let config: Config = {
       // Vérifications de fin de tour : voir fakeTurnChecks.
       checks: {
         enabled: true,
+        autoFix: true,
         items: [
           { command: "npm test", dir: "", patterns: ["*.js", "*.ts"], validated: true },
           { command: "npm run build", dir: "", patterns: ["*.js", "*.ts", "*.css"], validated: true },
@@ -1042,10 +1043,14 @@ function fakeChangesThreads(cmd: string, a: Record<string, unknown>) {
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
 // Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
 // en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
+// Correction automatique : l'échec du premier tour est corrigé au premier envoi ; « insoluble »
+// dans le message va au nombre maximal d'envois, « étranger » finit sur un tour sans modification.
 // « écart » : script modifié, commande disparue et commande nouvelle, proposés sans rien lancer.
 const fakeChecks = new Map<string, TurnChecks>();
 const fakeChecksTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let fakeChecksRuns = 0;
+/** Dernier message de l'utilisateur, par conversation : il décide du sort des corrections. */
+const fakeChecksAsked = new Map<string, string>();
 
 function setFakeChecks(key: string, c: TurnChecks | null) {
   if (c) fakeChecks.set(key, c);
@@ -1063,12 +1068,22 @@ function stopFakeChecks(key: string) {
 function fakeTurnChecks(key: string, line: string) {
   const prefs = config.projects[site.key]?.checks;
   const items = prefs?.enabled ? prefs.items.filter((c) => c.validated) : [];
-  if (items.length === 0 || fakePtys.get(key)?.cwd !== site.path) return;
+  if (items.length === 0 || fakePtys.get(key)?.cwd !== site.path) {
+    setTimeout(() => emit("turn-unchecked", { sessionId: key, at: Date.now(), changed: true }), 200);
+    return;
+  }
   if (line.includes("écart")) {
     fakeDrifts.set(key, { project: site, drifts: driftsOf(site), asked: false });
     return;
   }
-  const fails = fakeChecksRuns++ % 2 === 0;
+  const correction = line.startsWith("Vérifications lancées par l'app");
+  if (!correction) fakeChecksAsked.set(key, line);
+  const asked = fakeChecksAsked.get(key) ?? "";
+  if (correction && asked.includes("étranger")) {
+    setTimeout(() => emit("turn-unchecked", { sessionId: key, at: Date.now(), changed: false }), 200);
+    return;
+  }
+  const fails = /insoluble|étranger/.test(asked) || (!correction && fakeChecksRuns++ % 2 === 0);
   const missing = line.includes("introuvable");
   const at = Date.now();
   const results: TurnCheckResult[] = items.map((c) => ({ command: c.command, dir: c.dir, state: "pending", code: null, output: "" }));
@@ -1581,8 +1596,9 @@ function fakePty(cmd: string, a: Record<string, unknown>): unknown {
       }
       if (data === "\x1b") {
         // Échap (« Arrêter ») : interrompt la réponse en cours.
+        clearTimeout(activityTimers.get(key));
         ptyOut(key, "\r\n\x1b[2m(interrompu)\x1b[0m\r\n> ");
-        setActivity(key, { state: "waiting", kind: "turn" });
+        setActivity(key, { state: "waiting", kind: "turn", event: "Interrupt" });
         return null;
       }
       // Collage encadré (ESC[200~ … ESC[201~) : les retours à la ligne font partie du message.

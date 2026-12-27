@@ -49,7 +49,8 @@ export interface AutoFixContext {
   sent: number;
   /** État de la conversation (null : fermée). */
   activity: Activity | null;
-  /** Modification d'un message en cours. */
+  /** La conversation est prise : modification d'un message, questions de Claude sans réponse,
+   *  hand off ou review en cours. */
   editing: boolean;
   /** La zone de saisie n'est pas vide. */
   draft: boolean;
@@ -66,8 +67,8 @@ export function autoFixDecision(turn: TurnChecks | TurnUnchecked, ctx: AutoFixCo
 
 function stopCause(turn: TurnChecks | TurnUnchecked, ctx: AutoFixContext): AutoFixStop | null {
   if (ctx.activity?.kind === "error") return "error";
-  // Des fichiers modifiés, mais rien de relancé : la commande en échec est suspendue ou retirée.
-  if (!("state" in turn)) return turn.changed ? "notRunnable" : "unchanged";
+  // Rien de relancé : option ou vérifications coupées, sinon commande en échec suspendue ou retirée.
+  if (!("state" in turn)) return !ctx.settings.enabled ? "disabled" : turn.changed ? "notRunnable" : "unchanged";
   const any = (state: TurnChecks["results"][number]["state"]) => turn.results.some((r) => r.state === state);
   if (turn.missed || any("notRunnable")) return "notRunnable";
   // Interrompues après un premier échec, elles sont notées en échec : l'utilisateur a dit stop.

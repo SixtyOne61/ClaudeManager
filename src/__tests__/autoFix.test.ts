@@ -84,6 +84,11 @@ describe("causes d'arrêt", () => {
     expect(autoFixDecision(unchecked(false), ctx({ sent: 1 }))).toEqual(stop("unchanged"));
   });
 
+  it("vérifications coupées pendant une correction : rien n'est relancé", () => {
+    const off = { enabled: false, max: 2 };
+    for (const changed of [true, false]) expect(autoFixDecision(unchecked(changed), ctx({ sent: 1, settings: off }))).toEqual(stop("disabled"));
+  });
+
   it("commande impossible à lancer, ou échec envoyé qui n'est pas relancé", () => {
     expect(autoFixDecision(turn("failed", "failed", "notRunnable"), ctx())).toEqual(stop("notRunnable"));
     expect(autoFixDecision(unchecked(true), ctx({ sent: 1 }))).toEqual(stop("notRunnable"));

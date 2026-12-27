@@ -169,11 +169,11 @@ export interface TurnChecks {
   missed?: boolean;
 }
 
-/** Tour suivi, fini sans vérification à lancer (évènement `turn-unchecked`). */
+/** Tour fini sans vérification à lancer, même coupées (évènement `turn-unchecked`). */
 export interface TurnUnchecked {
   sessionId: string;
   at: number;
-  /** L'agent a modifié au moins un fichier pendant ce tour. */
+  /** L'agent a modifié au moins un fichier pendant ce tour, ou on ne le sait pas. */
   changed: boolean;
 }
 

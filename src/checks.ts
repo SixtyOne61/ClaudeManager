@@ -3,7 +3,7 @@
 // décide et lance ; ici, l'état affiché, le réglage du projet et le message d'erreurs.
 //
 // - useTurnChecks(id)          vérifications à afficher dans une conversation (null : aucune)
-// - errorsToSend(c)            message pour Claude, envoyé seulement au clic (null : rien à envoyer)
+// - errorsToSend(c)            message pour Claude, au clic ou par la correction automatique (null : rien à envoyer)
 // - projectChecks / setProjectChecks   réglage d'un projet
 // - editCheck(c, patch)        une commande changée doit être validée de nouveau
 // - answerDrifts(cfg, …)       écarts acceptés ou refusés, à enregistrer
@@ -79,7 +79,7 @@ export function errorsToSend(c: TurnChecks): string | null {
     const output = plain(r.output).trim().slice(-room);
     return `\`${r.command.trim()}\`${place} : ${why}.${output ? ` Fin de la sortie :\n\n${fenced(output)}` : ""}`;
   });
-  return `Vérifications lancées par l'app à la fin de ton tour, en échec :\n\n${parts.join("\n\n")}\n\nCorrige ces erreurs. L'app relancera ces vérifications à la fin de ton tour si tu as modifié un fichier.`;
+  return `Vérifications lancées par l'app à la fin de ton tour, en échec :\n\n${parts.join("\n\n")}\n\nCorrige ces erreurs. Ne désactive, ne supprime et n'affaiblis aucun test pour le faire passer. Si elles ne viennent pas de ton travail, ne modifie aucun fichier et explique pourquoi. L'app relancera ces vérifications à la fin de ton tour si tu as modifié un fichier.`;
 }
 
 export function projectChecks(cfg: Config, projectKey: string): ProjectChecks {

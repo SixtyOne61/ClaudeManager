@@ -1,6 +1,6 @@
 # Boucle de correction et bandeau
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 
 Spec : [../spec.md](../spec.md), « Déroulement » et « Message envoyé »

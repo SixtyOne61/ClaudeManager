@@ -43,8 +43,10 @@ import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, p
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
-import { getActivities, getActivity, interruptionWarning } from "./activity";
-import { answerDrifts, searchChecks, setProjectChecks } from "./checks";
+import { awaitsBackground, getActivities, getActivity, interruptionWarning, isAgentBusy } from "./activity";
+import { answerDrifts, projectChecks, searchChecks, setProjectChecks } from "./checks";
+import { autoFixSettings } from "./autoFix";
+import { isAutoFixing } from "./autoFixLoop";
 import { startNotifications, type NotifyTarget } from "./notify";
 import {
   ACTION_HUB,
@@ -91,7 +93,7 @@ import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { scheduledTasksEnabled } from "./modules/scheduledTasks/settings";
 import { ScheduledTasksView } from "./modules/scheduledTasks/ScheduledTasksView";
-import { isRunConversation, updateScheduledTasks, useScheduledTasks } from "./modules/scheduledTasks/store";
+import { isRunConversation, isTaskConversation, updateScheduledTasks, useScheduledTasks } from "./modules/scheduledTasks/store";
 import { checkDue, startRunner, type RunHost } from "./modules/scheduledTasks/runner";
 import { withoutProject } from "./modules/scheduledTasks/task";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
@@ -542,6 +544,7 @@ export default function App() {
       review: async (term, agent) => get<ConversationHost["review"]>("host.review")(term, agent),
       manageReviewers: get("host.manageReviewers"),
       openChecksSettings: get("host.openChecksSettings"),
+      autoFix: get("host.autoFix"),
       activateChecks: get("host.activateChecks"),
       answerDrifts: get("host.answerDrifts"),
       askChecks: get("host.askChecks"),
@@ -1644,6 +1647,27 @@ export default function App() {
   stable.fn("host.openChecksSettings", (term: OpenTerminal) =>
     setDialog({ kind: "settings", tab: "checks", project: (findSession(term.sessionId)?.p ?? projectAt(term.cwd))?.key }),
   );
+  stable.fn("host.autoFix", ({ sessionId, cwd }: OpenTerminal) => {
+    if (isTaskConversation(sessionId)) return null;
+    const found = findSession(sessionId);
+    // Dossier de travail : celui du worktree quand il y en a un.
+    const folderOf = (id: string) => {
+      const s = findSession(id);
+      return s?.s.worktree?.path ?? terminals.find((x) => x.sessionId === id)?.cwd ?? s?.s.cwd ?? s?.p.path ?? null;
+    };
+    const folder = found?.s.worktree?.path ?? cwd;
+    const project = (found?.p ?? projectAt(cwd))?.key;
+    const works = (id: string) => isAgentBusy(getActivity(id)) || awaitsBackground(getActivity(id)) || isAutoFixing(id);
+    const others = new Set([...terminals.map((x) => x.sessionId), ...getActivities().keys()]);
+    others.delete(sessionId);
+    return {
+      settings: autoFixSettings(project ? projectChecks(config, project) : { enabled: false, items: [] }),
+      sharedFolder: [...others].some((id) => {
+        const other = works(id) ? folderOf(id) : null;
+        return !!other && samePath(other, folder);
+      }),
+    };
+  });
   stable.fn("host.activateChecks", (projectKey: string, items: ProjectCheck[]) => updateConfig((c) => setProjectChecks(c, projectKey, { enabled: true, items })));
   stable.fn("host.answerDrifts", (sessionId: string, projectKey: string, drifts: CheckDrift[], accepted: ReadonlySet<string>) => {
     const p = projects.get(projectKey);
