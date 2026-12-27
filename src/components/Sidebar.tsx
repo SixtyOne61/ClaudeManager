@@ -69,6 +69,7 @@ import { ConversationSuggestionIcon, SuggestionIcon } from "./Suggestions";
 import { HubLinkIcon, HubsPanel, type HubActions } from "./Hubs";
 import { AnalysingBadge } from "../modules/skills/SkillProposals";
 import { scheduledTasksEnabled } from "../modules/scheduledTasks/settings";
+import { UnreadReports } from "../modules/scheduledTasks/UnreadReports";
 import { usePopover } from "../usePopover";
 import { SectionTree, useSameIds } from "./SectionTree";
 import { loadPref, readPref, savePref } from "../prefs";
@@ -536,7 +537,7 @@ function SidebarImpl(props: Props) {
             onClick={() => props.onSelect({ kind: "scheduledTasks" })}
             title={t("scheduledTasks.view.hint")}
           >
-            <CalendarClock size={14} /> {t("scheduledTasks.view.title")}
+            <CalendarClock size={14} /> {t("scheduledTasks.view.title")} <UnreadReports />
           </button>
         )}
         <UpdateButton />

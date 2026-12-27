@@ -1,6 +1,6 @@
 // Enregistrement des tâches planifiées (src/modules/scheduledTasks/store.ts) et projet supprimé.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Run } from "../modules/scheduledTasks/runs";
+import { markRead, type Run } from "../modules/scheduledTasks/runs";
 import { withoutProject, type ScheduledTask } from "../modules/scheduledTasks/task";
 
 const api = vi.hoisted(() => ({ scheduledTasksLoad: vi.fn(), scheduledTasksSave: vi.fn() }));
@@ -69,6 +69,22 @@ describe("enregistrement", () => {
     expect(saved().runs).toMatchObject([{ id: "r1", status: { kind: "failed", reason: { code: "appClosed" } } }]);
   });
 
+  it("garde les comptes rendus lus, et les 200 derniers", async () => {
+    const run = (n: number): Run => ({ id: `r${n}`, taskId: "t1", taskName: "Résumé", action: "report", projects: ["a"], global: false, scheduledFor: null, createdAt: n, status: { kind: "done" }, report: { text: "CR", warnings: [] } });
+    disk = JSON.stringify({ tasks: [task()], runs: [...Array.from({ length: 200 }, (_, i) => run(i)), { ...run(200), status: { kind: "waiting" }, report: undefined }] });
+    let store = await restart();
+    await store.updateRuns((runs) => markRead(runs, "r5"));
+    store.dispatchRun("r200", { type: "start", now: 1 });
+    expect(store.getScheduledTasks()!.runs).toHaveLength(201);
+    await store.dispatchRun("r200", { type: "finish", report: { text: "CR", warnings: [] }, now: 2 }).saved;
+    expect(saved().runs).toHaveLength(200);
+    expect(saved().runs[0].id).toBe("r1");
+
+    store = await restart();
+    await store.loadScheduledTasks();
+    expect(store.getScheduledTasks()!.runs.find((r) => r.id === "r5")!.read).toBe(true);
+  });
+
   it("ignore ce qui n'a pas la forme attendue", async () => {
     disk = JSON.stringify({
       tasks: [
@@ -86,6 +102,25 @@ describe("enregistrement", () => {
     await store.storeTask(task({ id: "t2" }));
     expect(saved().tasks.map((x) => x.id)).toEqual(["t1", "t2"]);
     expect(saved().runs).toEqual([]);
+  });
+
+  it("ignore une exécution ou un compte rendu incomplet", async () => {
+    const run = { id: "ok", taskId: "t1", projects: ["a"], status: { kind: "done" }, report: { text: "CR", warnings: [] } };
+    disk = JSON.stringify({
+      tasks: [],
+      runs: [
+        null,
+        { ...run, id: "sans projets", projects: undefined },
+        { ...run, id: "sans avertissements", report: { text: "CR" } },
+        { ...run, id: "sans texte", report: { warnings: [] } },
+        { ...run, id: "compte rendu null", report: null },
+        run,
+        { ...run, id: "échec", status: { kind: "failed", reason: { code: "closed" } }, report: undefined },
+      ],
+    });
+    const store = await restart();
+    await store.loadScheduledTasks();
+    expect(store.getScheduledTasks()!.runs.map((r) => r.id)).toEqual(["ok", "échec"]);
   });
 
   it("active la version courante d'une tâche, et ne recrée pas une tâche supprimée", async () => {

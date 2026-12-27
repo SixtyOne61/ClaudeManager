@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VcsKind } from "../api";
-import { afterRestart, isTaskActive, newRuns, nextRun, reduceRuns, type Run } from "../modules/scheduledTasks/runs";
+import { afterRestart, conversationOf, filterRuns, isTaskActive, markRead, newRuns, nextRun, pruneRuns, reduceRuns, removeRun, unreadCount, type Run } from "../modules/scheduledTasks/runs";
 import { lastDue, nextDue, saveTask, takeDue } from "../modules/scheduledTasks/schedule";
 import { actionAllowed, globalAllowed, taskProblems, type Frequency, type ScheduledTask } from "../modules/scheduledTasks/task";
 
@@ -275,5 +275,62 @@ describe("règles de validité", () => {
     expect(codes({ name: " ", prompt: "", projects: [] })).toEqual(["noName", "noPrompt", "noProject"]);
     for (const frequency of [daily(24), daily(9, 60), weekly([]), weekly([7]), monthly(0), monthly(32), daily(NaN)]) expect(codes({ frequency })).toEqual(["badFrequency"]);
     for (const frequency of [daily(0), weekly([0, 6]), monthly(31)]) expect(codes({ frequency })).toEqual([]);
+  });
+});
+
+describe("comptes rendus", () => {
+  const ended = (id: string, over: Partial<Run> = {}): Run => ({ ...runsOf(task())[0], id, status: { kind: "done" }, report: { text: "CR", warnings: [] }, ...over });
+  const failed = (id: string, over: Partial<Run> = {}): Run => ended(id, { status: { kind: "failed", reason: { code: "closed" } }, report: undefined, ...over });
+  const waiting = (id: string): Run => ({ ...runsOf(task())[0], id });
+  const ids = (runs: Run[]) => runs.map((r) => r.id);
+
+  it("non lus : seulement les comptes rendus pas encore ouverts", () => {
+    const runs = [ended("a"), ended("b"), failed("c"), waiting("d")];
+    expect(unreadCount(runs)).toBe(2);
+    const next = markRead(runs, "a");
+    expect(unreadCount(next)).toBe(1);
+    expect(next[0].read).toBe(true);
+    expect(markRead(next, "a")).toBe(next);
+    expect(markRead(next, "c")).toBe(next);
+    expect(markRead(next, "absent")).toBe(next);
+  });
+
+  it("filtres : par tâche et par projet, du plus récent au plus ancien", () => {
+    const runs = [ended("a"), ended("b", { taskId: "t2" }), ended("c", { projects: ["a", "b"] }), failed("d", { projects: ["b"] })];
+    expect(ids(filterRuns(runs, { taskId: null, project: null }))).toEqual(["d", "c", "b", "a"]);
+    expect(ids(filterRuns(runs, { taskId: "t1", project: null }))).toEqual(["d", "c", "a"]);
+    expect(ids(filterRuns(runs, { taskId: null, project: "b" }))).toEqual(["d", "c"]);
+    expect(ids(filterRuns(runs, { taskId: "t2", project: "b" }))).toEqual([]);
+    expect(ids(runs)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("conversation supprimée : plus rien à reprendre, le compte rendu reste", () => {
+    const run = ended("a", { sessionId: "s1" });
+    expect(conversationOf(run, (id) => id === "s1")).toBe("s1");
+    expect(conversationOf(run, () => false)).toBeNull();
+    expect(conversationOf(failed("b"), () => true)).toBeNull();
+    expect(filterRuns([run], { taskId: null, project: null })[0].report!.text).toBe("CR");
+  });
+
+  it("supprimer : jamais une exécution qui attend ou tourne", () => {
+    const runs = [ended("a"), failed("b"), waiting("c")];
+    expect(ids(removeRun(runs, "a"))).toEqual(["b", "c"]);
+    expect(ids(removeRun(runs, "b"))).toEqual(["a", "c"]);
+    expect(removeRun(runs, "c")).toBe(runs);
+    const running = reduceRuns(runs, "c", { type: "start", now: 1 });
+    expect(removeRun(running, "c")).toBe(running);
+  });
+
+  it("garde les 200 derniers comptes rendus, sans que des échecs en effacent", () => {
+    const reports = Array.from({ length: 200 }, (_, i) => ended(`cr${i}`));
+    const failures = Array.from({ length: 201 }, (_, i) => failed(`ko${i}`));
+    const full = [waiting("attend"), ...reports];
+    expect(pruneRuns(full)).toBe(full);
+    const next = ids(pruneRuns([...full, ended("dernier"), ...failures]));
+    expect(next).toHaveLength(1 + 200 + 200);
+    expect(next).toContain("attend");
+    expect(next).toContain("dernier");
+    expect(next).not.toContain("cr0");
+    expect(next).not.toContain("ko0");
   });
 });

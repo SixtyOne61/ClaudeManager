@@ -19,7 +19,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api } from "../../api";
-import { afterRestart, isEngaged, reduceRuns, type Run, type RunEvent } from "./runs";
+import { afterRestart, isEngaged, pruneRuns, reduceRuns, type Run, type RunEvent } from "./runs";
 import { saveTask } from "./schedule";
 import { validFrequency, type ScheduledTask } from "./task";
 
@@ -52,14 +52,17 @@ function isTask(x: ScheduledTask | null): boolean {
   );
 }
 
-const isRun = (x: Run | null) => !!x && typeof x.id === "string" && typeof x.taskId === "string" && !!x.status;
+const isReport = (x: Run["report"] | null) => !!x && typeof x.text === "string" && Array.isArray(x.warnings);
+
+const isRun = (x: Run | null) =>
+  !!x && typeof x.id === "string" && typeof x.taskId === "string" && !!x.status && Array.isArray(x.projects) && (x.report === undefined || isReport(x.report));
 
 /** Contenu du fichier ; ce qui n'a pas la forme attendue est ignoré. */
 function parse(raw: unknown): ScheduledTasks {
   const { tasks, runs } = (raw && typeof raw === "object" ? raw : {}) as Partial<ScheduledTasks>;
   return {
     tasks: Array.isArray(tasks) ? tasks.filter(isTask) : [],
-    runs: afterRestart(Array.isArray(runs) ? runs.filter(isRun) : [], Date.now()),
+    runs: pruneRuns(afterRestart(Array.isArray(runs) ? runs.filter(isRun) : [], Date.now())),
   };
 }
 
@@ -111,7 +114,7 @@ export async function updateRuns(change: (runs: Run[]) => Run[]): Promise<void> 
 export function dispatchRun(id: string, ev: RunEvent): { applied: boolean; saved: Promise<void> } {
   const runs = state ? reduceRuns(state.runs, id, ev) : null;
   if (!state || !runs || runs === state.runs) return { applied: false, saved: Promise.resolve() };
-  set({ ...state, runs });
+  set({ ...state, runs: pruneRuns(runs) });
   const saved = save();
   saved.catch((e) => console.warn("[ClaudeManager] Tâches planifiées non enregistrées", e));
   return { applied: true, saved };

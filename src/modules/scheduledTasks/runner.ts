@@ -11,6 +11,9 @@
 //
 // L'app ne répond jamais à une permission ni à une question.
 //
+// Notification système pour un compte rendu prêt et pour un échec (sauf « Arrêter »). Une attente
+// est signalée par l'état de la conversation, comme pour toute autre (voir src/notify.ts).
+//
 // - startRunner(host)   démarre le suivi ; renvoie l'arrêt
 // - driveRuns()         à appeler aussi quand le module est réactivé
 // - canRunNow(task)     « Lancer maintenant » est-il possible ?
@@ -18,12 +21,14 @@
 // - stopRun(id)         « Arrêter » (la confirmation est demandée par la vue)
 
 import { awaitsBackground, getActivity, onActivityChange, type Activity } from "../../activity";
-import { api, errorMessage, isUiError, type GitState } from "../../api";
+import { api, errorMessage, isUiError, type Config, type GitState } from "../../api";
 import { readWithRetry } from "../../async";
+import { t } from "../../i18n";
+import { notifySystem } from "../../notify";
 import type { NewSessionOptions } from "../../pty";
 import { createFollower } from "../../unattended";
 import { newId } from "../../util";
-import { runDate } from "./labels";
+import { failText, runDate } from "./labels";
 import { REPORT_DENIED_TOOLS, reportPrompt } from "./prompt";
 import { isEngaged, isTaskActive, newRuns, nextRun, type FailReason, type ReportWarning, type Run } from "./runs";
 import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateRuns } from "./store";
@@ -33,6 +38,8 @@ import type { ScheduledTask } from "./task";
 export interface RunHost {
   /** Module activé : sinon, rien ne démarre. */
   enabled: () => boolean;
+  config: () => Config | null;
+  projectName: (key: string) => string;
   /** Dossier du projet (null : inconnu). */
   projectPath: (key: string) => string | null;
   /**
@@ -51,7 +58,16 @@ const started = new Map<string, { path: string; git: GitState | null }>();
 
 const engagedRun = (id: string): Run | undefined => getScheduledTasks()?.runs.find((r) => r.id === id && isEngaged(r));
 
-const fail = (id: string, reason: FailReason) => dispatchRun(id, { type: "fail", reason, now: Date.now() }).applied;
+const projectNames = (run: Run) => run.projects.map((key) => host?.projectName(key) ?? key).join(", ");
+
+const notify = (run: Run, body: string) => notifySystem(host?.config() ?? null, run.taskName, body);
+
+function fail(id: string, reason: FailReason): boolean {
+  const { applied } = dispatchRun(id, { type: "fail", reason, now: Date.now() });
+  const run = getScheduledTasks()?.runs.find((r) => r.id === id);
+  if (applied && run && reason.code !== "stopped") notify(run, t("scheduledTasks.notify.failed", { projects: projectNames(run), reason: failText(reason) }));
+  return applied;
+}
 
 export const canRunNow = (task: ScheduledTask) => task.action === "report" && task.reportScope === "perProject" && task.projects.length === 1;
 
@@ -130,8 +146,10 @@ async function finish(run: Run, sessionId: string) {
   const warnings = await gitWarnings(run);
   // Elle retravaille, ou a été arrêtée ou fermée : traité ailleurs.
   if (!over()) return;
-  if (text) dispatchRun(run.id, { type: "finish", report: { text, warnings }, now: Date.now() });
-  else fail(run.id, { code: "noReport" });
+  if (text) {
+    dispatchRun(run.id, { type: "finish", report: { text, warnings }, now: Date.now() });
+    notify(run, t("scheduledTasks.notify.done", { projects: projectNames(run) }));
+  } else fail(run.id, { code: "noReport" });
   host?.close(sessionId);
 }
 

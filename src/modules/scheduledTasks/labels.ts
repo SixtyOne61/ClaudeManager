@@ -1,7 +1,7 @@
 // Textes des tâches planifiées : fréquence, échéance, états, problèmes, modes de permission.
 
 import { locale, t, type MessageKey } from "../../i18n";
-import type { FailReason, RunStatus } from "./runs";
+import type { FailReason, ReportWarning, RunStatus } from "./runs";
 import type { Frequency, PermissionMode, TaskAction, TaskProblem } from "./task";
 
 export const ACTIONS: { id: TaskAction; label: MessageKey; hint: MessageKey }[] = [
@@ -74,6 +74,16 @@ export function failText(r: FailReason): string {
       return t("scheduledTasks.fail.appClosed");
   }
 }
+
+/** Raison d'un échec ou d'une exécution sautée ; null dans les autres états. */
+export function reasonText(s: RunStatus): string | null {
+  if (s.kind === "failed") return failText(s.reason);
+  if (s.kind === "skipped") return t("scheduledTasks.skip.branchPending", { branch: s.reason.branch });
+  return null;
+}
+
+export const warningText = (w: ReportWarning, projectName: (key: string) => string): string =>
+  t(w.code === "filesChanged" ? "scheduledTasks.warning.filesChanged" : "scheduledTasks.warning.notCompared", { project: projectName(w.project) });
 
 export function problemText(p: TaskProblem, projectName: (key: string) => string): string {
   switch (p.code) {

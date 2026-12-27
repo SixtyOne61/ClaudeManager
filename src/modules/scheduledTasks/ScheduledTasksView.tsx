@@ -1,5 +1,6 @@
 // Vue « Tâches planifiées » (barre latérale, palette) : liste des tâches, avec leur création,
-// leur modification, leur activation, leur suppression, « Lancer maintenant » et « Arrêter ».
+// leur modification, leur activation, leur suppression, « Lancer maintenant » et « Arrêter » ;
+// comptes rendus des exécutions (ReportsList.tsx).
 
 import { useEffect, useState } from "react";
 import { CalendarClock, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
@@ -8,24 +9,30 @@ import { confirmWarning } from "../../confirm";
 import { projectLabel, relativeDate } from "../../format";
 import { t } from "../../i18n";
 import { toast } from "../../toasts";
-import { STATUS_LABEL, dueText, failText, frequencyText, problemText } from "./labels";
+import { STATUS_LABEL, dueText, frequencyText, problemText, reasonText } from "./labels";
+import { ReportsList } from "./ReportsList";
 import { canRunNow, runNow, stopRun } from "./runner";
 import { isTaskActive, type Run } from "./runs";
 import { nextDue } from "./schedule";
 import { loadScheduledTasks, setTaskEnabled, storeTask, updateScheduledTasks, useScheduledTasks } from "./store";
 import { taskProblems, type ScheduledTask } from "./task";
 import { TaskForm } from "./TaskForm";
+import { UnreadReports } from "./UnreadReports";
 import { projectVcs } from "./vcs";
 
 interface Props {
   config: Config;
   projects: Map<string, ProjectInfo>;
+  /** La conversation est encore là (dans un projet ou dans les archives). */
+  conversationExists: (sessionId: string) => boolean;
+  onOpenConversation: (sessionId: string) => void;
   onError: (e: unknown) => void;
 }
 
-export function ScheduledTasksView({ config, projects, onError }: Props) {
+export function ScheduledTasksView({ config, projects, conversationExists, onOpenConversation, onError }: Props) {
   const data = useScheduledTasks();
   const [failed, setFailed] = useState(false);
+  const [part, setPart] = useState<"tasks" | "reports">("tasks");
   /** Formulaire ouvert (`task` null : nouvelle tâche). */
   const [form, setForm] = useState<{ task: ScheduledTask | null } | null>(null);
   // Prochaines échéances et dates relatives tenues à jour.
@@ -79,6 +86,13 @@ export function ScheduledTasksView({ config, projects, onError }: Props) {
           </span>
         </div>
         <p className="muted">{t("scheduledTasks.view.intro")}</p>
+        <div className="task-parts" role="tablist">
+          {(["tasks", "reports"] as const).map((id) => (
+            <button key={id} role="tab" aria-selected={part === id} className={"sidebar-view" + (part === id ? " active" : "")} onClick={() => setPart(id)}>
+              {t(id === "tasks" ? "scheduledTasks.view.tasks" : "scheduledTasks.view.reports")} {id === "reports" && <UnreadReports />}
+            </button>
+          ))}
+        </div>
       </header>
       <div className="session-list">
         {!data ? (
@@ -90,6 +104,16 @@ export function ScheduledTasksView({ config, projects, onError }: Props) {
               </button>
             )}
           </div>
+        ) : part === "reports" ? (
+          <ReportsList
+            runs={data.runs}
+            now={now}
+            projectName={label}
+            conversationExists={conversationExists}
+            onOpenConversation={onOpenConversation}
+            onStop={(run) => void stop(run).catch(onError)}
+            onError={onError}
+          />
         ) : data.tasks.length === 0 ? (
           <div className="empty">{t("scheduledTasks.view.empty")}</div>
         ) : (
@@ -141,7 +165,7 @@ function TaskRow(props: {
   const due = task.enabled ? nextDue(task.frequency, now) : null;
   const noProject = task.projects.length === 0;
   const active = !!lastRun && isTaskActive([lastRun], task.id);
-  const failure = lastRun?.status.kind === "failed" ? failText(lastRun.status.reason) : null;
+  const failure = lastRun ? reasonText(lastRun.status) : null;
   return (
     <div className={"task-row" + (task.enabled ? "" : " off")}>
       <label

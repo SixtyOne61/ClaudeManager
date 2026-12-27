@@ -7,6 +7,11 @@
 // - nextRun(runs)                             prochaine exécution à démarrer, null si une autre est engagée
 // - reduceRuns(runs, id, event)               transitions
 // - afterRestart(runs, now)                   l'app a redémarré
+// - isUnread, unreadCount, markRead           comptes rendus non lus
+// - filterRuns(runs, filter)                  de la plus récente à la plus ancienne, par tâche et projet
+// - conversationOf(run, exists)               conversation à reprendre, si elle existe encore
+// - removeRun(runs, id)                       « Supprimer » (jamais une exécution qui attend ou tourne)
+// - pruneRuns(runs)                           garde les derniers comptes rendus
 //
 // `runs` va de la plus ancienne à la plus récente. Une seule exécution est engagée à la fois,
 // toutes tâches confondues : celle qui attend une réponse ou la limite retient les suivantes.
@@ -76,6 +81,8 @@ export interface Run {
   status: RunStatus;
   /** Présent quand l'exécution est *Terminée*. */
   report?: Report;
+  /** Compte rendu ouvert par l'utilisateur. */
+  read?: true;
 }
 
 export type RunEvent =
@@ -156,4 +163,44 @@ export function reduceRuns(runs: Run[], id: string, ev: RunEvent): Run[] {
  */
 export function afterRestart(runs: Run[], now: number): Run[] {
   return runs.reduce((all, r) => (isEngaged(r) ? reduceRuns(all, r.id, { type: "fail", reason: { code: "appClosed" }, now }) : all), runs);
+}
+
+const isEnded = (r: Run) => r.status.kind !== "waiting" && !isEngaged(r);
+
+/** Seul un compte rendu se lit : un échec ou une exécution sautée n'est jamais « non lu ». */
+export const isUnread = (r: Run) => !!r.report && !r.read;
+
+export const unreadCount = (runs: Run[]) => runs.filter(isUnread).length;
+
+/** Même tableau si le compte rendu est déjà lu, ou n'existe pas. */
+export const markRead = (runs: Run[], id: string): Run[] =>
+  runs.some((r) => r.id === id && isUnread(r)) ? runs.map((r) => (r.id === id ? { ...r, read: true } : r)) : runs;
+
+/** null : toutes les tâches, tous les projets. */
+export interface RunFilter {
+  taskId: string | null;
+  project: string | null;
+}
+
+export const filterRuns = (runs: Run[], { taskId, project }: RunFilter): Run[] =>
+  runs.filter((r) => (taskId === null || r.taskId === taskId) && (project === null || r.projects.includes(project))).reverse();
+
+/** Conversation que « Discuter » reprend ; null : jamais créée, ou supprimée depuis. */
+export const conversationOf = (r: Run, exists: (sessionId: string) => boolean): string | null => (r.sessionId && exists(r.sessionId) ? r.sessionId : null);
+
+/** Même tableau si l'exécution n'est pas finie, ou n'existe pas. */
+export const removeRun = (runs: Run[], id: string): Run[] => (runs.some((r) => r.id === id && isEnded(r)) ? runs.filter((r) => r.id !== id) : runs);
+
+const KEPT_RUNS = 200;
+
+/**
+ * Garde les 200 derniers comptes rendus et, à part, les 200 dernières exécutions finies sans
+ * compte rendu : une série d'échecs n'efface aucun compte rendu. Même tableau si rien n'est à retirer.
+ */
+export function pruneRuns(runs: Run[]): Run[] {
+  const ended = runs.filter(isEnded);
+  const old = [ended.filter((r) => r.report), ended.filter((r) => !r.report)].flatMap((list) => list.slice(0, -KEPT_RUNS));
+  if (old.length === 0) return runs;
+  const dropped = new Set(old);
+  return runs.filter((r) => !dropped.has(r));
 }

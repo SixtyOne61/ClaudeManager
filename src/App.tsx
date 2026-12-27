@@ -30,7 +30,7 @@ import { SkillsView } from "./components/SkillsView";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
 import { modKey, newId, projectShown, worktreePath } from "./util";
-import { baseName, projectName, relativeDate } from "./format";
+import { baseName, projectLabel as pathLabel, projectName, relativeDate } from "./format";
 import { TerminalStack, TerminalTabBar, type ConversationHost, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
 import { Toasts } from "./components/Toasts";
 import { showError, toast } from "./toasts";
@@ -470,6 +470,8 @@ export default function App() {
   }, [stable]);
 
   // Notifications système (voir src/notify.ts) : le contexte est relu à chaque changement d'état.
+  // À garder avant le suivi des tâches planifiées (`startRunner`) : abonné après lui, il
+  // signalerait une seconde fois l'échec d'une exécution.
   useEffect(() => {
     const target = stable.get<() => NotifyTarget>("notifyTarget");
     return startNotifications(() => target() ?? null);
@@ -504,6 +506,8 @@ export default function App() {
     const close = stable.get<RunHost["close"]>("runs.close");
     return startRunner({
       enabled: () => scheduledTasksEnabled(getConfig()),
+      config: getConfig,
+      projectName: (key) => pathLabel(key, projectsRef.current.get(key)?.path, getConfig()),
       projectPath: (key) => projectsRef.current.get(key)?.path ?? null,
       launch: (...args) => launch(...args) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
       close,
@@ -1746,7 +1750,13 @@ export default function App() {
       ) : selection?.kind === "skills" ? (
         <SkillsView config={config} projects={projects} initialProject={lastProjectKey.current} onError={showError} />
       ) : selection?.kind === "scheduledTasks" ? (
-        <ScheduledTasksView config={config} projects={projects} onError={showError} />
+        <ScheduledTasksView
+          config={config}
+          projects={projects}
+          conversationExists={(id) => conversationTitle(id) !== null}
+          onOpenConversation={openConversationById}
+          onError={showError}
+        />
       ) : selectedProject ? (
         <ProjectView
           project={selectedProject}

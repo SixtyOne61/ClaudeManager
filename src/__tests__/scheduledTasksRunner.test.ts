@@ -16,6 +16,7 @@ const activity = vi.hoisted(() => ({
   listener: null as null | ((id: string, prev: Activity | null, next: Activity | null) => void),
 }));
 const terminals = vi.hoisted(() => new Set<string>());
+const notifySystem = vi.hoisted(() => vi.fn());
 
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
 vi.mock("../activity", async (importOriginal) => ({
@@ -29,6 +30,7 @@ vi.mock("../activity", async (importOriginal) => ({
   },
 }));
 vi.mock("../async", () => ({ readWithRetry: (read: () => Promise<unknown>) => read() }));
+vi.mock("../notify", () => ({ notifySystem }));
 vi.mock("../pty", () => ({ isTerminalRunning: (id: string) => terminals.has(id) }));
 
 const task = (over: Partial<ScheduledTask> = {}): ScheduledTask => ({
@@ -59,7 +61,7 @@ async function boot() {
   vi.resetModules();
   store = await import("../modules/scheduledTasks/store");
   runner = await import("../modules/scheduledTasks/runner");
-  stop = runner.startRunner({ enabled, projectPath, launch, close });
+  stop = runner.startRunner({ enabled, config: () => null, projectName: (key) => `Projet ${key}`, projectPath, launch, close });
   await vi.advanceTimersByTimeAsync(10);
 }
 async function runNow(t = disk.tasks[0]) {
@@ -200,6 +202,29 @@ describe("déroulement", () => {
     await runNow(task({ id: "t2", projects: ["a", "b"] }));
     await runNow(task({ id: "t3", action: "editCode" }));
     expect(store.getScheduledTasks()!.runs).toHaveLength(1);
+  });
+});
+
+describe("notifications", () => {
+  it("compte rendu prêt : une seule", async () => {
+    await runNow();
+    await becomes({}, 3_000);
+    expect(notifySystem.mock.calls).toEqual([[null, "Semaine", "Compte rendu prêt (Projet a)"]]);
+  });
+
+  it("échec : une seule, avec la raison", async () => {
+    await runNow();
+    await becomes({ kind: "error", event: "StopFailure", detail: "server_error" });
+    await becomes(null, 5_000);
+    expect(notifySystem.mock.calls).toEqual([[null, "Semaine", "Échec (Projet a) : Claude s'est arrêté sur une erreur"]]);
+  });
+
+  it("rien ici pour une attente (signalée par l'état de la conversation), ni pour « Arrêter »", async () => {
+    await runNow();
+    await becomes({ kind: "permission", event: "PermissionRequest" });
+    runner.stopRun(run().id);
+    await becomes(null, 5_000);
+    expect(notifySystem).not.toHaveBeenCalled();
   });
 });
 

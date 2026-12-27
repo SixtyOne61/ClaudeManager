@@ -123,7 +123,7 @@ Un passage d'une tâche planifiée (anglais : *Run*), sur un projet ou sur tous 
 _Éviter_ : job, lancement, occurrence, session
 
 **Compte rendu** :
-Le dernier message de Claude dans une exécution (anglais : *Report*), copié tel quel et complété par ce que l'app sait : durée, branche, commit, avertissements. Il se lit dans la vue Tâches planifiées, et **Discuter** reprend la conversation qui a fait le travail.
+Le dernier message de Claude dans une exécution (anglais : *Report*), copié tel quel et complété par ce que l'app sait : durée, branche, commit, avertissements. Il se lit dans la vue Tâches planifiées, qui signale les non lus et garde les 200 derniers, et **Discuter** reprend la conversation qui a fait le travail.
 _Éviter_ : rapport (seul : c'est l'action *Rapport*), résumé, résumé de passation, log
 
 ## Review
