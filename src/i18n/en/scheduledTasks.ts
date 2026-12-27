@@ -50,6 +50,7 @@ export default {
   "scheduledTasks.row.never": "No result",
   "scheduledTasks.row.run": "Run now",
   "scheduledTasks.row.runUnavailable": "Run now: only one report per project, on a single project, for now",
+  "scheduledTasks.row.notYet": "Doesn't run yet: only one report per project, on a single project, for now",
   "scheduledTasks.row.stop": "Stop",
   "scheduledTasks.row.deleteActive": "Stop the current run before deleting the task",
   "scheduledTasks.run.busy": "Unavailable while a scheduled task is running",

@@ -546,7 +546,7 @@ function onQueuesChanged() {
   for (const key of vcsKinds.keys()) if (!isQueueActive(queues.get(key))) vcsKinds.delete(key);
   if (active !== awake) {
     awake = active;
-    api.keepAwake(active).catch(() => {});
+    api.keepAwake("queue", active).catch(() => {});
   }
   // Minuteries de reprise après la limite.
   for (const [key, timer] of limitTimers) {
@@ -618,7 +618,7 @@ export function startQueueRunner(h: QueueHost): () => void {
     follower.stop();
     if (awake) {
       awake = false;
-      api.keepAwake(false).catch(() => {});
+      api.keepAwake("queue", false).catch(() => {});
     }
     host = null;
   };

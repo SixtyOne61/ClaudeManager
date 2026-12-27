@@ -1,13 +1,22 @@
 // Exécution des tâches planifiées (spec, « Déroulement d'une exécution », et ADR 0016). Pour
-// l'instant : *Rapport* sur un seul projet, par « Lancer maintenant » (voir `canRunNow`).
+// l'instant : *Rapport* sur un seul projet (voir `canRun`).
 //
 // Tourne au niveau de l'app, vue Tâches planifiées ouverte ou non :
+// - les échéances sont vérifiées au démarrage, à chaque minute et à la sortie de veille
+//   (`checkDue`) : elles sont notées traitées, et leurs exécutions ajoutées *En attente*, d'un seul
+//   enregistrement. App fermée entre les deux étapes : l'exécution attend toujours, ou est
+//   *Échouée* si elle avait démarré ; jamais lancée deux fois ;
 // - la prochaine exécution *En attente* démarre dès qu'aucune autre n'est engagée (`driveRuns`) ; son
 //   démarrage est enregistré avant le lancement de la conversation ;
 // - l'état de sa conversation est suivi (`onActivity`) : permission, question ou interruption →
 //   *Attend ta réponse*, levée quand elle retravaille ; fin de tour sans tâche de fond → compte
 //   rendu enregistré, terminal fermé ; erreur ou conversation fermée → *Échouée* ;
-// - limite d'utilisation : *Attend ta réponse*, l'utilisateur relance (reprise seule : ticket 10).
+// - limite d'utilisation : *Attend ta réponse*, l'utilisateur relance (reprise seule : ticket 10) ;
+// - l'ordinateur reste éveillé pendant une exécution, sauf quand elle attend l'utilisateur (comme
+//   une file en pause).
+//
+// Module désactivé : aucune échéance n'est traitée, et celles qui sont passées entre-temps sont
+// ignorées à sa réactivation.
 //
 // L'app ne répond jamais à une permission ni à une question.
 //
@@ -15,8 +24,8 @@
 // est signalée par l'état de la conversation, comme pour toute autre (voir src/notify.ts).
 //
 // - startRunner(host)   démarre le suivi ; renvoie l'arrêt
-// - driveRuns()         à appeler aussi quand le module est réactivé
-// - canRunNow(task)     « Lancer maintenant » est-il possible ?
+// - checkDue()          à appeler aussi quand le module est activé ou désactivé
+// - canRun(task)        la tâche est-elle déjà prise en charge ?
 // - runNow(task)        ajoute l'exécution, sans toucher à l'échéance suivante
 // - stopRun(id)         « Arrêter » (la confirmation est demandée par la vue)
 
@@ -31,7 +40,8 @@ import { newId } from "../../util";
 import { failText, runDate } from "./labels";
 import { REPORT_DENIED_TOOLS, reportPrompt } from "./prompt";
 import { isEngaged, isTaskActive, newRuns, nextRun, type FailReason, type ReportWarning, type Run } from "./runs";
-import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateRuns } from "./store";
+import { skipDue, takeDue } from "./schedule";
+import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateData, updateRuns } from "./store";
 import type { ScheduledTask } from "./task";
 
 /** Ce que l'app fournit au suivi des exécutions. */
@@ -53,6 +63,18 @@ export interface RunHost {
 
 let host: RunHost | null = null;
 const follower = createFollower();
+/** Relevé de l'horloge. Un PC en veille arrête les minuteries : au réveil, la minute a changé, et la vérification part au premier relevé. */
+const CLOCK_MS = 10_000;
+const minuteOf = (at: number) => Math.floor(at / 60_000);
+/** Minute de la dernière vérification des échéances. */
+let checkedMinute = 0;
+/** Module activé, au dernier relevé. */
+let wasEnabled = false;
+/** Module réactivé à cet instant : les échéances d'avant restent à ignorer (null : c'est fait). */
+let skipUntil: number | null = null;
+/** L'ordinateur est tenu éveillé. */
+let awake = false;
+
 /** Exécution engagée : dossier de son projet, et son état git au départ (null : pas en git). */
 const started = new Map<string, { path: string; git: GitState | null }>();
 
@@ -69,25 +91,57 @@ function fail(id: string, reason: FailReason): boolean {
   return applied;
 }
 
-export const canRunNow = (task: ScheduledTask) => task.action === "report" && task.reportScope === "perProject" && task.projects.length === 1;
+export const canRun = (task: ScheduledTask) => task.action === "report" && task.reportScope === "perProject" && task.projects.length === 1;
 
 /** Rejetée si l'enregistrement échoue. Sans effet si la tâche tourne ou attend déjà. */
 export const runNow = (task: ScheduledTask): Promise<void> =>
-  updateRuns((runs) => (canRunNow(task) && !isTaskActive(runs, task.id) ? [...runs, ...newRuns(task, null, Date.now(), newId)] : runs));
+  updateRuns((runs) => (canRun(task) && !isTaskActive(runs, task.id) ? [...runs, ...newRuns(task, null, Date.now(), newId)] : runs));
 
 export function stopRun(id: string) {
   const sessionId = getScheduledTasks()?.runs.find((r) => r.id === id)?.sessionId;
   if (fail(id, { code: "stopped" }) && sessionId) host?.close(sessionId);
 }
 
+/**
+ * Lance les échéances arrivées ou manquées. Celle d'une tâche pas encore prise en charge (`canRun`)
+ * est notée traitée sans rien lancer : elle ne serait pas rattrapée des semaines plus tard.
+ */
+export async function checkDue(): Promise<void> {
+  const enabled = !!host?.enabled();
+  if (enabled && !wasEnabled) skipUntil = Date.now();
+  wasEnabled = enabled;
+  if (!enabled) return;
+  checkedMinute = minuteOf(Date.now());
+  try {
+    await updateData((data) => {
+      if (!host?.enabled()) return data; // désactivé pendant la lecture
+      const now = Date.now();
+      const { tasks, due } = takeDue(skipUntil === null ? data.tasks : skipDue(data.tasks, skipUntil), data.runs, now);
+      skipUntil = null;
+      const added = due.filter((d) => canRun(d.task)).flatMap((d) => newRuns(d.task, d.scheduledFor, now, newId));
+      return { tasks, runs: added.length > 0 ? [...data.runs, ...added] : data.runs };
+    });
+  } catch (e) {
+    // Lecture impossible : nouvel essai à la minute suivante. Enregistrement impossible : le
+    // démarrage de l'exécution, qui enregistre tout, échouera aussi et rien ne sera lancé.
+    warnNotSaved(e);
+  }
+  driveRuns();
+}
+
 /** Démarre la prochaine exécution en attente, si rien ne la retient. */
-export function driveRuns() {
+function driveRuns() {
   const data = getScheduledTasks();
-  const run = data && host?.enabled() ? nextRun(data.runs) : null;
-  if (!data || !run) return;
-  const task = data.tasks.find((x) => x.id === run.taskId);
-  // Tâche supprimée avant le départ : rien n'a été lancé, il n'y a rien à raconter.
-  if (!task) return void updateRuns((runs) => runs.filter((r) => r.id !== run.id)).catch(warnNotSaved);
+  if (!data || !host?.enabled()) return;
+  const taskOf = (r: Run) => data.tasks.find((x) => x.id === r.taskId);
+  // Tâche supprimée avant le départ, ou désactivée : l'accord pour ses échéances est retiré (ADR
+  // 0016), « Lancer maintenant » reste valable. Rien n'a été lancé, il n'y a rien à raconter.
+  const revoked = (r: Run) => r.status.kind === "waiting" && (r.scheduledFor === null ? !taskOf(r) : !taskOf(r)?.enabled);
+  // Le changement rappelle `driveRuns`.
+  if (data.runs.some(revoked)) return void updateRuns((runs) => runs.filter((r) => !revoked(r))).catch(warnNotSaved);
+  const run = nextRun(data.runs);
+  const task = run && taskOf(run);
+  if (!run || !task) return;
   const { applied, saved } = dispatchRun(run.id, { type: "start", now: Date.now() });
   if (applied) void start(run, task, saved);
 }
@@ -180,11 +234,20 @@ function onActivity(sessionId: string, next: Activity | null) {
 
 const warnNotSaved = (e: unknown) => console.warn("[ClaudeManager] Tâches planifiées non enregistrées", e);
 
+function holdAwake(on: boolean) {
+  if (on === awake) return;
+  awake = on;
+  api.keepAwake("scheduledTasks", on).catch(() => {});
+}
+
 export function startRunner(h: RunHost): () => void {
   host = h;
+  // Ouverture de l'app : les échéances manquées sont rattrapées, sauf si le module est désactivé.
+  wasEnabled = h.enabled();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onChange = () => {
     for (const id of started.keys()) if (!engagedRun(id)) started.delete(id);
+    holdAwake(!!getScheduledTasks()?.runs.some((r) => r.status.kind === "running" || r.status.kind === "waitingLimit"));
     clearTimeout(timer);
     timer = setTimeout(driveRuns, 0);
   };
@@ -192,11 +255,17 @@ export function startRunner(h: RunHost): () => void {
   const offActivity = onActivityChange((sessionId, _prev, next) => onActivity(sessionId, next));
   // Illisible : la vue le signale et propose de réessayer.
   loadScheduledTasks().then(onChange, () => {});
+  void checkDue();
+  const clock = setInterval(() => {
+    if (minuteOf(Date.now()) !== checkedMinute) void checkDue();
+  }, CLOCK_MS);
   return () => {
+    clearInterval(clock);
     offStore();
     offActivity();
     clearTimeout(timer);
     follower.stop();
+    holdAwake(false);
     host = null;
   };
 }

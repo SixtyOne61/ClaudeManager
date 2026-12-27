@@ -91,7 +91,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : seul « Lancer maintenant » sur un rapport d'un projet marche, rien ne part encore à l'heure prévue).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : seul un rapport sur un seul projet se lance, à l'heure prévue ou par « Lancer maintenant »).
 _Éviter_ : plugin, extension, add-on
 
 ## Chantier

@@ -50,6 +50,7 @@ export default {
   "scheduledTasks.row.never": "Aucun résultat",
   "scheduledTasks.row.run": "Lancer maintenant",
   "scheduledTasks.row.runUnavailable": "Lancer maintenant : seulement un rapport par projet, sur un seul projet, pour l'instant",
+  "scheduledTasks.row.notYet": "Ne se lance pas encore : seulement un rapport par projet, sur un seul projet, pour l'instant",
   "scheduledTasks.row.stop": "Arrêter",
   "scheduledTasks.row.deleteActive": "Arrête d'abord l'exécution en cours pour supprimer la tâche",
   "scheduledTasks.run.busy": "Indisponible pendant l'exécution d'une tâche planifiée",

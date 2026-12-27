@@ -1134,8 +1134,8 @@ export const api = {
   scheduledGitState: (path: string) => invoke<GitState | null>("scheduled_git_state", { path }),
   /** Fichiers dont l'état git a changé depuis `before`. */
   scheduledGitChanges: (before: GitState) => invoke<string[]>("scheduled_git_changes", { before }),
-  /** Tient l'ordinateur éveillé tant qu'une file de tickets tourne, ou le relâche. */
-  keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
+  /** `owner` tient l'ordinateur éveillé, ou le relâche : il ne l'est vraiment que quand plus personne ne le tient. */
+  keepAwake: (owner: "queue" | "scheduledTasks", on: boolean) => invoke<void>("keep_awake", { owner, on }),
   /** Notification système ; `true` : un clic dessus émettra `system-notification-clicked` (Windows). */
   notifySystem: (title: string, body: string, sessionId: string | null) => invoke<boolean>("notify_system", { title, body, sessionId }),
   // Hubs (voir src-tauri/src/hubs.rs) : gérés par le backend, `saveConfig` les ignore.

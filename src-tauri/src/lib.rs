@@ -33,6 +33,7 @@ mod fsutil;
 mod handoff;
 mod hubs;
 mod jsonl;
+mod keep_awake;
 mod languages;
 mod limits;
 mod mcp;
@@ -990,10 +991,10 @@ fn scheduled_tasks_save(state: State<AppState>, data: serde_json::Value) -> Resu
     scheduled_tasks::save(&state.paths.app_dir, &data)
 }
 
-/// Tient l'ordinateur éveillé tant qu'une file de tickets tourne (`on`), ou le relâche.
+/// `owner` tient l'ordinateur éveillé (`on`) ou le relâche (voir keep_awake.rs).
 #[tauri::command]
-fn keep_awake(awake: State<chantier_queue::KeepAwake>, on: bool) {
-    awake.set(on);
+fn keep_awake(awake: State<keep_awake::KeepAwake>, owner: String, on: bool) {
+    awake.set(&owner, on);
 }
 
 /// Noms des skills et commandes disponibles dans ce dossier, hors commandes intégrées.
@@ -1392,7 +1393,7 @@ pub fn run() {
         .manage(skills::SkillStore::load(&app_dir))
         // Gestionnaires de versions détectés, par dossier (voir vcs/mod.rs).
         .manage(vcs::VcsCache::default())
-        .manage(chantier_queue::KeepAwake::default())
+        .manage(keep_awake::KeepAwake::default())
         // Vérifications de fin de tour (voir checks/mod.rs).
         .manage(checks::TurnChecksManager::default())
         .manage(checks::ProposalStore::default())

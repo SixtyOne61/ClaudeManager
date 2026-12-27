@@ -11,7 +11,7 @@ import { t } from "../../i18n";
 import { toast } from "../../toasts";
 import { STATUS_LABEL, dueText, frequencyText, problemText, reasonText } from "./labels";
 import { ReportsList } from "./ReportsList";
-import { canRunNow, runNow, stopRun } from "./runner";
+import { canRun, runNow, stopRun } from "./runner";
 import { isTaskActive, type Run } from "./runs";
 import { nextDue } from "./schedule";
 import { loadScheduledTasks, setTaskEnabled, storeTask, updateScheduledTasks, useScheduledTasks } from "./store";
@@ -193,6 +193,7 @@ function TaskRow(props: {
             ? t("scheduledTasks.row.last", { status: t(STATUS_LABEL[lastRun.status.kind]), date: relativeDate(lastRun.endedAt ?? lastRun.startedAt ?? lastRun.createdAt, now) })
             : t("scheduledTasks.row.never")}
         </span>
+        {task.enabled && !canRun(task) && <span className="task-warning">{t("scheduledTasks.row.notYet")}</span>}
         {failure && (
           <span className="task-failure" title={failure}>
             {failure}
@@ -204,7 +205,7 @@ function TaskRow(props: {
           <Square size={14} />
         </button>
       ) : (
-        <button className="icon-btn" title={t(canRunNow(task) ? "scheduledTasks.row.run" : "scheduledTasks.row.runUnavailable")} disabled={!canRunNow(task)} onClick={props.onRun}>
+        <button className="icon-btn" title={t(canRun(task) ? "scheduledTasks.row.run" : "scheduledTasks.row.runUnavailable")} disabled={!canRun(task)} onClick={props.onRun}>
           <Play size={14} />
         </button>
       )}

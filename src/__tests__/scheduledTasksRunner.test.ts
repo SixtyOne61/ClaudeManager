@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   scheduledReport: vi.fn(),
   scheduledGitState: vi.fn(),
   scheduledGitChanges: vi.fn(),
+  keepAwake: vi.fn(),
 }));
 const activity = vi.hoisted(() => ({
   current: new Map<string, Activity>(),
@@ -95,6 +96,7 @@ beforeEach(async () => {
   api.scheduledReport.mockResolvedValue("Compte rendu\n\n- Fait : lecture");
   api.scheduledGitState.mockResolvedValue(GIT);
   api.scheduledGitChanges.mockResolvedValue([]);
+  api.keepAwake.mockResolvedValue(undefined);
   enabled.mockReturnValue(true);
   projectPath.mockReturnValue("C:/a");
   launch.mockImplementation(async (_k, _p, _t, _o, started: (id: string) => void) => {
@@ -240,10 +242,170 @@ describe("module désactivé pendant une exécution", () => {
     expect(store.getScheduledTasks()!.runs.map((r) => r.status.kind)).toEqual(["done", "waiting"]);
     expect(launch).toHaveBeenCalledTimes(1);
     enabled.mockReturnValue(true);
-    runner.driveRuns();
+    await runner.checkDue();
     await vi.advanceTimersByTimeAsync(10);
     expect(run().status.kind).toBe("running");
     expect(launch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("échéances", () => {
+  const at = (s: string) => new Date(s.replace(" ", "T")).getTime();
+  /** Ouvre l'app à cette heure ; échéance chaque jour à 9 h, traitée jusqu'au 1er juin 10 h. */
+  async function openAt(time: string, tasks = [{}]) {
+    stop();
+    vi.setSystemTime(at(time));
+    disk = { tasks: tasks.map((over) => task({ enabled: true, handledUntil: at("2026-06-01 10:00"), ...over })), runs: [] };
+    await boot();
+  }
+  const reopen = async (time: string) => {
+    stop();
+    activity.current.clear();
+    terminals.clear();
+    vi.setSystemTime(at(time));
+    await boot();
+  };
+  const runs = () => store.getScheduledTasks()!.runs;
+  const kinds = () => runs().map((r) => r.status.kind);
+
+  it("à l'heure prévue, app ouverte : une seule fois", async () => {
+    await openAt("2026-06-02 08:58");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runs()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(run()).toMatchObject({ status: { kind: "running" }, scheduledFor: at("2026-06-02 09:00") });
+    await becomes({}, 3_000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(kinds()).toEqual(["done"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rattrapage unique à l'ouverture, avec l'heure prévue, enregistré avant le lancement", async () => {
+    let saved: typeof disk | undefined;
+    launch.mockImplementationOnce(async (_k, _p, _t, _o, started: (id: string) => void) => {
+      saved = structuredClone(disk);
+      started("s1");
+      return null;
+    });
+    await openAt("2026-06-05 14:00");
+    expect(saved).toMatchObject({ tasks: [{ handledUntil: at("2026-06-05 09:00") }], runs: [{ status: { kind: "running" }, scheduledFor: at("2026-06-05 09:00") }] });
+    await reopen("2026-06-05 15:00");
+    expect(kinds()).toEqual(["failed"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("sortie de veille : vérifiée au premier relevé, un seul lancement", async () => {
+    await openAt("2026-06-01 22:00");
+    vi.setSystemTime(at("2026-06-04 11:30"));
+    expect(launch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(runs()).toMatchObject([{ status: { kind: "running" }, scheduledFor: at("2026-06-04 09:00") }]);
+  });
+
+  it("app fermée entre l'enregistrement de l'échéance et le démarrage : lancée une fois à la réouverture", async () => {
+    // Le démarrage n'atteint jamais le disque : l'app se ferme juste avant.
+    api.scheduledTasksSave.mockImplementationOnce(async (data: typeof disk) => void (disk = structuredClone(data))).mockImplementationOnce(() => new Promise(() => {}));
+    await openAt("2026-06-02 09:30");
+    expect(launch).not.toHaveBeenCalled();
+    expect(disk).toMatchObject({ tasks: [{ handledUntil: at("2026-06-02 09:00") }], runs: [{ status: { kind: "waiting" } }] });
+    await reopen("2026-06-02 09:40");
+    expect(kinds()).toEqual(["running"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("échéance impossible à enregistrer : rien n'est lancé", async () => {
+    api.scheduledTasksSave.mockRejectedValue("disque plein");
+    await openAt("2026-06-02 09:30");
+    expect(kinds()).toEqual(["failed"]);
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("lecture impossible à l'ouverture : rattrapée à la minute suivante", async () => {
+    api.scheduledTasksLoad.mockRejectedValueOnce("verrouillé");
+    await openAt("2026-06-02 09:30");
+    expect(launch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("deux tâches à la même heure : la seconde attend la fin de la première", async () => {
+    await openAt("2026-06-02 08:59", [{}, { id: "t2", name: "Autre" }]);
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(kinds()).toEqual(["running", "waiting"]);
+    await becomes({ kind: "permission", event: "PermissionRequest" }, 120_000);
+    expect(kinds()).toEqual(["waitingUser", "waiting"]);
+    await becomes({}, 3_000);
+    expect(kinds()).toEqual(["done", "running"]);
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("tâche désactivée pendant que son échéance attend : retirée, même si la tâche est réactivée ensuite", async () => {
+    await openAt("2026-06-02 09:30", [{}, { id: "t2", name: "Autre" }]);
+    expect(kinds()).toEqual(["running", "waiting"]);
+    await store.setTaskEnabled("t2", false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(kinds()).toEqual(["running"]);
+    await store.setTaskEnabled("t2", true);
+    await becomes({}, 3_000);
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(kinds()).toEqual(["done"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("« Lancer maintenant » sur une tâche inactive attend son tour, puis part", async () => {
+    await openAt("2026-06-02 09:30", [{}, { id: "t2", name: "Autre", enabled: false }]);
+    await runNow(disk.tasks[1]);
+    expect(kinds()).toEqual(["running", "waiting"]);
+    await becomes({}, 3_000);
+    expect(kinds()).toEqual(["done", "running"]);
+  });
+
+  it("« Lancer maintenant » ne décale pas l'échéance suivante", async () => {
+    await openAt("2026-06-01 20:00");
+    await runNow();
+    await becomes({}, 3_000);
+    vi.setSystemTime(at("2026-06-02 09:00"));
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(runs().map((r) => r.scheduledFor)).toEqual([null, at("2026-06-02 09:00")]);
+  });
+
+  it("tâche inactive ou pas encore prise en charge : rien ne se lance", async () => {
+    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", projects: ["a", "b"] }]);
+    expect(runs()).toEqual([]);
+    expect(disk.tasks.map((x) => x.handledUntil)).toEqual([at("2026-06-01 10:00"), at("2026-06-02 09:00")]);
+  });
+
+  it("module désactivé : rien n'est traité, et la réactivation ne rattrape rien", async () => {
+    enabled.mockReturnValue(false);
+    await openAt("2026-06-02 08:59");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(runs()).toEqual([]);
+    expect(disk.tasks[0].handledUntil).toBe(at("2026-06-01 10:00"));
+
+    enabled.mockReturnValue(true);
+    await runner.checkDue();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(runs()).toEqual([]);
+    // Fermée puis rouverte : toujours rien, puis l'échéance suivante part normalement.
+    await reopen("2026-06-02 12:00");
+    expect(runs()).toEqual([]);
+    vi.setSystemTime(at("2026-06-03 09:00"));
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(run()).toMatchObject({ scheduledFor: at("2026-06-03 09:00") });
+  });
+});
+
+describe("ordinateur éveillé", () => {
+  it("pendant l'exécution, sous son propre nom ; relâché quand elle attend l'utilisateur", async () => {
+    await runNow();
+    expect(api.keepAwake.mock.calls).toEqual([["scheduledTasks", true]]);
+    await becomes({ kind: "permission", event: "PermissionRequest" });
+    expect(api.keepAwake).toHaveBeenLastCalledWith("scheduledTasks", false);
+    await becomes(working);
+    expect(api.keepAwake).toHaveBeenLastCalledWith("scheduledTasks", true);
+    await becomes({}, 3_000);
+    expect(api.keepAwake.mock.calls).toHaveLength(4);
+    expect(api.keepAwake).toHaveBeenLastCalledWith("scheduledTasks", false);
   });
 });
 

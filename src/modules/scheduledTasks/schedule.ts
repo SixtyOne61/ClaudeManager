@@ -5,6 +5,7 @@
 // - lastDue(frequency, after, now)   dernière échéance passée depuis `after` (rattrapage)
 // - saveTask(prev, next, now)        tâche à enregistrer, sans rattrapage si elle est nouvelle,
 //                                    réactivée, ou si sa fréquence change
+// - skipDue(tasks, until)            tâches où les échéances passées sont ignorées (module réactivé)
 // - takeDue(tasks, runs, now)        échéances à lancer, et tâches où elles sont notées traitées
 //
 // Chaque jour concerné a exactement une échéance, calculée par `Date` en heure locale. Au
@@ -66,6 +67,10 @@ export function saveTask(prev: ScheduledTask | null, next: ScheduledTask, now: n
   const restart = !prev || (next.enabled && !prev.enabled) || !sameFrequency(prev.frequency, next.frequency);
   return { ...next, handledUntil: restart ? now : prev.handledUntil };
 }
+
+/** Aucun rattrapage des échéances jusqu'à `until`. Même tableau si rien ne change. */
+export const skipDue = (tasks: ScheduledTask[], until: number): ScheduledTask[] =>
+  tasks.some((x) => x.handledUntil < until) ? tasks.map((x) => (x.handledUntil < until ? { ...x, handledUntil: until } : x)) : tasks;
 
 interface DueTask {
   task: ScheduledTask;

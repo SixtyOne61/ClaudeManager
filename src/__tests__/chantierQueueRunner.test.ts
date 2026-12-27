@@ -294,7 +294,7 @@ describe("limite d'utilisation pendant la review", () => {
     await hitLimit("r1", "reviewer", "relis le diff du ticket");
 
     expect(getQueue(key)!.status).toEqual({ kind: "waitingLimit", until: reset + 60_000, known: true });
-    expect(api.keepAwake).toHaveBeenLastCalledWith(true);
+    expect(api.keepAwake).toHaveBeenLastCalledWith("queue", true);
     expect(notifySystem).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(31 * 60_000 - 1_000);

@@ -126,7 +126,7 @@ Une notification système prévient d'un CR prêt, d'un échec ou d'une attente 
 - `src/modules/chantier/queueRunner.ts` : suivi d'une conversation, attente de la limite, reprise. La partie commune est à extraire plutôt qu'à recopier.
 - `pty_new_session` (`src-tauri/src/pty.rs`) : worktree et nom existent ; ajouter le mode de permission, `--add-dir` et `--disallowed-tools`.
 - `vcs::git::commit` et `dirty_paths` : commit sans push, comparaison avant / après.
-- `system_notify.rs` et `KeepAwake` (`src-tauri/src/chantier_queue.rs`).
+- `system_notify.rs` et `KeepAwake` (`src-tauri/src/keep_awake.rs`).
 
 ## À vérifier pendant la réalisation
 

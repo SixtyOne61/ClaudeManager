@@ -3,10 +3,11 @@
 // la même raison que les files de tickets (voir ../chantier/queueStore.ts).
 //
 // - loadScheduledTasks()        lecture (une seule fois si elle réussit)
-// - updateScheduledTasks(f)     change les tâches et les enregistre, après les avoir lues
+// - updateData(f)               change tâches et exécutions d'un seul enregistrement, après les avoir lues
+// - updateScheduledTasks(f)     les tâches seulement
 // - storeTask(task)             crée ou remplace une tâche (règles de rattrapage de schedule.ts)
 // - setTaskEnabled(id, on)      active ou désactive une tâche, sans toucher au reste
-// - updateRuns(f)               change les exécutions et les enregistre, après les avoir lues
+// - updateRuns(f)               les exécutions seulement
 // - dispatchRun(id, ev)         transition d'une exécution (runs.ts), tout de suite ; après la lecture
 // - getScheduledTasks()         tâches et exécutions ; null : pas encore lues
 // - subscribeScheduledTasks(f)  appelé à chaque changement
@@ -91,24 +92,19 @@ function save(): Promise<void> {
 }
 
 /** Rejetée si la lecture ou l'enregistrement échoue. Rien n'est écrit si `change` ne change rien. */
-export async function updateScheduledTasks(change: (tasks: ScheduledTask[]) => ScheduledTask[]): Promise<void> {
+export async function updateData(change: (data: ScheduledTasks) => ScheduledTasks): Promise<void> {
   await loadScheduledTasks();
   const prev = state!;
-  const tasks = change(prev.tasks);
-  if (tasks === prev.tasks) return;
-  set({ ...prev, tasks });
+  const next = change(prev);
+  if (next.tasks === prev.tasks && next.runs === prev.runs) return;
+  set(next);
   await save();
 }
 
-/** Comme `updateScheduledTasks`, pour les exécutions. */
-export async function updateRuns(change: (runs: Run[]) => Run[]): Promise<void> {
-  await loadScheduledTasks();
-  const prev = state!;
-  const runs = change(prev.runs);
-  if (runs === prev.runs) return;
-  set({ ...prev, runs });
-  await save();
-}
+export const updateScheduledTasks = (change: (tasks: ScheduledTask[]) => ScheduledTask[]): Promise<void> =>
+  updateData((data) => ({ ...data, tasks: change(data.tasks) }));
+
+export const updateRuns = (change: (runs: Run[]) => Run[]): Promise<void> => updateData((data) => ({ ...data, runs: change(data.runs) }));
 
 /** `applied` : la transition s'appliquait ; `saved` : rejetée si l'enregistrement échoue. */
 export function dispatchRun(id: string, ev: RunEvent): { applied: boolean; saved: Promise<void> } {

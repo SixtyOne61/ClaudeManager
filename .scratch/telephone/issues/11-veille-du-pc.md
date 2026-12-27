@@ -9,7 +9,7 @@ Spec : [../spec.md](../spec.md), section « Veille du PC »
 
 - Module actif et PC sur secteur : pas de mise en veille. Sur batterie : comportement normal. Le changement est suivi en direct.
 - Réglage du module, activé par défaut.
-- `KeepAwake` (chantier_queue.rs) sert déjà à la file de tickets, avec un simple oui / non : il doit accepter plusieurs demandeurs, pour que la fin d'une file ne relâche pas le module Téléphone, ni l'inverse.
+- `KeepAwake` (`keep_awake.rs`) accepte déjà plusieurs demandeurs (file de tickets, tâches planifiées) : ajouter le module Téléphone sous son propre nom, pour que la fin d'une file ne relâche pas le module Téléphone, ni l'inverse.
 
 ## Vérifications
 

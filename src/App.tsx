@@ -92,7 +92,7 @@ import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { scheduledTasksEnabled } from "./modules/scheduledTasks/settings";
 import { ScheduledTasksView } from "./modules/scheduledTasks/ScheduledTasksView";
 import { isRunConversation, updateScheduledTasks, useScheduledTasks } from "./modules/scheduledTasks/store";
-import { driveRuns, startRunner, type RunHost } from "./modules/scheduledTasks/runner";
+import { checkDue, startRunner, type RunHost } from "./modules/scheduledTasks/runner";
 import { withoutProject } from "./modules/scheduledTasks/task";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
@@ -497,7 +497,8 @@ export default function App() {
   }, [stable]);
 
   // Tâches planifiées (voir src/modules/scheduledTasks/runner.ts) : même suivi au niveau de l'app.
-  // Démarré une fois les projets connus : une exécution qui attendait son tour peut partir aussitôt.
+  // Démarré une fois les projets connus : une échéance manquée ou une exécution qui attendait son
+  // tour peut partir aussitôt.
   useScheduledTasks();
   const ready = !!config && !!scan;
   useEffect(() => {
@@ -513,11 +514,12 @@ export default function App() {
       close,
     });
   }, [stable, ready]);
-  // Module réactivé : les exécutions qui attendaient leur tour repartent.
+  // Module réactivé : les exécutions qui attendaient leur tour repartent, sans rattraper les
+  // échéances passées. La désactivation est signalée aussi, pour que la réactivation soit vue.
   const tasksOn = ready && scheduledTasksEnabled(config);
   useEffect(() => {
-    if (tasksOn) driveRuns();
-  }, [tasksOn]);
+    if (ready) void checkDue();
+  }, [ready, tasksOn]);
 
   /** Actions des conversations ouvertes (terminaux), un seul objet stable. */
   const host = useMemo<ConversationHost>(() => {
