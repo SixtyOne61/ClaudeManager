@@ -207,6 +207,14 @@ pub fn rights_args(permission_mode: Option<&str>, disallowed_tools: &[String]) -
     Ok(args)
 }
 
+/// `--add-dir=<dossier>` pour chaque dossier auquel la conversation accède en plus du sien (compte
+/// rendu global d'une tâche planifiée). À redonner à chaque lancement, comme [`rights_args`]. Un
+/// dossier qui n'existe pas (ou plus) est laissé de côté : il ne doit pas empêcher de relancer.
+pub fn add_dir_args(dirs: &[String]) -> Vec<String> {
+    // Forme `--option=…`, pour la même raison que `--disallowed-tools`.
+    dirs.iter().map(|d| normalize_dir(d)).filter(|d| Path::new(d).is_dir()).map(|d| format!("--add-dir={d}")).collect()
+}
+
 /// Écrit un dossier sous une forme unique, pour que Claude Code ne redemande pas sa
 /// confiance pour un même dossier écrit autrement. Voir [`normalize_windows_dir`] et
 /// [`normalize_unix_dir`].
@@ -271,14 +279,30 @@ pub fn normalize_windows_dir(path: &str) -> String {
     out
 }
 
+/// Script `.cmd`/`.bat` (installation npm de Claude Code), lancé par `cmd.exe`.
+fn is_script(program: &Path) -> bool {
+    program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+/// Refuse un `--add-dir` que `cmd.exe` interpréterait au lieu de le transmettre. portable-pty ne met
+/// entre guillemets qu'un argument contenant un blanc : sans blanc, `&` couperait la ligne et la
+/// suite serait exécutée. `%` est remplacé même entre guillemets.
+fn check_script_dirs(claude: &Path, args: &[String]) -> Result<(), String> {
+    if !is_script(claude) {
+        return Ok(());
+    }
+    let unsafe_dir = |d: &&str| d.contains('%') || (d.contains(['&', '^', '|', '<', '>']) && !d.contains([' ', '\t']));
+    match args.iter().filter_map(|a| a.strip_prefix("--add-dir=")).find(unsafe_dir) {
+        Some(dir) => Err(ui_err("pty.unsafeDir", json!({ "path": dir }))),
+        None => Ok(()),
+    }
+}
+
 /// Ligne de commande complète : programme puis arguments. Un `.cmd`/`.bat` (installation
 /// npm de Claude Code) passe par `cmd.exe /d /c`.
 pub fn build_argv(claude: &Path, args: &[String]) -> Vec<String> {
     let exe = claude.to_string_lossy().to_string();
-    let is_script = claude
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-    let mut argv = if is_script { vec!["cmd.exe".into(), "/d".into(), "/c".into(), exe] } else { vec![exe] };
+    let mut argv = if is_script(claude) { vec!["cmd.exe".into(), "/d".into(), "/c".into(), exe] } else { vec![exe] };
     argv.extend(args.iter().cloned());
     argv
 }
@@ -418,6 +442,7 @@ impl PtyManager {
         let (argv, is_claude) = match &spec.program {
             Program::Claude(args) => {
                 let claude = find_claude().ok_or_else(claude_missing)?;
+                check_script_dirs(&claude, args)?;
                 let mut args = args.clone();
                 args.extend(crate::activity::settings_args());
                 (build_argv(&claude, &args), true)
@@ -721,6 +746,33 @@ b	 c ")), ["--name", "a b c"]);
     }
 
     #[test]
+    fn builds_add_dir_args() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = |name: &str| tmp.path().join(name).to_string_lossy().to_string();
+        let (plain, spaced) = (dir("a"), dir("Mes projets, été"));
+        for d in [&plain, &spaced] {
+            std::fs::create_dir(d).unwrap();
+        }
+        // Un argument par dossier, chemin entier ; dossier introuvable laissé de côté.
+        let args = add_dir_args(&[plain.clone(), dir("absent"), spaced.clone()]);
+        assert_eq!(args, [format!("--add-dir={}", normalize_dir(&plain)), format!("--add-dir={}", normalize_dir(&spaced))]);
+        assert!(add_dir_args(&[]).is_empty());
+    }
+
+    #[test]
+    fn refuses_dirs_that_cmd_would_interpret() {
+        let check = |claude: &str, dir: &str| check_script_dirs(Path::new(claude), &["--session-id".into(), "a&b".into(), format!("--add-dir={dir}")]);
+        for bad in [r"C:\R&D\app", r"C:\a^b", r"C:\%TEMP%\x", r"C:\100 % fait"] {
+            assert!(check("claude.cmd", bad).unwrap_err().contains("pty.unsafeDir"), "{bad}");
+            assert!(check("claude.exe", bad).is_ok(), "{bad}");
+        }
+        // Avec un espace, l'argument est entre guillemets : `&` est transmis tel quel.
+        for ok in [r"C:\R & D\app", r"C:\Projets\app"] {
+            assert!(check("claude.CMD", ok).is_ok(), "{ok}");
+        }
+    }
+
+    #[test]
     fn validates_worktree_names() {
         for ok in ["feature-auth", "fix_42", "v1.2", "A", "abc.def-ghi_jkl"] {
             assert!(validate_worktree_name(ok).is_ok(), "{ok}");
@@ -771,7 +823,7 @@ b	 c ")), ["--name", "a b c"]);
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{name_args, new_session_launch_args, resume_args, rights_args, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use super::{add_dir_args, name_args, new_session_launch_args, resume_args, rights_args, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
     use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
@@ -810,7 +862,7 @@ pub mod commands {
     /// --session-id <id>` tant que la copie n'a pas de fichier. `name` : nom donné à la
     /// conversation au premier lancement (`claude --name`), par exemple celui d'un ticket.
     /// `permission_mode`, `disallowed_tools` : droits d'une tâche planifiée, donnés aussi à la
-    /// relance (voir [`rights_args`]).
+    /// relance (voir [`rights_args`]) ; `add_dirs` : autres dossiers accessibles (voir [`add_dir_args`]).
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -826,6 +878,7 @@ pub mod commands {
         name: Option<String>,
         permission_mode: Option<String>,
         disallowed_tools: Option<Vec<String>>,
+        add_dirs: Option<Vec<String>>,
         on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let exists = crate::conversation::locate(state.scanner.root(), &session_id, None).is_some();
@@ -834,6 +887,7 @@ pub mod commands {
             args.extend(name_args(name.as_deref()));
         }
         args.extend(rights_args(permission_mode.as_deref(), &disallowed_tools.unwrap_or_default())?);
+        args.extend(add_dir_args(&add_dirs.unwrap_or_default()));
         // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
         let review_of_set = review_of.is_some();
         if let Some(author) = review_of {

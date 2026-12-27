@@ -62,7 +62,7 @@ async function boot() {
   vi.resetModules();
   store = await import("../modules/scheduledTasks/store");
   runner = await import("../modules/scheduledTasks/runner");
-  stop = runner.startRunner({ enabled, config: () => null, projectName: (key) => `Projet ${key}`, projectPath, launch, close });
+  stop = runner.startRunner({ enabled, config: () => null, projectName: (key) => `Projet ${key}`, projectPath, noProject: () => ({ key: "none", path: "C:/app/no-project" }), launch, close });
   await vi.advanceTimersByTimeAsync(10);
 }
 async function runNow(t = disk.tasks[0]) {
@@ -201,9 +201,108 @@ describe("déroulement", () => {
   it("ne lance pas deux fois la même tâche, ni une tâche hors de cette tranche", async () => {
     await runNow();
     await runNow();
-    await runNow(task({ id: "t2", projects: ["a", "b"] }));
+    await runNow(task({ id: "t2", projects: [] }));
     await runNow(task({ id: "t3", action: "editCode" }));
     expect(store.getScheduledTasks()!.runs).toHaveLength(1);
+  });
+});
+
+/** Dossier de chaque projet, avec un espace ; `c` : dossier supprimé. */
+const FOLDERS: Record<string, string> = { a: "C:/Mes projets/a", b: "C:/Mes projets/b", c: "C:/Mes projets/c" };
+const MISSING = '{"uiError":"pty.folderMissing","params":{"path":"C:/Mes projets/c"}}';
+async function bootWith(over: Partial<ScheduledTask>) {
+  stop();
+  disk = { tasks: [task(over)], runs: [] };
+  projectPath.mockImplementation((key: string) => FOLDERS[key] ?? null);
+  api.scheduledGitState.mockImplementation(async (path: string) => {
+    if (path === FOLDERS.c) throw MISSING;
+    return { ...GIT, repo: path };
+  });
+  await boot();
+  await runNow();
+}
+const kindsOf = () => store.getScheduledTasks()!.runs.map((r) => r.status.kind);
+
+describe("un compte rendu par projet", () => {
+  it("l'un après l'autre, dans l'ordre, chacun dans son dossier", async () => {
+    await bootWith({ projects: ["b", "a"] });
+    expect(kindsOf()).toEqual(["running", "waiting"]);
+    await becomes({}, 3_000);
+    expect(kindsOf()).toEqual(["done", "running"]);
+    await becomes({}, 3_000);
+    expect(kindsOf()).toEqual(["done", "done"]);
+    expect(launch.mock.calls.map((c) => c.slice(0, 2))).toEqual([["b", FOLDERS.b], ["a", FOLDERS.a]]);
+    for (const [, , , options] of launch.mock.calls) expect(options.addDirs).toBeUndefined();
+  });
+
+  it("l'échec d'un projet n'arrête pas les suivants", async () => {
+    await bootWith({ projects: ["a", "c", "b"] });
+    await becomes({ kind: "error", event: "StopFailure", detail: "server_error" });
+    await vi.advanceTimersByTimeAsync(10);
+    const runs = store.getScheduledTasks()!.runs;
+    expect(runs.map((r) => r.status)).toEqual([
+      { kind: "failed", reason: { code: "turnError" } },
+      { kind: "failed", reason: { code: "folderMissing" } },
+      { kind: "running" },
+    ]);
+  });
+
+  it("Arrêter : un seul projet, ou toute la tâche", async () => {
+    await bootWith({ projects: ["a", "b", "d"] });
+    runner.stopRun(store.getScheduledTasks()!.runs[0].id);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(kindsOf()).toEqual(["failed", "running", "waiting"]);
+    runner.stopTask("t1");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(kindsOf()).toEqual(["failed", "failed", "failed"]);
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("compte rendu global", () => {
+  const global = (projects: string[]) => bootWith({ projects, reportScope: "global" });
+
+  it("une seule conversation hors projet, qui accède à tous les dossiers", async () => {
+    await global(["a", "b"]);
+    expect(launch).toHaveBeenCalledTimes(1);
+    const [key, path, prompt, options] = launch.mock.calls[0];
+    expect([key, path]).toEqual(["none", "C:/app/no-project"]);
+    expect(options).toMatchObject({ addDirs: [FOLDERS.a, FOLDERS.b], disallowedTools: ["Edit", "Write", "NotebookEdit"] });
+    expect(prompt).toContain("Projet a : `C:/Mes projets/a`");
+    expect(prompt).toContain("Projet b : `C:/Mes projets/b`");
+    expect(prompt).not.toContain("introuvable");
+    await becomes({}, 3_000);
+    expect(api.scheduledReport).toHaveBeenCalledWith("s1", "C:/app/no-project");
+    expect(store.getScheduledTasks()!.runs).toMatchObject([{ status: { kind: "done" }, projects: ["a", "b"], report: { warnings: [] } }]);
+  });
+
+  it("dossier introuvable : signalé, sans bloquer les autres", async () => {
+    await global(["a", "c", "b"]);
+    const [, , prompt, options] = launch.mock.calls[0];
+    expect(options.addDirs).toEqual([FOLDERS.a, FOLDERS.b]);
+    expect(prompt).toMatch(/Dossier introuvable.* : Projet c\./);
+    await becomes({}, 3_000);
+    expect(run()).toMatchObject({ status: { kind: "done" }, report: { warnings: [{ code: "folderMissing", project: "c" }] } });
+  });
+
+  it("aucun dossier : échec, rien n'est lancé", async () => {
+    await global(["c", "inconnu"]);
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "folderMissing" } });
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("état git comparé dans chaque projet ; illisible au départ, le projet est lu quand même", async () => {
+    api.scheduledGitChanges.mockImplementation(async (before: { repo: string }) => (before.repo === FOLDERS.b ? ["x.ts"] : []));
+    await global(["a", "b"]);
+    await becomes({}, 3_000);
+    expect(api.scheduledGitChanges).toHaveBeenCalledTimes(2);
+    expect(run().report!.warnings).toEqual([{ code: "filesChanged", project: "b", files: ["x.ts"] }]);
+
+    api.scheduledGitState.mockRejectedValueOnce("git");
+    await runNow();
+    expect(launch.mock.calls[1][3].addDirs).toEqual([FOLDERS.a, FOLDERS.b]);
+    await becomes({}, 3_000);
+    expect(run().report!.warnings).toEqual([{ code: "notCompared", project: "a" }, { code: "filesChanged", project: "b", files: ["x.ts"] }]);
   });
 });
 
@@ -370,7 +469,7 @@ describe("échéances", () => {
   });
 
   it("tâche inactive ou pas encore prise en charge : rien ne se lance", async () => {
-    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", projects: ["a", "b"] }]);
+    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", action: "editCode" }]);
     expect(runs()).toEqual([]);
     expect(disk.tasks.map((x) => x.handledUntil)).toEqual([at("2026-06-01 10:00"), at("2026-06-02 09:00")]);
   });

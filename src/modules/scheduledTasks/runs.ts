@@ -3,6 +3,8 @@
 //
 // - newRuns(task, scheduledFor, now, newId)   exécutions à ajouter : une par projet, ou une seule (global)
 // - isTaskActive(runs, taskId)                la tâche tourne ou attend déjà
+// - shownRun(runs, taskId)                  exécution qui représente la tâche dans la liste
+// - activeRuns(runs, taskId)                ce que « Arrêter » arrête depuis la tâche
 // - isEngaged(run)                          démarrée et pas finie
 // - nextRun(runs)                             prochaine exécution à démarrer, null si une autre est engagée
 // - reduceRuns(runs, id, event)               transitions
@@ -50,7 +52,9 @@ export type RunStatus =
 /** Fichiers changés alors que l'action ne devait pas y toucher (état git avant / après). */
 export type ReportWarning =
   | { code: "filesChanged"; project: string; files: string[] }
-  /** L'état git n'a pas pu être relu à la fin. */
+  /** Compte rendu global : dossier introuvable au départ, les autres projets ont été lus. */
+  | { code: "folderMissing"; project: string }
+  /** L'état git n'a pas pu être lu, au départ ou à la fin. */
   | { code: "notCompared"; project: string };
 
 interface Report {
@@ -117,7 +121,23 @@ export function newRuns(task: ScheduledTask, scheduledFor: number | null, now: n
 /** Démarrée et pas finie : elle retient toutes les autres. */
 export const isEngaged = (r: Run) => r.status.kind === "running" || r.status.kind === "waitingUser" || r.status.kind === "waitingLimit";
 
-export const isTaskActive = (runs: Run[], taskId: string) => runs.some((r) => r.taskId === taskId && (r.status.kind === "waiting" || isEngaged(r)));
+/** Exécutions de la tâche qui tournent ou attendent : une par projet, sauf compte rendu global. */
+export const activeRuns = (runs: Run[], taskId: string): Run[] => runs.filter((r) => r.taskId === taskId && (r.status.kind === "waiting" || isEngaged(r)));
+
+export const isTaskActive = (runs: Run[], taskId: string) => activeRuns(runs, taskId).length > 0;
+
+/**
+ * Celle qui tourne, sinon la prochaine à démarrer. Rien en cours : la dernière du dernier passage
+ * (exécutions ajoutées ensemble, une par projet), ou la première qui a échoué ou a été sautée, pour
+ * qu'elle ne soit pas cachée par la réussite des projets suivants.
+ */
+export function shownRun(runs: Run[], taskId: string): Run | undefined {
+  const active = activeRuns(runs, taskId);
+  if (active.length > 0) return active.find(isEngaged) ?? active[0];
+  const own = runs.filter((r) => r.taskId === taskId);
+  const last = own[own.length - 1];
+  return own.find((r) => r.createdAt === last.createdAt && r.status.kind !== "done") ?? last;
+}
 
 export function nextRun(runs: Run[]): Run | null {
   if (runs.some(isEngaged)) return null;

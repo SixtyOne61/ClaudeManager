@@ -82,8 +82,13 @@ export function reasonText(s: RunStatus): string | null {
   return null;
 }
 
-export const warningText = (w: ReportWarning, projectName: (key: string) => string): string =>
-  t(w.code === "filesChanged" ? "scheduledTasks.warning.filesChanged" : "scheduledTasks.warning.notCompared", { project: projectName(w.project) });
+const WARNING_TEXT: Record<ReportWarning["code"], MessageKey> = {
+  filesChanged: "scheduledTasks.warning.filesChanged",
+  folderMissing: "scheduledTasks.warning.folderMissing",
+  notCompared: "scheduledTasks.warning.notCompared",
+};
+
+export const warningText = (w: ReportWarning, projectName: (key: string) => string): string => t(WARNING_TEXT[w.code], { project: projectName(w.project) });
 
 export function problemText(p: TaskProblem, projectName: (key: string) => string): string {
   switch (p.code) {

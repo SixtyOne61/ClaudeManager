@@ -11,8 +11,8 @@ import { t } from "../../i18n";
 import { toast } from "../../toasts";
 import { STATUS_LABEL, dueText, frequencyText, problemText, reasonText } from "./labels";
 import { ReportsList } from "./ReportsList";
-import { canRun, runNow, stopRun } from "./runner";
-import { isTaskActive, type Run } from "./runs";
+import { canRun, runNow, stopRun, stopTask } from "./runner";
+import { activeRuns, shownRun, type Run } from "./runs";
 import { nextDue } from "./schedule";
 import { loadScheduledTasks, setTaskEnabled, storeTask, updateScheduledTasks, useScheduledTasks } from "./store";
 import { taskProblems, type ScheduledTask } from "./task";
@@ -74,6 +74,12 @@ export function ScheduledTasksView({ config, projects, conversationExists, onOpe
     if (ok) stopRun(run.id);
   };
 
+  /** Depuis la tâche : tous ses projets, y compris ceux qui attendent leur tour. */
+  const stopAll = async (task: ScheduledTask, count: number) => {
+    const text = t(count > 1 ? "scheduledTasks.stop.confirmAll" : "scheduledTasks.stop.confirm", { name: task.name, count });
+    if (await confirmWarning(text, t("scheduledTasks.stop.title"), t("scheduledTasks.row.stop"))) stopTask(task.id);
+  };
+
   return (
     <main className="main">
       <header className="project-header">
@@ -121,12 +127,14 @@ export function ScheduledTasksView({ config, projects, conversationExists, onOpe
             <TaskRow
               key={task.id}
               task={task}
-              lastRun={data.runs.filter((r) => r.taskId === task.id).pop()}
+              run={shownRun(data.runs, task.id)}
+              activeCount={activeRuns(data.runs, task.id).length}
+              projectName={label}
               now={now}
               projectNames={task.projects.map(label).join(", ")}
               onToggle={() => void toggle(task).catch(onError)}
               onRun={() => void runNow(task).catch(onError)}
-              onStop={(run) => void stop(run).catch(onError)}
+              onStop={(count) => void stopAll(task, count).catch(onError)}
               onEdit={() => setForm({ task })}
               onDelete={() => void remove(task).catch(onError)}
             />
@@ -152,20 +160,28 @@ export function ScheduledTasksView({ config, projects, conversationExists, onOpe
 
 function TaskRow(props: {
   task: ScheduledTask;
-  lastRun: Run | undefined;
+  /** Exécution qui la représente (voir `shownRun`). */
+  run: Run | undefined;
+  /** Exécutions qui tournent ou attendent. */
+  activeCount: number;
   now: number;
+  projectName: (key: string) => string;
   projectNames: string;
   onToggle: () => void;
   onRun: () => void;
-  onStop: (run: Run) => void;
+  onStop: (count: number) => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const { task, lastRun, now } = props;
+  const { task, run, activeCount, now } = props;
   const due = task.enabled ? nextDue(task.frequency, now) : null;
   const noProject = task.projects.length === 0;
-  const active = !!lastRun && isTaskActive([lastRun], task.id);
-  const failure = lastRun ? reasonText(lastRun.status) : null;
+  const active = activeCount > 0;
+  const reason = run ? reasonText(run.status) : null;
+  // Une exécution par projet : dire lequel.
+  const one = run && !run.global && task.projects.length > 1 ? props.projectName(run.projects[0]) : null;
+  const failure = reason && one ? t("scheduledTasks.row.ofProject", { project: one, text: reason }) : reason;
+  const status = run ? t(STATUS_LABEL[run.status.kind]) : "";
   return (
     <div className={"task-row" + (task.enabled ? "" : " off")}>
       <label
@@ -187,10 +203,12 @@ function TaskRow(props: {
           <CalendarClock size={13} /> {due === null ? t("scheduledTasks.row.inactive") : t("scheduledTasks.row.next", { date: dueText(due) })}
         </span>
         <span>
-          {lastRun && active
-            ? t(STATUS_LABEL[lastRun.status.kind])
-            : lastRun
-            ? t("scheduledTasks.row.last", { status: t(STATUS_LABEL[lastRun.status.kind]), date: relativeDate(lastRun.endedAt ?? lastRun.startedAt ?? lastRun.createdAt, now) })
+          {run && active
+            ? one
+              ? t("scheduledTasks.row.ofProject", { project: one, text: status })
+              : status
+            : run
+            ? t("scheduledTasks.row.last", { status, date: relativeDate(run.endedAt ?? run.startedAt ?? run.createdAt, now) })
             : t("scheduledTasks.row.never")}
         </span>
         {task.enabled && !canRun(task) && <span className="task-warning">{t("scheduledTasks.row.notYet")}</span>}
@@ -200,8 +218,8 @@ function TaskRow(props: {
           </span>
         )}
       </div>
-      {lastRun && active ? (
-        <button className="icon-btn" title={t("scheduledTasks.row.stop")} onClick={() => props.onStop(lastRun)}>
+      {active ? (
+        <button className="icon-btn" title={t("scheduledTasks.row.stop")} onClick={() => props.onStop(activeCount)}>
           <Square size={14} />
         </button>
       ) : (

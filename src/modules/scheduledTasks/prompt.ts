@@ -15,6 +15,24 @@ const READ_ONLY =
 const REPORT =
   "Finis par un compte rendu, dans ton dernier message et en une seule fois : il est enregistré tel quel et sera lu sans le reste de la conversation. Première ligne : un résumé en une phrase. Ensuite : ce qui a été fait, ce qui a été laissé de côté et pourquoi, les points à décider. En Markdown, dans la langue de la demande ci-dessus.";
 
-/** Premier message d'une exécution *Rapport*. */
-export const reportPrompt = (task: ScheduledTask) =>
-  `${task.prompt.trim()}\n\n---\n\nCette conversation est lancée par une tâche planifiée de Claude Manager, sans personne devant l'écran.\n\n- ${READ_ONLY}\n- ${REPORT}`;
+/** Projets d'un compte rendu global. */
+export interface GlobalScope {
+  found: { name: string; path: string }[];
+  /** Noms des projets dont le dossier est introuvable. */
+  missing: string[];
+}
+
+function scopeRules({ found, missing }: GlobalScope): string[] {
+  const list = found.map((p) => `  - ${p.name} : \`${p.path}\``).join("\n");
+  return [
+    `La demande porte sur tous les projets ci-dessous, et sur eux seuls. Le dossier courant n'en fait pas partie : utilise leurs chemins complets, entre guillemets dans le terminal (\`git -C "<dossier>" log\`).\n${list}`,
+    ...(missing.length > 0 ? [`Dossier introuvable, à signaler dans le compte rendu sans le chercher ailleurs : ${missing.join(", ")}.`] : []),
+    "Rends un seul compte rendu pour l'ensemble, qui dit pour chaque projet ce qui le concerne. Un projet illisible n'empêche pas de traiter les autres.",
+  ];
+}
+
+/** Premier message d'une exécution *Rapport*. `scope` : compte rendu global seulement. */
+export function reportPrompt(task: ScheduledTask, scope?: GlobalScope): string {
+  const rules = [...(scope ? scopeRules(scope) : []), READ_ONLY, REPORT].map((r) => `- ${r}`).join("\n");
+  return `${task.prompt.trim()}\n\n---\n\nCette conversation est lancée par une tâche planifiée de Claude Manager, sans personne devant l'écran.\n\n${rules}`;
+}

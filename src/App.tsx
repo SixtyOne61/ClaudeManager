@@ -39,7 +39,7 @@ import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions } from "./pty";
+import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions, type SessionRights } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -510,6 +510,10 @@ export default function App() {
       config: getConfig,
       projectName: (key) => pathLabel(key, projectsRef.current.get(key)?.path, getConfig()),
       projectPath: (key) => projectsRef.current.get(key)?.path ?? null,
+      noProject: () => {
+        const p = [...projectsRef.current.values()].find((x) => x.noProject);
+        return p?.path ? { key: p.key, path: p.path } : null;
+      },
       launch: (...args) => launch(...args) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
       close,
     });
@@ -661,7 +665,7 @@ export default function App() {
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string; rights?: Pick<NewSessionOptions, "permissionMode" | "disallowedTools"> },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string; rights?: SessionRights },
   ): string | null => {
     if (!path) return null;
     const id = newId();
@@ -816,7 +820,7 @@ export default function App() {
   };
   stable.fn("queue.launch", launchQueuedTicket);
 
-  /** Exécution d'une tâche planifiée : conversation rangée dans son projet, sans afficher son onglet. */
+  /** Exécution d'une tâche planifiée : conversation rangée dans son projet (ou hors projet), sans afficher son onglet. */
   stable.fn("runs.launch", async (projectKey: string, path: string, prompt: string, { name, ...rights }: NewSessionOptions, started: (sessionId: string) => void): Promise<string | null> => {
     const id = startNewConversation(projectKey, path, null, undefined, { name, background: true, rights });
     if (!id) return t("pendingPrompts.error.noFolder");

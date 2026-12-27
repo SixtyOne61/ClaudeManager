@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VcsKind } from "../api";
-import { afterRestart, conversationOf, filterRuns, isTaskActive, markRead, newRuns, nextRun, pruneRuns, reduceRuns, removeRun, unreadCount, type Run } from "../modules/scheduledTasks/runs";
+import { afterRestart, conversationOf, filterRuns, isTaskActive, markRead, newRuns, nextRun, pruneRuns, reduceRuns, removeRun, shownRun, unreadCount, type Run } from "../modules/scheduledTasks/runs";
 import { lastDue, nextDue, saveTask, takeDue } from "../modules/scheduledTasks/schedule";
 import { actionAllowed, globalAllowed, taskProblems, type Frequency, type ScheduledTask } from "../modules/scheduledTasks/task";
 
@@ -31,6 +31,30 @@ const task = (over: Partial<ScheduledTask> = {}): ScheduledTask => ({
 
 let seq = 0;
 const runsOf = (tk: ScheduledTask, scheduledFor: number | null = null) => newRuns(tk, scheduledFor, 1000, () => `r${++seq}`);
+
+describe("exécution montrée pour la tâche", () => {
+  const end = (runs: Run[], i: number, ok: boolean) => {
+    const on = reduceRuns(runs, runs[i].id, { type: "start", now: 1 });
+    return reduceRuns(on, runs[i].id, ok ? { type: "finish", report: { text: "x", warnings: [] }, now: 2 } : { type: "fail", reason: { code: "closed" }, now: 2 });
+  };
+
+  it("celle qui tourne, sinon la prochaine, sinon l'échec du dernier passage", () => {
+    let runs = runsOf(task({ projects: ["a", "b", "c"] }));
+    const shown = () => shownRun(runs, "t1")?.projects[0];
+    expect(shown()).toBe("a");
+    runs = end(runs, 0, true);
+    expect(shown()).toBe("b");
+    runs = end(runs, 1, false);
+    expect(shown()).toBe("c");
+    runs = end(runs, 2, true);
+    expect(shown()).toBe("b");
+    // Passage suivant, tout réussi : l'ancien échec ne compte plus.
+    runs = [...runs, ...newRuns(task(), null, 5000, () => "n")];
+    runs = end(runs, 3, true);
+    expect(shownRun(runs, "t1")?.id).toBe("n");
+    expect(shownRun(runs, "autre")).toBeUndefined();
+  });
+});
 
 describe("prochaine échéance", () => {
   it("chaque jour : aujourd'hui, sinon demain ; strictement après", () => {

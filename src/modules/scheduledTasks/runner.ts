@@ -1,5 +1,9 @@
 // Exécution des tâches planifiées (spec, « Déroulement d'une exécution », et ADR 0016). Pour
-// l'instant : *Rapport* sur un seul projet (voir `canRun`).
+// l'instant : *Rapport* seulement (voir `canRun`).
+//
+// Un compte rendu par projet : une exécution par projet, l'une après l'autre ; l'échec de l'une
+// n'arrête pas les suivantes. Un seul, global : une exécution pour tous, dans une conversation hors
+// projet qui accède à leurs dossiers (`--add-dir`) ; un dossier introuvable devient un avertissement.
 //
 // Tourne au niveau de l'app, vue Tâches planifiées ouverte ou non :
 // - les échéances sont vérifiées au démarrage, à chaque minute et à la sortie de veille
@@ -28,6 +32,7 @@
 // - canRun(task)        la tâche est-elle déjà prise en charge ?
 // - runNow(task)        ajoute l'exécution, sans toucher à l'échéance suivante
 // - stopRun(id)         « Arrêter » (la confirmation est demandée par la vue)
+// - stopTask(taskId)    « Arrêter » depuis la tâche : aussi ses projets qui attendent leur tour
 
 import { awaitsBackground, getActivity, onActivityChange, type Activity } from "../../activity";
 import { api, errorMessage, isUiError, type Config, type GitState } from "../../api";
@@ -39,7 +44,7 @@ import { createFollower } from "../../unattended";
 import { newId } from "../../util";
 import { failText, runDate } from "./labels";
 import { REPORT_DENIED_TOOLS, reportPrompt } from "./prompt";
-import { isEngaged, isTaskActive, newRuns, nextRun, type FailReason, type ReportWarning, type Run } from "./runs";
+import { activeRuns, isEngaged, isTaskActive, newRuns, nextRun, type FailReason, type ReportWarning, type Run } from "./runs";
 import { skipDue, takeDue } from "./schedule";
 import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateData, updateRuns } from "./store";
 import type { ScheduledTask } from "./task";
@@ -52,6 +57,8 @@ export interface RunHost {
   projectName: (key: string) => string;
   /** Dossier du projet (null : inconnu). */
   projectPath: (key: string) => string | null;
+  /** Entrée « Hors projet » (dossier créé au lancement s'il manque). */
+  noProject: () => { key: string; path: string } | null;
   /**
    * Lance la conversation sans afficher son onglet et lui envoie `prompt`. `started` reçoit son
    * identifiant dès sa création ; renvoie null une fois le message envoyé, sinon l'erreur.
@@ -75,8 +82,15 @@ let skipUntil: number | null = null;
 /** L'ordinateur est tenu éveillé. */
 let awake = false;
 
-/** Exécution engagée : dossier de son projet, et son état git au départ (null : pas en git). */
-const started = new Map<string, { path: string; git: GitState | null }>();
+/** Projet d'une exécution : son dossier, et son état git au départ (null : pas en git, ou pas lu). */
+interface StartedProject {
+  key: string;
+  path: string;
+  git: GitState | null;
+}
+
+/** Exécution engagée : dossier de sa conversation, projets lus, et avertissements connus dès le départ. */
+const started = new Map<string, { cwd: string; projects: StartedProject[]; warnings: ReportWarning[] }>();
 
 const engagedRun = (id: string): Run | undefined => getScheduledTasks()?.runs.find((r) => r.id === id && isEngaged(r));
 
@@ -91,7 +105,7 @@ function fail(id: string, reason: FailReason): boolean {
   return applied;
 }
 
-export const canRun = (task: ScheduledTask) => task.action === "report" && task.reportScope === "perProject" && task.projects.length === 1;
+export const canRun = (task: ScheduledTask) => task.action === "report" && task.projects.length > 0;
 
 /** Rejetée si l'enregistrement échoue. Sans effet si la tâche tourne ou attend déjà. */
 export const runNow = (task: ScheduledTask): Promise<void> =>
@@ -100,6 +114,12 @@ export const runNow = (task: ScheduledTask): Promise<void> =>
 export function stopRun(id: string) {
   const sessionId = getScheduledTasks()?.runs.find((r) => r.id === id)?.sessionId;
   if (fail(id, { code: "stopped" }) && sessionId) host?.close(sessionId);
+}
+
+/** Celles qui attendent d'abord : aucune ne démarre quand celle qui tourne s'arrête. */
+export function stopTask(taskId: string) {
+  const active = activeRuns(getScheduledTasks()?.runs ?? [], taskId);
+  for (const r of [...active.filter((x) => !isEngaged(x)), ...active.filter(isEngaged)]) stopRun(r.id);
 }
 
 /**
@@ -146,6 +166,30 @@ function driveRuns() {
   if (applied) void start(run, task, saved);
 }
 
+/** Projets dont le dossier existe, avec leur état git ; `unread` : ceux dont il n'a pas pu être lu. */
+async function openProjects(keys: string[]) {
+  const found: StartedProject[] = [];
+  const missing: string[] = [];
+  const unread: { project: string; error: string }[] = [];
+  for (const key of keys) {
+    const path = host?.projectPath(key);
+    if (!path) {
+      missing.push(key);
+      continue;
+    }
+    try {
+      found.push({ key, path, git: await api.scheduledGitState(path) });
+    } catch (e) {
+      if (isUiError(e, "pty.folderMissing")) missing.push(key);
+      else {
+        found.push({ key, path, git: null });
+        unread.push({ project: key, error: errorMessage(e) });
+      }
+    }
+  }
+  return { found, missing, unread };
+}
+
 async function start(run: Run, task: ScheduledTask, saved: Promise<void>) {
   try {
     await saved;
@@ -154,24 +198,29 @@ async function start(run: Run, task: ScheduledTask, saved: Promise<void>) {
     fail(run.id, { code: "launchFailed", error: errorMessage(e) });
     return;
   }
-  const [project] = run.projects;
-  const path = host?.projectPath(project);
-  if (!path) return void fail(run.id, { code: "folderMissing" });
-  let git: GitState | null;
-  try {
-    git = await api.scheduledGitState(path);
-  } catch (e) {
-    fail(run.id, isUiError(e, "pty.folderMissing") ? { code: "folderMissing" } : { code: "launchFailed", error: errorMessage(e) });
-    return;
-  }
+  const { found, missing, unread } = await openProjects(run.projects);
   if (!host || !engagedRun(run.id)) return; // arrêtée entre-temps
-  started.set(run.id, { path, git });
+  if (found.length === 0) return void fail(run.id, { code: "folderMissing" });
+  // Un seul projet : sans son état git, rien ne dirait s'il a été modifié. Global : les autres comptent.
+  if (!run.global && unread.length > 0) return void fail(run.id, { code: "launchFailed", error: unread[0].error });
+  const place = run.global ? host.noProject() : found[0];
+  if (!place) return void fail(run.id, { code: "folderMissing" });
+  const warnings: ReportWarning[] = [
+    ...missing.map((project) => ({ code: "folderMissing" as const, project })),
+    ...unread.map(({ project }) => ({ code: "notCompared" as const, project })),
+  ];
+  started.set(run.id, { cwd: place.path, projects: found, warnings });
+  const { projectName } = host;
+  const prompt = run.global
+    ? reportPrompt(task, { found: found.map((p) => ({ name: projectName(p.key), path: p.path })), missing: missing.map(projectName) })
+    : reportPrompt(task);
   const options: NewSessionOptions = {
     name: `${run.taskName} · ${runDate(Date.now())}`,
     permissionMode: task.permissionMode,
     disallowedTools: REPORT_DENIED_TOOLS,
+    ...(run.global ? { addDirs: found.map((p) => p.path) } : {}),
   };
-  const error = await host.launch(project, path, reportPrompt(task), options, (sessionId) => void dispatchRun(run.id, { type: "launched", sessionId }));
+  const error = await host.launch(place.key, place.path, prompt, options, (sessionId) => void dispatchRun(run.id, { type: "launched", sessionId }));
   // L'onglet reste ouvert : il montre pourquoi Claude n'a pas démarré (question de confiance…).
   if (error !== null) fail(run.id, { code: "launchFailed", error });
 }
@@ -179,25 +228,27 @@ async function start(run: Run, task: ScheduledTask, saved: Promise<void>) {
 /** L'agent a fini son tour et n'attend rien. */
 const isOver = (a: Activity | null) => a?.state === "waiting" && a.kind === "turn" && a.event !== "Interrupt" && !awaitsBackground(a);
 
-async function gitWarnings(run: Run): Promise<ReportWarning[]> {
-  const git = started.get(run.id)?.git;
-  if (!git) return [];
-  const [project] = run.projects;
-  try {
-    const files = await api.scheduledGitChanges(git);
-    return files.length > 0 ? [{ code: "filesChanged", project, files }] : [];
-  } catch {
-    return [{ code: "notCompared", project }];
+async function gitWarnings(projects: StartedProject[]): Promise<ReportWarning[]> {
+  const warnings: ReportWarning[] = [];
+  for (const { key: project, git } of projects) {
+    if (!git) continue;
+    try {
+      const files = await api.scheduledGitChanges(git);
+      if (files.length > 0) warnings.push({ code: "filesChanged", project, files });
+    } catch {
+      warnings.push({ code: "notCompared", project });
+    }
   }
+  return warnings;
 }
 
 /** Fin de l'exécution : compte rendu, puis terminal fermé. */
 async function finish(run: Run, sessionId: string) {
   const over = () => !!engagedRun(run.id) && isOver(getActivity(sessionId));
-  const path = started.get(run.id)?.path;
-  if (!over() || path === undefined) return;
-  const text = await readWithRetry(() => api.scheduledReport(sessionId, path), Boolean, sessionId).catch(() => null);
-  const warnings = await gitWarnings(run);
+  const from = started.get(run.id);
+  if (!over() || !from) return;
+  const text = await readWithRetry(() => api.scheduledReport(sessionId, from.cwd), Boolean, sessionId).catch(() => null);
+  const warnings = [...from.warnings, ...(await gitWarnings(from.projects))];
   // Elle retravaille, ou a été arrêtée ou fermée : traité ailleurs.
   if (!over()) return;
   if (text) {

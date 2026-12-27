@@ -53,6 +53,7 @@ export const ptyApi = {
       name: name ?? null,
       permissionMode: rights?.permissionMode ?? null,
       disallowedTools: rights?.disallowedTools ?? null,
+      addDirs: rights?.addDirs ?? null,
       onOutput: outputChannel(sessionId),
     }),
   write: (key: string, data: string) => invoke<void>("pty_write", { key, data }),
@@ -128,12 +129,14 @@ export async function resumeInTerminal(sessionId: string, cwd: string, cols: num
   return info;
 }
 
-/** Droits d'une conversation lancée par une tâche planifiée (voir `rights_args` dans pty.rs). */
-interface SessionRights {
+/** Droits d'une conversation lancée par une tâche planifiée (voir `rights_args` et `add_dir_args` dans pty.rs). */
+export interface SessionRights {
   /** `claude --permission-mode`. */
   permissionMode?: string;
   /** `claude --disallowed-tools`. */
   disallowedTools?: string[];
+  /** `claude --add-dir` : dossiers accessibles en plus de celui de la conversation. */
+  addDirs?: string[];
 }
 
 /**
@@ -152,14 +155,14 @@ export interface NewSessionOptions extends SessionRights {
 const newSessions = new Map<string, NewSessionOptions>();
 
 export function prepareNewSession(sessionId: string, opts: NewSessionOptions) {
-  if (opts.worktree !== undefined || opts.forkOf || opts.name || opts.permissionMode || opts.disallowedTools) newSessions.set(sessionId, opts);
+  if (opts.worktree !== undefined || opts.forkOf || opts.name || opts.permissionMode || opts.disallowedTools || opts.addDirs) newSessions.set(sessionId, opts);
 }
 
 /** « Relancer » dans l'onglet garde les droits : Claude Code ne les retient pas d'un lancement à l'autre. */
 export function forgetNewSession(sessionId: string) {
-  const { permissionMode, disallowedTools } = newSessions.get(sessionId) ?? {};
+  const { permissionMode, disallowedTools, addDirs } = newSessions.get(sessionId) ?? {};
   newSessions.delete(sessionId);
-  prepareNewSession(sessionId, { permissionMode, disallowedTools });
+  prepareNewSession(sessionId, { permissionMode, disallowedTools, addDirs });
 }
 
 /** Caractères admis dans un nom de worktree (même règle que `validate_worktree_name` côté Rust). */

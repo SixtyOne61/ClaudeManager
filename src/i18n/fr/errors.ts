@@ -51,6 +51,7 @@ export default {
   "error.projectSettings.writeFailed": "Impossible d'écrire {path} : {detail}",
   "error.pty.invalidWorktreeName": "Nom de worktree invalide : « {name} ». Utilisez des lettres, chiffres, « - », « _ » ou « . » (sans espace, 64 caractères au plus).",
   "error.pty.invalidRights": "Droits de lancement invalides : « {value} ».",
+  "error.pty.unsafeDir": "Claude Code est installé par npm : il ne peut pas recevoir le dossier « {path} », dont le nom contient un caractère spécial (& ^ | < > %). Renomme le dossier ou installe la version native de Claude Code.",
   "error.pty.claudeMissing": "Claude Code (la commande « claude ») est introuvable.\nInstallez-le (par exemple, {platform, select, windows {dans PowerShell : irm https://claude.ai/install.ps1 | iex} other {dans un terminal : curl -fsSL https://claude.ai/install.sh | bash}} ; voir la documentation de Claude Code), vérifiez que « claude » fonctionne dans un terminal, puis redémarrez Claude Manager.",
   "error.pty.folderMissing": "Le dossier de la conversation n'existe plus : {path}",
   "error.pty.emptyCommand": "Commande vide.",
