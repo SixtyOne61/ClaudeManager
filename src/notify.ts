@@ -41,7 +41,7 @@ export interface NotifyTarget {
 
 /**
  * Notification qui ne vient pas d'un changement d'état (file de tickets du Chantier : arrêtée,
- * terminée, en attente de la limite ; tâche planifiée : compte rendu prêt, échec). Même réglage général que les autres.
+ * terminée, en attente de la limite ; tâche planifiée : compte rendu prêt, échec, attente de la limite). Même réglage général que les autres.
  */
 export function notifySystem(config: Config | null, title: string, body: string) {
   if (!notificationSettings(config).enabled) return;
@@ -77,10 +77,10 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
       settings: notificationSettings(tg.config),
       watched: focused && tg.activeTab === sessionId,
       appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
-      // Erreur d'une tâche planifiée : son échec est signalé par le suivi des exécutions. La limite
-      // d'utilisation n'est pas un échec : l'exécution attend. Suppose d'être prévenu avant ce suivi
+      // Erreur d'une tâche planifiée : son échec, ou l'attente de la limite d'utilisation, est signalé
+      // par le suivi des exécutions. Suppose d'être prévenu avant ce suivi
       // (ordre des effets dans App.tsx) : après lui, l'exécution est finie et n'est plus reconnue.
-      silent: isAnalysing(sessionId) || (isRunConversation(sessionId) && next?.kind === "error" && next.detail !== "rate_limit"),
+      silent: isAnalysing(sessionId) || (isRunConversation(sessionId) && next?.kind === "error"),
     });
     if (!kind) return;
     const title = tg.titleOf(sessionId) ?? t("app.notification.untitled");

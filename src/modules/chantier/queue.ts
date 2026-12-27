@@ -6,7 +6,6 @@
 // - blockWarning(queue, index, lots)   blocages qui ne seront pas levés par la file
 // - nextStep(queue, lots)              ce qu'il faut faire ensuite (lancer, sauter, s'arrêter…)
 // - reduce(queue, event)               transitions (lancé, fini, échec, permission, limite…)
-// - limitResumeAt(limits, now)         heure de reprise après la limite d'utilisation
 // - activeReview(options, ctx)         review avant le commit, compte tenu du module Review
 // - missingReviewer(review, agents)    reviewer spécialisé introuvable (Démarrer, avant une review)
 //
@@ -14,7 +13,8 @@
 // file : un ticket qui tourne encore quand on arrête la file finit quand même (réussi ou en
 // échec), mais la file ne lance pas le suivant. Voir queueRunner.ts pour l'exécution.
 
-import { reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type Ticket, type UsageLimits, type VcsKind } from "../../api";
+import { reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type Ticket, type VcsKind } from "../../api";
+import { limitWait } from "../../usageLimit";
 import { ticketNumber } from "./board";
 
 /** Où en est un ticket de la file. */
@@ -318,11 +318,6 @@ export type QueueEvent =
   /** Pas de remise à zéro au moment de reprendre : nouvelle attente. */
   | { type: "limitRetry"; until: number };
 
-/** Nouvel essai quand l'heure de remise à zéro est inconnue. */
-export const LIMIT_RETRY_MS = 15 * 60_000;
-/** Marge après la remise à zéro annoncée. */
-export const LIMIT_MARGIN_MS = 60_000;
-
 const setItem = (q: TicketQueue, ticket: string, patch: Partial<QueueItem>): TicketQueue => ({
   ...q,
   items: q.items.map((it) => (it.ticket === ticket ? { ...it, ...patch } : it)),
@@ -437,25 +432,12 @@ export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {
     case "rateLimited": {
       if (q.status.kind !== "running" && !waitsForUser(q.status)) return q;
       if (!q.options.resumeAfterLimit) return { ...q, status: { kind: "paused", reason: { code: "limit" } } };
-      const known = ev.until !== null && ev.until > ev.now;
-      return { ...q, status: { kind: "waitingLimit", until: known ? ev.until! + LIMIT_MARGIN_MS : ev.now + LIMIT_RETRY_MS, known } };
+      return { ...q, status: { kind: "waitingLimit", ...limitWait(ev.until, ev.now) } };
     }
     case "limitRetry":
       if (q.status.kind !== "waitingLimit") return q;
       return { ...q, status: { kind: "waitingLimit", until: ev.until, known: false } };
   }
-}
-
-/**
- * Remise à zéro de la limite atteinte (ms) : la plus tardive des fenêtres pleines (5 h,
- * hebdomadaire). null : aucune fenêtre pleine connue, ou remise à zéro déjà passée (relevé
- * trop ancien).
- */
-export function limitResumeAt(limits: UsageLimits | null | undefined, now: number): number | null {
-  const full = [limits?.fiveHour, limits?.sevenDay].filter((w) => !!w && w.usedPercentage >= 99.5);
-  if (full.length === 0) return null;
-  const at = Math.max(...full.map((w) => w!.resetsAt * 1000));
-  return at > now ? at : null;
 }
 
 // ---- Messages tapés dans les conversations (non traduits, comme le modèle du Chantier) -------

@@ -1,5 +1,5 @@
-// Notifications d'état (src/notify.ts) pour la conversation d'une tâche planifiée : l'attente est
-// signalée ici ; la fin et l'échec le sont par le suivi des exécutions (scheduledTasksRunner.test.ts).
+// Notifications d'état (src/notify.ts) pour la conversation d'une tâche planifiée : une permission
+// ou une question est signalée ici ; la fin, l'échec et la limite le sont par le suivi des exécutions (scheduledTasksRunner.test.ts).
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Activity } from "../activity";
 import type { Config } from "../api";
@@ -30,7 +30,7 @@ beforeEach(() => {
 it.each([
   ["fin de tour", { kind: "turn" }, 0],
   ["erreur", { kind: "error", detail: "server_error" }, 0],
-  ["limite d'utilisation", { kind: "error", detail: "rate_limit" }, 1],
+  ["limite d'utilisation", { kind: "error", detail: "rate_limit" }, 0],
   ["permission", { kind: "permission" }, 1],
 ] as [string, Partial<Activity>, number][])("%s", (_name, next, forRun) => {
   const running = act({ state: "running", kind: "tool" });

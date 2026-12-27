@@ -83,7 +83,7 @@ import { ChecksProposal } from "./ChecksProposal";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
-import { registerScreen } from "../modules/chantier/queueRunner";
+import { registerScreen } from "../limitResume";
 
 
 /**
@@ -324,8 +324,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   };
   useTrustWatch(sessionId, screenLines, dispatchUp, { reportReadMiss, clearReadMiss });
 
-  // File du Chantier : à la reprise après la limite d'utilisation, le menu de la limite est lu
-  // à l'écran (voir src/modules/chantier/queueRunner.ts).
+  // File du Chantier et tâches planifiées : à la reprise après la limite d'utilisation, le menu de
+  // la limite est lu à l'écran (voir src/limitResume.ts).
   useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
 
   // Échap envoyé par l'app ou tapé dans le terminal : Claude Code ne signale pas toujours

@@ -8,9 +8,6 @@ import {
   canClear,
   clearQueue,
   commitMessage,
-  LIMIT_MARGIN_MS,
-  LIMIT_RETRY_MS,
-  limitResumeAt,
   missingReviewer,
   moveItem,
   newQueue,
@@ -23,6 +20,7 @@ import {
   waitsForUser,
   type TicketQueue,
 } from "../modules/chantier/queue";
+import { LIMIT_MARGIN_MS, LIMIT_RETRY_MS, limitResumeAt } from "../usageLimit";
 
 const GROUPS: Record<string, TicketGroup> = { done: "done", resolved: "done", claimed: "inProgress", wontfix: "wontfix" };
 const tk = (n: number, status: string, blockedBy: number[] = []): Ticket => ({

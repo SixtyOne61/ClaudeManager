@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   scheduledWorktreeHasWork: vi.fn(),
   scheduledWorktreeRemove: vi.fn(),
   keepAwake: vi.fn(),
+  usageLimits: vi.fn(),
 }));
 const activity = vi.hoisted(() => ({
   current: new Map<string, Activity>(),
@@ -23,6 +24,8 @@ const activity = vi.hoisted(() => ({
 }));
 const terminals = vi.hoisted(() => new Set<string>());
 const notifySystem = vi.hoisted(() => vi.fn());
+const sendMessage = vi.hoisted(() => vi.fn());
+const writeToTerminal = vi.hoisted(() => vi.fn());
 
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
 vi.mock("../activity", async (importOriginal) => ({
@@ -35,9 +38,10 @@ vi.mock("../activity", async (importOriginal) => ({
     };
   },
 }));
-vi.mock("../async", () => ({ readWithRetry: (read: () => Promise<unknown>) => read() }));
+vi.mock("../async", async (importOriginal) => ({ ...(await importOriginal<typeof import("../async")>()), readWithRetry: (read: () => Promise<unknown>) => read() }));
 vi.mock("../notify", () => ({ notifySystem }));
-vi.mock("../pty", () => ({ isTerminalRunning: (id: string) => terminals.has(id) }));
+vi.mock("../pty", () => ({ isTerminalRunning: (id: string) => terminals.has(id), writeToTerminal }));
+vi.mock("../conversation", () => ({ sendMessage }));
 
 const task = (over: Partial<ScheduledTask> = {}): ScheduledTask => ({
   id: "t1",
@@ -103,6 +107,9 @@ beforeEach(async () => {
   api.scheduledGitState.mockResolvedValue(GIT);
   api.scheduledGitChanges.mockResolvedValue([]);
   api.keepAwake.mockResolvedValue(undefined);
+  api.usageLimits.mockResolvedValue(null);
+  sendMessage.mockResolvedValue(undefined);
+  writeToTerminal.mockResolvedValue(undefined);
   enabled.mockReturnValue(true);
   projectPath.mockReturnValue("C:/a");
   openConversations.mockReturnValue([]);
@@ -170,7 +177,6 @@ describe("déroulement", () => {
   it.each([
     ["permission", { kind: "permission", event: "PermissionRequest" }],
     ["question", { kind: "question", event: "PermissionRequest" }],
-    ["limite d'utilisation", { kind: "error", event: "StopFailure", detail: "rate_limit" }],
     ["interruption", { event: "Interrupt" }],
   ] as [string, Partial<Activity>][])("%s : attend l'utilisateur, puis reprend", async (_name, a) => {
     await runNow();
@@ -568,6 +574,124 @@ describe("notifications", () => {
     runner.stopRun(run().id);
     await becomes(null, 5_000);
     expect(notifySystem).not.toHaveBeenCalled();
+  });
+});
+
+describe("limite d'utilisation", () => {
+  const limited = { kind: "error", event: "StopFailure", detail: "rate_limit" } as const;
+  const MIN = 60_000;
+  const MENU = ["You've hit your limit · resets 3pm", "❯ 1. Stop and wait for limit to reset", "  2. Upgrade your plan", "Enter to confirm · Esc to cancel"];
+  const full = (resetsAt: number) => ({ fiveHour: { usedPercentage: 100, resetsAt: resetsAt / 1000 }, sevenDay: null, at: Date.now() });
+  /** Écran du terminal de `s1` ; null : aucun terminal affiché. */
+  async function screen(lines: string[] | null, id = "s1") {
+    const { registerScreen } = await import("../limitResume");
+    const shown = { lines: lines ?? [] };
+    const off = registerScreen(id, () => shown.lines);
+    if (!lines) off();
+    return shown;
+  }
+
+  it("heure connue : attend la remise à zéro + 1 min, puis relance et finit", async () => {
+    disk.tasks.push(task({ id: "t2", name: "Autre" }));
+    stop();
+    await boot();
+    await runNow();
+    await runNow(disk.tasks[1]);
+    await screen([]);
+    const reset = Date.now() + 30 * MIN;
+    api.usageLimits.mockResolvedValue(full(reset));
+    await becomes(limited, 0);
+    const first = () => store.getScheduledTasks()!.runs[0];
+    expect(first().status).toEqual({ kind: "waitingLimit", until: reset + MIN, known: true });
+    expect(run().status.kind).toBe("waiting");
+    expect(api.keepAwake.mock.calls).toEqual([["scheduledTasks", true]]);
+    expect(notifySystem.mock.calls).toEqual([[null, "Semaine", expect.stringMatching(/^Limite d'utilisation atteinte \(Projet a\) : reprise vers /)]]);
+
+    // Le rappel d'inactivité ne change rien.
+    await becomes({ event: "Notification" }, 31 * MIN - 1_000);
+    expect(sendMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sendMessage.mock.calls).toEqual([["s1", expect.stringContaining("reprends la tâche")]]);
+    expect(first().status.kind).toBe("running");
+    expect(launch).toHaveBeenCalledTimes(1);
+    await becomes(working);
+    await becomes({}, 3_000);
+    expect(first().status.kind).toBe("done");
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("heure inconnue : nouvel essai après 15 min ; limite encore atteinte : nouvelle attente", async () => {
+    await runNow();
+    await screen([]);
+    await becomes(limited, 0);
+    expect(run().status).toMatchObject({ kind: "waitingLimit", known: false });
+
+    // Le relevé, plus récent, annonce une remise à zéro : rien n'est tapé avant.
+    const reset = Date.now() + 40 * MIN;
+    api.usageLimits.mockResolvedValue(full(reset));
+    await vi.advanceTimersByTimeAsync(15 * MIN);
+    expect(run().status).toEqual({ kind: "waitingLimit", until: reset + MIN, known: true });
+    expect(sendMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(26 * MIN);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+
+    // La reprise retombe sur la limite.
+    await becomes(working);
+    await becomes(limited, 0);
+    expect(run().status).toMatchObject({ kind: "waitingLimit", known: false });
+    await vi.advanceTimersByTimeAsync(15 * MIN);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("menu de la limite fermé avant de relancer", async () => {
+    await runNow();
+    const shown = await screen(MENU);
+    writeToTerminal.mockImplementation(async () => void (shown.lines = []));
+    await becomes(limited, 15 * MIN + 2_000);
+    expect(writeToTerminal.mock.calls).toEqual([["s1", "\r"]]);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["menu non reconnu", ["Do you want to proceed?", "❯ 1. Yes", "  2. No", "Enter to confirm · Esc to cancel"]],
+    ["écran illisible", null],
+  ])("%s : rien n'est tapé, attend l'utilisateur avec une notification", async (_name, lines) => {
+    await runNow();
+    await screen(lines);
+    await becomes(limited, 0);
+    notifySystem.mockClear();
+    await vi.advanceTimersByTimeAsync(60 * MIN);
+    expect(run().status.kind).toBe("waitingUser");
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(writeToTerminal).not.toHaveBeenCalled();
+    expect(notifySystem.mock.calls).toEqual([[null, "Semaine", expect.stringMatching(/^Attend ta réponse \(Projet a\)/)]]);
+    expect(api.keepAwake).toHaveBeenLastCalledWith("scheduledTasks", false);
+    await becomes(working);
+    expect(run().status.kind).toBe("running");
+  });
+
+  it("relancée par l'utilisateur ou arrêtée pendant l'attente : l'app ne tape rien", async () => {
+    await runNow();
+    await screen([]);
+    await becomes(limited, 0);
+    await becomes(working, 60 * MIN);
+    expect(run().status.kind).toBe("running");
+    await becomes(limited, 0);
+    runner.stopRun(run().id);
+    await vi.advanceTimersByTimeAsync(60 * MIN);
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "stopped" } });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("repartie pendant le relevé de la limite : reste en cours", async () => {
+    await runNow();
+    let release!: () => void;
+    api.usageLimits.mockImplementationOnce(() => new Promise((r) => (release = () => r(null))));
+    await becomes(limited, 0);
+    await becomes(working);
+    release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(run().status.kind).toBe("running");
   });
 });
 

@@ -20,18 +20,20 @@ export const PERMISSION_MODES: { id: PermissionMode; label: MessageKey; hint: Me
   { id: "bypassPermissions", label: "conversation.footer.mode.bypassPermissions", hint: "conversation.footer.mode.bypassPermissions.hint" },
 ];
 
-const STATUS_LABEL: Record<RunStatus["kind"], MessageKey> = {
+const STATUS_LABEL: Record<Exclude<RunStatus["kind"], "waitingLimit">, MessageKey> = {
   waiting: "scheduledTasks.status.waiting",
   running: "scheduledTasks.status.running",
   waitingUser: "scheduledTasks.status.waitingUser",
-  waitingLimit: "scheduledTasks.status.waitingLimit",
   done: "scheduledTasks.status.done",
   failed: "scheduledTasks.status.failed",
   skipped: "scheduledTasks.status.skipped",
 };
 
 /** `held` : attend la fin des conversations en cours du projet. */
-export const statusText = (s: RunStatus, held: boolean) => t(held ? "scheduledTasks.status.held" : STATUS_LABEL[s.kind]);
+export function statusText(s: RunStatus, held: boolean): string {
+  if (s.kind === "waitingLimit") return t(s.known ? "scheduledTasks.status.waitingLimit" : "scheduledTasks.status.retryLimit", { time: dueText(s.until) });
+  return t(held ? "scheduledTasks.status.held" : STATUS_LABEL[s.kind]);
+}
 
 /** Du lundi au dimanche, en valeurs de `Date.getDay()`. */
 export const WEEK = [1, 2, 3, 4, 5, 6, 0];

@@ -2,7 +2,8 @@
 // une fois la file démarrée, l'app lance le ticket suivant, commit, et relance après la limite
 // d'utilisation ; jamais de réponse à une permission ni à une question).
 //
-// Suivi des conversations commun avec les tâches planifiées : src/unattended.ts.
+// Commun avec les tâches planifiées : suivi des conversations (src/unattended.ts), reprise après la
+// limite (src/limitResume.ts).
 //
 // Tourne au niveau de l'app, vue Chantier ouverte ou non :
 // - une file *En marche* sans ticket en cours relit le chantier et avance (`drive`) ;
@@ -24,18 +25,16 @@
 //
 // - startQueueRunner(host)        démarre le suivi ; renvoie l'arrêt
 // - startQueue / pauseQueue / stopQueue / keepQueueGoing(key)   boutons du bloc File
-// - registerScreen(id, read)      lignes visibles du terminal d'une conversation (TerminalView)
 
 import { getActivity, onActivityChange, type Activity } from "../../activity";
 import { api, errorMessage, isUiError, type Config, type PendingPrompt, type QueueReview, type VcsKind } from "../../api";
 import { isHandoffRunning } from "../../handoff";
-import { sendMessage } from "../../conversation";
+import { createLimitTimers, resumeLimited } from "../../limitResume";
 import { notifySystem } from "../../notify";
 import { sleep } from "../../async";
-import { isTerminalRunning, writeToTerminal } from "../../pty";
-import { answerKeys, parseConfirmPrompt } from "../../terminalPrompt";
-import { ESC } from "../../screen";
+import { isTerminalRunning } from "../../pty";
 import { createFollower, TURN_SETTLE_MS } from "../../unattended";
+import { limitResumeAt } from "../../usageLimit";
 import { t } from "../../i18n";
 import { loadReviewerAgents } from "../review/command";
 import { isReviewRunning, reviewLimit, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
@@ -49,10 +48,7 @@ import {
   clearQueue,
   commitMessage,
   isQueueActive,
-  limitResumeAt,
-  LIMIT_MARGIN_MS,
   missingReviewer,
-  LIMIT_RETRY_MS,
   NO_COMMIT_NOTE,
   nextStep,
   reduce,
@@ -84,19 +80,8 @@ export interface QueueHost {
 
 /** Relectures du ticket avant de conclure qu'il n'est pas passé à `done`. */
 const TURN_READS = 3;
-/** Après avoir fermé le menu de la limite, délai avant de relire l'écran. */
-const MENU_SETTLE_MS = 1_500;
 
 let host: QueueHost | null = null;
-const screens = new Map<string, () => string[]>();
-
-/** Lignes visibles du terminal d'une conversation, pour reconnaître le menu de la limite. Renvoie le retrait. */
-export function registerScreen(sessionId: string, read: () => string[]): () => void {
-  screens.set(sessionId, read);
-  return () => {
-    if (screens.get(sessionId) === read) screens.delete(sessionId);
-  };
-}
 
 function dispatch(key: string, ev: QueueEvent) {
   const prev = getQueue(key);
@@ -447,7 +432,8 @@ function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: s
   });
 }
 
-const limitTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
+/** Reprise de chaque file qui attend la limite. */
+const limitTimers = createLimitTimers((key) => void resumeAfterLimit(key));
 
 /** Conversation à relancer après la limite, et ce qu'il faut y taper. */
 interface LimitTarget {
@@ -488,53 +474,17 @@ async function resumeAfterLimit(key: string) {
     dispatch(key, { type: "working", ticket: it.ticket });
     return;
   }
-  const id = target.id;
-  if (!isTerminalRunning(id)) {
-    dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: target.closed });
-    return;
+  const res = await resumeLimited(target.id, target.message, () => getQueue(key)?.status.kind === "waitingLimit");
+  switch (res.kind) {
+    case "sent":
+      return dispatch(key, { type: "working", ticket: it.ticket });
+    case "closed":
+      return dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: target.closed });
+    case "retry":
+      return dispatch(key, { type: "limitRetry", until: res.until });
+    case "menuUnknown":
+      return dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "limitMenu", ticket: it.number } });
   }
-  // Remise à zéro repoussée (fenêtre hebdomadaire pleine, relevé plus récent) : nouvelle attente.
-  const now = Date.now();
-  const later = limitResumeAt(await api.usageLimits().catch(() => null), now);
-  // Arrêtée, mise en pause ou repartie pendant le relevé : plus rien à reprendre.
-  if (getQueue(key)?.status.kind !== "waitingLimit") return;
-  if (later !== null && later + LIMIT_MARGIN_MS > now + 5_000) {
-    dispatch(key, { type: "limitRetry", until: later + LIMIT_MARGIN_MS });
-    return;
-  }
-  // Écran illisible (aucun terminal affiché pour cette conversation) : pause plutôt que de taper
-  // sans savoir si le menu de la limite est ouvert.
-  const read = screens.get(id);
-  if (!read) return menuUnknown(key, it, "");
-  const box = parseConfirmPrompt(read());
-  if (box) {
-    const wait = box.options.findIndex((o) => /wait/i.test(o));
-    const aboutLimit = /limit/i.test([box.title, ...box.details, ...box.options].join(" "));
-    if (wait >= 0 && aboutLimit) await writeToTerminal(id, answerKeys(box, wait)).catch(() => {});
-    else if (aboutLimit) await writeToTerminal(id, ESC).catch(() => {});
-    else return menuUnknown(key, it, box.title);
-    await sleep(MENU_SETTLE_MS);
-    if (getQueue(key)?.status.kind !== "waitingLimit") return;
-    const still = parseConfirmPrompt(read());
-    if (still) return menuUnknown(key, it, still.title);
-  }
-  if (getQueue(key)?.status.kind !== "waitingLimit") return;
-  try {
-    await sendMessage(id, target.message);
-    dispatch(key, { type: "working", ticket: it.ticket });
-  } catch {
-    dispatch(key, { type: "limitRetry", until: Date.now() + LIMIT_RETRY_MS });
-  }
-}
-
-/** Boîte non reconnue (ou écran illisible, `title` vide) au moment de reprendre : pause plutôt que de taper à l'aveugle. */
-function menuUnknown(key: string, it: QueueItem, title: string) {
-  console.warn(
-    title
-      ? `[ClaudeManager] File du Chantier : boîte non reconnue au moment de reprendre (« ${title} »).`
-      : "[ClaudeManager] File du Chantier : écran de la conversation illisible au moment de reprendre.",
-  );
-  dispatch(key, { type: "needsUser", ticket: it.ticket, reason: { code: "limitMenu", ticket: it.number } });
 }
 
 let awake = false;
@@ -548,19 +498,10 @@ function onQueuesChanged() {
     awake = active;
     api.keepAwake("queue", active).catch(() => {});
   }
-  // Minuteries de reprise après la limite.
-  for (const [key, timer] of limitTimers) {
-    const s = queues.get(key)?.status;
-    if (s?.kind !== "waitingLimit" || s.until !== timer.until) {
-      clearTimeout(timer.timer);
-      limitTimers.delete(key);
-    }
-  }
+  const waiting = new Map<string, number>();
+  for (const [key, q] of queues) if (q.status.kind === "waitingLimit") waiting.set(key, q.status.until);
+  limitTimers.sync(waiting);
   for (const [key, q] of queues) {
-    if (q.status.kind === "waitingLimit" && !limitTimers.has(key)) {
-      const until = q.status.until;
-      limitTimers.set(key, { until, timer: setTimeout(() => void resumeAfterLimit(key), Math.max(0, until - Date.now())) });
-    }
     if (q.status.kind === "running" && !busy(q)) scheduleDrive(key);
     // File terminée : elle se vide d'elle-même (la notification est déjà partie).
     if (q.status.kind === "finished") updateQueue(key, (x) => (x && x.status.kind === "finished" ? clearQueue(x) : x));
@@ -613,8 +554,7 @@ export function startQueueRunner(h: QueueHost): () => void {
   return () => {
     offStore();
     offActivity();
-    for (const { timer } of limitTimers.values()) clearTimeout(timer);
-    limitTimers.clear();
+    limitTimers.stop();
     follower.stop();
     if (awake) {
       awake = false;

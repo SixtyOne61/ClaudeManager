@@ -16,6 +16,9 @@ const READ_ONLY =
 const REPORT =
   "Finis par un compte rendu, dans ton dernier message et en une seule fois : il est enregistré tel quel et sera lu sans le reste de la conversation. Première ligne : un résumé en une phrase. Ensuite : ce qui a été fait, ce qui a été laissé de côté et pourquoi, les points à décider. En Markdown, dans la langue de la demande ci-dessus.";
 
+/** Tapé dans la conversation quand la limite d'utilisation est remise à zéro. */
+export const RESUME_RUN_MESSAGE = "La limite d'utilisation est remise à zéro : reprends la tâche là où tu t'étais arrêté, avec les mêmes consignes, et finis par le compte rendu demandé.";
+
 /** Projets d'un compte rendu global. */
 export interface GlobalScope {
   found: { name: string; path: string }[];

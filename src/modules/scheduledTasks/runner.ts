@@ -25,7 +25,9 @@
 // - l'état de sa conversation est suivi (`onActivity`) : permission, question ou interruption →
 //   *Attend ta réponse*, levée quand elle retravaille ; fin de tour sans tâche de fond → compte
 //   rendu enregistré, terminal fermé ; erreur ou conversation fermée → *Échouée* ;
-// - limite d'utilisation : *Attend ta réponse*, l'utilisateur relance (reprise seule : ticket 10) ;
+// - limite d'utilisation : *Attente de la limite*, puis reprise commune avec la file du Chantier
+//   (src/limitResume.ts) ; limite encore atteinte → nouvelle attente, menu non reconnu → *Attend ta
+//   réponse*, sans rien taper ;
 // - l'ordinateur reste éveillé pendant une exécution, sauf quand elle attend l'utilisateur (comme
 //   une file en pause).
 //
@@ -34,8 +36,9 @@
 //
 // L'app ne répond jamais à une permission ni à une question.
 //
-// Notification système pour un compte rendu prêt et pour un échec (sauf « Arrêter »). Une attente
-// est signalée par l'état de la conversation, comme pour toute autre (voir src/notify.ts).
+// Notification système pour un compte rendu prêt, un échec (sauf « Arrêter »), l'attente de la limite
+// et son menu non reconnu. Une permission ou une question est signalée par l'état de la
+// conversation, comme pour toute autre (voir src/notify.ts).
 //
 // - startRunner(host)   démarre le suivi ; renvoie l'arrêt
 // - checkDue()          à appeler aussi quand le module est activé ou désactivé
@@ -52,12 +55,14 @@ import { activityDisplay, awaitsBackground, getActivity, onActivityChange, type 
 import { api, errorMessage, isUiError, type Config, type GitState, type WorktreeInfo } from "../../api";
 import { readWithRetry } from "../../async";
 import { t } from "../../i18n";
+import { createLimitTimers, resumeLimited } from "../../limitResume";
 import { notifySystem } from "../../notify";
 import { isTerminalRunning, type NewSessionOptions } from "../../pty";
 import { createFollower, TURN_SETTLE_MS } from "../../unattended";
+import { limitResumeAt, limitWait } from "../../usageLimit";
 import { isMac, newId } from "../../util";
-import { failText, runDate } from "./labels";
-import { REPORT_DENIED_TOOLS, cleanPrompt, editPrompt, reportPrompt } from "./prompt";
+import { dueText, failText, runDate } from "./labels";
+import { REPORT_DENIED_TOOLS, RESUME_RUN_MESSAGE, cleanPrompt, editPrompt, reportPrompt } from "./prompt";
 import { activeRuns, hasLiveWorktree, isBranchPending, isEngaged, isTaskActive, newRuns, nextRun, removeRun, type FailReason, type ReportWarning, type Run } from "./runs";
 import { skipDue, takeDue } from "./schedule";
 import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateData, updateRuns } from "./store";
@@ -480,6 +485,38 @@ async function conclude(run: Run, sessionId: string) {
   host?.close(sessionId);
 }
 
+/** La conversation vient de s'arrêter sur la limite d'utilisation. */
+async function rateLimited(id: string, sessionId: string) {
+  const limits = await api.usageLimits().catch(() => null);
+  // Repartie, fermée ou arrêtée pendant le relevé.
+  const a = getActivity(sessionId);
+  if (!host || a?.kind !== "error" || a.detail !== "rate_limit") return;
+  const now = Date.now();
+  const wait = limitWait(limitResumeAt(limits, now), now);
+  const { applied } = dispatchRun(id, { type: "rateLimited", ...wait });
+  const run = findRun(id);
+  if (applied && run) notify(run, t("scheduledTasks.notify.waitingLimit", { projects: projectNames(run), time: dueText(wait.until) }));
+}
+
+const limitTimers = createLimitTimers((id) => void resumeRun(id));
+
+/** Heure de reprise atteinte : relance la conversation de l'exécution, et elle seule. */
+async function resumeRun(id: string) {
+  const run = findRun(id);
+  if (run?.status.kind !== "waitingLimit" || !run.sessionId) return;
+  const res = await resumeLimited(run.sessionId, RESUME_RUN_MESSAGE, () => !!host && findRun(id)?.status.kind === "waitingLimit");
+  switch (res.kind) {
+    case "sent":
+      return void dispatchRun(id, { type: "working" });
+    case "closed":
+      return void fail(id, { code: "closed" });
+    case "retry":
+      return void dispatchRun(id, { type: "rateLimited", until: res.until, known: res.known });
+    case "menuUnknown":
+      if (dispatchRun(id, { type: "needsUser" }).applied) notify(run, t("scheduledTasks.notify.limitMenu", { projects: projectNames(run) }));
+  }
+}
+
 function onActivity(sessionId: string, next: Activity | null) {
   const run = getScheduledTasks()?.runs.find((r) => r.sessionId === sessionId && isEngaged(r));
   if (!run) return;
@@ -496,7 +533,7 @@ function onActivity(sessionId: string, next: Activity | null) {
   follower.react(sessionId, next, {
     working: () => void dispatchRun(run.id, { type: "working" }),
     turnEnded: () => void finish(run, sessionId),
-    rateLimited: needsUser,
+    rateLimited: () => void rateLimited(run.id, sessionId),
     turnError: () => {
       if (fail(run.id, { code: "turnError" })) host?.close(sessionId);
     },
@@ -524,7 +561,9 @@ export function startRunner(h: RunHost): () => void {
   };
   const onChange = () => {
     for (const id of started.keys()) if (!engagedRun(id)) started.delete(id);
-    holdAwake(!!getScheduledTasks()?.runs.some((r) => r.status.kind === "running" || r.status.kind === "waitingLimit"));
+    const runs = getScheduledTasks()?.runs ?? [];
+    holdAwake(runs.some((r) => r.status.kind === "running" || r.status.kind === "waitingLimit"));
+    limitTimers.sync(new Map(runs.flatMap((r) => (r.status.kind === "waitingLimit" ? [[r.id, r.status.until] as const] : []))));
     driveSoon();
   };
   const offStore = subscribeScheduledTasks(onChange);
@@ -551,6 +590,7 @@ export function startRunner(h: RunHost): () => void {
     offActivity();
     clearTimeout(timer);
     follower.stop();
+    limitTimers.stop();
     holdAwake(false);
     host = null;
   };
