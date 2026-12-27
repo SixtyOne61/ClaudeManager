@@ -185,8 +185,12 @@ _Éviter_ : fichiers externes, inconnus
 ## Vérifications
 
 **Vérification** :
-Une commande du projet (tests, build, contrôle) que l'app lance elle-même à la fin d'un tour qui a modifié un fichier correspondant à ses motifs. Elle est validée d'avance par l'utilisateur, **suspendue** (plus lancée) si le script qu'elle lance change ou si elle devient introuvable, et son échec n'est envoyé à Claude que sur un clic. La commande lancée avant une review est un réglage distinct.
+Une commande du projet (tests, build, contrôle) que l'app lance elle-même à la fin d'un tour qui a modifié un fichier correspondant à ses motifs. Elle est validée d'avance par l'utilisateur, **suspendue** (plus lancée) si le script qu'elle lance change ou si elle devient introuvable, et son échec n'est envoyé à Claude que sur un clic, ou par la *correction automatique* si elle est activée. La commande lancée avant une review est un réglage distinct.
 _Éviter_ : check, contrôle, CI, test
+
+**Correction automatique** :
+L'envoi à Claude, par l'app elle-même, des erreurs des vérifications en échec à la fin d'un tour (anglais : *Auto-fix*), jusqu'à ce qu'elles réussissent ou que le nombre maximal d'envois soit atteint (2 par défaut, de 1 à 5). Coupée par défaut et réglée par projet : l'activer vaut accord pour ces envois. Le compte repart à zéro à chaque message de l'utilisateur, et « Interrompre » l'arrête. L'app ne répond jamais à une permission, et les *exécutions* de tâches planifiées sont exclues. Voir ADR 0017.
+_Éviter_ : auto-correction, réparation, boucle de tests, relance, retry
 
 **Écart** :
 Une différence entre les vérifications validées d'un projet et ce qu'il contient : commande nouvelle, script modifié, commande disparue ou impossible à lancer. L'app le propose dans un bandeau 💡 sans jamais l'appliquer seule ; refusé, il ne revient que s'il change.

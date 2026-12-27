@@ -6,7 +6,7 @@ L'app exécute donc des commandes à chaque tour sans qu'on le lui demande, alor
 
 - **Validation préalable.** Seule une commande que l'utilisateur a validée est lancée. Changer la commande ou son dossier retire la validation. Le texte des scripts npm qu'elle lance est retenu avec elle : s'il change, elle est suspendue jusqu'à une nouvelle validation.
 - **Réglage par projet**, coupé par défaut et gardé dans la configuration de l'app : un dépôt cloné n'apporte pas de commande à lancer.
-- **Aucun jeton sans clic.** Un échec s'affiche dans la conversation ; il n'est envoyé à Claude que par le bouton prévu.
+- **Aucun jeton sans clic.** Un échec s'affiche dans la conversation ; il n'est envoyé à Claude que par le bouton prévu. Exception : la correction automatique, si l'utilisateur l'active pour le projet ([ADR 0017](0017-correction-automatique-bornee.md)).
 
 Le déclenchement part des fichiers modifiés pendant le tour : outils d'édition lus dans le `.jsonl`, complétés en git par une photo de l'arbre de travail prise par le hook au début du tour. Claude est prévenu par le contexte du hook `SessionStart`, à la création de la conversation seulement.
 
@@ -16,7 +16,7 @@ Ensuite, la liste est comparée au projet à chaque fin de tour, avant tout lanc
 
 ## Options écartées
 
-- **Un hook `Stop` qui lance les tests et renvoie l'erreur à Claude** : la correction part toute seule, et une boucle peut coûter cher sans que l'utilisateur l'ait voulue.
+- **Un hook `Stop` qui lance les tests et renvoie l'erreur à Claude** : la correction part toute seule, et une boucle peut coûter cher sans que l'utilisateur l'ait voulue. L'[ADR 0017](0017-correction-automatique-bornee.md) permet une boucle choisie et bornée, pilotée par l'app et non par un hook.
 - **Demander à Claude de ne pas lancer les tests, sans les lancer** : les erreurs seraient découvertes plus tard.
 - **Un bouton « Vérifier »** : il serait oublié, et Claude continuerait de vérifier lui-même.
 - **Vérifier dans une copie du dossier** : dépendances à réinstaller, et build à refaire en entier.
