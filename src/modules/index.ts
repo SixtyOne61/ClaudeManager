@@ -12,8 +12,9 @@ import { ChantierSettingsPanel } from "./chantier/ChantierSettings";
 import { reviewEnabled, setReviewEnabled } from "./review/settings";
 import { setSkillsEnabled, skillsEnabled } from "./skills/settings";
 import { chantierEnabled, setChantierEnabled } from "./chantier/settings";
+import { scheduledTasksEnabled, setScheduledTasksEnabled } from "./scheduledTasks/settings";
 
-export type ModuleId = "review" | "skills" | "chantier";
+export type ModuleId = "review" | "skills" | "chantier" | "scheduledTasks";
 
 interface ModuleInfo {
   id: ModuleId;
@@ -21,8 +22,8 @@ interface ModuleInfo {
   descriptionKey: MessageKey;
   enabled: (cfg: Config | null) => boolean;
   setEnabled: (cfg: Config, enabled: boolean) => Config;
-  /** Onglet du module dans les réglages. */
-  SettingsPanel: ComponentType<ModuleSettingsProps>;
+  /** Onglet du module dans les réglages (absent : rien d'autre à régler que son activation). */
+  SettingsPanel?: ComponentType<ModuleSettingsProps>;
 }
 
 interface ModuleSettingsProps {
@@ -56,5 +57,12 @@ export const MODULES: ModuleInfo[] = [
     enabled: chantierEnabled,
     setEnabled: setChantierEnabled,
     SettingsPanel: ChantierSettingsPanel,
+  },
+  {
+    id: "scheduledTasks",
+    labelKey: "scheduledTasks.module.label",
+    descriptionKey: "scheduledTasks.module.description",
+    enabled: scheduledTasksEnabled,
+    setEnabled: setScheduledTasksEnabled,
   },
 ];

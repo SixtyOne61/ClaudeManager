@@ -23,6 +23,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Archive,
   BookOpen,
+  CalendarClock,
   ChartColumn,
   ChevronDown,
   ChevronRight,
@@ -67,6 +68,7 @@ import { hasSuggestion, useSuggestions } from "../suggestions";
 import { ConversationSuggestionIcon, SuggestionIcon } from "./Suggestions";
 import { HubLinkIcon, HubsPanel, type HubActions } from "./Hubs";
 import { AnalysingBadge } from "../modules/skills/SkillProposals";
+import { scheduledTasksEnabled } from "../modules/scheduledTasks/settings";
 import { usePopover } from "../usePopover";
 import { SectionTree, useSameIds } from "./SectionTree";
 import { loadPref, readPref, savePref } from "../prefs";
@@ -86,6 +88,8 @@ export type Selection =
   | { kind: "usage" }
   /** Skills trouvés sur disque (cœur de l'app, sans rapport avec le module Skills). */
   | { kind: "skills" }
+  /** Module Tâches planifiées. */
+  | { kind: "scheduledTasks" }
   | null;
 
 interface Props {
@@ -526,6 +530,15 @@ function SidebarImpl(props: Props) {
         >
           <BookOpen size={14} /> {t("sidebar.footer.skills")}
         </button>
+        {scheduledTasksEnabled(config) && (
+          <button
+            className={"nav-item small" + (props.selection?.kind === "scheduledTasks" && !props.searchActive ? " selected" : "")}
+            onClick={() => props.onSelect({ kind: "scheduledTasks" })}
+            title={t("scheduledTasks.view.hint")}
+          >
+            <CalendarClock size={14} /> {t("scheduledTasks.view.title")}
+          </button>
+        )}
         <UpdateButton />
       </div>
       )}

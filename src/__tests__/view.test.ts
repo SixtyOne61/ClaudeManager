@@ -59,10 +59,16 @@ describe("viewReducer", () => {
 });
 
 describe("shownSelection", () => {
+  it("les tâches planifiées sans leur module ne sont plus affichées", () => {
+    const tasks = { kind: "scheduledTasks" } as const;
+    expect(shownSelection(tasks, true, new Set(), false)).toBeNull();
+    expect(shownSelection(tasks, true, new Set(), true)).toBe(tasks);
+  });
+
   it("Chantier sans le module : son projet ; hub disparu : rien", () => {
-    expect(shownSelection({ kind: "chantier", key: "p" }, false, new Set())).toEqual({ kind: "project", key: "p" });
-    expect(shownSelection({ kind: "hub", id: "h" }, true, new Set())).toBeNull();
+    expect(shownSelection({ kind: "chantier", key: "p" }, false, new Set(), true)).toEqual({ kind: "project", key: "p" });
+    expect(shownSelection({ kind: "hub", id: "h" }, true, new Set(), true)).toBeNull();
     const hub = { kind: "hub", id: "h" } as const;
-    expect(shownSelection(hub, true, new Set(["h"]))).toBe(hub);
+    expect(shownSelection(hub, true, new Set(["h"]), true)).toBe(hub);
   });
 });

@@ -11,7 +11,7 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent, type Modifier } from "@dnd-kit/core";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { BookOpen, ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X } from "lucide-react";
+import { BookOpen, CalendarClock, ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { ChangesMenuItem } from "./ChangesMenuItem";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView, type TerminalActions } from "./TerminalView";
@@ -23,7 +23,7 @@ import type { CheckDrift, ProjectCheck } from "../api";
 import type { SuggestionActionHandler } from "./Suggestions";
 import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
-import { t as tr } from "../i18n";
+import { t as tr, type MessageKey } from "../i18n";
 import { groupTabs, type TabGroup } from "../tabGroups";
 
 /** Une conversation ouverte dans le terminal intégré. */
@@ -80,10 +80,21 @@ function SortableTab({ id, children }: { id: string; children: React.ReactNode }
   );
 }
 
+type HomeView = "project" | "hub" | "chantier" | "skills" | "scheduledTasks";
+
+/** Premier onglet, selon la vue vers laquelle il ramène. */
+const HOME: Record<HomeView, { Icon: LucideIcon; label: MessageKey; title: MessageKey }> = {
+  project: { Icon: FolderKanban, label: "conversation.tabs.projects", title: "conversation.tabs.backToProject" },
+  hub: { Icon: Network, label: "conversation.tabs.hub", title: "conversation.tabs.backToHub" },
+  chantier: { Icon: ClipboardList, label: "chantier.entry.open", title: "chantier.view.backTo" },
+  skills: { Icon: BookOpen, label: "sidebar.footer.skills", title: "conversation.tabs.backToSkills" },
+  scheduledTasks: { Icon: CalendarClock, label: "scheduledTasks.view.title", title: "scheduledTasks.view.backTo" },
+};
+
 interface BarProps {
   terminals: TabInfo[];
   /** Vue principale vers laquelle ramène le premier onglet. */
-  home?: "project" | "hub" | "chantier" | "skills";
+  home?: HomeView;
   /** Conversation affichée, ou null quand c'est la vue principale (projet, hub…) qui est affichée. */
   active: string | null;
   onSelect: (tab: string | null) => void;
@@ -176,16 +187,16 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       </button>
     </div>
   );
+  const homeTab = HOME[home];
   const grouped = terminals.every((t) => t.group) ? groupTabs(terminals) : null;
   return (
     <div className="terminal-tabs" role="tablist">
       <button
         className={"terminal-tab home" + (active === null ? " active" : "")}
         onClick={() => onSelect(null)}
-        title={home === "hub" ? tr("conversation.tabs.backToHub") : home === "chantier" ? tr("chantier.view.backTo") : home === "skills" ? tr("conversation.tabs.backToSkills") : tr("conversation.tabs.backToProject")}
+        title={tr(homeTab.title)}
       >
-        {home === "hub" ? <Network size={14} /> : home === "chantier" ? <ClipboardList size={14} /> : home === "skills" ? <BookOpen size={14} /> : <FolderKanban size={14} />}{" "}
-        {home === "hub" ? tr("conversation.tabs.hub") : home === "chantier" ? tr("chantier.entry.open") : home === "skills" ? tr("sidebar.footer.skills") : tr("conversation.tabs.projects")}
+        <homeTab.Icon size={14} /> {tr(homeTab.label)}
       </button>
       <DndContext
         sensors={sensors}

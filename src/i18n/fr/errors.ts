@@ -37,6 +37,8 @@ export default {
   "error.chantier.conventionMalformed": "{path} contient une balise de début de la convention sans sa balise de fin : corrigez le fichier à la main.",
   "error.chantier.openFailed": "Impossible d'ouvrir le fichier : {detail}",
   "error.chantier.queueSaveFailed": "Impossible d'enregistrer la file de tickets : {detail}",
+  "error.scheduledTasks.loadFailed": "Impossible de lire les tâches planifiées : {detail}",
+  "error.scheduledTasks.saveFailed": "Impossible d'enregistrer les tâches planifiées : {detail}",
   "error.config.saveFailed": "Enregistrement de la configuration impossible : {detail}",
   "error.hubs.notFound": "Ce hub n'existe plus.",
   "error.hubs.emptyName": "Le nom du hub est vide.",

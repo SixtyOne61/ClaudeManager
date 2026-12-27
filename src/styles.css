@@ -1381,6 +1381,45 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 /* ---------- Menu contextuel (clic droit sur une conversation ou un onglet) ---------- */
 .popover.context-menu { position: fixed; top: 0; left: 0; z-index: 1000; width: auto; min-width: 200px; }
 
+/* ---- Tâches planifiées (voir src/modules/scheduledTasks/) ---- */
+.task-new { display: inline-flex; align-items: center; gap: 5px; }
+.task-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.task-row:hover { background: var(--bg-elev); }
+.task-row.off .session-main, .task-row.off .task-facts { opacity: .6; }
+.task-row > .icon-btn { flex: none; }
+.task-switch { flex: none; display: inline-flex; cursor: pointer; }
+.task-switch input {
+  appearance: none; position: relative; width: 30px; height: 17px; margin: 0; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--bg-hover); cursor: pointer; transition: background .15s;
+}
+.task-switch input::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%;
+  background: var(--text-muted); transition: transform .15s;
+}
+.task-switch input:checked { background: var(--accent); border-color: var(--accent); }
+.task-switch input:checked::after { transform: translateX(13px); background: #fff; }
+.task-switch input:disabled { opacity: .45; cursor: not-allowed; }
+.task-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-facts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; color: var(--text-muted); }
+.task-due { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+.modal.task-modal { width: 620px; max-height: calc(100vh - 48px); overflow-y: auto; }
+.task-fieldset { border: none; padding: 0; margin: 0 0 14px; min-width: 0; }
+.task-fieldset legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; color: var(--text-muted); }
+.task-modal .checkbox { align-items: flex-start; }
+.task-modal .checkbox input { margin: 3px 0 0; }
+.task-modal .checkbox small { display: block; margin: 0; color: var(--text-muted); font-size: 11.5px; }
+.task-modal .checkbox.blocked { cursor: not-allowed; }
+.task-modal .checkbox.blocked > span { opacity: .55; }
+.task-projects { display: flex; flex-direction: column; gap: 6px; max-height: 170px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.task-frequency { display: flex; flex-wrap: wrap; gap: 8px; }
+.task-frequency input[type="number"] { width: 70px; }
+.task-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-days .toggle { background: none; color: var(--text-muted); }
+.task-days .toggle.on { color: var(--accent); }
+.task-warning, .field small.task-warning { color: var(--warn); }
+.task-warning svg { vertical-align: -2px; }
+.task-problems { margin: 14px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--danger); }
+
 /* ---- Vue Chantier (voir src/modules/chantier/ChantierView.tsx) ---- */
 .chantier-view-icon { vertical-align: -3px; }
 .chantier-back { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }

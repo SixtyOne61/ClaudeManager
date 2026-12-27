@@ -533,6 +533,13 @@ interface Modules {
   review: ReviewSettings;
   skills: SkillSettings;
   chantier: ChantierSettings;
+  scheduledTasks: ScheduledTasksSettings;
+}
+
+/** Réglages du module Tâches planifiées (voir src-tauri/src/scheduled_tasks.rs et src/modules/scheduledTasks/). */
+interface ScheduledTasksSettings {
+  /** Module activé (désactivé par défaut). */
+  enabled: boolean;
 }
 
 /** Réglages du module Chantier (voir src-tauri/src/chantier.rs et src/modules/chantier/). */
@@ -1111,6 +1118,9 @@ export const api = {
   /** Files de tickets enregistrées (`queues.json`, voir src/modules/chantier/queueStore.ts) ; null : aucune. */
   chantierQueuesLoad: () => invoke<unknown>("chantier_queues_load"),
   chantierQueuesSave: (queues: unknown) => invoke<void>("chantier_queues_save", { queues }),
+  /** Tâches planifiées et exécutions (`scheduled-tasks.json`, voir src/modules/scheduledTasks/store.ts) ; null : aucune. */
+  scheduledTasksLoad: () => invoke<unknown>("scheduled_tasks_load"),
+  scheduledTasksSave: (data: unknown) => invoke<void>("scheduled_tasks_save", { data }),
   /** Tient l'ordinateur éveillé tant qu'une file de tickets tourne, ou le relâche. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   /** Notification système ; `true` : un clic dessus émettra `system-notification-clicked` (Windows). */

@@ -43,6 +43,7 @@ mod pty;
 mod review;
 mod run;
 mod scanner;
+mod scheduled_tasks;
 mod search;
 mod sessions;
 mod shell_env;
@@ -978,6 +979,17 @@ fn chantier_queues_save(state: State<AppState>, queues: serde_json::Value) -> Re
     chantier_queue::save(&state.paths.app_dir, &queues)
 }
 
+/// Tâches planifiées et exécutions enregistrées (voir scheduled_tasks.rs) ; null : aucune.
+#[tauri::command(async)]
+fn scheduled_tasks_load(state: State<AppState>) -> Result<serde_json::Value, String> {
+    scheduled_tasks::load(&state.paths.app_dir)
+}
+
+#[tauri::command(async)]
+fn scheduled_tasks_save(state: State<AppState>, data: serde_json::Value) -> Result<(), String> {
+    scheduled_tasks::save(&state.paths.app_dir, &data)
+}
+
 /// Tient l'ordinateur éveillé tant qu'une file de tickets tourne (`on`), ou le relâche.
 #[tauri::command]
 fn keep_awake(awake: State<chantier_queue::KeepAwake>, on: bool) {
@@ -1523,6 +1535,8 @@ pub fn run() {
             vcs::commands::vcs_commit,
             chantier_queues_load,
             chantier_queues_save,
+            scheduled_tasks_load,
+            scheduled_tasks_save,
             keep_awake,
             system_notify::notify_system,
             vcs::commands::vcs_files,

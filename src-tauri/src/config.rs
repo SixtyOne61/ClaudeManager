@@ -312,6 +312,8 @@ pub struct Modules {
     pub skills: SkillSettings,
     /// Module Chantier : avancement des tickets de `.scratch` (voir chantier.rs).
     pub chantier: crate::chantier::ChantierSettings,
+    /// Module Tâches planifiées (voir scheduled_tasks.rs).
+    pub scheduled_tasks: crate::scheduled_tasks::ScheduledTasksSettings,
 }
 
 /// Lien d'un hand off, rangé sous l'identifiant de la parente (voir handoff.rs).
@@ -574,8 +576,8 @@ pub fn load(path: &Path) -> Config {
     }
 }
 
-/// Copie `config.json` en `config.json.bad-<secondes>` à côté de l'original.
-fn backup_unreadable(path: &Path) {
+/// Copie un fichier `x.json` en `x.json.bad-<secondes>` à côté de l'original.
+pub(crate) fn backup_unreadable(path: &Path) {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

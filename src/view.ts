@@ -1,7 +1,7 @@
-// Ce que montre la zone principale : vue sélectionnée (projet, hub, Chantier, archives, usage, skills),
-// recherche globale, résultat repéré et onglet de conversation affiché. Un seul état, modifié
-// par `viewReducer` : chaque point d'entrée (barre latérale, onglets, palette, raccourcis,
-// notifications, recherche) passe par les mêmes règles.
+// Ce que montre la zone principale : vue sélectionnée (projet, hub, Chantier, archives, usage,
+// skills, tâches planifiées), recherche globale, résultat repéré et onglet de conversation
+// affiché. Un seul état, modifié par `viewReducer` : chaque point d'entrée (barre latérale,
+// onglets, palette, raccourcis, notifications, recherche) passe par les mêmes règles.
 //
 // - Un onglet affiché ferme la recherche ; ouvrir la recherche quitte l'onglet.
 // - La sélection suit la conversation affichée (`TabOwner`) : son projet, sauf si la vue
@@ -81,10 +81,11 @@ export function viewReducer(v: View, a: ViewAction): View {
 
 /**
  * Sélection affichée : une vue Chantier sans le module laisse place à son projet, un hub
- * supprimé ou archivé n'est plus affiché.
+ * supprimé ou archivé n'est plus affiché, ni les tâches planifiées sans leur module.
  */
-export function shownSelection(sel: Selection, boardEnabled: boolean, hubIds: ReadonlySet<string>): Selection {
+export function shownSelection(sel: Selection, boardEnabled: boolean, hubIds: ReadonlySet<string>, tasksEnabled: boolean): Selection {
   if (sel?.kind === "chantier" && !boardEnabled) return { kind: "project", key: sel.key };
   if (sel?.kind === "hub" && !hubIds.has(sel.id)) return null;
+  if (sel?.kind === "scheduledTasks" && !tasksEnabled) return null;
   return sel;
 }

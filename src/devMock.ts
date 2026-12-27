@@ -135,6 +135,7 @@ let config: Config = {
     review: { enabled: false, basePitch: null, maxIterations: 3, model: null, effort: null, projects: {} },
     skills: { enabled: true, windowDays: 7, threshold: 3 },
     chantier: { enabled: false },
+    scheduledTasks: { enabled: false },
   },
   // Hub fictif : deux conversations de « SiteVitrine » et une de « JeuDeCartes ».
   hubs: [
@@ -1671,6 +1672,9 @@ export function installDevMock() {
     // File de tickets du Chantier : rien d'enregistré entre deux rechargements.
     if (cmd === "chantier_queues_load") return null;
     if (cmd === "chantier_queues_save" || cmd === "keep_awake") return null;
+    // Tâches planifiées : gardées d'un rechargement à l'autre, le temps de l'onglet.
+    if (cmd === "scheduled_tasks_load") return JSON.parse(sessionStorage.getItem("mock.scheduledTasks") ?? "null");
+    if (cmd === "scheduled_tasks_save") return void sessionStorage.setItem("mock.scheduledTasks", JSON.stringify(a.data));
     // Notifications système : écrites dans la console.
     if (cmd === "notify_system") {
       console.info("[mock] notification système :", a.title, "—", a.body);

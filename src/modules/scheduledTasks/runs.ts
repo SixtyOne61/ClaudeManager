@@ -28,7 +28,7 @@ type FailReason =
 /** La branche de l'exécution précédente n'est pas encore traitée. */
 type SkipReason = { code: "branchPending"; branch: string };
 
-type RunStatus =
+export type RunStatus =
   | { kind: "waiting" }
   | { kind: "running" }
   /** *Attend ta réponse* : permission, question, ou écran non reconnu. */

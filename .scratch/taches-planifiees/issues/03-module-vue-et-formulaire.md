@@ -1,6 +1,6 @@
 # Module, enregistrement, vue et formulaire
 
-Status: ready-for-agent
+Status: done
 Blocked by: 02
 
 Spec : [../spec.md](../spec.md), « Vue Tâches planifiées »

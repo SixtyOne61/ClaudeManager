@@ -20,6 +20,7 @@ import diff from "./en/diff";
 import changes from "./en/changes";
 import review from "./en/review";
 import chantier from "./en/chantier";
+import scheduledTasks from "./en/scheduledTasks";
 import pendingPrompts from "./en/pendingPrompts";
 import account from "./en/account";
 import errors from "./en/errors";
@@ -42,6 +43,7 @@ export const EN: Record<MessageKey, string> = {
   ...changes,
   ...review,
   ...chantier,
+  ...scheduledTasks,
   ...pendingPrompts,
   ...account,
   ...errors,

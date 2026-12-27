@@ -4,7 +4,9 @@
 //
 // - actionAllowed(action, vcs)     l'action est-elle possible sur un projet ?
 // - globalAllowed(action)          le compte rendu global est-il possible avec cette action ?
+// - validFrequency(f)            heure et jours possibles
 // - taskProblems(task, vcsOf)      ce qui empêche d'enregistrer ou de lancer la tâche
+// - withoutProject(tasks, key)     tâches après la suppression d'un projet de l'app
 //
 // Échéances : schedule.ts. Exécutions et comptes rendus : runs.ts.
 
@@ -27,7 +29,7 @@ export type Frequency =
   | ({ kind: "monthly"; day: number } & TimeOfDay);
 
 /** Valeurs de `claude --permission-mode`. */
-type PermissionMode = "auto" | "manual" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions";
+export type PermissionMode = "auto" | "manual" | "acceptEdits" | "plan" | "dontAsk" | "bypassPermissions";
 
 export interface ScheduledTask {
   id: string;
@@ -49,7 +51,7 @@ export interface ScheduledTask {
   handledUntil: number;
 }
 
-type TaskProblem =
+export type TaskProblem =
   | { code: "noName" }
   | { code: "noPrompt" }
   | { code: "noProject" }
@@ -65,7 +67,7 @@ export const globalAllowed = (action: TaskAction) => action === "report";
 
 const isInt = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
 
-function validFrequency(f: Frequency): boolean {
+export function validFrequency(f: Frequency): boolean {
   if (!isInt(f.hour, 0, 23) || !isInt(f.minute, 0, 59)) return false;
   switch (f.kind) {
     case "daily":
@@ -88,4 +90,14 @@ export function taskProblems(task: ScheduledTask, vcsOf: (project: string) => Vc
   const refused = task.projects.filter((p) => !actionAllowed(task.action, vcsOf(p)));
   if (refused.length > 0) problems.push({ code: "needsGit", projects: refused });
   return problems;
+}
+
+/** Une tâche qui n'a plus de projet devient inactive. Même tableau si aucune n'a ce projet. */
+export function withoutProject(tasks: ScheduledTask[], project: string): ScheduledTask[] {
+  if (!tasks.some((x) => x.projects.includes(project))) return tasks;
+  return tasks.map((x) => {
+    if (!x.projects.includes(project)) return x;
+    const projects = x.projects.filter((p) => p !== project);
+    return { ...x, projects, enabled: x.enabled && projects.length > 0 };
+  });
 }

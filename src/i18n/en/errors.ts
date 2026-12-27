@@ -37,6 +37,8 @@ export default {
   "error.chantier.conventionMalformed": "{path} has the convention's start marker without its end marker: fix the file by hand.",
   "error.chantier.openFailed": "Couldn't open the file: {detail}",
   "error.chantier.queueSaveFailed": "Couldn't save the ticket queue: {detail}",
+  "error.scheduledTasks.loadFailed": "Couldn't read the scheduled tasks: {detail}",
+  "error.scheduledTasks.saveFailed": "Couldn't save the scheduled tasks: {detail}",
   "error.config.saveFailed": "Couldn't save the configuration: {detail}",
   "error.hubs.notFound": "This hub no longer exists.",
   "error.hubs.emptyName": "The hub name is empty.",

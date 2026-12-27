@@ -89,6 +89,10 @@ import { lotSection } from "./modules/chantier/launch";
 import { linkConversation, ticketConversations, unlinkConversation } from "./modules/chantier/links";
 import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner";
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
+import { scheduledTasksEnabled } from "./modules/scheduledTasks/settings";
+import { ScheduledTasksView } from "./modules/scheduledTasks/ScheduledTasksView";
+import { updateScheduledTasks } from "./modules/scheduledTasks/store";
+import { withoutProject } from "./modules/scheduledTasks/task";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
 import { confirmWarning } from "./confirm";
@@ -418,7 +422,7 @@ export default function App() {
   const hubIds = useMemo(() => new Set(config ? activeHubs(config).map((h) => h.id) : []), [config]);
   // Dernier projet courant : celui que montre l'écran Skills à son ouverture.
   const lastProjectKey = useRef<string | null>(null);
-  const selection = shownSelection(view.selection, boardEnabled, hubIds);
+  const selection = shownSelection(view.selection, boardEnabled, hubIds, scheduledTasksEnabled(config));
   useEffect(() => {
     if (selection || !scan || !config) return;
     const first = [...scan.projects]
@@ -562,6 +566,8 @@ export default function App() {
         categories: c.categories.map((cat) => ({ ...cat, projectKeys: cat.projectKeys.filter((k) => k !== p.key) })),
       };
     }).then(refresh);
+    // Module désactivé ou non : ses données restent, le projet n'y est plus.
+    updateScheduledTasks((tasks) => withoutProject(tasks, p.key)).catch(showError);
     dispatch({ type: "deselectProject", key: p.key });
   };
 
@@ -1536,6 +1542,7 @@ export default function App() {
       action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
       action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
       action("skillFiles", t("sidebar.footer.skills"), () => selectView({ kind: "skills" })),
+      ...(scheduledTasksEnabled(config) ? [action("scheduledTasks", t("scheduledTasks.view.title"), () => selectView({ kind: "scheduledTasks" }))] : []),
       ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
       ...visible
         .filter((p) => boardProjects.has(p.key))
@@ -1638,7 +1645,7 @@ export default function App() {
       />
 
       <div className="main-column">
-      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" ? "skills" : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onChanges={(tab) => openChanges(tab.sessionId, tab.cwd, tab.title)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
+      <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" || selection?.kind === "scheduledTasks" ? selection.kind : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onChanges={(tab) => openChanges(tab.sessionId, tab.cwd, tab.title)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}
         active={activeTerminal}
@@ -1698,6 +1705,8 @@ export default function App() {
         <UsageView config={config} projects={projects} onOpenConversation={openConversationById} onError={showError} />
       ) : selection?.kind === "skills" ? (
         <SkillsView config={config} projects={projects} initialProject={lastProjectKey.current} onError={showError} />
+      ) : selection?.kind === "scheduledTasks" ? (
+        <ScheduledTasksView config={config} projects={projects} onError={showError} />
       ) : selectedProject ? (
         <ProjectView
           project={selectedProject}

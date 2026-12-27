@@ -52,9 +52,9 @@ function loadTab(): SettingsTab {
   return BASE_TABS.some((tb) => tb.id === v) || MODULES.some((m) => m.id === v) ? (v as SettingsTab) : "display";
 }
 
-/** Onglets affichés : ceux des modules désactivés sont masqués. */
+/** Onglets affichés : ceux des modules désactivés, ou sans réglages, sont masqués. */
 function visibleTabs(config: Config): { id: SettingsTab; labelKey: MessageKey }[] {
-  return [...BASE_TABS, ...MODULES.filter((m) => m.enabled(config))];
+  return [...BASE_TABS, ...MODULES.filter((m) => m.SettingsPanel && m.enabled(config))];
 }
 
 export function SettingsDialog(props: {
@@ -334,7 +334,7 @@ export function SettingsDialog(props: {
             ))}
           </nav>
           <div className="settings-panel" role="tabpanel">
-            {module ? (
+            {module?.SettingsPanel ? (
               <module.SettingsPanel config={config} projects={props.projects} onChange={onChange} reviewers={props.reviewers} />
             ) : (
               panels[shown as Exclude<SettingsTab, ModuleId>]

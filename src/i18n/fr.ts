@@ -19,6 +19,7 @@ import diff from "./fr/diff";
 import changes from "./fr/changes";
 import review from "./fr/review";
 import chantier from "./fr/chantier";
+import scheduledTasks from "./fr/scheduledTasks";
 import pendingPrompts from "./fr/pendingPrompts";
 import account from "./fr/account";
 import errors from "./fr/errors";
@@ -41,6 +42,7 @@ export const FR = {
   ...changes,
   ...review,
   ...chantier,
+  ...scheduledTasks,
   ...pendingPrompts,
   ...account,
   ...errors,
