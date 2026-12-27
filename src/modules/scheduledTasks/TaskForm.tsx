@@ -1,16 +1,19 @@
 // Création ou modification d'une tâche planifiée (spec, « Définir une tâche »). Un choix
 // impossible est grisé avec sa raison : une action selon les projets cochés, un projet selon
-// l'action choisie, le compte rendu global hors de l'action *Rapport*.
+// l'action choisie, le compte rendu global hors de l'action *Rapport*. À la création, un modèle
+// (templates.ts) préremplit tout sauf les projets.
 
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import type { Config, ProjectInfo, VcsKind } from "../../api";
 import { Modal } from "../../components/Dialogs";
+import { confirmWarning } from "../../confirm";
 import { projectLabel } from "../../format";
 import { t } from "../../i18n";
 import { newId, projectShown } from "../../util";
 import { ACTIONS, PERMISSION_MODES, WEEK, dayName, problemText } from "./labels";
 import { actionAllowed, globalAllowed, taskProblems, type Frequency, type PermissionMode, type ScheduledTask, type TaskAction } from "./task";
+import { TEMPLATES, type TaskTemplate } from "./templates";
 import { projectVcs } from "./vcs";
 
 interface Props {
@@ -55,6 +58,27 @@ export function TaskForm({ config, projects, task, onSubmit, onClose }: Props) {
   const [mode, setMode] = useState<PermissionMode>(task?.permissionMode ?? "auto");
   const [enabled, setEnabled] = useState(task?.enabled ?? true);
   const [submitted, setSubmitted] = useState(false);
+  /** Dernier modèle choisi : un autre remplace sans demander la consigne et le nom qui en viennent encore. */
+  const [applied, setApplied] = useState<TaskTemplate | null>(null);
+
+  const applyTemplate = async (template: TaskTemplate) => {
+    const templateName = t(template.name);
+    if (prompt.trim() && !(applied && prompt === t(applied.prompt))) {
+      const ok = await confirmWarning(t("scheduledTasks.form.templateReplace", { name: templateName }), t("scheduledTasks.form.templateReplaceTitle"), t("scheduledTasks.form.templateReplaceOk"));
+      if (!ok) return;
+    }
+    const { frequency: f } = template;
+    // Un nom saisi à la main est gardé.
+    if (!name.trim() || (applied && name === t(applied.name))) setName(templateName);
+    setPrompt(t(template.prompt));
+    setApplied(template);
+    setAction(template.action);
+    setScope(template.reportScope);
+    setKind(f.kind);
+    if (f.kind === "weekly") setDays(f.days);
+    if (f.kind === "monthly") setMonthDay(String(f.day));
+    setTime(`${pad(f.hour)}:${pad(f.minute)}`);
+  };
 
   const label = (key: string) => projectLabel(key, projects.get(key)?.path, config);
   // Projets de la barre latérale, plus ceux déjà dans la tâche (archivés, introuvables…) pour pouvoir les décocher.
@@ -108,13 +132,25 @@ export function TaskForm({ config, projects, task, onSubmit, onClose }: Props) {
           if (problems.length === 0) onSubmit({ ...draft, id: draft.id || newId() });
         }}
       >
+        {!task && (
+          <fieldset className="field task-fieldset">
+            <legend>{t("scheduledTasks.form.templates")}</legend>
+            <div className="task-templates">
+              {TEMPLATES.map((template) => (
+                <button key={template.id} type="button" className="btn small" onClick={() => void applyTemplate(template)}>
+                  {t(template.name)}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <label className="field">
           <span>{t("common.name")}</span>
           <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </label>
         <label className="field">
           <span>{t("scheduledTasks.form.prompt")}</span>
-          <textarea rows={5} value={prompt} placeholder={t("scheduledTasks.form.promptPlaceholder")} onChange={(e) => setPrompt(e.target.value)} />
+          <textarea rows={8} value={prompt} placeholder={t("scheduledTasks.form.promptPlaceholder")} onChange={(e) => setPrompt(e.target.value)} />
         </label>
 
         <fieldset className="field task-fieldset">

@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { VcsKind } from "../api";
+import { EN } from "../i18n/en";
+import { FR } from "../i18n/fr";
 import { cleanPrompt } from "../modules/scheduledTasks/prompt";
 import { afterRestart, conversationOf, filterRuns, isTaskActive, markRead, newRuns, nextRun, pruneRuns, reduceRuns, removeRun, shownRun, unreadCount, type Run } from "../modules/scheduledTasks/runs";
 import { lastDue, nextDue, saveTask, takeDue } from "../modules/scheduledTasks/schedule";
 import { actionAllowed, globalAllowed, taskProblems, type Frequency, type ScheduledTask } from "../modules/scheduledTasks/task";
+import { TEMPLATES } from "../modules/scheduledTasks/templates";
 
 // Heure locale fixée : les changements d'heure testés sont ceux de Paris (29 mars et 25 octobre 2026).
 beforeAll(() => void vi.stubEnv("TZ", "Europe/Paris"));
@@ -400,5 +403,26 @@ describe("comptes rendus", () => {
     expect(next).toContain("dernier");
     expect(next).not.toContain("cr0");
     expect(next).not.toContain("ko0");
+  });
+});
+
+describe("modèles de tâches", () => {
+  it("action et compte rendu de chaque modèle", () => {
+    expect(TEMPLATES.map((m) => [m.id, m.action, m.reportScope])).toEqual([
+      ["unusedCode", "editCode", "perProject"],
+      ["unusedFiles", "editCode", "perProject"],
+      ["cleanData", "cleanInPlace", "perProject"],
+      ["weekSummary", "report", "global"],
+    ]);
+  });
+
+  it.each([
+    ["fr", FR],
+    ["en", EN],
+  ])("il ne reste qu'à cocher un projet (%s)", (_, texts) => {
+    for (const { action, reportScope, frequency, name, prompt } of TEMPLATES) {
+      const filled = task({ action, reportScope, frequency, name: texts[name], prompt: texts[prompt], projects: [] });
+      expect(taskProblems(filled, () => "git")).toEqual([{ code: "noProject" }]);
+    }
   });
 });
