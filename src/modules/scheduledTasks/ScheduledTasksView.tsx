@@ -1,15 +1,16 @@
 // Vue « Tâches planifiées » (barre latérale, palette) : liste des tâches, avec leur création,
-// leur modification, leur activation et leur suppression.
+// leur modification, leur activation, leur suppression, « Lancer maintenant » et « Arrêter ».
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import type { Config, ProjectInfo } from "../../api";
 import { confirmWarning } from "../../confirm";
 import { projectLabel, relativeDate } from "../../format";
 import { t } from "../../i18n";
 import { toast } from "../../toasts";
-import { STATUS_LABEL, dueText, frequencyText, problemText } from "./labels";
-import type { Run } from "./runs";
+import { STATUS_LABEL, dueText, failText, frequencyText, problemText } from "./labels";
+import { canRunNow, runNow, stopRun } from "./runner";
+import { isTaskActive, type Run } from "./runs";
 import { nextDue } from "./schedule";
 import { loadScheduledTasks, setTaskEnabled, storeTask, updateScheduledTasks, useScheduledTasks } from "./store";
 import { taskProblems, type ScheduledTask } from "./task";
@@ -61,6 +62,11 @@ export function ScheduledTasksView({ config, projects, onError }: Props) {
     if (ok) await updateScheduledTasks((tasks) => tasks.filter((x) => x.id !== task.id));
   };
 
+  const stop = async (run: Run) => {
+    const ok = await confirmWarning(t("scheduledTasks.stop.confirm", { name: run.taskName }), t("scheduledTasks.stop.title"), t("scheduledTasks.row.stop"));
+    if (ok) stopRun(run.id);
+  };
+
   return (
     <main className="main">
       <header className="project-header">
@@ -95,6 +101,8 @@ export function ScheduledTasksView({ config, projects, onError }: Props) {
               now={now}
               projectNames={task.projects.map(label).join(", ")}
               onToggle={() => void toggle(task).catch(onError)}
+              onRun={() => void runNow(task).catch(onError)}
+              onStop={(run) => void stop(run).catch(onError)}
               onEdit={() => setForm({ task })}
               onDelete={() => void remove(task).catch(onError)}
             />
@@ -124,12 +132,16 @@ function TaskRow(props: {
   now: number;
   projectNames: string;
   onToggle: () => void;
+  onRun: () => void;
+  onStop: (run: Run) => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   const { task, lastRun, now } = props;
   const due = task.enabled ? nextDue(task.frequency, now) : null;
   const noProject = task.projects.length === 0;
+  const active = !!lastRun && isTaskActive([lastRun], task.id);
+  const failure = lastRun?.status.kind === "failed" ? failText(lastRun.status.reason) : null;
   return (
     <div className={"task-row" + (task.enabled ? "" : " off")}>
       <label
@@ -151,15 +163,31 @@ function TaskRow(props: {
           <CalendarClock size={13} /> {due === null ? t("scheduledTasks.row.inactive") : t("scheduledTasks.row.next", { date: dueText(due) })}
         </span>
         <span>
-          {lastRun
+          {lastRun && active
+            ? t(STATUS_LABEL[lastRun.status.kind])
+            : lastRun
             ? t("scheduledTasks.row.last", { status: t(STATUS_LABEL[lastRun.status.kind]), date: relativeDate(lastRun.endedAt ?? lastRun.startedAt ?? lastRun.createdAt, now) })
             : t("scheduledTasks.row.never")}
         </span>
+        {failure && (
+          <span className="task-failure" title={failure}>
+            {failure}
+          </span>
+        )}
       </div>
+      {lastRun && active ? (
+        <button className="icon-btn" title={t("scheduledTasks.row.stop")} onClick={() => props.onStop(lastRun)}>
+          <Square size={14} />
+        </button>
+      ) : (
+        <button className="icon-btn" title={t(canRunNow(task) ? "scheduledTasks.row.run" : "scheduledTasks.row.runUnavailable")} disabled={!canRunNow(task)} onClick={props.onRun}>
+          <Play size={14} />
+        </button>
+      )}
       <button className="icon-btn" title={t("scheduledTasks.row.edit")} onClick={props.onEdit}>
         <Pencil size={14} />
       </button>
-      <button className="icon-btn danger" title={t("common.delete")} onClick={props.onDelete}>
+      <button className="icon-btn danger" title={t(active ? "scheduledTasks.row.deleteActive" : "common.delete")} disabled={active} onClick={props.onDelete}>
         <Trash2 size={14} />
       </button>
     </div>

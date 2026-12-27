@@ -23,6 +23,7 @@ import { api, errorMessage, type Config, type HandoffSummary } from "./api";
 import { activityDisplay, getActivity, subscribeActivity, useActivities, type Activity } from "./activity";
 import { sendInterrupt, sendMessage } from "./conversation";
 import { t } from "./i18n";
+import { isRunConversation } from "./modules/scheduledTasks/store";
 import { readWithRetry, sleep } from "./async";
 
 /** Consigne par défaut du résumé de passation (modifiable dans les réglages). Envoyée à la
@@ -111,8 +112,10 @@ export function cancelHandoff(sessionId: string) {
 }
 
 /** Raison pour laquelle Hand off est indisponible (null : disponible). */
-export function handoffBlocker(a: Activity | null | undefined, phase: HandoffPhase | null): string | null {
+export function handoffBlocker(sessionId: string, a: Activity | null | undefined, phase: HandoffPhase | null): string | null {
   if (phase) return t("handoff.blocker.running");
+  // Son prochain message serait pris pour le compte rendu, et le terminal fermé.
+  if (isRunConversation(sessionId)) return t("scheduledTasks.run.busy");
   // « À toi » : fin de tour, ou conversation démarrée (mais pas juste lancée : Claude Code
   // n'a peut-être pas encore fini de démarrer).
   if (activityDisplay(a) !== "yours" || (a?.kind === "start" && a.event === "Launch")) return handoffUnavailable();
@@ -122,7 +125,7 @@ export function handoffBlocker(a: Activity | null | undefined, phase: HandoffPha
 /** Comme handoffBlocker, mis à jour à chaque changement d'état (composants React). */
 export function useHandoffBlocker(sessionId: string): string | null {
   const activity = useActivities().get(sessionId);
-  return handoffBlocker(activity, useHandoffState(sessionId));
+  return handoffBlocker(sessionId, activity, useHandoffState(sessionId));
 }
 
 type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };

@@ -6,6 +6,12 @@
 // - updateScheduledTasks(f)     change les tâches et les enregistre, après les avoir lues
 // - storeTask(task)             crée ou remplace une tâche (règles de rattrapage de schedule.ts)
 // - setTaskEnabled(id, on)      active ou désactive une tâche, sans toucher au reste
+// - updateRuns(f)               change les exécutions et les enregistre, après les avoir lues
+// - dispatchRun(id, ev)         transition d'une exécution (runs.ts), tout de suite ; après la lecture
+// - getScheduledTasks()         tâches et exécutions ; null : pas encore lues
+// - subscribeScheduledTasks(f)  appelé à chaque changement
+// - isRunConversation(id)       conversation de l'exécution engagée (jamais en veille, pas de
+//                               notification de fin de tour : c'est l'app qui l'a lancée)
 // - useScheduledTasks()         tâches et exécutions (composants React) ; null : pas encore lues
 //
 // Si la lecture échoue, rien n'est enregistré : le fichier garde son contenu, et le prochain
@@ -13,7 +19,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api } from "../../api";
-import { afterRestart, type Run } from "./runs";
+import { afterRestart, isEngaged, reduceRuns, type Run, type RunEvent } from "./runs";
 import { saveTask } from "./schedule";
 import { validFrequency, type ScheduledTask } from "./task";
 
@@ -59,7 +65,12 @@ function parse(raw: unknown): ScheduledTasks {
 
 export function loadScheduledTasks(): Promise<void> {
   loading ??= api.scheduledTasksLoad().then(
-    (raw) => set(parse(raw)),
+    (raw) => {
+      set(parse(raw));
+      // Exécution interrompue par la fermeture de l'app : son échec est daté de ce lancement, pas du suivant.
+      const saved = (raw as Partial<ScheduledTasks> | null)?.runs;
+      if (Array.isArray(saved) && saved.some((r) => isRun(r) && isEngaged(r))) save().catch(() => {});
+    },
     (e) => {
       loading = null;
       throw e;
@@ -68,17 +79,42 @@ export function loadScheduledTasks(): Promise<void> {
   return loading;
 }
 
+/** Enregistre l'état actuel. Rejetée si l'enregistrement échoue. */
+function save(): Promise<void> {
+  const snapshot = state;
+  const saved = saving.then(() => api.scheduledTasksSave(snapshot));
+  saving = saved.catch(() => {});
+  return saved;
+}
+
 /** Rejetée si la lecture ou l'enregistrement échoue. Rien n'est écrit si `change` ne change rien. */
 export async function updateScheduledTasks(change: (tasks: ScheduledTask[]) => ScheduledTask[]): Promise<void> {
   await loadScheduledTasks();
   const prev = state!;
   const tasks = change(prev.tasks);
   if (tasks === prev.tasks) return;
-  const next = { ...prev, tasks };
-  set(next);
-  const saved = saving.then(() => api.scheduledTasksSave(next));
-  saving = saved.catch(() => {});
-  await saved;
+  set({ ...prev, tasks });
+  await save();
+}
+
+/** Comme `updateScheduledTasks`, pour les exécutions. */
+export async function updateRuns(change: (runs: Run[]) => Run[]): Promise<void> {
+  await loadScheduledTasks();
+  const prev = state!;
+  const runs = change(prev.runs);
+  if (runs === prev.runs) return;
+  set({ ...prev, runs });
+  await save();
+}
+
+/** `applied` : la transition s'appliquait ; `saved` : rejetée si l'enregistrement échoue. */
+export function dispatchRun(id: string, ev: RunEvent): { applied: boolean; saved: Promise<void> } {
+  const runs = state ? reduceRuns(state.runs, id, ev) : null;
+  if (!state || !runs || runs === state.runs) return { applied: false, saved: Promise.resolve() };
+  set({ ...state, runs });
+  const saved = save();
+  saved.catch((e) => console.warn("[ClaudeManager] Tâches planifiées non enregistrées", e));
+  return { applied: true, saved };
 }
 
 export function storeTask(task: ScheduledTask): Promise<void> {
@@ -99,15 +135,17 @@ export function setTaskEnabled(id: string, enabled: boolean): Promise<void> {
   });
 }
 
-function subscribe(f: () => void): () => void {
+export function subscribeScheduledTasks(f: () => void): () => void {
   listeners.add(f);
   return () => {
     listeners.delete(f);
   };
 }
 
-const getState = () => state;
+export const getScheduledTasks = () => state;
+
+export const isRunConversation = (sessionId: string) => !!state?.runs.some((r) => r.sessionId === sessionId && isEngaged(r));
 
 export function useScheduledTasks(): ScheduledTasks | null {
-  return useSyncExternalStore(subscribe, getState);
+  return useSyncExternalStore(subscribeScheduledTasks, getScheduledTasks);
 }

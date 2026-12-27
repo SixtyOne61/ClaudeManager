@@ -19,6 +19,7 @@ import { isHandoffRunning } from "./handoff";
 import { isAnalysing } from "./modules/skills/analysis";
 import { isInReviewLoop } from "./modules/review/loop";
 import { isQueueConversation } from "./modules/chantier/queueStore";
+import { isRunConversation } from "./modules/scheduledTasks/store";
 import { notificationBodyKey, notificationFor, notificationSettings } from "./notifications";
 import { t } from "./i18n";
 
@@ -75,7 +76,7 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
     const kind = notificationFor(prev, next, {
       settings: notificationSettings(tg.config),
       watched: focused && tg.activeTab === sessionId,
-      appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId),
+      appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
       silent: isAnalysing(sessionId),
     });
     if (!kind) return;

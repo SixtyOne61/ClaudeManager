@@ -11,8 +11,8 @@
 // Un terminal est repéré par une clé : l'identifiant de la conversation.
 // - ptyApi.resume(...)        lance `claude --resume <id>` (ou retrouve le terminal ouvert)
 // - ptyApi.newSession(...)    lance `claude --session-id <id>` (nouvelle conversation)
-// - prepareNewSession(id, o)  options de lancement d'une nouvelle conversation (worktree, copie, nom)
-// - forgetNewSession(id)      oublie ces options (fichier apparu, conversation abandonnée)
+// - prepareNewSession(id, o)  options de lancement d'une nouvelle conversation (worktree, copie, nom, droits)
+// - forgetNewSession(id)      oublie ces options, sauf les droits (fichier apparu, conversation abandonnée)
 // - ptyApi.write(key, texte)  envoie du texte au terminal (frappes, message à envoyer)
 // - isTerminalRunning(key)    vrai si `claude` tourne dans le terminal de la conversation
 // - syncTerminals()           au chargement : terminaux déjà ouverts (page rechargée)
@@ -41,7 +41,7 @@ export const ptyApi = {
    * nouveau worktree (`claude --worktree [nom] --session-id <id>`, vide = nom choisi par Claude Code).
    * `forkOf` : conversation dupliquée (`claude --resume <forkOf> --fork-session --session-id <id>`).
    */
-  newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string, reviewOf?: string, forkOf?: string, name?: string) =>
+  newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string, reviewOf?: string, forkOf?: string, name?: string, rights?: SessionRights) =>
     invoke<PtyInfo>("pty_new_session", {
       sessionId,
       cwd,
@@ -51,6 +51,8 @@ export const ptyApi = {
       reviewOf: reviewOf ?? null,
       forkOf: forkOf ?? null,
       name: name ?? null,
+      permissionMode: rights?.permissionMode ?? null,
+      disallowedTools: rights?.disallowedTools ?? null,
       onOutput: outputChannel(sessionId),
     }),
   write: (key: string, data: string) => invoke<void>("pty_write", { key, data }),
@@ -126,14 +128,22 @@ export async function resumeInTerminal(sessionId: string, cwd: string, cols: num
   return info;
 }
 
+/** Droits d'une conversation lancée par une tâche planifiée (voir `rights_args` dans pty.rs). */
+interface SessionRights {
+  /** `claude --permission-mode`. */
+  permissionMode?: string;
+  /** `claude --disallowed-tools`. */
+  disallowedTools?: string[];
+}
+
 /**
  * Options de lancement d'une nouvelle conversation créée par l'app. `worktree` : nom du nouveau
  * worktree (`claude --worktree [nom]`, vide = nom choisi par Claude Code) ; `forkOf` :
  * conversation dupliquée (`--fork-session`) ; `name` : `claude --name`. Lues à chaque lancement
  * du terminal (une relance avant le premier message les réutilise) ; le backend les ignore dès
- * que le fichier existe.
+ * que le fichier existe, sauf les droits, à redonner à chaque relance.
  */
-export interface NewSessionOptions {
+export interface NewSessionOptions extends SessionRights {
   worktree?: string;
   forkOf?: string;
   name?: string;
@@ -142,11 +152,14 @@ export interface NewSessionOptions {
 const newSessions = new Map<string, NewSessionOptions>();
 
 export function prepareNewSession(sessionId: string, opts: NewSessionOptions) {
-  if (opts.worktree !== undefined || opts.forkOf || opts.name) newSessions.set(sessionId, opts);
+  if (opts.worktree !== undefined || opts.forkOf || opts.name || opts.permissionMode || opts.disallowedTools) newSessions.set(sessionId, opts);
 }
 
+/** « Relancer » dans l'onglet garde les droits : Claude Code ne les retient pas d'un lancement à l'autre. */
 export function forgetNewSession(sessionId: string) {
+  const { permissionMode, disallowedTools } = newSessions.get(sessionId) ?? {};
   newSessions.delete(sessionId);
+  prepareNewSession(sessionId, { permissionMode, disallowedTools });
 }
 
 /** Caractères admis dans un nom de worktree (même règle que `validate_worktree_name` côté Rust). */
@@ -162,7 +175,7 @@ export function worktreeNameError(name: string): string | null {
 /** Lance une nouvelle conversation dont l'app a choisi l'identifiant (ou la reprend si elle a déjà un fichier). */
 export async function newSessionInTerminal(sessionId: string, cwd: string, cols: number, rows: number): Promise<PtyInfo> {
   const o = newSessions.get(sessionId);
-  const info = await ptyApi.newSession(sessionId, cwd, cols, rows, o?.worktree, undefined, o?.forkOf, o?.name);
+  const info = await ptyApi.newSession(sessionId, cwd, cols, rows, o?.worktree, undefined, o?.forkOf, o?.name, o);
   running.add(info.key);
   return info;
 }

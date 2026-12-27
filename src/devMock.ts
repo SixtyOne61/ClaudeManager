@@ -1675,6 +1675,9 @@ export function installDevMock() {
     // Tâches planifiées : gardées d'un rechargement à l'autre, le temps de l'onglet.
     if (cmd === "scheduled_tasks_load") return JSON.parse(sessionStorage.getItem("mock.scheduledTasks") ?? "null");
     if (cmd === "scheduled_tasks_save") return void sessionStorage.setItem("mock.scheduledTasks", JSON.stringify(a.data));
+    if (cmd === "scheduled_git_state") return { repo: String(a.path), head: "abc1234", files: {} };
+    if (cmd === "scheduled_git_changes") return [];
+    if (cmd === "scheduled_report") return "Rien à signaler (compte rendu fictif).\n\n- Fait : lecture du projet.";
     // Notifications système : écrites dans la console.
     if (cmd === "notify_system") {
       console.info("[mock] notification système :", a.title, "—", a.body);

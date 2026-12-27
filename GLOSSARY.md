@@ -38,7 +38,7 @@ Le terminal affiché dans Claude Manager où tourne la conversation, avec Claude
 _Éviter_ : console, shell, chat
 
 **Veille** :
-Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet).
+Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni pendant l'exécution d'une tâche planifiée, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet).
 _Éviter_ : suspendu, hibernation, endormi
 
 **Worktree** :
@@ -91,7 +91,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : les tâches se préparent, rien ne se lance encore).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : seul « Lancer maintenant » sur un rapport d'un projet marche, rien ne part encore à l'heure prévue).
 _Éviter_ : plugin, extension, add-on
 
 ## Chantier

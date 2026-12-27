@@ -39,7 +39,7 @@ import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError } from "./pty";
+import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -91,7 +91,8 @@ import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { scheduledTasksEnabled } from "./modules/scheduledTasks/settings";
 import { ScheduledTasksView } from "./modules/scheduledTasks/ScheduledTasksView";
-import { updateScheduledTasks } from "./modules/scheduledTasks/store";
+import { isRunConversation, updateScheduledTasks, useScheduledTasks } from "./modules/scheduledTasks/store";
+import { driveRuns, startRunner, type RunHost } from "./modules/scheduledTasks/runner";
 import { withoutProject } from "./modules/scheduledTasks/task";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
 import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
@@ -493,6 +494,27 @@ export default function App() {
     });
   }, [stable]);
 
+  // Tâches planifiées (voir src/modules/scheduledTasks/runner.ts) : même suivi au niveau de l'app.
+  // Démarré une fois les projets connus : une exécution qui attendait son tour peut partir aussitôt.
+  useScheduledTasks();
+  const ready = !!config && !!scan;
+  useEffect(() => {
+    if (!ready) return;
+    const launch = stable.get<RunHost["launch"]>("runs.launch");
+    const close = stable.get<RunHost["close"]>("runs.close");
+    return startRunner({
+      enabled: () => scheduledTasksEnabled(getConfig()),
+      projectPath: (key) => projectsRef.current.get(key)?.path ?? null,
+      launch: (...args) => launch(...args) ?? Promise.resolve(t("pendingPrompts.error.notStarted")),
+      close,
+    });
+  }, [stable, ready]);
+  // Module réactivé : les exécutions qui attendaient leur tour repartent.
+  const tasksOn = ready && scheduledTasksEnabled(config);
+  useEffect(() => {
+    if (tasksOn) driveRuns();
+  }, [tasksOn]);
+
   /** Actions des conversations ouvertes (terminaux), un seul objet stable. */
   const host = useMemo<ConversationHost>(() => {
     const get = stable.get;
@@ -626,21 +648,21 @@ export default function App() {
    * lancée avec `--fork-session`, rangée juste après elle) ; `opts.name` : nom donné à la
    * conversation (`claude --name`, par exemple un ticket du Chantier), aussi titre provisoire ;
    * `opts.ticket` : ticket du Chantier auquel la lier ; `opts.hubId` : hub où la ranger comme
-   * exécutant. Renvoie son identifiant.
+   * exécutant ; `opts.rights` : droits de l'agent (tâche planifiée). Renvoie son identifiant.
    */
   const startNewConversation = (
     projectKey: string,
     path: string | null,
     sectionId: string | null,
     worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string },
+    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string; rights?: Pick<NewSessionOptions, "permissionMode" | "disallowedTools"> },
   ): string | null => {
     if (!path) return null;
     const id = newId();
     const title = opts?.name || opts?.title || newConversationTitle();
     const now = new Date();
     const source = opts?.copyOf;
-    prepareNewSession(id, { worktree, forkOf: source?.id, name: opts?.name });
+    prepareNewSession(id, { worktree, forkOf: source?.id, name: opts?.name, ...opts?.rights });
     if (source) setCopies((m) => new Map(m).set(id, { sourceId: source.id, sourceTitle: source.title, title }));
     // Dans un nouveau worktree (`worktree` défini, vide = nom choisi par Claude Code) :
     // badge « worktree » tout de suite ; le vrai chemin arrive avec le fichier (ticket 08).
@@ -672,7 +694,7 @@ export default function App() {
     const place = source || sectionId || opts?.ticket ? { sectionId, after: source?.id, ticket: opts?.ticket } : null;
     setLaunches((m) => new Map(m).set(id, { session, place, hubId: opts?.hubId }));
     setTerminals((ts) => [...ts, { sessionId: id, cwd: path, title, isNew: true }]);
-    // En arrière-plan (ticket lancé par la file du Chantier) : l'onglet s'ouvre sans prendre le focus.
+    // En arrière-plan (ticket lancé par la file du Chantier, tâche planifiée) : l'onglet s'ouvre sans prendre le focus.
     if (!opts?.background) showTab(id, { projectKey, hubIds: opts?.hubId ? [opts.hubId] : [] });
     return id;
   };
@@ -788,6 +810,14 @@ export default function App() {
   };
   stable.fn("queue.launch", launchQueuedTicket);
 
+  /** Exécution d'une tâche planifiée : conversation rangée dans son projet, sans afficher son onglet. */
+  stable.fn("runs.launch", async (projectKey: string, path: string, prompt: string, { name, ...rights }: NewSessionOptions, started: (sessionId: string) => void): Promise<string | null> => {
+    const id = startNewConversation(projectKey, path, null, undefined, { name, background: true, rights });
+    if (!id) return t("pendingPrompts.error.noFolder");
+    started(id);
+    return (await sendWhenReady(id, prompt)) ? null : t("pendingPrompts.error.notStarted");
+  });
+
   const sendPendingPrompt = async (sessionId: string, projectKey: string, prompt: PendingPrompt) => {
     if (await sendWhenReady(sessionId, prompt.text)) {
       setPromptRun(prompt.id, null);
@@ -854,12 +884,21 @@ export default function App() {
       const ok = await confirmWarning(t("app.closeConversation.confirm", { warning, title: tab.title }), t("app.closeConversation.title"), t("common.close"));
       if (!ok) return;
     }
+    await closeTab(tab);
+  };
+  /** Ferme l'onglet et son terminal, sans confirmation. */
+  const closeTab = async (tab: OpenTerminal) => {
     await killTerminal(tab.sessionId).catch(() => {});
     releasedAt.current.set(tab.sessionId, Date.now());
     dropTab(tab.sessionId);
     dispatch({ type: "tabClosed", id: tab.sessionId });
     if (tab.isNew) await dropIfEmpty(tab.sessionId);
   };
+  stable.fn("runs.close", (sessionId: string) => {
+    const tab = terminals.find((x) => x.sessionId === sessionId);
+    if (tab) void closeTab(tab);
+    else void killTerminal(sessionId).catch(() => {});
+  });
 
   /**
    * Terminer (`/kill-and-check-skill`, module Skills) : l'onglet se ferme et l'analyse de fin de
@@ -871,7 +910,7 @@ export default function App() {
       closeTerminal(tab);
       return;
     }
-    const blocked = handoffBlocker(getActivity(tab.sessionId), null);
+    const blocked = handoffBlocker(tab.sessionId, getActivity(tab.sessionId), null);
     if (blocked) {
       toast(blocked, true);
       return;
@@ -954,7 +993,7 @@ export default function App() {
   const startHandoff = async (sessionId: string) => {
     const found = findSession(sessionId);
     if (!found || isHandoffRunning(sessionId)) return;
-    const blocked = handoffBlocker(getActivity(sessionId), null);
+    const blocked = handoffBlocker(sessionId, getActivity(sessionId), null);
     if (blocked) {
       toast(blocked, true);
       return;
@@ -1046,6 +1085,7 @@ export default function App() {
   const runReview = async (term: OpenTerminal, agent: string | null) => {
     const found = findSession(term.sessionId);
     if (found?.p.noProject) throw new InputError(t("review.noProject"));
+    if (isRunConversation(term.sessionId)) throw new InputError(t("scheduledTasks.run.busy"));
     const projectKey = found?.p.key ?? launches.get(term.sessionId)?.session.projectKey ?? "";
     try {
       setConfig(await startReview({ authorId: term.sessionId, cwd: term.cwd, projectKey, agent }));
@@ -1653,7 +1693,7 @@ export default function App() {
         host={host}
         stateOf={(id) => ({
           lineage: lineageOf(id),
-          sleepAfterMs: isQueueConversation(id) ? null : sleepDelayFor(config, id),
+          sleepAfterMs: isQueueConversation(id) || isRunConversation(id) ? null : sleepDelayFor(config, id),
           cacheAlertPercent: cacheAlertThreshold(config, id),
           board: boardProjects.has(findSession(id)?.p.key ?? ""),
         })}

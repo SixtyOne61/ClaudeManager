@@ -661,7 +661,7 @@ function SessionRow(props: {
   onAddToHub: () => void;
 }) {
   const { session: s, canLaunch } = props;
-  const handoffReason = handoffBlocker(props.activity, useHandoffState(s.id));
+  const handoffReason = handoffBlocker(s.id, props.activity, useHandoffState(s.id));
   const drag = useDraggable({ id: "v:" + s.id });
   // Les boutons ne doivent pas déclencher le glisser-déposer.
   const stop = (e: React.PointerEvent) => e.stopPropagation();

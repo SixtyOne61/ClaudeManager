@@ -3,6 +3,7 @@
 //
 // - newRuns(task, scheduledFor, now, newId)   exécutions à ajouter : une par projet, ou une seule (global)
 // - isTaskActive(runs, taskId)                la tâche tourne ou attend déjà
+// - isEngaged(run)                          démarrée et pas finie
 // - nextRun(runs)                             prochaine exécution à démarrer, null si une autre est engagée
 // - reduceRuns(runs, id, event)               transitions
 // - afterRestart(runs, now)                   l'app a redémarré
@@ -12,12 +13,14 @@
 
 import type { ScheduledTask, TaskAction } from "./task";
 
-type FailReason =
+export type FailReason =
   | { code: "folderMissing" }
   | { code: "launchFailed"; error: string }
   | { code: "commitFailed"; error: string }
   /** Le tour de Claude a fini sur une erreur. */
   | { code: "turnError" }
+  /** Le tour a fini sans message de Claude à enregistrer. */
+  | { code: "noReport" }
   /** Conversation fermée pendant l'exécution. */
   | { code: "closed" }
   /** Arrêtée par l'utilisateur. */
@@ -40,7 +43,10 @@ export type RunStatus =
   | { kind: "skipped"; reason: SkipReason };
 
 /** Fichiers changés alors que l'action ne devait pas y toucher (état git avant / après). */
-type ReportWarning = { code: "filesChanged"; project: string; files: string[] };
+export type ReportWarning =
+  | { code: "filesChanged"; project: string; files: string[] }
+  /** L'état git n'a pas pu être relu à la fin. */
+  | { code: "notCompared"; project: string };
 
 interface Report {
   /** Dernier message de Claude, tel quel. */
@@ -72,7 +78,7 @@ export interface Run {
   report?: Report;
 }
 
-type RunEvent =
+export type RunEvent =
   /** À enregistrer **avant** de lancer la conversation, pour ne jamais lancer deux fois. */
   | { type: "start"; now: number }
   | { type: "launched"; sessionId: string }
@@ -102,7 +108,7 @@ export function newRuns(task: ScheduledTask, scheduledFor: number | null, now: n
 }
 
 /** Démarrée et pas finie : elle retient toutes les autres. */
-const isEngaged = (r: Run) => r.status.kind === "running" || r.status.kind === "waitingUser" || r.status.kind === "waitingLimit";
+export const isEngaged = (r: Run) => r.status.kind === "running" || r.status.kind === "waitingUser" || r.status.kind === "waitingLimit";
 
 export const isTaskActive = (runs: Run[], taskId: string) => runs.some((r) => r.taskId === taskId && (r.status.kind === "waiting" || isEngaged(r)));
 

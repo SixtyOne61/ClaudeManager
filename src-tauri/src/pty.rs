@@ -182,6 +182,31 @@ pub fn name_args(name: Option<&str>) -> Vec<String> {
     if clean.is_empty() { Vec::new() } else { vec!["--name".into(), clean] }
 }
 
+/// Valeurs de `claude --permission-mode`.
+const PERMISSION_MODES: [&str; 6] = ["acceptEdits", "auto", "bypassPermissions", "dontAsk", "manual", "plan"];
+
+/// Droits d'une conversation lancée par une tâche planifiée : `--permission-mode <mode>` et
+/// `--disallowed-tools=<outils>`. À donner à chaque lancement, reprise comprise : Claude Code ne les
+/// retient pas. Mode inconnu ou nom d'outil inattendu : erreur, plutôt que de lancer avec d'autres droits.
+pub fn rights_args(permission_mode: Option<&str>, disallowed_tools: &[String]) -> Result<Vec<String>, String> {
+    let invalid = |value: &str| ui_err("pty.invalidRights", json!({ "value": value }));
+    let mut args = Vec::new();
+    if let Some(mode) = permission_mode {
+        if !PERMISSION_MODES.contains(&mode) {
+            return Err(invalid(mode));
+        }
+        args.extend(["--permission-mode".to_string(), mode.to_string()]);
+    }
+    if let Some(bad) = disallowed_tools.iter().find(|t| t.is_empty() || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+        return Err(invalid(bad));
+    }
+    if !disallowed_tools.is_empty() {
+        // Forme `--option=…` : l'option accepte plusieurs valeurs et avalerait l'argument suivant.
+        args.push(format!("--disallowed-tools={}", disallowed_tools.join(",")));
+    }
+    Ok(args)
+}
+
 /// Écrit un dossier sous une forme unique, pour que Claude Code ne redemande pas sa
 /// confiance pour un même dossier écrit autrement. Voir [`normalize_windows_dir`] et
 /// [`normalize_unix_dir`].
@@ -686,6 +711,16 @@ b	 c ")), ["--name", "a b c"]);
     }
 
     #[test]
+    fn builds_rights_args() {
+        let tools = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(rights_args(Some("auto"), &tools(&["Edit", "Write"])).unwrap(), ["--permission-mode", "auto", "--disallowed-tools=Edit,Write"]);
+        assert!(rights_args(None, &[]).unwrap().is_empty());
+        assert!(rights_args(Some("default"), &[]).is_err());
+        assert!(rights_args(Some("auto"), &tools(&["Edit --x"])).is_err());
+        assert!(rights_args(Some("auto"), &tools(&[""])).is_err());
+    }
+
+    #[test]
     fn validates_worktree_names() {
         for ok in ["feature-auth", "fix_42", "v1.2", "A", "abc.def-ghi_jkl"] {
             assert!(validate_worktree_name(ok).is_ok(), "{ok}");
@@ -736,7 +771,7 @@ b	 c ")), ["--name", "a b c"]);
 
 /// Commandes Tauri du terminal intégré (voir `src/pty.ts` côté interface).
 pub mod commands {
-    use super::{name_args, new_session_launch_args, resume_args, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
+    use super::{name_args, new_session_launch_args, resume_args, rights_args, LaunchSpec, Program, PtyInfo, PtyManager, PtyMessage};
     use tauri::ipc::Channel;
     use tauri::{AppHandle, State};
 
@@ -774,6 +809,8 @@ pub mod commands {
     /// conversation dupliquée, lancée avec `claude --resume <fork_of> --fork-session
     /// --session-id <id>` tant que la copie n'a pas de fichier. `name` : nom donné à la
     /// conversation au premier lancement (`claude --name`), par exemple celui d'un ticket.
+    /// `permission_mode`, `disallowed_tools` : droits d'une tâche planifiée, donnés aussi à la
+    /// relance (voir [`rights_args`]).
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -787,6 +824,8 @@ pub mod commands {
         review_of: Option<String>,
         fork_of: Option<String>,
         name: Option<String>,
+        permission_mode: Option<String>,
+        disallowed_tools: Option<Vec<String>>,
         on_output: Channel<PtyMessage>,
     ) -> Result<PtyInfo, String> {
         let exists = crate::conversation::locate(state.scanner.root(), &session_id, None).is_some();
@@ -794,6 +833,7 @@ pub mod commands {
         if !exists {
             args.extend(name_args(name.as_deref()));
         }
+        args.extend(rights_args(permission_mode.as_deref(), &disallowed_tools.unwrap_or_default())?);
         // Conversation reviewer d'une review (module Review) : lecture seule, modèle choisi.
         let review_of_set = review_of.is_some();
         if let Some(author) = review_of {

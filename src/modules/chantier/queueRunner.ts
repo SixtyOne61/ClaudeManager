@@ -2,6 +2,8 @@
 // une fois la file démarrée, l'app lance le ticket suivant, commit, et relance après la limite
 // d'utilisation ; jamais de réponse à une permission ni à une question).
 //
+// Suivi des conversations commun avec les tâches planifiées : src/unattended.ts.
+//
 // Tourne au niveau de l'app, vue Chantier ouverte ou non :
 // - une file *En marche* sans ticket en cours relit le chantier et avance (`drive`) ;
 // - l'état de la conversation du ticket en cours est suivi (`onActivity`) : fin de tour → le
@@ -24,7 +26,7 @@
 // - startQueue / pauseQueue / stopQueue / keepQueueGoing(key)   boutons du bloc File
 // - registerScreen(id, read)      lignes visibles du terminal d'une conversation (TerminalView)
 
-import { activityDisplay, getActivity, onActivityChange, type Activity } from "../../activity";
+import { getActivity, onActivityChange, type Activity } from "../../activity";
 import { api, errorMessage, isUiError, type Config, type PendingPrompt, type QueueReview, type VcsKind } from "../../api";
 import { isHandoffRunning } from "../../handoff";
 import { sendMessage } from "../../conversation";
@@ -33,6 +35,7 @@ import { sleep } from "../../async";
 import { isTerminalRunning, writeToTerminal } from "../../pty";
 import { answerKeys, parseConfirmPrompt } from "../../terminalPrompt";
 import { ESC } from "../../screen";
+import { createFollower, TURN_SETTLE_MS } from "../../unattended";
 import { t } from "../../i18n";
 import { loadReviewerAgents } from "../review/command";
 import { isReviewRunning, reviewLimit, startQueueReview, subscribeReviewRun, type QueueReviewOutcome, type QueueReviewStarted } from "../review/loop";
@@ -79,12 +82,8 @@ export interface QueueHost {
   applyConfig: (cfg: Config) => void;
 }
 
-/** Après la fin d'un tour, délai avant de relire le ticket (écriture du fichier). */
-const TURN_SETTLE_MS = 2_500;
 /** Relectures du ticket avant de conclure qu'il n'est pas passé à `done`. */
 const TURN_READS = 3;
-/** Conversation fermée : délai avant de conclure (la suite d'un hand off peut la remplacer). */
-const CLOSED_SETTLE_MS = 4_000;
 /** Après avoir fermé le menu de la limite, délai avant de relire l'écran. */
 const MENU_SETTLE_MS = 1_500;
 
@@ -368,34 +367,8 @@ const stillRunning = (key: string, ticket: string, sessionId: string) => {
   return it?.state === "running" && it.ticket === ticket && it.sessionId === sessionId;
 };
 
-/** Relectures de fin de tour à venir, par conversation, avec la file concernée. */
-const turnChecks = new Map<string, { key: string; timer: ReturnType<typeof setTimeout> }>();
-
-function cancelTurnCheck(sessionId: string) {
-  clearTimeout(turnChecks.get(sessionId)?.timer);
-  turnChecks.delete(sessionId);
-}
-
-/** Fin de tour : le ticket est relu ; `done` → réussi, sinon échec (après quelques relectures). */
-function scheduleTurnCheck(key: string, it: QueueItem, sessionId: string) {
-  cancelTurnCheck(sessionId);
-  const timer = setTimeout(() => {
-    turnChecks.delete(sessionId);
-    void checkTurn(key, it, sessionId);
-  }, TURN_SETTLE_MS);
-  turnChecks.set(sessionId, { key, timer });
-}
-
-/** Attentes après la fermeture d'une conversation (voir CLOSED_SETTLE_MS), annulées à l'arrêt du suivi. */
-const settleTimers = new Set<ReturnType<typeof setTimeout>>();
-
-function afterClosedSettle(fn: () => void) {
-  const timer = setTimeout(() => {
-    settleTimers.delete(timer);
-    fn();
-  }, CLOSED_SETTLE_MS);
-  settleTimers.add(timer);
-}
+/** Suivi des conversations des tickets et de leurs reviews. */
+const follower = createFollower();
 
 async function checkTurn(key: string, it: QueueItem, sessionId: string) {
   const path = host?.projectPath(key);
@@ -436,26 +409,19 @@ function onActivity(sessionId: string, next: Activity | null) {
   const { key, item, role } = found;
   if (found.handedOff) dispatch(key, { type: "conversation", ticket: item.ticket, sessionId });
   if (role !== "ticket") return onReviewActivity(key, item, role, sessionId, next);
-  if (!next) {
-    cancelTurnCheck(sessionId);
-    if (isHandoffRunning(sessionId)) return; // la suite va la remplacer
-    afterClosedSettle(() => {
-      if (!getActivity(sessionId) && stillRunning(key, item.ticket, sessionId) && !isTerminalRunning(sessionId)) {
-        dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason: { code: "closed", ticket: item.number } });
-      }
-    });
-    return;
-  }
-  if (next.state === "running") {
-    cancelTurnCheck(sessionId);
-    dispatch(key, { type: "working", ticket: item.ticket });
-    return;
-  }
-  if (next.state !== "waiting") return;
-  if (next.kind === "turn") scheduleTurnCheck(key, item, sessionId);
-  else if (next.kind === "error" && next.detail === "rate_limit") void rateLimited(key, item);
-  else if (next.kind === "error") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "turnError", ticket: item.number } });
-  else if (activityDisplay(next) === "action") dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "waitingUser", ticket: item.number } });
+  if (!next && isHandoffRunning(sessionId)) return follower.cancelTurn(sessionId); // la suite va la remplacer
+  const needsUser = (reason: QueueReason) => dispatch(key, { type: "needsUser", ticket: item.ticket, reason });
+  follower.react(sessionId, next, {
+    working: () => dispatch(key, { type: "working", ticket: item.ticket }),
+    // Le ticket est relu : `done` → réussi, sinon échec (après quelques relectures).
+    turnEnded: () => void checkTurn(key, item, sessionId),
+    rateLimited: () => void rateLimited(key, item),
+    turnError: () => needsUser({ code: "turnError", ticket: item.number }),
+    waitingUser: () => needsUser({ code: "waitingUser", ticket: item.number }),
+    closed: () => {
+      if (stillRunning(key, item.ticket, sessionId)) dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason: { code: "closed", ticket: item.number } });
+    },
+  });
 }
 
 /**
@@ -464,26 +430,21 @@ function onActivity(sessionId: string, next: Activity | null) {
  */
 function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: string, next: Activity | null) {
   if (!item.sessionId || !isReviewRunning(item.sessionId)) return; // boucle finie : voir reviewFinished
-  if (!next) {
-    afterClosedSettle(() => {
+  const waitingUser = () => dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "reviewWaitingUser", ticket: item.number } });
+  follower.react(sessionId, next, {
+    working: () => dispatch(key, { type: "working", ticket: item.ticket }),
+    // Limite d'utilisation : la boucle attend que la conversation arrêtée retravaille ; la file
+    // la relance à la remise à zéro (option active) ou attend que l'utilisateur le fasse.
+    rateLimited: () => void rateLimited(key, item),
+    turnError: waitingUser,
+    waitingUser,
+    closed: () => {
       const cur = reviewingItem(key, item.ticket);
-      if (getActivity(sessionId) || !cur || cur.review?.outcome || isTerminalRunning(sessionId)) return;
+      if (!cur || cur.review?.outcome) return;
       const reason: QueueReason = role === "author" ? { code: "closed", ticket: item.number } : { code: "reviewClosed", ticket: item.number };
       dispatch(key, { type: "ticketFailed", ticket: item.ticket, reason });
-    });
-    return;
-  }
-  if (next.state === "running") {
-    dispatch(key, { type: "working", ticket: item.ticket });
-    return;
-  }
-  if (next.state !== "waiting" || next.kind === "turn") return;
-  // Limite d'utilisation : la boucle attend que la conversation arrêtée retravaille ; la file
-  // la relance à la remise à zéro (option active) ou attend que l'utilisateur le fasse.
-  if (next.kind === "error" && next.detail === "rate_limit") void rateLimited(key, item);
-  else if (next.kind === "error" || activityDisplay(next) === "action") {
-    dispatch(key, { type: "needsUser", ticket: item.ticket, reason: { code: "reviewWaitingUser", ticket: item.number } });
-  }
+    },
+  });
 }
 
 const limitTimers = new Map<string, { until: number; timer: ReturnType<typeof setTimeout> }>();
@@ -583,7 +544,6 @@ function onQueuesChanged() {
   // Ordinateur éveillé tant qu'une file est en marche.
   const active = [...queues.values()].some(isQueueActive);
   for (const key of vcsKinds.keys()) if (!isQueueActive(queues.get(key))) vcsKinds.delete(key);
-  for (const [id, c] of turnChecks) if (!runningItem(queues.get(c.key))) cancelTurnCheck(id);
   if (active !== awake) {
     awake = active;
     api.keepAwake(active).catch(() => {});
@@ -655,10 +615,7 @@ export function startQueueRunner(h: QueueHost): () => void {
     offActivity();
     for (const { timer } of limitTimers.values()) clearTimeout(timer);
     limitTimers.clear();
-    for (const { timer } of turnChecks.values()) clearTimeout(timer);
-    turnChecks.clear();
-    for (const timer of settleTimers) clearTimeout(timer);
-    settleTimers.clear();
+    follower.stop();
     if (awake) {
       awake = false;
       api.keepAwake(false).catch(() => {});

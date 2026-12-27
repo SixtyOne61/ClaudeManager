@@ -1,7 +1,7 @@
 // Textes des tâches planifiées : fréquence, échéance, états, problèmes, modes de permission.
 
 import { locale, t, type MessageKey } from "../../i18n";
-import type { RunStatus } from "./runs";
+import type { FailReason, RunStatus } from "./runs";
 import type { Frequency, PermissionMode, TaskAction, TaskProblem } from "./task";
 
 export const ACTIONS: { id: TaskAction; label: MessageKey; hint: MessageKey }[] = [
@@ -50,6 +50,30 @@ export function frequencyText(f: Frequency): string {
 
 export const dueText = (at: number) =>
   new Intl.DateTimeFormat(locale(), { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(at));
+
+/** Date dans le nom de la conversation d'une exécution. */
+export const runDate = (at: number) => new Intl.DateTimeFormat(locale(), { dateStyle: "medium" }).format(new Date(at));
+
+export function failText(r: FailReason): string {
+  switch (r.code) {
+    case "folderMissing":
+      return t("scheduledTasks.fail.folderMissing");
+    case "launchFailed":
+      return t("scheduledTasks.fail.launchFailed", { error: r.error });
+    case "commitFailed":
+      return t("scheduledTasks.fail.commitFailed", { error: r.error });
+    case "turnError":
+      return t("scheduledTasks.fail.turnError");
+    case "noReport":
+      return t("scheduledTasks.fail.noReport");
+    case "closed":
+      return t("scheduledTasks.fail.closed");
+    case "stopped":
+      return t("scheduledTasks.fail.stopped");
+    case "appClosed":
+      return t("scheduledTasks.fail.appClosed");
+  }
+}
 
 export function problemText(p: TaskProblem, projectName: (key: string) => string): string {
   switch (p.code) {

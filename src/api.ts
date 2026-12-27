@@ -536,6 +536,13 @@ interface Modules {
   scheduledTasks: ScheduledTasksSettings;
 }
 
+/** État git gardé pendant une exécution, rendu tel quel au backend (voir `GitState` dans scheduled_tasks.rs). */
+export interface GitState {
+  repo: string;
+  head: string | null;
+  files: Record<string, string>;
+}
+
 /** Réglages du module Tâches planifiées (voir src-tauri/src/scheduled_tasks.rs et src/modules/scheduledTasks/). */
 interface ScheduledTasksSettings {
   /** Module activé (désactivé par défaut). */
@@ -1121,6 +1128,12 @@ export const api = {
   /** Tâches planifiées et exécutions (`scheduled-tasks.json`, voir src/modules/scheduledTasks/store.ts) ; null : aucune. */
   scheduledTasksLoad: () => invoke<unknown>("scheduled_tasks_load"),
   scheduledTasksSave: (data: unknown) => invoke<void>("scheduled_tasks_save", { data }),
+  /** Dernier message de Claude dans la conversation d'une exécution ; null : pas (encore) de compte rendu. */
+  scheduledReport: (sessionId: string, cwd: string) => invoke<string | null>("scheduled_report", { sessionId, cwd }),
+  /** État git du projet ; null : pas en git. Erreur `pty.folderMissing` si le dossier n'existe pas. */
+  scheduledGitState: (path: string) => invoke<GitState | null>("scheduled_git_state", { path }),
+  /** Fichiers dont l'état git a changé depuis `before`. */
+  scheduledGitChanges: (before: GitState) => invoke<string[]>("scheduled_git_changes", { before }),
   /** Tient l'ordinateur éveillé tant qu'une file de tickets tourne, ou le relâche. */
   keepAwake: (on: boolean) => invoke<void>("keep_awake", { on }),
   /** Notification système ; `true` : un clic dessus émettra `system-notification-clicked` (Windows). */
