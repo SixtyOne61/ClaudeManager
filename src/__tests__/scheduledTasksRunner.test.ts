@@ -10,6 +10,10 @@ const api = vi.hoisted(() => ({
   scheduledReport: vi.fn(),
   scheduledGitState: vi.fn(),
   scheduledGitChanges: vi.fn(),
+  scheduledWorktreeCreate: vi.fn(),
+  scheduledWorktreeCommit: vi.fn(),
+  scheduledWorktreeHasWork: vi.fn(),
+  scheduledWorktreeRemove: vi.fn(),
   keepAwake: vi.fn(),
 }));
 const activity = vi.hoisted(() => ({
@@ -202,7 +206,7 @@ describe("déroulement", () => {
     await runNow();
     await runNow();
     await runNow(task({ id: "t2", projects: [] }));
-    await runNow(task({ id: "t3", action: "editCode" }));
+    await runNow(task({ id: "t3", action: "cleanInPlace" }));
     expect(store.getScheduledTasks()!.runs).toHaveLength(1);
   });
 });
@@ -303,6 +307,144 @@ describe("compte rendu global", () => {
     expect(launch.mock.calls[1][3].addDirs).toEqual([FOLDERS.a, FOLDERS.b]);
     await becomes({}, 3_000);
     expect(run().report!.warnings).toEqual([{ code: "notCompared", project: "a" }, { code: "filesChanged", project: "b", files: ["x.ts"] }]);
+  });
+});
+
+describe("modifier le code", () => {
+  const worktreeOf = (path: string, name: string) => ({ name, repo: path, path: `${path}/.claude/worktrees/${name}`, cwd: `${path}/.claude/worktrees/${name}`, branch: `worktree-${name}`, base: "abc1234def", baseBranch: "main" });
+  const edit = async (over: Partial<ScheduledTask> = {}) => {
+    stop();
+    disk = { tasks: [task({ name: "Ménage d'été", action: "editCode", ...over })], runs: [] };
+    api.scheduledWorktreeCreate.mockImplementation(async (path: string, name: string) => worktreeOf(path, name));
+    api.scheduledWorktreeCommit.mockResolvedValue("f00ba42");
+    api.scheduledWorktreeHasWork.mockResolvedValue(false);
+    api.scheduledWorktreeRemove.mockResolvedValue(undefined);
+    await boot();
+    await runNow();
+  };
+  /** Fin du tour, puis terminal fermé par l'app. */
+  const ends = async () => {
+    await becomes({}, 3_000);
+    terminals.clear();
+  };
+
+  it("dans un nouveau worktree, commité par l'app, branche à traiter", async () => {
+    await edit();
+    const { worktree } = run();
+    expect(worktree).toMatchObject({ state: "open", baseBranch: "main" });
+    expect(worktree!.name).toMatch(/^menage-d-ete-\d{4}-\d\d-\d\d-[0-9a-f]{4}$/);
+    const [key, path, prompt, options] = launch.mock.calls[0];
+    expect([key, path]).toEqual(["a", worktree!.cwd]);
+    expect(prompt).toContain("Ne fais pas de commit");
+    expect(prompt).not.toContain("Lecture seule");
+    expect(options).toMatchObject({ permissionMode: "auto", inWorktree: { path: worktree!.path } });
+    expect(options.disallowedTools).toBeUndefined();
+    await ends();
+    expect(api.scheduledWorktreeCommit).toHaveBeenCalledTimes(1);
+    expect(api.scheduledWorktreeCommit.mock.calls[0][1]).toMatch(/^Ménage d'été\n\n/);
+    expect(api.scheduledReport).toHaveBeenCalledWith("s1", worktree!.cwd);
+    expect(disk.runs[0]).toMatchObject({ status: { kind: "done" }, report: { commit: "f00ba42", warnings: [] }, worktree: { state: "pending" } });
+  });
+
+  it("branche pas traitée : exécution suivante sautée, puis relancée une fois traitée", async () => {
+    await edit();
+    await ends();
+    const first = run();
+    await runNow();
+    expect(run().status).toEqual({ kind: "skipped", reason: { code: "branchPending", branch: first.worktree!.branch } });
+    expect(launch).toHaveBeenCalledTimes(1);
+    await expect(runner.deleteRun(first)).rejects.toThrow();
+    // Refusé par le backend (travail non commité) : toujours à traiter.
+    api.scheduledWorktreeRemove.mockRejectedValueOnce("non commité");
+    await expect(runner.closeBranch(first, false)).rejects.toBe("non commité");
+    expect(disk.runs[0].worktree!.state).toBe("pending");
+    // Conversation ouverte dans le worktree : refusé aussi.
+    terminals.add("s1");
+    await expect(runner.closeBranch(first, false)).rejects.toThrow();
+    terminals.clear();
+    await runner.closeBranch(first, false);
+    expect(api.scheduledWorktreeRemove).toHaveBeenLastCalledWith(expect.objectContaining({ branch: first.worktree!.branch }), false);
+    expect(disk.runs[0].worktree!.state).toBe("treated");
+    await runNow();
+    expect(run().status.kind).toBe("running");
+  });
+
+  it("une branche ne retient ni un autre projet, ni une autre tâche", async () => {
+    await edit({ projects: ["a", "b"] });
+    await ends();
+    expect(run()).toMatchObject({ projects: ["b"], status: { kind: "running" } });
+  });
+
+  it("Jeter supprime aussi la branche ; le compte rendu peut ensuite être supprimé", async () => {
+    await edit();
+    await ends();
+    await runner.closeBranch(run(), true);
+    expect(api.scheduledWorktreeRemove).toHaveBeenCalledWith(expect.anything(), true);
+    await runner.deleteRun(run());
+    expect(disk.runs).toEqual([]);
+  });
+
+  it("aucun changement : rien à traiter, worktree retiré à l'exécution suivante", async () => {
+    await edit();
+    api.scheduledWorktreeCommit.mockResolvedValue(null);
+    await ends();
+    expect(run()).toMatchObject({ report: { commit: null }, worktree: { state: "unchanged" } });
+    await runNow();
+    expect(store.getScheduledTasks()!.runs.map((r) => [r.status.kind, r.worktree!.state])).toEqual([["done", "discarded"], ["running", "open"]]);
+  });
+
+  it("aucun changement, puis du travail ajouté par « Discuter » : sautée", async () => {
+    await edit();
+    api.scheduledWorktreeCommit.mockResolvedValue(null);
+    await ends();
+    api.scheduledWorktreeHasWork.mockResolvedValue(true);
+    await runNow();
+    expect(run().status.kind).toBe("skipped");
+    expect(api.scheduledWorktreeRemove).not.toHaveBeenCalled();
+  });
+
+  it("aucun changement, puis worktree illisible : jamais retiré", async () => {
+    await edit();
+    api.scheduledWorktreeCommit.mockResolvedValue(null);
+    await ends();
+    expect(run().worktree!.state).toBe("unchanged");
+    api.scheduledWorktreeHasWork.mockRejectedValue("index illisible");
+    await runNow();
+    expect(api.scheduledWorktreeRemove).not.toHaveBeenCalled();
+    expect(store.getScheduledTasks()!.runs[0].worktree!.state).toBe("unchanged");
+    expect(run().status.kind).toBe("running");
+  });
+
+  it("commit refusé : échec avec l'erreur, travail conservé et branche à traiter", async () => {
+    await edit();
+    api.scheduledWorktreeCommit.mockRejectedValue('{"uiError":"vcs.commandFailed","params":{"detail":"lint en échec"}}');
+    api.scheduledWorktreeHasWork.mockResolvedValue(true);
+    await ends();
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "commitFailed", error: "lint en échec" } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(run().worktree!.state).toBe("pending");
+    expect(api.scheduledWorktreeRemove).not.toHaveBeenCalled();
+  });
+
+  it("app fermée pendant l'exécution : le worktree est examiné à la réouverture", async () => {
+    await edit();
+    stop();
+    api.scheduledWorktreeHasWork.mockResolvedValue(true);
+    await boot();
+    expect(run()).toMatchObject({ status: { reason: { code: "appClosed" } }, worktree: { state: "pending" } });
+  });
+
+  it("worktree impossible à créer : échec, rien n'est lancé", async () => {
+    await edit();
+    await ends();
+    await runner.closeBranch(run(), true);
+    api.scheduledWorktreeCreate.mockRejectedValue(MISSING);
+    await runNow();
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "folderMissing" } });
+    api.scheduledWorktreeCreate.mockRejectedValue("dépôt sans commit");
+    await runNow();
+    expect(run().status).toEqual({ kind: "failed", reason: { code: "launchFailed", error: "dépôt sans commit" } });
+    expect(launch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -469,7 +611,7 @@ describe("échéances", () => {
   });
 
   it("tâche inactive ou pas encore prise en charge : rien ne se lance", async () => {
-    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", action: "editCode" }]);
+    await openAt("2026-06-02 09:30", [{ enabled: false }, { id: "t2", action: "cleanInPlace" }]);
     expect(runs()).toEqual([]);
     expect(disk.tasks.map((x) => x.handledUntil)).toEqual([at("2026-06-01 10:00"), at("2026-06-02 09:00")]);
   });

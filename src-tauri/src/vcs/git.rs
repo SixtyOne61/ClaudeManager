@@ -36,13 +36,13 @@ fn check_repo(root: &Path) -> Result<(), String> {
     if repo.ok { Ok(()) } else { Err(failed(&repo)) }
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Output, String> {
     let mut all = vec!["-c", "core.quotepath=false"];
     all.extend_from_slice(args);
     run("git", &all, root, None)
 }
 
-fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = git(root, args)?;
     if out.ok { Ok(out.stdout) } else { Err(failed(&out)) }
 }

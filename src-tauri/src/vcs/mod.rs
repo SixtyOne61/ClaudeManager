@@ -16,6 +16,7 @@ pub mod git;
 pub mod p4;
 pub mod ticket;
 pub mod unreal;
+pub mod worktree;
 
 use crate::ui_error::ui_err;
 use serde::{Deserialize, Serialize};

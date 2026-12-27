@@ -1,9 +1,15 @@
 // Exécution des tâches planifiées (spec, « Déroulement d'une exécution », et ADR 0016). Pour
-// l'instant : *Rapport* seulement (voir `canRun`).
+// l'instant : *Rapport* et *Modifier le code* (voir `canRun`).
 //
 // Un compte rendu par projet : une exécution par projet, l'une après l'autre ; l'échec de l'une
 // n'arrête pas les suivantes. Un seul, global : une exécution pour tous, dans une conversation hors
 // projet qui accède à leurs dossiers (`--add-dir`) ; un dossier introuvable devient un avertissement.
+//
+// *Modifier le code* : la conversation tourne dans un worktree créé par l'app (voir
+// src-tauri/src/vcs/worktree.rs). À la fin, l'app commite sur sa branche, sans pousser ; commit
+// refusé → *Échouée*, travail conservé. La branche reste à traiter ou à jeter par l'utilisateur, et
+// l'exécution suivante de la tâche sur ce projet est *Sautée* d'ici là. Sans aucun changement, rien
+// n'est à traiter : le worktree reste pour « Discuter », jusqu'à cette exécution suivante.
 //
 // Tourne au niveau de l'app, vue Tâches planifiées ouverte ou non :
 // - les échéances sont vérifiées au démarrage, à chaque minute et à la sortie de veille
@@ -33,18 +39,21 @@
 // - runNow(task)        ajoute l'exécution, sans toucher à l'échéance suivante
 // - stopRun(id)         « Arrêter » (la confirmation est demandée par la vue)
 // - stopTask(taskId)    « Arrêter » depuis la tâche : aussi ses projets qui attendent leur tour
+// - checkWorktree(run)  relit si le worktree d'une exécution finie contient du travail
+// - closeBranch(run, d) « Branche traitée », ou « Jeter » (`d` ; la vue demande confirmation)
+// - deleteRun(run)      « Supprimer » un compte rendu, avec son worktree s'il est resté sans changement
 
 import { awaitsBackground, getActivity, onActivityChange, type Activity } from "../../activity";
-import { api, errorMessage, isUiError, type Config, type GitState } from "../../api";
+import { api, errorMessage, isUiError, type Config, type GitState, type WorktreeInfo } from "../../api";
 import { readWithRetry } from "../../async";
 import { t } from "../../i18n";
 import { notifySystem } from "../../notify";
-import type { NewSessionOptions } from "../../pty";
-import { createFollower } from "../../unattended";
+import { isTerminalRunning, type NewSessionOptions } from "../../pty";
+import { createFollower, TURN_SETTLE_MS } from "../../unattended";
 import { newId } from "../../util";
 import { failText, runDate } from "./labels";
-import { REPORT_DENIED_TOOLS, reportPrompt } from "./prompt";
-import { activeRuns, isEngaged, isTaskActive, newRuns, nextRun, type FailReason, type ReportWarning, type Run } from "./runs";
+import { REPORT_DENIED_TOOLS, editPrompt, reportPrompt } from "./prompt";
+import { activeRuns, hasLiveWorktree, isBranchPending, isEngaged, isTaskActive, newRuns, nextRun, removeRun, type FailReason, type ReportWarning, type Run } from "./runs";
 import { skipDue, takeDue } from "./schedule";
 import { dispatchRun, getScheduledTasks, loadScheduledTasks, subscribeScheduledTasks, updateData, updateRuns } from "./store";
 import type { ScheduledTask } from "./task";
@@ -62,8 +71,9 @@ export interface RunHost {
   /**
    * Lance la conversation sans afficher son onglet et lui envoie `prompt`. `started` reçoit son
    * identifiant dès sa création ; renvoie null une fois le message envoyé, sinon l'erreur.
+   * `inWorktree` : worktree existant où elle tourne (`path` est son dossier).
    */
-  launch: (key: string, path: string, prompt: string, options: NewSessionOptions, started: (sessionId: string) => void) => Promise<string | null>;
+  launch: (key: string, path: string, prompt: string, options: NewSessionOptions & { inWorktree?: WorktreeInfo }, started: (sessionId: string) => void) => Promise<string | null>;
   /** Ferme le terminal et l'onglet de la conversation, sans confirmation. */
   close: (sessionId: string) => void;
 }
@@ -101,11 +111,13 @@ const notify = (run: Run, body: string) => notifySystem(host?.config() ?? null, 
 function fail(id: string, reason: FailReason): boolean {
   const { applied } = dispatchRun(id, { type: "fail", reason, now: Date.now() });
   const run = getScheduledTasks()?.runs.find((r) => r.id === id);
+  // Le temps que la conversation s'arrête.
+  if (applied && run?.worktree) setTimeout(() => void settleWorktrees(), TURN_SETTLE_MS);
   if (applied && run && reason.code !== "stopped") notify(run, t("scheduledTasks.notify.failed", { projects: projectNames(run), reason: failText(reason) }));
   return applied;
 }
 
-export const canRun = (task: ScheduledTask) => task.action === "report" && task.projects.length > 0;
+export const canRun = (task: ScheduledTask) => (task.action === "report" || (task.action === "editCode" && task.reportScope === "perProject")) && task.projects.length > 0;
 
 /** Rejetée si l'enregistrement échoue. Sans effet si la tâche tourne ou attend déjà. */
 export const runNow = (task: ScheduledTask): Promise<void> =>
@@ -198,31 +210,171 @@ async function start(run: Run, task: ScheduledTask, saved: Promise<void>) {
     fail(run.id, { code: "launchFailed", error: errorMessage(e) });
     return;
   }
+  const ready = run.action === "editCode" ? await prepareEdit(run, task) : await prepareReport(run, task);
+  if (!host || !ready) return;
+  started.set(run.id, { cwd: ready.cwd, projects: ready.projects, warnings: ready.warnings });
+  const options = { name: `${run.taskName} · ${runDate(Date.now())}`, permissionMode: task.permissionMode, ...ready.options };
+  const error = await host.launch(ready.key, ready.cwd, ready.prompt, options, (sessionId) => void dispatchRun(run.id, { type: "launched", sessionId }));
+  // L'onglet reste ouvert : il montre pourquoi Claude n'a pas démarré (question de confiance…).
+  if (error !== null) fail(run.id, { code: "launchFailed", error });
+}
+
+/** Conversation à lancer. */
+interface Ready {
+  /** Projet où la ranger. */
+  key: string;
+  cwd: string;
+  prompt: string;
+  options: Partial<Parameters<RunHost["launch"]>[3]>;
+  /** Projets dont l'état git est comparé à la fin. */
+  projects: StartedProject[];
+  warnings: ReportWarning[];
+}
+
+/** null : exécution arrêtée entre-temps, ou *Échouée*. */
+async function prepareReport(run: Run, task: ScheduledTask): Promise<Ready | null> {
+  const failed = (reason: FailReason) => {
+    fail(run.id, reason);
+    return null;
+  };
   const { found, missing, unread } = await openProjects(run.projects);
-  if (!host || !engagedRun(run.id)) return; // arrêtée entre-temps
-  if (found.length === 0) return void fail(run.id, { code: "folderMissing" });
+  if (!host || !engagedRun(run.id)) return null;
+  if (found.length === 0) return failed({ code: "folderMissing" });
   // Un seul projet : sans son état git, rien ne dirait s'il a été modifié. Global : les autres comptent.
-  if (!run.global && unread.length > 0) return void fail(run.id, { code: "launchFailed", error: unread[0].error });
+  if (!run.global && unread.length > 0) return failed({ code: "launchFailed", error: unread[0].error });
   const place = run.global ? host.noProject() : found[0];
-  if (!place) return void fail(run.id, { code: "folderMissing" });
+  if (!place) return failed({ code: "folderMissing" });
   const warnings: ReportWarning[] = [
     ...missing.map((project) => ({ code: "folderMissing" as const, project })),
     ...unread.map(({ project }) => ({ code: "notCompared" as const, project })),
   ];
-  started.set(run.id, { cwd: place.path, projects: found, warnings });
   const { projectName } = host;
   const prompt = run.global
     ? reportPrompt(task, { found: found.map((p) => ({ name: projectName(p.key), path: p.path })), missing: missing.map(projectName) })
     : reportPrompt(task);
-  const options: NewSessionOptions = {
-    name: `${run.taskName} · ${runDate(Date.now())}`,
-    permissionMode: task.permissionMode,
-    disallowedTools: REPORT_DENIED_TOOLS,
-    ...(run.global ? { addDirs: found.map((p) => p.path) } : {}),
-  };
-  const error = await host.launch(place.key, place.path, prompt, options, (sessionId) => void dispatchRun(run.id, { type: "launched", sessionId }));
-  // L'onglet reste ouvert : il montre pourquoi Claude n'a pas démarré (question de confiance…).
-  if (error !== null) fail(run.id, { code: "launchFailed", error });
+  const options = { disallowedTools: REPORT_DENIED_TOOLS, ...(run.global ? { addDirs: found.map((p) => p.path) } : {}) };
+  return { key: place.key, cwd: place.path, prompt, options, projects: found, warnings };
+}
+
+/** Nom du worktree, dont vient celui de la branche : « menage-2026-12-27-1a2b ». */
+function worktreeName(run: Run): string {
+  const slug = run.taskName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 30)
+    .replace(/^-+|-+$/g, "");
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  return `${slug || "tache"}-${day}-${newId().slice(0, 4)}`;
+}
+
+/**
+ * Branche d'une exécution précédente de la même tâche sur ce projet, pas encore traitée. Les
+ * worktrees restés sans changement sont retirés, sauf si leur conversation est ouverte.
+ */
+async function pendingBranch(run: Run): Promise<string | null> {
+  const before = (getScheduledTasks()?.runs ?? []).filter((r) => r.id !== run.id && r.taskId === run.taskId && r.projects[0] === run.projects[0]).filter(hasLiveWorktree);
+  // Seulement ceux qui viennent d'être relus sans changement : l'état enregistré peut être périmé, et
+  // un worktree illisible peut contenir du travail.
+  const unchanged: Run[] = [];
+  for (const r of before) {
+    // Relu : l'utilisateur a pu y travailler depuis, par « Discuter ».
+    const state = await checkWorktree(r);
+    if (state === "pending") return r.worktree.branch;
+    if (state === "unchanged") unchanged.push(r);
+  }
+  for (const r of unchanged) {
+    if (r.sessionId && isTerminalRunning(r.sessionId)) continue;
+    // Impossible à retirer : nouvel essai à l'exécution suivante.
+    await dropUnchanged(r.id).catch((e) => console.warn("[ClaudeManager] Worktree non retiré", e));
+  }
+  return null;
+}
+
+/** null : exécution arrêtée entre-temps, *Échouée* ou *Sautée*. */
+async function prepareEdit(run: Run, task: ScheduledTask): Promise<Ready | null> {
+  const [key] = run.projects;
+  const path = host?.projectPath(key);
+  if (!path) {
+    fail(run.id, { code: "folderMissing" });
+    return null;
+  }
+  const branch = await pendingBranch(run);
+  if (!engagedRun(run.id)) return null;
+  if (branch !== null) {
+    dispatchRun(run.id, { type: "skip", reason: { code: "branchPending", branch }, now: Date.now() });
+    return null;
+  }
+  try {
+    const worktree = await api.scheduledWorktreeCreate(path, worktreeName(run));
+    if (!dispatchRun(run.id, { type: "worktree", worktree }).applied) {
+      await api.scheduledWorktreeRemove(worktree, true);
+      return null;
+    }
+    const inWorktree = { name: worktree.name, path: worktree.path, exists: true };
+    return { key, cwd: worktree.cwd, prompt: editPrompt(task, worktree), options: { inWorktree }, projects: [], warnings: [] };
+  } catch (e) {
+    fail(run.id, isUiError(e, "pty.folderMissing") ? { code: "folderMissing" } : { code: "launchFailed", error: errorMessage(e) });
+    return null;
+  }
+}
+
+const findRun = (id: string) => getScheduledTasks()?.runs.find((r) => r.id === id);
+
+/** Renvoie l'état du worktree, relu s'il n'est pas déjà à traiter ; null : illisible, ou rien à relire. */
+export async function checkWorktree({ id }: Run) {
+  const run = findRun(id);
+  if (!run || isEngaged(run) || !hasLiveWorktree(run)) return null;
+  if (isBranchPending(run)) return "pending";
+  const work = await api.scheduledWorktreeHasWork(run.worktree).catch(() => null);
+  if (work === null) return null;
+  const state = work ? "pending" : "unchanged";
+  dispatchRun(id, { type: "worktreeState", state });
+  return state;
+}
+
+/** Exécutions échouées ou interrompues : leur worktree contient-il du travail ? */
+async function settleWorktrees() {
+  for (const r of getScheduledTasks()?.runs ?? []) if (r.worktree?.state === "open") await checkWorktree(r);
+}
+
+/** Retire le worktree s'il n'a aucun changement. Rejetée si c'est impossible. */
+async function dropUnchanged(id: string) {
+  const run = findRun(id);
+  if (!run || !hasLiveWorktree(run) || run.worktree.state !== "unchanged") return;
+  await api.scheduledWorktreeRemove(run.worktree, true);
+  await dispatchRun(id, { type: "worktreeState", state: "discarded" }).saved;
+}
+
+/** Windows ne supprime pas le dossier d'un programme en cours. */
+function checkClosed(run: Run) {
+  if (run.sessionId && isTerminalRunning(run.sessionId)) throw new Error(t("scheduledTasks.branch.conversationOpen"));
+}
+
+/** `discard` : la branche et tout son travail sont supprimés. Rejetée si c'est refusé ; rien n'a alors changé d'état. */
+export async function closeBranch({ id }: Run, discard: boolean): Promise<void> {
+  const run = findRun(id);
+  if (!run || isEngaged(run) || !hasLiveWorktree(run)) return;
+  checkClosed(run);
+  await api.scheduledWorktreeRemove(run.worktree, discard);
+  await dispatchRun(id, { type: "worktreeState", state: discard ? "discarded" : "treated" }).saved;
+}
+
+/** Rejetée si la branche reste à traiter. */
+export async function deleteRun({ id }: Run): Promise<void> {
+  const run = findRun(id);
+  if (run && hasLiveWorktree(run)) {
+    checkClosed(run);
+    // Illisible : à l'utilisateur de décider, par « Branche traitée » ou « Jeter ».
+    if ((await checkWorktree(run)) !== "unchanged") {
+      dispatchRun(id, { type: "worktreeState", state: "pending" });
+      throw new Error(t("scheduledTasks.reports.deletePending"));
+    }
+    await dropUnchanged(id);
+  }
+  await updateRuns((runs) => removeRun(runs, id));
 }
 
 /** L'agent a fini son tour et n'attend rien. */
@@ -242,17 +394,36 @@ async function gitWarnings(projects: StartedProject[]): Promise<ReportWarning[]>
   return warnings;
 }
 
-/** Fin de l'exécution : compte rendu, puis terminal fermé. */
-async function finish(run: Run, sessionId: string) {
+/** Fins de tour traitées l'une après l'autre : un commit peut durer (hooks du dépôt). */
+let finishing: Promise<void> = Promise.resolve();
+const finish = (run: Run, sessionId: string) => (finishing = finishing.then(() => finishTurn(run.id, sessionId)));
+
+/** Fin de l'exécution : commit s'il y a un worktree, compte rendu, puis terminal fermé. */
+async function finishTurn(id: string, sessionId: string) {
+  const run = engagedRun(id);
+  if (run) await conclude(run, sessionId);
+}
+
+async function conclude(run: Run, sessionId: string) {
   const over = () => !!engagedRun(run.id) && isOver(getActivity(sessionId));
   const from = started.get(run.id);
   if (!over() || !from) return;
+  // Avant le compte rendu : même sans lui, le travail est sur la branche.
+  let commit: string | null | undefined;
+  if (run.worktree) {
+    try {
+      commit = await api.scheduledWorktreeCommit(run.worktree, `${run.taskName}\n\nTâche planifiée de Claude Manager, ${runDate(run.startedAt ?? Date.now())}`);
+    } catch (e) {
+      if (fail(run.id, { code: "commitFailed", error: errorMessage(e) })) host?.close(sessionId);
+      return;
+    }
+  }
   const text = await readWithRetry(() => api.scheduledReport(sessionId, from.cwd), Boolean, sessionId).catch(() => null);
   const warnings = [...from.warnings, ...(await gitWarnings(from.projects))];
   // Elle retravaille, ou a été arrêtée ou fermée : traité ailleurs.
   if (!over()) return;
   if (text) {
-    dispatchRun(run.id, { type: "finish", report: { text, warnings }, now: Date.now() });
+    dispatchRun(run.id, { type: "finish", report: { text, warnings, ...(commit === undefined ? {} : { commit }) }, now: Date.now() });
     notify(run, t("scheduledTasks.notify.done", { projects: projectNames(run) }));
   } else fail(run.id, { code: "noReport" });
   host?.close(sessionId);
@@ -305,7 +476,13 @@ export function startRunner(h: RunHost): () => void {
   const offStore = subscribeScheduledTasks(onChange);
   const offActivity = onActivityChange((sessionId, _prev, next) => onActivity(sessionId, next));
   // Illisible : la vue le signale et propose de réessayer.
-  loadScheduledTasks().then(onChange, () => {});
+  loadScheduledTasks().then(
+    () => {
+      onChange();
+      void settleWorktrees();
+    },
+    () => {},
+  );
   void checkDue();
   const clock = setInterval(() => {
     if (minuteOf(Date.now()) !== checkedMinute) void checkDue();

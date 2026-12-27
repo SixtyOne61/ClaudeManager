@@ -821,8 +821,8 @@ export default function App() {
   stable.fn("queue.launch", launchQueuedTicket);
 
   /** Exécution d'une tâche planifiée : conversation rangée dans son projet (ou hors projet), sans afficher son onglet. */
-  stable.fn("runs.launch", async (projectKey: string, path: string, prompt: string, { name, ...rights }: NewSessionOptions, started: (sessionId: string) => void): Promise<string | null> => {
-    const id = startNewConversation(projectKey, path, null, undefined, { name, background: true, rights });
+  stable.fn("runs.launch", async (projectKey: string, path: string, prompt: string, { name, inWorktree, ...rights }: NewSessionOptions & { inWorktree?: WorktreeInfo }, started: (sessionId: string) => void): Promise<string | null> => {
+    const id = startNewConversation(projectKey, path, null, undefined, { name, background: true, inWorktree, rights });
     if (!id) return t("pendingPrompts.error.noFolder");
     started(id);
     return (await sendWhenReady(id, prompt)) ? null : t("pendingPrompts.error.notStarted");
@@ -1761,6 +1761,7 @@ export default function App() {
           projects={projects}
           conversationExists={(id) => conversationTitle(id) !== null}
           onOpenConversation={openConversationById}
+          onOpenChanges={(id, cwd, title) => openChanges(id, cwd, title)}
           onError={showError}
         />
       ) : selectedProject ? (

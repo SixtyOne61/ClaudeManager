@@ -26,10 +26,11 @@ interface Props {
   /** La conversation est encore là (dans un projet ou dans les archives). */
   conversationExists: (sessionId: string) => boolean;
   onOpenConversation: (sessionId: string) => void;
+  onOpenChanges: (sessionId: string, cwd: string, title: string) => void;
   onError: (e: unknown) => void;
 }
 
-export function ScheduledTasksView({ config, projects, conversationExists, onOpenConversation, onError }: Props) {
+export function ScheduledTasksView({ config, projects, conversationExists, onOpenConversation, onOpenChanges, onError }: Props) {
   const data = useScheduledTasks();
   const [failed, setFailed] = useState(false);
   const [part, setPart] = useState<"tasks" | "reports">("tasks");
@@ -117,6 +118,7 @@ export function ScheduledTasksView({ config, projects, conversationExists, onOpe
             projectName={label}
             conversationExists={conversationExists}
             onOpenConversation={onOpenConversation}
+            onOpenChanges={onOpenChanges}
             onStop={(run) => void stop(run).catch(onError)}
             onError={onError}
           />

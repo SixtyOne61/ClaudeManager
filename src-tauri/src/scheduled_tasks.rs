@@ -8,7 +8,8 @@
 //! Pour une exécution, aussi :
 //! - [`last_message`] : le compte rendu, c'est-à-dire le dernier message de Claude ;
 //! - [`git_state`] puis [`git_changes`] : fichiers changés pendant une exécution qui ne devait pas
-//!   y toucher.
+//!   y toucher ;
+//! - `scheduled_worktree_*` : worktree d'une exécution *Modifier le code* (voir vcs/worktree.rs).
 
 use crate::jsonl::{str_at, Lines};
 use crate::vcs::git;
@@ -133,6 +134,10 @@ pub fn git_changes(before: &GitState) -> Result<Vec<String>, String> {
 
 pub mod commands {
     use super::GitState;
+    use crate::ui_error::ui_err;
+    use crate::vcs::worktree::{self, Worktree};
+    use serde_json::json;
+    use std::path::Path;
     use tauri::{AppHandle, State};
 
     /// Compte rendu d'une exécution (voir [`super::last_message`]).
@@ -158,6 +163,38 @@ pub mod commands {
     #[tauri::command(async)]
     pub fn scheduled_git_changes(before: GitState) -> Result<Vec<String>, String> {
         super::git_changes(&before)
+    }
+
+    /// Nouveau worktree du projet `path`, depuis son `HEAD` local (voir [`worktree::create`]).
+    #[tauri::command(async)]
+    pub fn scheduled_worktree_create(app: AppHandle, path: String, name: String) -> Result<Worktree, String> {
+        let dir = crate::pty::normalize_dir(&path);
+        if !Path::new(&dir).is_dir() {
+            return Err(crate::pty::folder_missing(&path));
+        }
+        let repo = crate::vcs::commands::repo(&app, &path);
+        if repo.kind != crate::vcs::Kind::Git {
+            return Err(ui_err("scheduledTasks.notGit", json!({ "path": path })));
+        }
+        worktree::create(&repo.root, Path::new(&dir), &name)
+    }
+
+    /// Voir [`worktree::commit`].
+    #[tauri::command(async)]
+    pub fn scheduled_worktree_commit(worktree: Worktree, message: String) -> Result<Option<String>, String> {
+        worktree::commit(&worktree, &message)
+    }
+
+    /// Voir [`worktree::has_work`].
+    #[tauri::command(async)]
+    pub fn scheduled_worktree_has_work(worktree: Worktree) -> Result<bool, String> {
+        worktree::has_work(&worktree)
+    }
+
+    /// Voir [`worktree::remove`].
+    #[tauri::command(async)]
+    pub fn scheduled_worktree_remove(worktree: Worktree, discard: bool) -> Result<(), String> {
+        worktree::remove(&worktree, discard)
     }
 }
 

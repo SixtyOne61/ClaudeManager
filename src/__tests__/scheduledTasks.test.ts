@@ -213,7 +213,7 @@ describe("transitions", () => {
       [{ type: "rateLimited", until: 90, known: false }, ENGAGED, "waitingLimit"],
       [{ type: "finish", report, now: 9 }, ENGAGED, "done"],
       [{ type: "fail", reason, now: 9 }, ["waiting", ...ENGAGED], "failed"],
-      [{ type: "skip", reason: branchPending, now: 9 }, ["waiting"], "skipped"],
+      [{ type: "skip", reason: branchPending, now: 9 }, ["waiting", "running", "waitingUser", "waitingLimit"], "skipped"],
     ];
     for (const [ev, from, to] of cases) {
       for (const kind of ALL) {
@@ -343,6 +343,19 @@ describe("comptes rendus", () => {
     expect(removeRun(runs, "c")).toBe(runs);
     const running = reduceRuns(runs, "c", { type: "start", now: 1 });
     expect(removeRun(running, "c")).toBe(running);
+  });
+
+  const worktree = { name: "w", repo: "C:/a", path: "C:/a/w", cwd: "C:/a/w", branch: "worktree-w", base: "abc", baseBranch: "main" };
+
+  it("worktree encore là : ni supprimé, ni effacé par la limite ; retiré, « Discuter » est désactivé", () => {
+    const old = [ended("pending", { worktree: { ...worktree, state: "pending" } }), failed("open", { worktree: { ...worktree, state: "open" } }), ended("treated", { sessionId: "s", worktree: { ...worktree, state: "treated" } })];
+    expect(removeRun(old, "pending")).toBe(old);
+    expect(removeRun(old, "open")).toBe(old);
+    expect(ids(removeRun(old, "treated"))).toEqual(["pending", "open"]);
+    const next = ids(pruneRuns([...old, ...Array.from({ length: 200 }, (_, i) => ended(`cr${i}`)), ...Array.from({ length: 200 }, (_, i) => failed(`ko${i}`))]));
+    expect(next).toHaveLength(2 + 200 + 200);
+    expect(next.slice(0, 3)).toEqual(["pending", "open", "cr0"]);
+    expect(conversationOf(old[2], () => true)).toBeNull();
   });
 
   it("garde les 200 derniers comptes rendus, sans que des échecs en effacent", () => {

@@ -12,12 +12,16 @@
 // - isUnread, unreadCount, markRead           comptes rendus non lus
 // - filterRuns(runs, filter)                  de la plus récente à la plus ancienne, par tâche et projet
 // - conversationOf(run, exists)               conversation à reprendre, si elle existe encore
-// - removeRun(runs, id)                       « Supprimer » (jamais une exécution qui attend ou tourne)
+// - hasLiveWorktree(run)                      son worktree existe encore
+// - isBranchPending(run)                      sa branche reste à traiter ou à jeter
+// - removeRun(runs, id)                       « Supprimer » (jamais une exécution qui attend, tourne,
+//                                             ou dont la branche n'est pas traitée)
 // - pruneRuns(runs)                           garde les derniers comptes rendus
 //
 // `runs` va de la plus ancienne à la plus récente. Une seule exécution est engagée à la fois,
 // toutes tâches confondues : celle qui attend une réponse ou la limite retient les suivantes.
 
+import type { TaskWorktree } from "../../api";
 import type { ScheduledTask, TaskAction } from "./task";
 
 export type FailReason =
@@ -60,11 +64,21 @@ export type ReportWarning =
 interface Report {
   /** Dernier message de Claude, tel quel. */
   text: string;
-  /** *Modifier le code* : branche du worktree, et hash du commit (null : rien à commiter). */
-  branch?: string;
+  /** *Modifier le code* : hash du commit (null : rien à commiter). */
   commit?: string | null;
   warnings: ReportWarning[];
 }
+
+/**
+ * - `open` : l'exécution tourne, ou a échoué sans qu'on sache encore ce qu'il contient ;
+ * - `unchanged` : aucun changement, rien à traiter (retiré à l'exécution suivante de la tâche sur ce
+ *   projet, ou avec le compte rendu) ;
+ * - `pending` : branche à traiter ou à jeter ;
+ * - `treated`, `discarded` : worktree retiré, sans et avec sa branche.
+ */
+type WorktreeState = "open" | "unchanged" | "pending" | "treated" | "discarded";
+
+export type RunWorktree = TaskWorktree & { state: WorktreeState };
 
 export interface Run {
   id: string;
@@ -83,6 +97,8 @@ export interface Run {
   /** Conversation de l'exécution, dès sa création. */
   sessionId?: string;
   status: RunStatus;
+  /** *Modifier le code* : dès sa création. */
+  worktree?: RunWorktree;
   /** Présent quand l'exécution est *Terminée*. */
   report?: Report;
   /** Compte rendu ouvert par l'utilisateur. */
@@ -92,6 +108,7 @@ export interface Run {
 export type RunEvent =
   /** À enregistrer **avant** de lancer la conversation, pour ne jamais lancer deux fois. */
   | { type: "start"; now: number }
+  | { type: "worktree"; worktree: TaskWorktree }
   | { type: "launched"; sessionId: string }
   | { type: "needsUser" }
   /** La conversation travaille de nouveau. */
@@ -100,7 +117,9 @@ export type RunEvent =
   | { type: "rateLimited"; until: number; known: boolean }
   | { type: "finish"; report: Report; now: number }
   | { type: "fail"; reason: FailReason; now: number }
-  | { type: "skip"; reason: SkipReason; now: number };
+  | { type: "skip"; reason: SkipReason; now: number }
+  /** État du worktree d'une exécution finie. */
+  | { type: "worktreeState"; state: WorktreeState };
 
 export function newRuns(task: ScheduledTask, scheduledFor: number | null, now: number, newId: () => string): Run[] {
   const global = task.reportScope === "global";
@@ -144,6 +163,10 @@ export function nextRun(runs: Run[]): Run | null {
   return runs.find((r) => r.status.kind === "waiting") ?? null;
 }
 
+export const hasLiveWorktree = (r: Run): r is Run & { worktree: RunWorktree } => !!r.worktree && r.worktree.state !== "treated" && r.worktree.state !== "discarded";
+
+export const isBranchPending = (r: Run) => r.worktree?.state === "pending";
+
 /** Même objet si l'événement ne s'applique pas à l'état de l'exécution. */
 function reduce(r: Run, ev: RunEvent): Run {
   const waiting = r.status.kind === "waiting";
@@ -151,6 +174,8 @@ function reduce(r: Run, ev: RunEvent): Run {
   switch (ev.type) {
     case "start":
       return waiting ? { ...r, status: { kind: "running" }, startedAt: ev.now } : r;
+    case "worktree":
+      return engaged ? { ...r, worktree: { ...ev.worktree, state: "open" } } : r;
     case "launched":
       return engaged ? { ...r, sessionId: ev.sessionId } : r;
     case "needsUser":
@@ -161,11 +186,22 @@ function reduce(r: Run, ev: RunEvent): Run {
       return engaged ? { ...r, status: { kind: "waitingLimit", until: ev.until, known: ev.known } } : r;
     case "finish":
       // Aussi depuis une attente : le retour au travail peut passer inaperçu avant la fin du tour.
-      return engaged ? { ...r, status: { kind: "done" }, report: ev.report, endedAt: ev.now } : r;
+      return engaged
+        ? {
+            ...r,
+            status: { kind: "done" },
+            report: ev.report,
+            endedAt: ev.now,
+            ...(r.worktree ? { worktree: { ...r.worktree, state: ev.report.commit ? "pending" : "unchanged" } } : {}),
+          }
+        : r;
     case "fail":
       return waiting || engaged ? { ...r, status: { kind: "failed", reason: ev.reason }, endedAt: ev.now } : r;
     case "skip":
-      return waiting ? { ...r, status: { kind: "skipped", reason: ev.reason }, endedAt: ev.now } : r;
+      // Aussi après le démarrage : la branche précédente est examinée à ce moment-là.
+      return waiting || engaged ? { ...r, status: { kind: "skipped", reason: ev.reason }, endedAt: ev.now } : r;
+    case "worktreeState":
+      return !waiting && !engaged && hasLiveWorktree(r) && r.worktree.state !== ev.state ? { ...r, worktree: { ...r.worktree, state: ev.state } } : r;
   }
 }
 
@@ -205,20 +241,22 @@ export interface RunFilter {
 export const filterRuns = (runs: Run[], { taskId, project }: RunFilter): Run[] =>
   runs.filter((r) => (taskId === null || r.taskId === taskId) && (project === null || r.projects.includes(project))).reverse();
 
-/** Conversation que « Discuter » reprend ; null : jamais créée, ou supprimée depuis. */
-export const conversationOf = (r: Run, exists: (sessionId: string) => boolean): string | null => (r.sessionId && exists(r.sessionId) ? r.sessionId : null);
+/** Conversation que « Discuter » reprend ; null : jamais créée, supprimée depuis, ou son worktree a été retiré. */
+export const conversationOf = (r: Run, exists: (sessionId: string) => boolean): string | null =>
+  r.sessionId && exists(r.sessionId) && (!r.worktree || hasLiveWorktree(r)) ? r.sessionId : null;
 
-/** Même tableau si l'exécution n'est pas finie, ou n'existe pas. */
-export const removeRun = (runs: Run[], id: string): Run[] => (runs.some((r) => r.id === id && isEnded(r)) ? runs.filter((r) => r.id !== id) : runs);
+/** Même tableau si l'exécution n'est pas finie, n'existe pas, ou si son worktree existe encore. */
+export const removeRun = (runs: Run[], id: string): Run[] => (runs.some((r) => r.id === id && isEnded(r) && !hasLiveWorktree(r)) ? runs.filter((r) => r.id !== id) : runs);
 
 const KEPT_RUNS = 200;
 
 /**
  * Garde les 200 derniers comptes rendus et, à part, les 200 dernières exécutions finies sans
- * compte rendu : une série d'échecs n'efface aucun compte rendu. Même tableau si rien n'est à retirer.
+ * compte rendu : une série d'échecs n'efface aucun compte rendu. Celles dont le worktree existe encore
+ * restent toujours, en plus. Même tableau si rien n'est à retirer.
  */
 export function pruneRuns(runs: Run[]): Run[] {
-  const ended = runs.filter(isEnded);
+  const ended = runs.filter((r) => isEnded(r) && !hasLiveWorktree(r));
   const old = [ended.filter((r) => r.report), ended.filter((r) => !r.report)].flatMap((list) => list.slice(0, -KEPT_RUNS));
   if (old.length === 0) return runs;
   const dropped = new Set(old);

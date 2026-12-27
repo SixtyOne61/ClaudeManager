@@ -31,8 +31,20 @@ function scopeRules({ found, missing }: GlobalScope): string[] {
   ];
 }
 
-/** Premier message d'une exécution *Rapport*. `scope` : compte rendu global seulement. */
-export function reportPrompt(task: ScheduledTask, scope?: GlobalScope): string {
-  const rules = [...(scope ? scopeRules(scope) : []), READ_ONLY, REPORT].map((r) => `- ${r}`).join("\n");
-  return `${task.prompt.trim()}\n\n---\n\nCette conversation est lancée par une tâche planifiée de Claude Manager, sans personne devant l'écran.\n\n${rules}`;
+function editRules({ path, branch }: { path: string; branch: string }): string[] {
+  return [
+    `Tu travailles dans un worktree git créé pour cette exécution, sur la branche \`${branch}\`. Ne modifie rien en dehors de ce worktree (\`${path}\`), en particulier pas le dossier principal du projet.`,
+    "Ne fais pas de commit, ne pousse rien et ne change pas de branche : à la fin, Claude Manager commite tous les fichiers du worktree. N'y laisse donc aucun fichier temporaire.",
+    "Les fichiers ignorés par git (dépendances installées, builds) n'y sont pas : installe ce dont tu as besoin pour vérifier ton travail, dans le worktree.",
+    "S'il n'y a rien à changer, ne change rien et dis-le.",
+  ];
 }
+
+const message = (task: ScheduledTask, rules: string[]) =>
+  `${task.prompt.trim()}\n\n---\n\nCette conversation est lancée par une tâche planifiée de Claude Manager, sans personne devant l'écran.\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
+
+/** Premier message d'une exécution *Modifier le code*. */
+export const editPrompt = (task: ScheduledTask, worktree: { path: string; branch: string }): string => message(task, [...editRules(worktree), REPORT]);
+
+/** Premier message d'une exécution *Rapport*. `scope` : compte rendu global seulement. */
+export const reportPrompt = (task: ScheduledTask, scope?: GlobalScope): string => message(task, [...(scope ? scopeRules(scope) : []), READ_ONLY, REPORT]);

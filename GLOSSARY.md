@@ -91,7 +91,7 @@ _Éviter_ : todo list, file d'attente
 ## Modules
 
 **Module** :
-Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : seul un rapport sur un seul projet se lance, à l'heure prévue ou par « Lancer maintenant »).
+Une fonctionnalité de Claude Manager isolée dans son propre code, avec ses propres réglages, qu'on active ou désactive dans l'onglet Modules. Quand un module est désactivé, ses réglages disparaissent mais restent conservés. Modules actuels : **Review** (`/pair-review`, désactivé par défaut), **Skills** (`/kill-and-check-skill` et propositions de skills, activé par défaut), **Chantier** (avancement des tickets de `.scratch`, désactivé par défaut) et **Tâches planifiées** (désactivé par défaut, en construction : l'action *Nettoyer sur place* ne se lance pas encore).
 _Éviter_ : plugin, extension, add-on
 
 ## Chantier
@@ -125,6 +125,10 @@ _Éviter_ : job, lancement, occurrence, session
 **Compte rendu** :
 Le dernier message de Claude dans une exécution (anglais : *Report*), copié tel quel et complété par ce que l'app sait : durée, branche, commit, avertissements. Il se lit dans la vue Tâches planifiées, qui signale les non lus et garde les 200 derniers, et **Discuter** reprend la conversation qui a fait le travail.
 _Éviter_ : rapport (seul : c'est l'action *Rapport*), résumé, résumé de passation, log
+
+**Branche à traiter** :
+La branche commitée par l'app après une exécution *Modifier le code*, tant que l'utilisateur n'a pas choisi **Branche traitée** (le worktree est retiré, la branche gardée) ou **Jeter** (les deux sont supprimés). D'ici là, son compte rendu ne se supprime pas et l'exécution suivante de la tâche sur ce projet est *sautée*. Sans aucun changement, il n'y a rien à traiter.
+_Éviter_ : branche validée, branche approuvée (*Approuver* est l'action d'une review)
 
 ## Review
 

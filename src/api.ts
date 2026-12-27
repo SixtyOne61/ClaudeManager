@@ -543,6 +543,21 @@ export interface GitState {
   files: Record<string, string>;
 }
 
+/** Worktree d'une exécution *Modifier le code*, rendu tel quel au backend (voir src-tauri/src/vcs/worktree.rs). */
+export interface TaskWorktree {
+  name: string;
+  /** Racine du dépôt principal. */
+  repo: string;
+  path: string;
+  /** Dossier de la conversation : celui du projet dans le worktree. */
+  cwd: string;
+  branch: string;
+  /** Commit de départ (hash complet). */
+  base: string;
+  /** Branche du dépôt principal au départ ; null : HEAD détachée. */
+  baseBranch: string | null;
+}
+
 /** Réglages du module Tâches planifiées (voir src-tauri/src/scheduled_tasks.rs et src/modules/scheduledTasks/). */
 interface ScheduledTasksSettings {
   /** Module activé (désactivé par défaut). */
@@ -1134,6 +1149,14 @@ export const api = {
   scheduledGitState: (path: string) => invoke<GitState | null>("scheduled_git_state", { path }),
   /** Fichiers dont l'état git a changé depuis `before`. */
   scheduledGitChanges: (before: GitState) => invoke<string[]>("scheduled_git_changes", { before }),
+  /** Nouveau worktree du projet, sur une nouvelle branche qui part de son `HEAD` local. */
+  scheduledWorktreeCreate: (path: string, name: string) => invoke<TaskWorktree>("scheduled_worktree_create", { path, name }),
+  /** Commite tout le worktree, sans pousser ; hash court du dernier commit de la branche, null : rien n'a changé. */
+  scheduledWorktreeCommit: (worktree: TaskWorktree, message: string) => invoke<string | null>("scheduled_worktree_commit", { worktree, message }),
+  /** Un commit depuis le départ, ou du travail non commité. */
+  scheduledWorktreeHasWork: (worktree: TaskWorktree) => invoke<boolean>("scheduled_worktree_has_work", { worktree }),
+  /** Retire le worktree, avec sa branche et son travail si `discard` ; sinon refusé s'il reste du travail non commité. */
+  scheduledWorktreeRemove: (worktree: TaskWorktree, discard: boolean) => invoke<void>("scheduled_worktree_remove", { worktree, discard }),
   /** `owner` tient l'ordinateur éveillé, ou le relâche : il ne l'est vraiment que quand plus personne ne le tient. */
   keepAwake: (owner: "queue" | "scheduledTasks", on: boolean) => invoke<void>("keep_awake", { owner, on }),
   /** Notification système ; `true` : un clic dessus émettra `system-notification-clicked` (Windows). */

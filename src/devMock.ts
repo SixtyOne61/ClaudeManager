@@ -1677,6 +1677,13 @@ export function installDevMock() {
     if (cmd === "scheduled_tasks_save") return void sessionStorage.setItem("mock.scheduledTasks", JSON.stringify(a.data));
     if (cmd === "scheduled_git_state") return { repo: String(a.path), head: "abc1234", files: {} };
     if (cmd === "scheduled_git_changes") return [];
+    if (cmd === "scheduled_worktree_create") {
+      const path = `${a.path}\\.claude\\worktrees\\${a.name}`;
+      return { name: a.name, repo: a.path, path, cwd: path, branch: `worktree-${a.name}`, base: "abc1234def", baseBranch: "main" };
+    }
+    if (cmd === "scheduled_worktree_commit") return "f00ba42";
+    if (cmd === "scheduled_worktree_has_work") return false;
+    if (cmd === "scheduled_worktree_remove") return null;
     if (cmd === "scheduled_report") return "Rien à signaler (compte rendu fictif).\n\n- Fait : lecture du projet.";
     // Notifications système : écrites dans la console.
     if (cmd === "notify_system") {
