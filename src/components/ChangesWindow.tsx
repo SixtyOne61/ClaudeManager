@@ -29,10 +29,8 @@ import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
 import type { ThreadFolds } from "../modules/review/threadFold";
 import { EMPTY_QUEUE } from "../modules/review/turns";
 import { ChangesWhy } from "./ChangesWhy";
-import { DiffFiles, DiffToolbar, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
+import { DiffFiles, DiffToolbar, foldLabel, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
-
-const FOLD_KEY = { lock: "changes.fold.lock", generated: "changes.fold.generated", whitespace: "diff.wsOnly" } as const;
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
   // Langue de l'interface, comme la fenêtre principale.
@@ -387,7 +385,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
         }
         folding={{
           isFoldable: (f) => f.folded !== null || stateOf(f) === "read",
-          reason: (f) => f.folded && t(FOLD_KEY[f.folded]),
+          reason: (f) => f.folded && foldLabel(f.folded),
           isUnfolded: (f) => unfolded.has(fullPath(root, f.path)),
           toggleUnfolded: (f) => setOpen(fullPath(root, f.path), !unfolded.has(fullPath(root, f.path))),
         }}

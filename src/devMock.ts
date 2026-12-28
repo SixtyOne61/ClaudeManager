@@ -1066,6 +1066,7 @@ function makeFakeReview(authorId: string): Review {
       thread("r5", "blocking", "src/panier.ts", [40, 42], ["Cette boucle ne se termine pas si le panier est vide."], { status: "obsolete" }),
       thread("r6", "suggestion", "src/panier.test.ts", null, ["Il manque un test pour une remise négative."]),
       thread("r7", "blocking", "src/panier.test.ts", [2, 3], ["Ce test passe même sans la correction.", "Il vérifie maintenant la quantité."], { resolutionProposed: true }),
+      thread("r9", "suggestion", "yarn.lock", [1, 1], ["Deux fichiers de lock : lequel fait foi ?"]),
       thread("r8", "nit", "src/ancien.ts", [1, 1], ["Fichier à supprimer ?"]),
       ...(authorId.endsWith("30") ? Array.from({ length: 30 }, (_, i) => thread(`r${i + 10}`, (["nit", "suggestion", "blocking"] as const)[i % 3], "src/panier.ts", [(i % 16) + 1, (i % 16) + 1], [`Remarque fictive numéro ${i + 1}, assez longue pour être coupée dans la liste.`])) : []),
     ],
@@ -1074,12 +1075,7 @@ function makeFakeReview(authorId: string): Review {
 }
 
 const fakeReviewFiles = [
-  { path: "package-lock.json", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n" },
-  {
-    path: "src/panier.test.ts",
-    status: "modified",
-    diff: '@@ -1,4 +1,5 @@\n it("calcule le total", () => {\n-  expect(total([{ prix: 2 }])).toBe(2);\n+  const lignes = [{ prix: 2, quantite: 3 }];\n+  expect(total(lignes)).toBe(6);\n });\n \n',
-  },
+  { path: "logo.png", status: "added", diff: undefined },
   {
     path: "src/panier.ts",
     status: "modified",
@@ -1106,9 +1102,17 @@ const fakeReviewFiles = [
  }
 `,
   },
+  { path: "src/schema.ts", status: "modified", diff: "@@ -1,2 +1,2 @@\n // @generated\n-export type A = 1;\n+export type A = 2;\n", folded: "generated" },
+  { path: "src/style.ts", status: "modified", diff: "@@ -1 +1 @@\n-  gap: 1\n+\tgap: 1\n", folded: "whitespace" },
+  {
+    path: "src/panier.test.ts",
+    status: "modified",
+    diff: '@@ -1,4 +1,5 @@\n it("calcule le total", () => {\n-  expect(total([{ prix: 2 }])).toBe(2);\n+  const lignes = [{ prix: 2, quantite: 3 }];\n+  expect(total(lignes)).toBe(6);\n });\n \n',
+  },
   { path: "docs/panier.md", status: "added", diff: "@@ -0,0 +1,3 @@\n+# Panier\n+\n+Le total tient compte des quantités et de la remise.\n" },
-  { path: "logo.png", status: "added", diff: undefined },
-].map((f) => ({ ...f, binary: f.diff === undefined, wsOnly: false, externalDiff: false }));
+  { path: "package-lock.json", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n", folded: "lock" },
+  { path: "yarn.lock", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n", folded: "lock" },
+].map((f) => ({ folded: null, ...f, binary: f.diff === undefined, wsOnly: false, externalDiff: false }));
 
 function fakeReviewCommand(cmd: string, a: Record<string, unknown>) {
   if (cmd === "review_list") return fakeReview ? [fakeReview] : [];

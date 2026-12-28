@@ -145,6 +145,11 @@ export function keepInView(el: HTMLElement) {
   requestAnimationFrame(() => section?.scrollIntoView({ block: "nearest" }));
 }
 
+const FOLD_KEY = { lock: "diff.foldLock", generated: "diff.foldGenerated", whitespace: "diff.wsOnly" } as const;
+
+/** Raison affichée d'un repli d'office. */
+export const foldLabel = (reason: keyof typeof FOLD_KEY) => t(FOLD_KEY[reason]);
+
 const STATUS_KEY = { modified: "diff.modified", added: "diff.added", deleted: "diff.deleted" } as const;
 
 export function StatusIcon({ status }: { status: VcsStatus }) {

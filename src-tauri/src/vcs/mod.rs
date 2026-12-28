@@ -364,6 +364,7 @@ pub fn project_pref<T>(cfg: &crate::config::Config, path: &str, get: impl Fn(&cr
 
 pub mod commands {
     use super::*;
+    use crate::changes_triage::{for_review, ReviewFile};
     use tauri::{AppHandle, Manager};
 
     /// Préférence `get` du projet dont `path` est le dossier ; pour une conversation de
@@ -436,7 +437,8 @@ pub mod commands {
 
     /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul). `uncommitted` : voir
     /// [`Scope`] (absent : tout le travail non poussé). `ticket` : conversation dont on ne veut
-    /// que le travail du ticket (p4).
+    /// que le travail du ticket (p4). Fichiers dans l'ordre de lecture, voir
+    /// [`crate::changes_triage::for_review`].
     #[tauri::command(async)]
     pub fn vcs_files(
         app: AppHandle,
@@ -446,18 +448,19 @@ pub mod commands {
         ticket: Option<String>,
         ignore_ws: Option<bool>,
         full: Option<Vec<String>>,
-    ) -> Result<Vec<FileDiff>, String> {
+    ) -> Result<Vec<ReviewFile>, String> {
         let scope = match ticket {
             Some(author) => ticket_scope(&app, &author, &path),
             None if uncommitted.unwrap_or(false) => Scope::Uncommitted,
             None => Scope::All,
         };
-        let mut list = files_view(&repo(&app, &path), change.as_deref(), &scope, ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
+        let repo = repo(&app, &path);
+        let mut list = files_view(&repo, change.as_deref(), &scope, ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
         let tools = diff_tools(&app, &path);
         for f in list.iter_mut() {
             f.external_diff = f.status == Status::Modified && crate::config::tool_for(&tools, &f.path).is_some();
         }
-        Ok(list)
+        Ok(for_review(&repo, list))
     }
 
     /// « Ouvrir le diff » : ouvre `file` (chemin d'un fichier modifié de la changelist cible)

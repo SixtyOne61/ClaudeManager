@@ -27,7 +27,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -60,12 +59,6 @@ pub struct ChangedFile {
     pub read: Option<String>,
     /// Replié d'office, et pourquoi.
     pub folded: Option<Fold>,
-}
-
-/// Dans l'ordre de lecture : code, tests, documentation et configuration, puis alphabétique.
-fn in_reading_order(mut files: Vec<(triage::Kind, ChangedFile)>) -> Vec<ChangedFile> {
-    files.sort_by_cached_key(|(kind, f)| (*kind, f.file.path.to_lowercase(), f.file.path.clone()));
-    files.into_iter().map(|(_, f)| f).collect()
 }
 
 impl ChangedFile {
@@ -486,7 +479,7 @@ pub fn files(
         };
         (kind, out)
     };
-    let files = in_reading_order(deltas.into_iter().map(changed).collect());
+    let files = triage::in_reading_order(deltas.into_iter().map(changed).collect(), |f| &f.file.path);
     Ok(Changes { root: found.root, files, gone: found.gone })
 }
 
@@ -509,20 +502,6 @@ fn open_external(app_dir: &Path, session_id: &str, turn: Option<u64>, file: &str
     external::open_files(tool, project_dir, &old, &new)
 }
 
-/// Début du contenu d'un fichier : celui du disque, ou l'ancien, lu dans son diff, s'il est supprimé.
-fn p4_head(file: &FileDiff, disk: &Path) -> String {
-    if file.binary {
-        return String::new();
-    }
-    if file.status == Status::Deleted {
-        let removed = file.diff.iter().flat_map(|d| d.lines().skip_while(|l| !l.starts_with("@@")).filter_map(|l| l.strip_prefix('-')));
-        return removed.take(triage::HEAD_LINES).collect::<Vec<_>>().join("\n");
-    }
-    let mut bytes = Vec::new();
-    let _ = std::fs::File::open(disk).and_then(|f| f.take(triage::HEAD_BYTES as u64).read_to_end(&mut bytes));
-    triage::head(&bytes)
-}
-
 /// [`files`] en Perforce.
 fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&Path>, ignore_ws: bool, full: &[String], tools: &[ExternalDiffTool]) -> Result<Changes, String> {
     let mut seen = HashSet::new();
@@ -535,14 +514,11 @@ fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&P
         let disk = repo.root.join(&file.path);
         let origin = if seen.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
         file.external_diff = file.status == Status::Modified && tool_for(tools, &file.path).is_some();
-        // Hors UTF-8, le diff décodé peut cacher un changement (voir `Delta::diff_is_faithful`).
-        let whitespace_only = file.diff.as_deref().is_some_and(|raw| triage::whitespace_only(file.status, raw))
-            && std::fs::read(&disk).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok());
-        let head = p4_head(&file, &disk);
-        let (kind, folded) = triage::triage(&Facts { path: &file.path, head: &head, generated: None, whitespace_only });
+        let (kind, folded) = triage::triage_diff(&file, &disk, None);
         (kind, ChangedFile { file, origin, fingerprint: None, read: None, folded }.readable(&marks, &disk))
     };
-    let files = in_reading_order(vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect());
+    let files = vcs::files_view(repo, change.as_deref(), &scope, ignore_ws, full)?.into_iter().map(changed).collect();
+    let files = triage::in_reading_order(files, |f| &f.file.path);
     Ok(Changes { root: Some(repo.root.clone()), files, gone: Vec::new() })
 }
 

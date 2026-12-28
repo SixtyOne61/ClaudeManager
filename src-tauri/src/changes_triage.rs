@@ -1,9 +1,12 @@
-//! Tri des Changements (.scratch/changements/spec.md, « Relecture guidée ») : ce qui se lit en
-//! premier, et ce qui se replie d'office. Règles fixes, sans modèle. Dans le doute, un fichier est
-//! du code et reste déplié.
+//! Tri des fichiers d'un diff, commun aux Changements (.scratch/changements/spec.md, « Relecture
+//! guidée ») et à la fenêtre de review ([`for_review`]) : ce qui se lit en premier, et ce qui se
+//! replie d'office. Règles fixes, sans modèle. Dans le doute, un fichier est du code et reste déplié.
 
-use crate::vcs::{diff, Status};
+use crate::vcs::{diff, git, FileDiff, Repo, Status};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::Path;
 
 /// Dans l'ordre de lecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,6 +48,66 @@ pub fn triage(f: &Facts) -> (Kind, Option<Fold>) {
         None => has_marker(f.head).then_some(Fold::Generated),
     };
     (kind, fold.or(f.whitespace_only.then_some(Fold::Whitespace)))
+}
+
+/// Dans l'ordre de lecture : code, tests, documentation et configuration, puis alphabétique.
+pub fn in_reading_order<T>(mut files: Vec<(Kind, T)>, path: impl Fn(&T) -> &str) -> Vec<T> {
+    files.sort_by_cached_key(|(kind, f)| (*kind, path(f).to_lowercase(), path(f).to_string()));
+    files.into_iter().map(|(_, f)| f).collect()
+}
+
+/// [`triage`] d'un fichier dont on n'a que le diff et le chemin complet, `disk`. `generated` : voir
+/// [`Facts`].
+pub fn triage_diff(file: &FileDiff, disk: &Path, generated: Option<bool>) -> (Kind, Option<Fold>) {
+    let whitespace_only = file.diff.as_deref().is_some_and(|raw| whitespace_only(file.status, raw)) && decodes_faithfully(disk);
+    triage(&Facts { path: &file.path, head: &diff_head(file, disk), generated, whitespace_only })
+}
+
+/// Hors UTF-8, le diff décodé peut cacher un changement : `é` devenu `è` y est le même `U+FFFD`, tout
+/// comme `é` remplacé par `U+FFFD` lui-même.
+fn decodes_faithfully(disk: &Path) -> bool {
+    std::fs::read(disk).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_ok_and(|text| !text.contains('\u{fffd}')))
+}
+
+/// Début du contenu d'un fichier : celui du disque, ou l'ancien, lu dans son diff, s'il est supprimé.
+fn diff_head(file: &FileDiff, disk: &Path) -> String {
+    if file.binary {
+        return String::new();
+    }
+    if file.status == Status::Deleted {
+        let removed = file.diff.iter().flat_map(|d| d.lines().skip_while(|l| !l.starts_with("@@")).filter_map(|l| l.strip_prefix('-')));
+        return removed.take(HEAD_LINES).collect::<Vec<_>>().join("\n");
+    }
+    let mut bytes = Vec::new();
+    let _ = std::fs::File::open(disk).and_then(|f| f.take(HEAD_BYTES as u64).read_to_end(&mut bytes));
+    head(&bytes)
+}
+
+/// Un fichier de la fenêtre de review.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewFile {
+    #[serde(flatten)]
+    pub file: FileDiff,
+    /// Replié d'office, et pourquoi.
+    pub folded: Option<Fold>,
+}
+
+/// Fichiers de la changelist cible, triés pour l'affichage seulement : le reviewer reçoit le diff de
+/// [`crate::vcs::files`].
+pub fn for_review(repo: &Repo, files: Vec<FileDiff>) -> Vec<ReviewFile> {
+    // Attributs illisibles : dans le doute, rien n'est généré. Perforce n'en a pas.
+    let generated = match repo.kind {
+        crate::vcs::Kind::Git => {
+            let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+            git::flags(&repo.root, "linguist-generated", &paths).unwrap_or_default()
+        }
+        _ => HashMap::new(),
+    };
+    let sorted = |file: FileDiff| {
+        let (kind, folded) = triage_diff(&file, &repo.root.join(&file.path), generated.get(&file.path).copied());
+        (kind, ReviewFile { file, folded })
+    };
+    in_reading_order(files.into_iter().map(sorted).collect(), |f| &f.file.path)
 }
 
 /// Noms exacts, en minuscules.
@@ -191,6 +254,9 @@ pub fn whitespace_only(status: Status, raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::{self, Scope};
+    use serde_json::json;
+    use std::fs;
 
     fn of(path: &str) -> (Kind, Option<Fold>) {
         triage(&Facts { path, head: "", generated: None, whitespace_only: false })
@@ -305,5 +371,111 @@ mod tests {
         assert!(whitespace_only(Status::Modified, "@@ -1 +1 @@\n-a\n+a\n\\ No newline at end of file\n"));
         assert!(!whitespace_only(Status::Added, &diff::added("f", "\n\n")));
         assert!(!whitespace_only(Status::Modified, "--- a/f\n+++ b/f\n"));
+    }
+
+    fn folds(files: &[ReviewFile]) -> Vec<(&str, Option<Fold>)> {
+        files.iter().map(|f| (f.file.path.as_str(), f.folded)).collect()
+    }
+
+    #[test]
+    fn review_in_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let git = |args: &[&str]| {
+            let out = vcs::run("git", args, root, None).unwrap();
+            assert!(out.ok, "git {args:?}: {}", out.raw());
+        };
+        let write = |name: &str, bytes: &[u8]| fs::write(root.join(name), bytes).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        for (k, v) in [("user.email", "t@t"), ("user.name", "t"), ("core.autocrlf", "false")] {
+            git(&["config", k, v]);
+        }
+        fs::create_dir(root.join("out")).unwrap();
+        write(".gitattributes", b"out/** linguist-generated\nout/keep.ts -linguist-generated\n");
+        write("gen.ts", b"// @generated\nun\n");
+        write("ws.ts", b"un\n  deux\n");
+        write("accent.cpp", b"// \xE9\nun\n");
+        write("lost.cpp", b"// \xE9\nun\n");
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "x"]);
+
+        for name in ["Cargo.lock", "README.md", "a.test.ts", "Z.ts", "b.ts", "out/api.ts"] {
+            write(name, b"x\n");
+        }
+        write("out/keep.ts", b"// @generated\n");
+        write("ws.ts", b"un\n\tdeux\n");
+        write("accent.cpp", b"// \xE8\n  un\n");
+        write("lost.cpp", "// \u{fffd}\n  un\n".as_bytes());
+        fs::remove_file(root.join("gen.ts")).unwrap();
+
+        let repo = Repo { kind: vcs::Kind::Git, root: root.to_path_buf(), client: None, user: None };
+        let want = [
+            ("accent.cpp", None),
+            ("b.ts", None),
+            ("gen.ts", Some(Fold::Generated)),
+            ("lost.cpp", None),
+            ("out/api.ts", Some(Fold::Generated)),
+            ("out/keep.ts", None),
+            ("ws.ts", Some(Fold::Whitespace)),
+            ("Z.ts", None),
+            ("a.test.ts", None),
+            ("Cargo.lock", Some(Fold::Lock)),
+            ("README.md", None),
+        ];
+        let sent = vcs::files(&repo, None, &Scope::Uncommitted).unwrap();
+        for ignore_ws in [false, true] {
+            let shown = for_review(&repo, vcs::files_view(&repo, None, &Scope::Uncommitted, ignore_ws, &[]).unwrap());
+            assert_eq!(folds(&shown), want);
+            // Le diff brut de chaque fichier reste celui envoyé au reviewer.
+            for f in &shown {
+                assert_eq!(f.file.diff, sent.iter().find(|s| s.path == f.file.path).unwrap().diff);
+            }
+        }
+        // Le reviewer reçoit tous les fichiers, par chemin.
+        let paths: Vec<&str> = sent.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Cargo.lock", "README.md", "Z.ts", "a.test.ts", "accent.cpp", "b.ts", "gen.ts", "lost.cpp", "out/api.ts", "out/keep.ts", "ws.ts"]);
+        assert_eq!(vcs::full_diff(&sent).matches("\n+++ ").count(), want.len());
+        let json = serde_json::to_value(&for_review(&repo, sent)[2]).unwrap();
+        assert_eq!((&json["path"], &json["folded"]), (&json!("gen.ts"), &json!("generated")));
+    }
+
+    #[test]
+    fn review_in_p4() {
+        let ws = tempfile::tempdir().unwrap();
+        let dir = ws.path().to_path_buf();
+        // `.gitattributes` ne compte pas en Perforce.
+        for (name, text) in [(".gitattributes", "*.cpp linguist-generated\n"), ("Hero.cpp", "b\n"), ("HeroTest.cpp", "b\n"), ("Ws.cpp", "\ta\n"), ("yarn.lock", "b\n"), ("Api.h", "// DO NOT EDIT\nb\n")] {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let root = dir.clone();
+        vcs::p4::fake::serve(move |args, stdin| {
+            let name = |line: &str| line.rsplit(['/', '\\']).next().unwrap().to_string();
+            let local = |n: &str| dir.join(n).to_string_lossy().into_owned();
+            let rec = |n: &str, action: &str| json!({"depotFile": format!("//d/{n}"), "action": action, "type": "text", "change": "42"});
+            let recs = match args {
+                "opened -c 42" => vec![rec("yarn.lock", "edit"), rec("HeroTest.cpp", "edit"), rec("Ws.cpp", "edit"), rec("Old.cpp", "delete"), rec("Hero.cpp", "edit"), rec("Api.h", "add")],
+                "-x - where" => stdin.lines().map(|l| json!({"depotFile": format!("//d/{}", name(l)), "path": local(&name(l))})).collect(),
+                "-x - diff -du" => {
+                    let new = |n: &str| if n == "Ws.cpp" { "\ta" } else { "b" };
+                    return stdin.lines().map(name).map(|n| format!("--- //d/{n}\t2026\n+++ {}\t2026\n@@ -1 +1 @@\n-a\n+{}\n", local(&n), new(&n))).collect();
+                }
+                "print -q //d/Old.cpp#have" => return "// @generated\nvieux\n".into(),
+                _ => panic!("commande p4 inattendue : {args}"),
+            };
+            recs.iter().map(|r| format!("{r}\n")).collect()
+        });
+        let repo = Repo { kind: vcs::Kind::P4, root, client: Some("ws".into()), user: None };
+        let shown = for_review(&repo, vcs::files_view(&repo, Some("42"), &Scope::All, false, &[]).unwrap());
+        assert_eq!(
+            folds(&shown),
+            [
+                ("Api.h", Some(Fold::Generated)),
+                ("Hero.cpp", None),
+                ("Old.cpp", Some(Fold::Generated)),
+                ("Ws.cpp", Some(Fold::Whitespace)),
+                ("HeroTest.cpp", None),
+                ("yarn.lock", Some(Fold::Lock)),
+            ]
+        );
     }
 }

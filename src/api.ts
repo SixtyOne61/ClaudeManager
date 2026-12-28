@@ -219,6 +219,8 @@ export interface VcsFileDiff {
   wsOnly: boolean;
   /** Fichier modifié qu'un outil de diff externe du projet sait ouvrir (voir `vcsOpenExternalDiff`). */
   externalDiff: boolean;
+  /** Replié d'office, et pourquoi : fichier de lock, code généré, blancs seuls (null : déplié). */
+  folded: "lock" | "generated" | "whitespace" | null;
 }
 
 /** Fichier changé par une conversation (voir src-tauri/src/changes.rs). `uncertain` : pas touché par ses outils d'édition. */
@@ -228,8 +230,6 @@ export interface ChangedFile extends VcsFileDiff {
   fingerprint: string | null;
   /** Empreinte du diff lu par l'utilisateur (null : pas lu). Voir `readState` (src/changes.ts). */
   read: string | null;
-  /** Replié d'office, et pourquoi : fichier de lock, code généré, blancs seuls (null : déplié). */
-  folded: "lock" | "generated" | "whitespace" | null;
 }
 
 export interface Changes {

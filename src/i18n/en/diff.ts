@@ -15,6 +15,8 @@ export default {
   "diff.fold": "Fold this file",
   "diff.unfold": "Unfold this file",
   "diff.autoFoldTitle": "Folded automatically: rarely worth reading. The arrow on the left unfolds it.",
+  "diff.foldLock": "lock file",
+  "diff.foldGenerated": "generated code",
   "diff.files": "{count, plural, one {# file} other {# files}}",
   "diff.binary": "binary",
   "diff.openDiff": "Open diff",

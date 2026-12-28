@@ -7,6 +7,8 @@
 // pour une plage), ou « Commenter le fichier ». Le commentaire part tout de suite chez
 // l'auteur, par sa file d'attente ; sa réponse s'affiche dans le fil.
 // Au-dessus des fichiers, la liste des fils ouverts ; N et P passent de l'un à l'autre.
+// Fichiers dans l'ordre de lecture, certains repliés d'office (src-tauri/src/changes_triage.rs et
+// fileFold.ts). Aller à un fil déplie son fichier.
 // Le diff se rafraîchit (et les fils se ré-ancrent) à chaque fin de tour de l'auteur, sans
 // perdre la position de lecture.
 
@@ -24,7 +26,7 @@ import {
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { baseName } from "../../format";
-import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useReadingKeys, useTurnEnd } from "../../components/DiffView";
+import { DiffFiles, DiffToolbar, foldLabel, useDiffOptions, useExternalDiff, useReadingKeys, useTurnEnd } from "../../components/DiffView";
 import { LooseFiles } from "../../components/LooseFiles";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
@@ -32,6 +34,7 @@ import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentedFile, newDraft, type CommentCtx, type Draft } from "./CommentedFile";
 import { ThreadView, type ThreadHost } from "./ThreadView";
 import type { ThreadFolds } from "./threadFold";
+import { autoFold, isFileOpen } from "./fileFold";
 import { ThreadList } from "./ThreadList";
 import { sortThreads, stepThread } from "./threadOrder";
 import { ApproveBar } from "./ApproveBar";
@@ -122,12 +125,19 @@ function ReviewScreen({ review }: { review: Review }) {
     };
   }, [files, approvedSnapshot, authorId]);
 
+  /** Fichiers dépliés ou repliés par l'utilisateur, tant que la fenêtre est ouverte. */
+  const [fileFolds, setFileFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const setFileOpen = (path: string, open: boolean) => setFileFolds((m) => new Map(m).set(path, open));
+  const startDraft = (file: string, lines: Draft["lines"]) => {
+    setDraft(newDraft(file, lines));
+    // Le formulaire est dans le diff : il ne doit ni être replié, ni le devenir.
+    setFileOpen(file, true);
+  };
+
   /** « + » dans la marge : nouvelle ligne, ou (Maj) extension de la plage en cours. */
   const onGutter = (file: string, line: number, extend: boolean) => {
-    setDraft((d) => {
-      if (extend && d?.file === file && d.lines) return { ...d, lines: [Math.min(d.lines[0], line), Math.max(d.lines[1], line)] };
-      return newDraft(file, [line, line]);
-    });
+    if (extend && draft?.file === file && draft.lines) setDraft({ ...draft, lines: [Math.min(draft.lines[0], line), Math.max(draft.lines[1], line)] });
+    else startDraft(file, [line, line]);
   };
 
   const typed = useRef(new Map<string, string>()).current;
@@ -150,6 +160,13 @@ function ReviewScreen({ review }: { review: Review }) {
     for (const th of review.threads) m.set(th.file, [...(m.get(th.file) ?? []), th]);
     return m;
   }, [review.threads]);
+  const threadsOf = (path: string) => threadsByFile.get(path) ?? [];
+  const isOpen = (f: VcsFileDiff) => isFileOpen(f, threadsOf(f.path), fileFolds, typed);
+  /** Déplie le fichier d'un fil, et le garde déplié même si plus aucun fil n'y est ouvert. */
+  const openFileOf = (threadId: string) => {
+    const file = review.threads.find((th) => th.id === threadId)?.file;
+    if (file !== undefined) setFileOpen(file, true);
+  };
   const orphanThreads = review.threads.filter((th) => !files?.some((f) => f.path === th.file));
   const unresolved = review.threads.filter((th) => th.status === "open").length;
 
@@ -161,6 +178,8 @@ function ReviewScreen({ review }: { review: Review }) {
   const [focused, setFocused] = useState<string | null>(null);
   const goTo = (threadId: string | null) => {
     if (threadId === null) return;
+    // Replié, son fichier n'affiche pas ses fils.
+    openFileOf(threadId);
     setCurrent(threadId);
     setFocused(threadId);
   };
@@ -176,8 +195,16 @@ function ReviewScreen({ review }: { review: Review }) {
     labels: { author: t("review.thread.author"), answering: t("review.thread.answering"), commentPlaceholder: t("review.thread.commentPlaceholder") },
     typed,
     folds,
-    reply: async (threadId, text) => void sendThreadToAuthor(await api.reviewReply(authorId, threadId, text), threadId),
-    setResolved: (threadId, resolved) => api.reviewSetResolved(authorId, threadId, resolved),
+    reply: async (threadId, text) => {
+      // Pour voir arriver la réponse, même si le fil devient obsolète entre-temps.
+      openFileOf(threadId);
+      void sendThreadToAuthor(await api.reviewReply(authorId, threadId, text), threadId);
+    },
+    setResolved: (threadId, resolved) => {
+      // Son dernier fil résolu, un fichier de lock se replierait sous les yeux de l'utilisateur.
+      openFileOf(threadId);
+      return api.reviewSetResolved(authorId, threadId, resolved);
+    },
     onError: setError,
     focused,
     onFocused: () => setFocused(null),
@@ -234,6 +261,15 @@ function ReviewScreen({ review }: { review: Review }) {
             )}
           </>
         }
+        folding={{
+          isFoldable: (f) => f.folded !== null,
+          reason: (f) => {
+            const reason = autoFold(f, threadsOf(f.path), typed);
+            return reason && foldLabel(reason);
+          },
+          isUnfolded: isOpen,
+          toggleUnfolded: (f) => setFileOpen(f.path, !isOpen(f)),
+        }}
         tags={(f) =>
           changedAfter.has(f.path) && (
             <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
@@ -242,12 +278,12 @@ function ReviewScreen({ review }: { review: Review }) {
           )
         }
         count={(f) => {
-          const open = (threadsByFile.get(f.path) ?? []).filter((th) => th.status === "open").length;
+          const open = threadsOf(f.path).filter((th) => th.status === "open").length;
           return open > 0 && <span className="review-tag count">{open}</span>;
         }}
         actions={(f) =>
           !locked && (
-            <button className="link-btn" onClick={() => setDraft(newDraft(f.path, null))}>
+            <button className="link-btn" onClick={() => startDraft(f.path, null)}>
               <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
             </button>
           )
@@ -255,7 +291,7 @@ function ReviewScreen({ review }: { review: Review }) {
         body={(f) => (
           <CommentedFile
             file={f}
-            threads={threadsByFile.get(f.path) ?? []}
+            threads={threadsOf(f.path)}
             mode={mode}
             binaryHelp={t(f.externalDiff ? "review.window.binaryExternalHelp" : "review.window.binaryHelp")}
             ctx={ctx}
