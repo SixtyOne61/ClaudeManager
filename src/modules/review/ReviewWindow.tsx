@@ -9,6 +9,7 @@
 // Au-dessus des fichiers, la liste des fils ouverts ; N et P passent de l'un à l'autre.
 // Fichiers dans l'ordre de lecture, certains repliés d'office (src-tauri/src/changes_triage.rs et
 // fileFold.ts). Aller à un fil déplie son fichier.
+// Lu : case par fichier (components/ReadMarks.tsx), sans effet sur Approuver.
 // Le diff se rafraîchit (et les fils se ré-ancrent) à chaque fin de tour de l'auteur, sans
 // perdre la position de lecture.
 
@@ -28,6 +29,7 @@ import { t } from "../../i18n";
 import { baseName } from "../../format";
 import { DiffFiles, DiffToolbar, foldLabel, useDiffOptions, useExternalDiff, useReadingKeys, useTurnEnd } from "../../components/DiffView";
 import { LooseFiles } from "../../components/LooseFiles";
+import { ReadCheckbox, ReadCount, ReadTag, useReadMarks } from "../../components/ReadMarks";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
@@ -56,7 +58,8 @@ export function ReviewWindow({ authorId }: { authorId: string }) {
   }, [ready]);
   if (!ready) return null;
   if (!review) return <div className="review-window review-empty">{t("review.window.loading")}</div>;
-  return <ReviewScreen review={review} />;
+  // Une nouvelle review du même auteur repart de zéro.
+  return <ReviewScreen key={review.startedAt} review={review} />;
 }
 
 /** Envoie le dernier message de l'utilisateur d'un fil à l'auteur (via sa file d'attente). */
@@ -78,6 +81,8 @@ function ReviewScreen({ review }: { review: Review }) {
   const { mode, ignoreWs, fullFiles } = options;
   const isP4 = review.change !== null;
   const locked = review.phase !== "diff";
+  /** Close, ses marques « Lu » sont supprimées. */
+  const closed = review.phase !== "loop" && review.phase !== "diff";
 
   // Seule la dernière lecture demandée s'applique (réglages changés, tour de l'auteur fini…).
   const reloadGen = useRef(0);
@@ -86,7 +91,7 @@ function ReviewScreen({ review }: { review: Review }) {
     const latest = () => gen === reloadGen.current;
     setLoading(true);
     api
-      .vcsFiles(cwd, review.change, ignoreWs, fullFiles, review.queue ?? false, review.ticketOnly ? authorId : null)
+      .vcsFiles(cwd, review.change, authorId, review.ticketOnly ?? false, review.queue ?? false, ignoreWs, fullFiles)
       .then((f) => {
         if (!latest()) return;
         setFiles(f);
@@ -128,6 +133,19 @@ function ReviewScreen({ review }: { review: Review }) {
   /** Fichiers dépliés ou repliés par l'utilisateur, tant que la fenêtre est ouverte. */
   const [fileFolds, setFileFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const setFileOpen = (path: string, open: boolean) => setFileFolds((m) => new Map(m).set(path, open));
+  const { stateOf, setRead } = useReadMarks<VcsFileDiff>({
+    keyOf: (f) => f.path,
+    save: (file, fingerprint) => api.reviewSetRead(authorId, file, fingerprint),
+    // La case décide du repli : un choix précédent ne compte plus.
+    onSet: (file) =>
+      setFileFolds((m) => {
+        const next = new Map(m);
+        next.delete(file);
+        return next;
+      }),
+    onError: (e) => setError(errorMessage(e)),
+  });
+  const isRead = (f: VcsFileDiff) => stateOf(f) === "read";
   const startDraft = (file: string, lines: Draft["lines"]) => {
     setDraft(newDraft(file, lines));
     // Le formulaire est dans le diff : il ne doit ni être replié, ni le devenir.
@@ -161,7 +179,7 @@ function ReviewScreen({ review }: { review: Review }) {
     return m;
   }, [review.threads]);
   const threadsOf = (path: string) => threadsByFile.get(path) ?? [];
-  const isOpen = (f: VcsFileDiff) => isFileOpen(f, threadsOf(f.path), fileFolds, typed);
+  const isOpen = (f: VcsFileDiff) => isFileOpen(f, threadsOf(f.path), fileFolds, typed, isRead(f));
   /** Déplie le fichier d'un fil, et le garde déplié même si plus aucun fil n'y est ouvert. */
   const openFileOf = (threadId: string) => {
     const file = review.threads.find((th) => th.id === threadId)?.file;
@@ -218,6 +236,7 @@ function ReviewScreen({ review }: { review: Review }) {
         <strong className="review-header-title">{t("review.window.heading", { folder: baseName(cwd) })}</strong>
         {isP4 && <ChangelistPicker review={review} />}
         <span className="review-tag">{t("review.window.openThreads", { count: unresolved })}</span>
+        {!!files?.length && <ReadCount states={files.map(stateOf)} />}
         <ReviewCostLabel review={review} />
         <span className="review-header-spacer" />
         {review.phase === "loop" && (
@@ -261,8 +280,9 @@ function ReviewScreen({ review }: { review: Review }) {
             )}
           </>
         }
+        reading={closed ? undefined : { isRead, markRead: (f) => setRead(f, true) }}
         folding={{
-          isFoldable: (f) => f.folded !== null,
+          isFoldable: (f) => f.folded !== null || isRead(f),
           reason: (f) => {
             const reason = autoFold(f, threadsOf(f.path), typed);
             return reason && foldLabel(reason);
@@ -270,24 +290,30 @@ function ReviewScreen({ review }: { review: Review }) {
           isUnfolded: isOpen,
           toggleUnfolded: (f) => setFileOpen(f.path, !isOpen(f)),
         }}
-        tags={(f) =>
-          changedAfter.has(f.path) && (
-            <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
-              {t("review.window.changedAfterApproval")}
-            </span>
-          )
-        }
+        tags={(f) => (
+          <>
+            {changedAfter.has(f.path) && (
+              <span className="review-tag changed-after" title={t("review.window.changedAfterApprovalTitle")}>
+                {t("review.window.changedAfterApproval")}
+              </span>
+            )}
+            <ReadTag state={stateOf(f)} />
+          </>
+        )}
         count={(f) => {
           const open = threadsOf(f.path).filter((th) => th.status === "open").length;
           return open > 0 && <span className="review-tag count">{open}</span>;
         }}
-        actions={(f) =>
-          !locked && (
-            <button className="link-btn" onClick={() => startDraft(f.path, null)}>
-              <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
-            </button>
-          )
-        }
+        actions={(f) => (
+          <>
+            {!locked && (
+              <button className="link-btn" onClick={() => startDraft(f.path, null)}>
+                <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
+              </button>
+            )}
+            {!closed && <ReadCheckbox state={stateOf(f)} onChange={(read) => setRead(f, read)} />}
+          </>
+        )}
         body={(f) => (
           <CommentedFile
             file={f}

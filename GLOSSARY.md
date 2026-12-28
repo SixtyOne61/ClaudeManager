@@ -133,7 +133,7 @@ _Éviter_ : branche validée, branche approuvée (*Approuver* est l'action d'une
 ## Review
 
 **Review** :
-La relecture du travail d'une conversation avant de le pousser, lancée par `/pair-review`. D'abord une boucle automatique entre le reviewer et l'auteur, puis la relecture de l'utilisateur dans la fenêtre de diff, jusqu'à **Approuver**.
+La relecture du travail d'une conversation avant de le pousser, lancée par `/pair-review`. D'abord une boucle automatique entre le reviewer et l'auteur, puis la relecture de l'utilisateur dans la fenêtre de diff, jusqu'à **Approuver**. Comme dans les *Changements*, les fichiers y sont rangés pour la lecture, certains *repliés d'office*, et l'utilisateur peut les marquer **lus** ; ces marques sont propres à la review, disparaissent avec elle, et n'empêchent pas d'approuver.
 _Éviter_ : relecture de code, code review, revue
 
 **Auteur** :

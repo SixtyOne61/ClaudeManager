@@ -2,6 +2,7 @@
 //! guidée ») et à la fenêtre de review ([`for_review`]) : ce qui se lit en premier, et ce qui se
 //! replie d'office. Règles fixes, sans modèle. Dans le doute, un fichier est du code et reste déplié.
 
+use crate::changes_read::{fingerprint, Marks};
 use crate::vcs::{diff, git, FileDiff, Repo, Status};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -88,13 +89,17 @@ fn diff_head(file: &FileDiff, disk: &Path) -> String {
 pub struct ReviewFile {
     #[serde(flatten)]
     pub file: FileDiff,
+    /// Empreinte du diff, pour la case « Lu ».
+    pub fingerprint: String,
+    /// Empreinte du diff lu par l'utilisateur (`None` : pas lu).
+    pub read: Option<String>,
     /// Replié d'office, et pourquoi.
     pub folded: Option<Fold>,
 }
 
 /// Fichiers de la changelist cible, triés pour l'affichage seulement : le reviewer reçoit le diff de
-/// [`crate::vcs::files`].
-pub fn for_review(repo: &Repo, files: Vec<FileDiff>) -> Vec<ReviewFile> {
+/// [`crate::vcs::files`]. `marks` : fichiers lus dans cette review.
+pub fn for_review(repo: &Repo, files: Vec<FileDiff>, marks: &Marks) -> Vec<ReviewFile> {
     // Attributs illisibles : dans le doute, rien n'est généré. Perforce n'en a pas.
     let generated = match repo.kind {
         crate::vcs::Kind::Git => {
@@ -104,8 +109,10 @@ pub fn for_review(repo: &Repo, files: Vec<FileDiff>) -> Vec<ReviewFile> {
         _ => HashMap::new(),
     };
     let sorted = |file: FileDiff| {
-        let (kind, folded) = triage_diff(&file, &repo.root.join(&file.path), generated.get(&file.path).copied());
-        (kind, ReviewFile { file, folded })
+        let disk = repo.root.join(&file.path);
+        let (kind, folded) = triage_diff(&file, &disk, generated.get(&file.path).copied());
+        let (fingerprint, read) = (fingerprint(&file, &disk), marks.of(Path::new(&file.path)));
+        (kind, ReviewFile { file, fingerprint, read, folded })
     };
     in_reading_order(files.into_iter().map(sorted).collect(), |f| &f.file.path)
 }
@@ -424,7 +431,7 @@ mod tests {
         ];
         let sent = vcs::files(&repo, None, &Scope::Uncommitted).unwrap();
         for ignore_ws in [false, true] {
-            let shown = for_review(&repo, vcs::files_view(&repo, None, &Scope::Uncommitted, ignore_ws, &[]).unwrap());
+            let shown = for_review(&repo, vcs::files_view(&repo, None, &Scope::Uncommitted, ignore_ws, &[]).unwrap(), &Marks::default());
             assert_eq!(folds(&shown), want);
             // Le diff brut de chaque fichier reste celui envoyé au reviewer.
             for f in &shown {
@@ -435,8 +442,59 @@ mod tests {
         let paths: Vec<&str> = sent.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["Cargo.lock", "README.md", "Z.ts", "a.test.ts", "accent.cpp", "b.ts", "gen.ts", "lost.cpp", "out/api.ts", "out/keep.ts", "ws.ts"]);
         assert_eq!(vcs::full_diff(&sent).matches("\n+++ ").count(), want.len());
-        let json = serde_json::to_value(&for_review(&repo, sent)[2]).unwrap();
+        let json = serde_json::to_value(&for_review(&repo, sent, &Marks::default())[2]).unwrap();
         assert_eq!((&json["path"], &json["folded"]), (&json!("gen.ts"), &json!("generated")));
+    }
+
+    #[test]
+    fn review_read_until_its_diff_changes() {
+        use crate::changes_read::{of_changes, of_review, set};
+        const ID: &str = "123e4567-e89b-12d3-a456-426614174000";
+        let (tmp, app) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (root, app) = (tmp.path(), app.path());
+        let write = |name: &str, bytes: &[u8]| fs::write(root.join(name), bytes).unwrap();
+        for args in [["init", "-q"], ["config", "core.autocrlf"]] {
+            let args: Vec<&str> = args.into_iter().chain((args[0] == "config").then_some("false")).collect();
+            assert!(vcs::run("git", &args, root, None).unwrap().ok);
+        }
+        write("a.ts", b"un\n");
+        write("b.ts", b"un\n");
+        write("i.png", b"\0x");
+        let repo = Repo { kind: vcs::Kind::Git, root: root.to_path_buf(), client: None, user: None };
+        let shown = |ignore_ws: bool, full: &[String]| {
+            let files = vcs::files_view(&repo, None, &Scope::Uncommitted, ignore_ws, full).unwrap();
+            for_review(&repo, files, &Marks::load(of_review(app, ID).as_deref()))
+        };
+        // `None` : jamais lu ; `Some(false)` : modifié depuis.
+        let states = |files: Vec<ReviewFile>| files.into_iter().map(|f| f.read.map(|r| r == f.fingerprint)).collect::<Vec<_>>();
+        assert_eq!(states(shown(false, &[])), [None, None, None]);
+
+        // Marques des Changements du même auteur : ni lues, ni modifiées.
+        set(of_changes(app, ID), &root.join("a.ts").to_string_lossy(), Some("x".into())).unwrap();
+        let changes = fs::read(of_changes(app, ID).unwrap()).unwrap();
+        assert_eq!(states(shown(false, &[])), [None, None, None]);
+
+        for f in shown(false, &[]) {
+            set(of_review(app, ID), &f.file.path, Some(f.fingerprint)).unwrap();
+        }
+        let read = [Some(true); 3];
+        assert_eq!(states(shown(false, &[])), read);
+        // L'affichage ne décoche rien.
+        let full = ["a.ts".to_string()];
+        assert_eq!(states(shown(true, &[])), read);
+        assert_eq!(states(shown(false, &full)), read);
+        assert_eq!(states(shown(true, &full)), read);
+
+        write("b.ts", b"un\ndeux\n");
+        write("i.png", b"\0autre");
+        assert_eq!(states(shown(true, &[])), [Some(true), Some(false), Some(false)]);
+        set(of_review(app, ID), "a.ts", None).unwrap();
+        assert_eq!(states(shown(false, &[])), [None, Some(false), Some(false)]);
+
+        // Nouvelle review : tout repart de zéro, sauf les Changements.
+        crate::review::state::clear_work_dir(app, ID);
+        assert_eq!(states(shown(false, &[])), [None, None, None]);
+        assert_eq!(fs::read(of_changes(app, ID).unwrap()).unwrap(), changes);
     }
 
     #[test]
@@ -465,7 +523,7 @@ mod tests {
             recs.iter().map(|r| format!("{r}\n")).collect()
         });
         let repo = Repo { kind: vcs::Kind::P4, root, client: Some("ws".into()), user: None };
-        let shown = for_review(&repo, vcs::files_view(&repo, Some("42"), &Scope::All, false, &[]).unwrap());
+        let shown = for_review(&repo, vcs::files_view(&repo, Some("42"), &Scope::All, false, &[]).unwrap(), &Marks::default());
         assert_eq!(
             folds(&shown),
             [

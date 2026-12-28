@@ -1112,7 +1112,9 @@ const fakeReviewFiles = [
   { path: "docs/panier.md", status: "added", diff: "@@ -0,0 +1,3 @@\n+# Panier\n+\n+Le total tient compte des quantités et de la remise.\n" },
   { path: "package-lock.json", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n", folded: "lock" },
   { path: "yarn.lock", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n", folded: "lock" },
-].map((f) => ({ folded: null, ...f, binary: f.diff === undefined, wsOnly: false, externalDiff: false }));
+].map((f) => ({ folded: null, ...f, binary: f.diff === undefined, wsOnly: false, externalDiff: false, fingerprint: f.path }));
+/** Fichiers lus dans la review ; `docs/panier.md` a changé depuis. */
+const fakeReviewRead = new Map<string, string | null>([["docs/panier.md", "avant"]]);
 
 function fakeReviewCommand(cmd: string, a: Record<string, unknown>) {
   if (cmd === "review_list") return fakeReview ? [fakeReview] : [];
@@ -1129,6 +1131,9 @@ function fakeReviewCommand(cmd: string, a: Record<string, unknown>) {
     case "review_get":
     case "review_reanchor":
       return fakeReview;
+    case "review_set_read":
+      fakeReviewRead.set(String(a.file), a.fingerprint as string | null);
+      return null;
     case "review_add_comment": {
       const threadId = `c${fakeReview.nextComment}`;
       const thread: ReviewThread = {
@@ -1830,7 +1835,7 @@ export function installDevMock() {
     }
     if (cmd === "vcs_commit") return "abc1234";
     if (cmd.startsWith("review_")) return fakeReviewCommand(cmd, a);
-    if (cmd === "vcs_files") return fakeReviewFiles;
+    if (cmd === "vcs_files") return fakeReviewFiles.map((f) => ({ ...f, read: fakeReviewRead.get(f.path) ?? null }));
     if (cmd === "vcs_pending_changelists") return [{ change: "1234", description: "Panier" }];
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));

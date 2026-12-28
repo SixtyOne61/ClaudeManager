@@ -221,15 +221,15 @@ export interface VcsFileDiff {
   externalDiff: boolean;
   /** Replié d'office, et pourquoi : fichier de lock, code généré, blancs seuls (null : déplié). */
   folded: "lock" | "generated" | "whitespace" | null;
+  /** Empreinte du diff, pour la case « Lu » (null pour un tour des Changements : pas de case). */
+  fingerprint: string | null;
+  /** Empreinte du diff lu par l'utilisateur (null : pas lu). Voir `readState` (src/changes.ts). */
+  read: string | null;
 }
 
 /** Fichier changé par une conversation (voir src-tauri/src/changes.rs). `uncertain` : pas touché par ses outils d'édition. */
 export interface ChangedFile extends VcsFileDiff {
   origin: "tools" | "uncertain";
-  /** Empreinte du diff, pour la case « Lu » (null pour un tour : pas de case). */
-  fingerprint: string | null;
-  /** Empreinte du diff lu par l'utilisateur (null : pas lu). Voir `readState` (src/changes.ts). */
-  read: string | null;
 }
 
 export interface Changes {
@@ -1059,10 +1059,12 @@ export const api = {
   vcsInheritChangelist: (parentId: string, successorId: string) => invoke<void>("vcs_inherit_changelist", { parentId, successorId }),
   /**
    * Fichiers de la changelist cible et leur diff ; `change` : changelist p4 (ignorée en git) ;
-   * `ticket` : conversation dont on ne veut que le travail du ticket (p4).
+   * `authorId` : auteur de la review ; `ticketOnly` : seulement le travail de son ticket (p4).
    */
-  vcsFiles: (path: string, change: string | null, ignoreWs = false, full: string[] = [], uncommitted = false, ticket: string | null = null) =>
-    invoke<VcsFileDiff[]>("vcs_files", { path, change, uncommitted, ticket, ignoreWs, full }),
+  vcsFiles: (path: string, change: string | null, authorId: string, ticketOnly: boolean, uncommitted: boolean, ignoreWs: boolean, full: string[]) =>
+    invoke<VcsFileDiff[]>("vcs_files", { path, change, uncommitted, authorId, ticketOnly, ignoreWs, full }),
+  /** Case « Lu » de `file` (chemin affiché) dans la review : empreinte du diff affiché, null pour décocher. */
+  reviewSetRead: (authorId: string, file: string, fingerprint: string | null) => invoke<void>("review_set_read", { authorId, file, fingerprint }),
   vcsPendingChangelists: (path: string) => invoke<VcsChangelist[]>("vcs_pending_changelists", { path }),
   vcsOutOfChangelist: (path: string) => invoke<VcsLooseFile[]>("vcs_out_of_changelist", { path }),
   /** Ouvre des fichiers (chemins locaux) dans la changelist p4 `change`. */

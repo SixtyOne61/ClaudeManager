@@ -22,7 +22,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getActivity, isAgentBusy, subscribeActivity } from "./activity";
-import { api, type ChangeBlock, type ChangedFile, type ChangeReason, type Changes, type ChangesStats, type ChangesTurn, type VcsKind } from "./api";
+import { api, type ChangeBlock, type ChangedFile, type VcsFileDiff, type ChangeReason, type Changes, type ChangesStats, type ChangesTurn, type VcsKind } from "./api";
 import { openAppWindow, showMainWindow } from "./appWindow";
 import type { ConversationBlock } from "./conversation";
 import type { DiffRow } from "./diff";
@@ -99,7 +99,7 @@ export function byOrigin(files: ChangedFile[]): { tools: ChangedFile[]; uncertai
 export type ReadState = "read" | "stale" | "unread";
 
 /** `choice` : empreinte cochée (null : décoché) dans cette fenêtre depuis la lecture du fichier. */
-export function readState(file: Pick<ChangedFile, "fingerprint" | "read">, choice?: string | null): ReadState {
+export function readState(file: Pick<VcsFileDiff, "fingerprint" | "read">, choice?: string | null): ReadState {
   const read = choice === undefined ? file.read : choice;
   if (!file.fingerprint || !read) return "unread";
   return read === file.fingerprint ? "read" : "stale";

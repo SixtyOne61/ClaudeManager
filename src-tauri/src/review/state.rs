@@ -254,13 +254,13 @@ fn file(app_dir: &Path, author_id: &str) -> Result<PathBuf, String> {
     Ok(reviews_dir(app_dir).join(format!("{author_id}.json")))
 }
 
-/// Dossier des diffs d'une review.
+/// Dossier de travail d'une review : ses diffs, et ses fichiers lus (changes_read.rs).
 pub fn work_dir(app_dir: &Path, author_id: &str) -> Result<PathBuf, String> {
     crate::actions::validate_session_id(author_id)?;
     Ok(reviews_dir(app_dir).join(author_id))
 }
 
-/// Supprime les diffs d'une review : ils ne servent qu'à la boucle et à la relecture, plus une
+/// Supprime les diffs et les fichiers lus d'une review : ils ne servent qu'à la boucle et à la relecture, plus une
 /// fois la review close. Un fichier tenu ouvert reste, la prochaine review de l'auteur le retentera.
 pub fn clear_work_dir(app_dir: &Path, author_id: &str) {
     if let Ok(dir) = work_dir(app_dir, author_id) {

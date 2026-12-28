@@ -19,7 +19,10 @@ export function autoFold(file: Pick<VcsFileDiff, "folded">, threads: Thread[], t
   return threads.some((th) => th.status === "open" || !!typed.get(th.id)?.trim()) ? null : file.folded;
 }
 
-/** Déplié ? Le choix de l'utilisateur l'emporte sur la règle. */
-export function isFileOpen(file: Pick<VcsFileDiff, "path" | "folded">, threads: Thread[], folds: FileFolds, typed: Typed): boolean {
-  return folds.get(file.path) ?? autoFold(file, threads, typed) === null;
+/**
+ * Déplié ? Le choix de l'utilisateur l'emporte sur la règle. `read` : fichier lu, replié même s'il
+ * porte un fil ouvert.
+ */
+export function isFileOpen(file: Pick<VcsFileDiff, "path" | "folded">, threads: Thread[], folds: FileFolds, typed: Typed, read = false): boolean {
+  return folds.get(file.path) ?? (!read && autoFold(file, threads, typed) === null);
 }

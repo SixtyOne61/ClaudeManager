@@ -1529,6 +1529,7 @@ pub fn run() {
             changes::commands::changes_open_external_diff,
             changes::commands::changes_add_to_changelist,
             changes_read::commands::changes_set_read,
+            changes_read::commands::review_set_read,
             changes_threads::commands::changes_threads,
             changes_threads::commands::changes_reanchor,
             changes_threads::commands::changes_add_comment,

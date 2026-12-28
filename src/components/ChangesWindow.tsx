@@ -6,7 +6,7 @@
 // Commenter : comme dans une review, mais par des fils à part (src/changeThreads.ts), bloqués
 // pendant la boucle automatique d'une review de cette conversation.
 //
-// Lu : case par fichier, pour toute la conversation (src-tauri/src/changes_read.rs).
+// Lu : case par fichier, pour toute la conversation (ReadMarks.tsx).
 //
 // Pourquoi ? : pose une question toute faite sur un bloc, dans un fil ; un second clic y ramène.
 //
@@ -15,10 +15,10 @@
 // Ordre des fichiers et repli d'office : décidés par le cœur (src-tauri/src/changes_triage.rs).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, FileDiff as FileDiffIcon, Loader2, MessageCircleQuestion, MessageSquarePlus } from "lucide-react";
+import { FileDiff as FileDiffIcon, Loader2, MessageCircleQuestion, MessageSquarePlus } from "lucide-react";
 import { api, errorMessage, type ChangeBlock, type ChangedFile, type Changes, type ChangesTurn, type ReviewThread } from "../api";
 import { isAgentBusy, useActivities } from "../activity";
-import { blocksOf, byOrigin, onChangesScope, placeReasons, readState, sameDiffs, showPassage, turnLabel, useVcsKind, type ChangesTarget, type ShownBlock } from "../changes";
+import { blocksOf, byOrigin, onChangesScope, placeReasons, sameDiffs, showPassage, turnLabel, useVcsKind, type ChangesTarget, type ShownBlock } from "../changes";
 import { askedThread, findShown, fullPath, onThreadsChanged, placeThread, questionOn, samePath, shownText, useThreadQueue } from "../changeThreads";
 import { parseUnified, type DiffRow } from "../diff";
 import { t } from "../i18n";
@@ -29,8 +29,9 @@ import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
 import type { ThreadFolds } from "../modules/review/threadFold";
 import { EMPTY_QUEUE } from "../modules/review/turns";
 import { ChangesWhy } from "./ChangesWhy";
-import { DiffFiles, DiffToolbar, foldLabel, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
+import { DiffFiles, DiffToolbar, foldLabel, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
 import { LooseFiles } from "./LooseFiles";
+import { ReadCheckbox, ReadCount, ReadTag, useReadMarks } from "./ReadMarks";
 
 export function ChangesWindow({ target }: { target: ChangesTarget }) {
   // Langue de l'interface, comme la fenêtre principale.
@@ -236,9 +237,6 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
   const orphans = changes && turn === null ? threads.filter((th) => !changes.files.some((f) => samePath(th.file, fullPath(root, f.path)))) : [];
   const openThreads = threads.filter((th) => th.status === "open").length;
 
-  // Choix de l'utilisateur dans cette fenêtre, par chemin complet : ils l'emportent sur les fichiers
-  // affichés, lus avant ou pendant l'enregistrement.
-  const [choices, setChoices] = useState<ReadonlyMap<string, string | null>>(new Map());
   /** Fichiers lus ou repliés d'office, dépliés quand même. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const setOpen = (file: string, open: boolean) =>
@@ -248,34 +246,13 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
       else next.delete(file);
       return next;
     });
-  const stateOf = (f: ChangedFile) => readState(f, choices.get(fullPath(root, f.path)));
-  // Enregistrés l'un après l'autre : le dernier clic l'emporte.
-  const saving = useRef<Promise<void>>(Promise.resolve());
-  /** Derniers choix enregistrés : les fichiers affichés peuvent avoir été lus avant. */
-  const saved = useRef(new Map<string, string | null>()).current;
-  const setRead = (f: ChangedFile, read: boolean) => {
-    const file = fullPath(root, f.path);
-    const choice = read ? f.fingerprint : null;
-    setChoices((m) => new Map(m).set(file, choice));
-    setOpen(file, false);
-    saving.current = saving.current
-      .then(() => api.changesSetRead(sessionId, file, choice))
-      .then(() => void saved.set(file, choice))
-      .catch((e) => {
-        setOpenError(errorMessage(e));
-        // Pas enregistré : retour à ce qui l'est, sauf autre clic depuis.
-        setChoices((m) => {
-          if (m.get(file) !== choice) return m;
-          const next = new Map(m);
-          const last = saved.get(file);
-          if (last === undefined) next.delete(file);
-          else next.set(file, last);
-          return next;
-        });
-      });
-  };
+  const { stateOf, setRead } = useReadMarks<ChangedFile>({
+    keyOf: (f) => fullPath(root, f.path),
+    save: (file, fingerprint) => api.changesSetRead(sessionId, file, fingerprint),
+    onSet: (file) => setOpen(file, false),
+    onError: (e) => setOpenError(errorMessage(e)),
+  });
   const tracked = turn === null && !!changes?.files.length;
-  const readCount = tracked ? changes.files.filter((f) => stateOf(f) === "read").length : 0;
 
   const chooseTurn = (next: number | null) => {
     setTurn(next);
@@ -329,7 +306,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
           </select>
         )}
         {openThreads > 0 && <span className="review-tag">{t("changes.openThreads", { count: openThreads })}</span>}
-        {tracked && <span className="review-tag">{t("changes.readCount", { count: readCount, total: changes.files.length })}</span>}
+        {tracked && <ReadCount states={changes.files.map(stateOf)} />}
         <span className="review-header-spacer" />
         <DiffToolbar options={options} loading={loading} onReload={refresh} />
       </header>
@@ -389,17 +366,12 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
           isUnfolded: (f) => unfolded.has(fullPath(root, f.path)),
           toggleUnfolded: (f) => setOpen(fullPath(root, f.path), !unfolded.has(fullPath(root, f.path))),
         }}
-        tags={(f) => {
-          const state = stateOf(f);
-          if (state === "read") return <Check size={12} className="changes-read-mark" aria-label={t("changes.readMark")} />;
-          return state === "stale" && <span className="review-tag" title={t("changes.stale")}>{t("changes.staleShort")}</span>;
-        }}
+        tags={(f) => <ReadTag state={stateOf(f)} />}
         count={(f) => {
           const open = threadsOf(f.path).filter((th) => th.status === "open").length;
           return open > 0 && <span className="review-tag count">{open}</span>;
         }}
         actions={(f) => {
-          const state = stateOf(f);
           const comment = () => {
             setDraft({ ...newDraft(f.path, null), anchor: [] });
             // Le formulaire est dans le diff, qui peut être replié.
@@ -412,16 +384,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
                   <MessageSquarePlus size={12} /> {t("review.window.commentFile")}
                 </button>
               )}
-              {state === "stale" && <span className="review-tag changes-stale">{t("changes.stale")}</span>}
-              {f.fingerprint && (
-                <label className="checkbox changes-read" title={t("changes.readTitle")}>
-                  <input type="checkbox" checked={state === "read"} onChange={(e) => {
-                      keepInView(e.target);
-                      setRead(f, e.target.checked);
-                    }} />
-                  {t("changes.read")}
-                </label>
-              )}
+              {f.fingerprint && <ReadCheckbox state={stateOf(f)} onChange={(read) => setRead(f, read)} />}
             </>
           );
         }}

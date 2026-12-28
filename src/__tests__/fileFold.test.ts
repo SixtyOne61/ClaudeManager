@@ -31,6 +31,11 @@ describe("repli des fichiers d'une review", () => {
     expect(isFileOpen(lock, [resolved], new Map([["Cargo.lock", true]]), noText)).toBe(true);
   });
 
+  it("replie un fichier lu, même avec un fil ouvert, jusqu'à ce qu'on le déplie", () => {
+    expect(isFileOpen(code, [open], none, noText, true)).toBe(false);
+    expect(isFileOpen(code, [open], new Map([["a.ts", true]]), noText, true)).toBe(true);
+  });
+
   it("reste déplié pendant une réponse, même si le fil devient obsolète", () => {
     const typed = new Map([["obsolete", "Et si"]]);
     expect(autoFold(lock, [obsolete], typed)).toBeNull();

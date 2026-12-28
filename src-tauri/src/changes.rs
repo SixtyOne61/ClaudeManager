@@ -11,7 +11,7 @@
 //! En Perforce, toute la conversation seulement ([`p4_files`]) : les fichiers de ses outils d'édition
 //! et ceux de sa changelist, comparés au dépôt ou à la photo de départ de son ticket.
 
-use crate::changes_read::{fingerprint, Marks};
+use crate::changes_read::{fingerprint, of_changes, Marks};
 use crate::changes_triage::{self as triage, Facts, Fold};
 use crate::changes_why::{self as why, Asked, Block, Piece, Story};
 use crate::fsutil::path_key;
@@ -451,7 +451,7 @@ pub fn files(
     let deltas = std::mem::take(&mut found.deltas);
     let edited = transcript.map(|t| crate::checks::turn::edited(t, found.during.clone())).unwrap_or_default();
     let edited: HashSet<String> = edited.iter().map(|p| path_key(&p.to_string_lossy())).collect();
-    let marks = turn.is_none().then(|| Marks::load(app_dir, session_id));
+    let marks = turn.is_none().then(|| Marks::load(of_changes(app_dir, session_id).as_deref()));
     let mut by_repo: HashMap<&Path, Vec<&str>> = HashMap::new();
     for (repo, d) in &deltas {
         by_repo.entry(repo).or_default().push(&d.path);
@@ -509,7 +509,7 @@ fn p4_files(app_dir: &Path, repo: &Repo, session_id: &str, transcript: Option<&P
     let edited: Vec<String> = edited.iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| seen.insert(path_key(p))).collect();
     let change = changelist::changelist_of(app_dir, session_id);
     let scope = Scope::Conversation { base: ticket::base_of(app_dir, session_id), edited };
-    let marks = Marks::load(app_dir, session_id);
+    let marks = Marks::load(of_changes(app_dir, session_id).as_deref());
     let changed = |mut file: FileDiff| {
         let disk = repo.root.join(&file.path);
         let origin = if seen.contains(&path_key(&disk.to_string_lossy())) { Origin::Tools } else { Origin::Uncertain };
@@ -1100,7 +1100,7 @@ mod tests {
         fn mark(&self, path: &str) {
             let shown = self.files(None).into_iter().find(|c| c.file.path == path).unwrap();
             let full = self.repo().join(path).to_string_lossy().replace('\\', "/");
-            crate::changes_read::set(self.app.path(), ID, &full, shown.fingerprint).unwrap();
+            crate::changes_read::set(of_changes(self.app.path(), ID), &full, shown.fingerprint).unwrap();
         }
 
         /// Un fichier est-il lu ? `None` : jamais lu ; `Some(false)` : modifié depuis.
@@ -1131,13 +1131,13 @@ mod tests {
         // Relu, puis décoché.
         f.mark("b.ts");
         assert_eq!(f.read("b.ts"), Some(true));
-        crate::changes_read::set(f.app.path(), ID, &f.repo().join("a.ts").to_string_lossy(), None).unwrap();
+        crate::changes_read::set(of_changes(f.app.path(), ID), &f.repo().join("a.ts").to_string_lossy(), None).unwrap();
         assert_eq!([f.read("a.ts"), f.read("b.ts")], [None, Some(true)]);
         // Pas de case pour un tour.
         assert!(f.files(Some(1)).iter().all(|c| c.fingerprint.is_none() && c.read.is_none()));
         // Supprimé avec les photos.
         turn_photo::remove(f.app.path(), ID);
-        assert!(Marks::load(f.app.path(), ID).of(&f.repo().join("b.ts")).is_none());
+        assert!(Marks::load(of_changes(f.app.path(), ID).as_deref()).of(&f.repo().join("b.ts")).is_none());
     }
 
     #[test]
@@ -1384,7 +1384,7 @@ mod tests {
             assert_eq!(files[i].file.diff.as_deref().map(diff::count), Some((1, 1)));
         }
         // Case « Lu », en Perforce aussi.
-        crate::changes_read::set(app.path(), ID, &ws.path().join("edit.txt").to_string_lossy(), files[1].fingerprint.clone()).unwrap();
+        crate::changes_read::set(of_changes(app.path(), ID), &ws.path().join("edit.txt").to_string_lossy(), files[1].fingerprint.clone()).unwrap();
         let read = |files: &[ChangedFile]| files.iter().map(|c| c.read.is_some() && c.read == c.fingerprint).collect::<Vec<_>>();
         assert_eq!(read(&list(json!("42"))), [false, true, false, false, false]);
         // Sans changelist, ou changelist supprimée hors de l'app : seulement les fichiers des outils.

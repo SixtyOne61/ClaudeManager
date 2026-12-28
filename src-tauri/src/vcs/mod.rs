@@ -364,6 +364,7 @@ pub fn project_pref<T>(cfg: &crate::config::Config, path: &str, get: impl Fn(&cr
 
 pub mod commands {
     use super::*;
+    use crate::changes_read::{of_review, Marks};
     use crate::changes_triage::{for_review, ReviewFile};
     use tauri::{AppHandle, Manager};
 
@@ -436,23 +437,27 @@ pub mod commands {
     }
 
     /// `ignore_ws` / `full` : voir [`files_view`] (absents : diff brut seul). `uncommitted` : voir
-    /// [`Scope`] (absent : tout le travail non poussé). `ticket` : conversation dont on ne veut
-    /// que le travail du ticket (p4). Fichiers dans l'ordre de lecture, voir
-    /// [`crate::changes_triage::for_review`].
+    /// [`Scope`] (absent : tout le travail non poussé). `author_id` : auteur de la review, dont on
+    /// ne veut que le travail du ticket si `ticket_only` (p4). Fichiers dans l'ordre de lecture,
+    /// voir [`crate::changes_triage::for_review`].
+    #[allow(clippy::too_many_arguments)]
     #[tauri::command(async)]
     pub fn vcs_files(
         app: AppHandle,
         path: String,
         change: Option<String>,
         uncommitted: Option<bool>,
-        ticket: Option<String>,
+        author_id: String,
+        ticket_only: bool,
         ignore_ws: Option<bool>,
         full: Option<Vec<String>>,
     ) -> Result<Vec<ReviewFile>, String> {
-        let scope = match ticket {
-            Some(author) => ticket_scope(&app, &author, &path),
-            None if uncommitted.unwrap_or(false) => Scope::Uncommitted,
-            None => Scope::All,
+        let scope = if ticket_only {
+            ticket_scope(&app, &author_id, &path)
+        } else if uncommitted.unwrap_or(false) {
+            Scope::Uncommitted
+        } else {
+            Scope::All
         };
         let repo = repo(&app, &path);
         let mut list = files_view(&repo, change.as_deref(), &scope, ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
@@ -460,7 +465,8 @@ pub mod commands {
         for f in list.iter_mut() {
             f.external_diff = f.status == Status::Modified && crate::config::tool_for(&tools, &f.path).is_some();
         }
-        Ok(for_review(&repo, list))
+        let marks = of_review(&app.state::<crate::AppState>().paths.app_dir, &author_id);
+        Ok(for_review(&repo, list, &Marks::load(marks.as_deref())))
     }
 
     /// « Ouvrir le diff » : ouvre `file` (chemin d'un fichier modifié de la changelist cible)

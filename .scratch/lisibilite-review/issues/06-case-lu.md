@@ -1,6 +1,6 @@
 # Case « Lu » dans la review
 
-Status: ready-for-agent
+Status: done
 Blocked by: 05
 
 Spec : [../spec.md](../spec.md), « Ordre, repli et "Lu" »
