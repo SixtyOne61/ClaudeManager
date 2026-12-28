@@ -15,6 +15,7 @@ import { ChevronDown, ChevronRight, Columns2, ExternalLink, FileDiff as FileDiff
 import type { VcsFileDiff, VcsStatus } from "../api";
 import { subscribeActivity } from "../activity";
 import { toSplit, type DiffRow } from "../diff";
+import { highlightRows, useFileHighlight } from "../highlight";
 import { t } from "../i18n";
 import { nextUnread } from "../changes";
 import type { ThreadKind } from "../modules/review/threadOrder";
@@ -379,13 +380,23 @@ function HunkRow({ row, note, columns }: { row?: DiffRow; note: ReactNode; colum
 
 /** Diff d'un fichier. `rows` : ses lignes lues ; `binaryHelp` : texte affiché pour un binaire. */
 export function FileDiff({ file, rows, mode, binaryHelp, slots = NO_SLOTS }: { file: VcsFileDiff; rows: DiffRow[]; mode: Mode; binaryHelp: string; slots?: LineSlots }) {
+  const highlight = useFileHighlight(file.path);
+  const colored = useMemo(() => highlight && highlightRows(rows, highlight), [highlight, rows]);
   if (file.binary) return <div className="review-binary">{binaryHelp}</div>;
   if (rows.length === 0) return <div className="review-binary">{t(file.wsOnly ? "diff.wsOnlyHelp" : "diff.noChange")}</div>;
-  return mode === "split" ? <SplitDiff rows={rows} {...slots} /> : <UnifiedDiff rows={rows} {...slots} />;
+  return mode === "split" ? <SplitDiff rows={rows} colored={colored} {...slots} /> : <UnifiedDiff rows={rows} colored={colored} {...slots} />;
 }
 
-/** Texte d'une ligne, avec les mots modifiés surlignés quand la ligne a un vis-à-vis. */
-function RowText({ row }: { row: DiffRow }) {
+interface DiffTableProps extends LineSlots {
+  rows: DiffRow[];
+  /** HTML coloré des lignes ; `null` : texte brut. */
+  colored: ReadonlyMap<DiffRow, string> | null;
+}
+
+/** Texte d'une ligne, coloré si `html` est donné, avec les mots modifiés surlignés quand la ligne a
+ *  un vis-à-vis. `html` ne vient que de `highlightRows` : texte échappé par highlight.js. */
+function RowText({ row, html }: { row: DiffRow; html: string | undefined }) {
+  if (html !== undefined) return <span className="hljs" dangerouslySetInnerHTML={{ __html: html }} />;
   if (!row.segs) return <>{row.text}</>;
   return (
     <>
@@ -394,7 +405,7 @@ function RowText({ row }: { row: DiffRow }) {
   );
 }
 
-function UnifiedDiff({ rows, after, selected, mark, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
+function UnifiedDiff({ rows, colored, after, selected, mark, gutter, notes }: DiffTableProps) {
   return (
     <table className="review-table unified">
       <colgroup>
@@ -418,7 +429,7 @@ function UnifiedDiff({ rows, after, selected, mark, gutter, notes }: LineSlots &
                 </td>
                 <td className="review-code">
                   <span className="review-op">{r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}</span>
-                  <RowText row={r} />
+                  <RowText row={r} html={colored?.get(r)} />
                 </td>
               </tr>
               {extra && (
@@ -434,7 +445,7 @@ function UnifiedDiff({ rows, after, selected, mark, gutter, notes }: LineSlots &
   );
 }
 
-function SplitDiff({ rows, after, selected, mark, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
+function SplitDiff({ rows, colored, after, selected, mark, gutter, notes }: DiffTableProps) {
   const split = useMemo(() => toSplit(rows), [rows]);
   return (
     <table className="review-table split">
@@ -455,12 +466,12 @@ function SplitDiff({ rows, after, selected, mark, gutter, notes }: LineSlots & {
               {note && <HunkRow note={note} columns={4} />}
               <tr className={"review-row" + (selected(right) ? " selected" : "")}>
                 <td className={"review-ln" + (s.left ? "" : " empty")}>{s.left?.old ?? ""}</td>
-                <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left && <RowText row={s.left} />}</td>
+                <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left && <RowText row={s.left} html={colored?.get(s.left)} />}</td>
                 <td className={"review-ln review-ln-new" + (s.right ? "" : " empty") + markClass(mark(right))}>
                   {gutter(right)}
                   {right ?? ""}
                 </td>
-                <td className={"review-code" + (s.right ? " " + s.right.kind : " empty")}>{s.right && <RowText row={s.right} />}</td>
+                <td className={"review-code" + (s.right ? " " + s.right.kind : " empty")}>{s.right && <RowText row={s.right} html={colored?.get(s.right)} />}</td>
               </tr>
               {extra && (
                 <tr className="review-thread-row">

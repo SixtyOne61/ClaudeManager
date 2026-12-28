@@ -7,9 +7,10 @@
 // ou exécuté par `CodeRunner`, reste le texte brut. Langage inconnu ou absent : pas de
 // coloration (pas de détection automatique, coûteuse et hasardeuse).
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { HLJSApi } from "highlight.js";
 import type { DiffLine } from "./conversation";
+import type { DiffRow, Seg } from "./diff";
 import { baseName } from "./format";
 
 let engine: HLJSApi | null = null;
@@ -43,6 +44,22 @@ function subscribe(l: () => void) {
 /** Moteur de coloration, ou `null` ; le composant se redessine quand il est chargé. */
 export function useHighlighter(): HLJSApi | null {
   return useSyncExternalStore(subscribe, getHighlighter);
+}
+
+/** Texte brut → HTML coloré (celui de highlight.js, qui échappe le texte). */
+type Highlight = (code: string) => string;
+
+/**
+ * Coloration d'un fichier d'après son extension, moteur chargé à la demande. `null` : langage
+ * inconnu ou moteur pas encore chargé, à afficher en texte brut.
+ */
+export function useFileHighlight(path: string | null): Highlight | null {
+  const lang = langFromPath(path);
+  const hl = useHighlighter();
+  useEffect(() => {
+    if (lang) void loadHighlighter();
+  }, [lang]);
+  return useMemo(() => (hl && lang && hl.getLanguage(lang) ? (code) => hl.highlight(code, { language: lang, ignoreIllegals: true }).value : null), [hl, lang]);
 }
 
 /** Langage d'un bloc d'après sa chaîne d'information Markdown (« ts title=x » → « ts »). */
@@ -129,7 +146,7 @@ export function splitHighlightedLines(html: string): string[] {
  * des commentaires ou chaînes sur plusieurs lignes ; les lignes inchangées prennent la
  * coloration du côté nouveau.
  */
-export function highlightDiff(lines: DiffLine[], highlight: (code: string) => string): (string | null)[] {
+export function highlightDiff(lines: DiffLine[], highlight: Highlight): (string | null)[] {
   const out: (string | null)[] = lines.map(() => null);
   let start = 0;
   const flush = (end: number) => {
@@ -156,5 +173,67 @@ export function highlightDiff(lines: DiffLine[], highlight: (code: string) => st
     }
   });
   flush(lines.length);
+  return out;
+}
+
+/** Au-delà (caractères affichés), un diff reste en texte brut : le colorer figerait la fenêtre. */
+export const MAX_COLORED_CHARS = 300_000;
+/** De même si une ligne dépasse (code minifié, données) : le temps de highlight.js croît avec le
+ *  carré de la longueur d'un mot. */
+export const MAX_COLORED_LINE = 2_000;
+
+const ROW_OP = { hunk: "~", ctx: " ", add: "+", del: "-" } as const;
+
+/**
+ * HTML coloré des lignes d'un diff unifié, mots modifiés entourés d'un `<mark>` ; chaque bloc `@@`
+ * est coloré à part. `null` si le diff est trop gros ou a une ligne trop longue.
+ */
+export function highlightRows(rows: DiffRow[], highlight: Highlight): ReadonlyMap<DiffRow, string> | null {
+  let chars = 0;
+  for (const r of rows) {
+    if (r.kind === "hunk") continue;
+    chars += r.text.length;
+    if (r.text.length > MAX_COLORED_LINE || chars > MAX_COLORED_CHARS) return null;
+  }
+  const html = highlightDiff(rows.map((r) => ({ op: ROW_OP[r.kind], text: r.text })), highlight);
+  const out = new Map<DiffRow, string>();
+  rows.forEach((r, i) => {
+    const line = html[i];
+    if (line !== null) out.set(r, r.segs ? markChanged(line, r.segs) : line);
+  });
+  return out;
+}
+
+/**
+ * Pose les `<mark>` des morceaux modifiés dans le HTML coloré d'une ligne. Un morceau à cheval sur
+ * plusieurs couleurs reçoit un `<mark>` par couleur, pour ne pas croiser les balises ; une entité
+ * (`&lt;`) compte pour un caractère et n'est jamais coupée.
+ */
+function markChanged(html: string, segs: Seg[]): string {
+  let out = "";
+  let seg = 0;
+  let left = segs[0]?.text.length ?? 0;
+  let marking = false;
+  const setMark = (on: boolean) => {
+    if (on !== marking) out += on ? '<mark class="review-word">' : "</mark>";
+    marking = on;
+  };
+  for (const [token] of html.matchAll(/<[^>]*>|&[^;]+;|[^<&]+/g)) {
+    if (token[0] === "<") {
+      setMark(false);
+      out += token;
+      continue;
+    }
+    const entity = token[0] === "&";
+    for (let at = 0; at < token.length; ) {
+      while (left === 0 && seg < segs.length - 1) left = segs[++seg].text.length;
+      setMark(left > 0 && segs[seg].changed);
+      const take = entity ? 1 : Math.min(left || Infinity, token.length - at);
+      out += entity ? token : token.slice(at, at + take);
+      at += entity ? token.length : take;
+      left = Math.max(0, left - take);
+    }
+  }
+  setMark(false);
   return out;
 }

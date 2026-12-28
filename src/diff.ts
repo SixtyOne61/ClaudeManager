@@ -16,7 +16,7 @@ export interface DiffRow {
 }
 
 /** Morceau d'une ligne modifiée ; `changed` : absent de l'autre version de la ligne. */
-interface Seg {
+export interface Seg {
   text: string;
   changed: boolean;
 }
@@ -52,7 +52,8 @@ export function parseUnified(diff: string | undefined): DiffRow[] {
   return rows;
 }
 
-const TOKEN = /\s+|\w+|[^\w\s]/g;
+// `u` : un emoji compte pour un caractère, jamais coupé en deux.
+const TOKEN = /\s+|\w+|[^\w\s]/gu;
 /** Au-delà, la comparaison coûterait trop cher : la ligne n'est pas surlignée. */
 const MAX_TOKENS = 300;
 /** Part minimale du texte en commun pour que le surlignage aide (sinon : ligne réécrite). */

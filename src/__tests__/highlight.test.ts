@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { highlightDiff, infoLang, keptClasses, langFromPath, splitHighlightedLines } from "../highlight";
+import { parseUnified } from "../diff";
+import { highlightDiff, highlightRows, infoLang, keptClasses, langFromPath, MAX_COLORED_CHARS, MAX_COLORED_LINE, splitHighlightedLines } from "../highlight";
 import hljs from "../hljs";
 import type { DiffLine } from "../conversation";
 
@@ -96,5 +97,82 @@ describe("highlightDiff", () => {
     ];
     const out = highlightDiff(lines, (c) => hljs.highlight(c, { language: "javascript" }).value);
     expect(out[1]).toMatch(/^<span class="hljs-comment">fin \*\/<\/span>/);
+  });
+});
+
+describe("highlightRows", () => {
+  const ts = (code: string) => hljs.highlight(code, { language: "typescript", ignoreIllegals: true }).value;
+  const plain = (html: string) =>
+    html
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;/g, "'")
+      .replace(/&amp;/g, "&");
+  const marked = (html: string) => [...html.matchAll(/<mark class="review-word">(.*?)<\/mark>/g)].map((m) => plain(m[1]));
+  /** Lignes du diff et leur HTML ; vérifie que le texte est intact et les balises bien imbriquées. */
+  const color = (...lines: string[]) => {
+    const rows = parseUnified(["@@ -1 +1 @@", ...lines].join("\n"));
+    const html = highlightRows(rows, ts)!;
+    return rows.filter((r) => r.kind !== "hunk").map((r) => {
+      const h = html.get(r)!;
+      expect(plain(h)).toBe(r.text);
+      const open: string[] = [];
+      for (const [, close, name] of h.matchAll(/<(\/?)(\w+)[^>]*>/g)) {
+        if (close) expect(open.pop()).toBe(name);
+        else open.push(name);
+      }
+      expect(open).toEqual([]);
+      // Mêmes mots surlignés qu'en texte brut.
+      expect(marked(h).join("")).toBe((r.segs ?? []).filter((s) => s.changed).map((s) => s.text).join(""));
+      return h;
+    });
+  };
+
+  it("mot modifié à cheval sur deux couleurs : un surlignage par couleur", () => {
+    const rows = parseUnified("@@ -1 +1 @@\n-ab cd\n+ab cd");
+    rows[1].segs = [{ text: "a", changed: false }, { text: "b c", changed: true }, { text: "d", changed: false }];
+    const html = highlightRows(rows, (c) => c.replace(/ab/g, '<span class="x">ab</span>'))!;
+    expect(html.get(rows[1])).toBe('<span class="x">a<mark class="review-word">b</mark></span><mark class="review-word"> c</mark>d');
+    color('-const a = f(1, "x");', '+const a = f("y", 2);');
+  });
+  it("entités HTML entières", () => {
+    const [del, add] = color("-if (a < b && c) return x;", "+if (a > b && c) return x;");
+    expect(del).toContain('<mark class="review-word">&lt;</mark>');
+    expect(add).toContain('<mark class="review-word">&gt;</mark>');
+    color("-const s = '&lt;' + \"<b>\";", "+const s = '&gt;' + \"<i>\";");
+  });
+  it("le code n'apporte aucune balise", () => {
+    const [html] = color('+x("<img src=x onerror=alert(1)></span><mark>");');
+    expect(html.replace(/<\/?(span|mark)( class="[\w -]+")?>/g, "")).not.toMatch(/[<>]/);
+  });
+  it("commentaire sur plusieurs lignes, avec un mot modifié", () => {
+    const out = color(" /* début", "-ancien texte du milieu", "+nouveau texte du milieu", " fin */ let a = 1;");
+    for (const h of out) expect(h).toMatch(/^<span class="hljs-comment">/);
+    expect(marked(out[2])).toEqual(["nouveau"]);
+  });
+  it("chaque bloc est coloré à part", () => {
+    const rows = parseUnified("@@ -1 +1 @@\n+/* pas fermé\n@@ -9 +9 @@\n+let a;");
+    const html = highlightRows(rows, ts)!;
+    expect(html.get(rows[3])).toContain("hljs-keyword");
+    expect(html.has(rows[2])).toBe(false);
+  });
+  it("ligne sans vis-à-vis ou vide : colorée, sans surlignage", () => {
+    const out = color("+let a = 1;", "+", " let b;");
+    expect(out.join("")).not.toContain("<mark");
+    expect(out[1]).toBe("");
+  });
+  it("emoji remplacé par un autre : jamais coupé en deux", () => {
+    expect(marked(color('-let a = "ok 😀";', '+let a = "ok 😁";')[1])).toEqual(["😁"]);
+  });
+  it("diff trop gros ou ligne trop longue : texte brut", () => {
+    const same = (code: string) => code;
+    const diff = (...lines: string[]) => parseUnified("@@ -1 +1 @@\n" + lines.map((l) => "+" + l).join("\n"));
+    const full = Array.from({ length: MAX_COLORED_CHARS / 1000 }, () => "a".repeat(1000));
+    expect(highlightRows(diff(...full), same)).not.toBeNull();
+    expect(highlightRows(diff(...full, "a"), same)).toBeNull();
+    expect(highlightRows(diff("a".repeat(MAX_COLORED_LINE)), same)).not.toBeNull();
+    expect(highlightRows(diff("a".repeat(MAX_COLORED_LINE + 1)), same)).toBeNull();
   });
 });

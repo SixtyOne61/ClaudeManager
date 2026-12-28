@@ -1,6 +1,6 @@
 # Coloration et coupure des lignes
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md), « Code plus lisible »
@@ -25,3 +25,11 @@ Spec : [../spec.md](../spec.md), « Code plus lisible »
 - Tests : mot modifié à cheval sur deux couleurs, entités HTML, commentaire sur plusieurs lignes, ligne sans vis-à-vis, texte identique au brut une fois les balises retirées.
 - Mesurer l'affichage d'un gros diff avant et après, et noter la limite choisie dans « Comments ».
 - À l'œil : le code reste lisible sur les fonds vert et rouge, en thèmes clair et sombre.
+
+## Comments
+
+- Limites (`highlight.ts`) : au-delà de 300 000 caractères affichés, ou si une ligne dépasse 2 000 caractères, le diff du fichier reste en texte brut.
+- Affichage mesuré sous Chromium (TypeScript, une ligne sur dix modifiée), brut puis coloré : 1 000 lignes, 46 Ko : 50 → 100 ms ; 2 500 lignes, 112 Ko : 120 → 200 ms ; 5 000 lignes, 223 Ko : 230 → 410 ms. Au-delà de la limite (10 000 lignes, 446 Ko) : 460 ms, comme en brut.
+- La limite par ligne vient d'un blocage constaté : highlight.js met un temps quadratique sur un mot très long (2 000 lettres : 11 ms au pire selon le langage ; 5 000 : 73 ms ; 300 000 : plus de deux minutes).
+- Un bloc `@@` qui commence au milieu d'un commentaire ou d'une chaîne est mal coloré : le début n'est pas dans le diff. « Fichier entier » le corrige.
+- L'app n'a qu'un thème sombre : il n'y a pas de thème clair à vérifier. Dans le diff, commentaires, mots-clés et ponctuation sont éclaircis, et le fond des mots modifiés un peu allégé, pour rester lisibles sur le vert et le rouge.

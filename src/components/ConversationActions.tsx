@@ -5,7 +5,7 @@
 // Les erreurs restent visibles sur la ligne repliée. Une action `Task` / `Agent` dépliée
 // montre le fil de son sous-agent (lu à ce moment-là, relu tant qu'il tourne).
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -28,7 +28,7 @@ import { useSubagent, useToolResultText, type Action, type ConversationEntry, ty
 import { renderMarkdown } from "../markdown";
 import { t } from "../i18n";
 import { baseName } from "../format";
-import { highlightDiff, langFromPath, loadHighlighter, useHighlighter } from "../highlight";
+import { highlightDiff, useFileHighlight } from "../highlight";
 
 /** Lignes affichées d'un résultat ou d'une différence replié. */
 const FOLD_LINES = 12;
@@ -305,15 +305,8 @@ export function DiffView({ lines, truncated, path }: { lines: DiffLine[]; trunca
   const shown = long && !open ? lines.slice(0, FOLD_LINES * 2) : lines;
   // Coloration syntaxique d'après l'extension du fichier (moteur chargé à la demande).
   // Le HTML vient de highlight.js, qui échappe le texte : seuls des `<span class="hljs-…">`.
-  const lang = langFromPath(path);
-  const hl = useHighlighter();
-  useEffect(() => {
-    if (lang) void loadHighlighter();
-  }, [lang]);
-  const colored = useMemo(
-    () => (hl && lang && hl.getLanguage(lang) ? highlightDiff(lines, (code) => hl.highlight(code, { language: lang, ignoreIllegals: true }).value) : null),
-    [hl, lang, lines],
-  );
+  const highlight = useFileHighlight(path);
+  const colored = useMemo(() => highlight && highlightDiff(lines, highlight), [highlight, lines]);
   return (
     <div className="tool-output diff">
       {shown.map((l, i) =>
