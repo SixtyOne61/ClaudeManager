@@ -27,7 +27,7 @@ Ensuite, la liste est comparée au projet à chaque fin de tour, avant tout lanc
 - Un nouveau message arrête les vérifications en cours. Leurs fichiers sont vérifiés à la fin du tour suivant.
 - Une vérification dont les erreurs ont été envoyées à Claude est relancée à la fin du prochain tour qui modifie un fichier, même hors de ses motifs.
 - Un tour interrompu (Échap) ou arrêté par une erreur d'API n'est pas vérifié.
-- En Perforce, un fichier modifié par une commande shell n'est pas vu.
+- En Perforce, sans photo, un fichier modifié par une commande shell est retrouvé par sa date : à la fin du tour, l'app cherche dans le dossier les fichiers qui correspondent à un motif et ont été écrits depuis le début du tour. Les dossiers générés et le `Content` d'Unreal ne sont pas parcourus, et la recherche s'arrête après 10 secondes. Une suppression par le shell n'est pas vue ; un fichier récupéré par `p4 sync` pendant le tour compte comme modifié.
 - Dans un même dossier, les modifications d'une autre conversation ou de l'utilisateur pendant le tour comptent aussi : au pire, une vérification de trop.
 - L'état d'une commande est jugé dans le dossier de la conversation. Un script modifié dans un worktree, puis validé, suspend donc la commande dans le dossier principal jusqu'à la fusion, et inversement.
 - Les fichiers modifiés pendant qu'une commande est suspendue ne sont pas vérifiés après coup : elle reprend à la prochaine modification qui la concerne.

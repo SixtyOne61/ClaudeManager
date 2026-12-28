@@ -2,7 +2,8 @@
 //! succès ne coûte aucun jeton, un échec n'est envoyé à Claude que sur un clic
 //! (ADR 0013) ou, si le projet l'active, par la correction automatique (ADR 0017, src/autoFixLoop.ts).
 //!
-//! 1. Hook, au début du tour : photo de l'arbre de travail (turn.rs).
+//! 1. Hook, au début du tour : photo de l'arbre de travail (turn.rs). Sans photo (Perforce), les
+//!    fichiers écrits par le shell sont retrouvés à la fin du tour par leur date.
 //! 2. Hook `Stop`, vu par l'app ([`on_activity`], appelé par l'observateur des états) : fichiers
 //!    modifiés pendant le tour → commandes **validées** dont un motif correspond ([`select`]) →
 //!    lancées l'une après l'autre dans le dossier de la conversation, une seule conversation à
@@ -591,7 +592,10 @@ fn run_turn(app: &AppHandle, id: &str, at: u64, job: &Arc<Job>) -> Result<(), bo
         propose(app, id, &turn);
         return Err(true);
     };
-    let files = turn.changed_files();
+    let mut files = turn.changed_files();
+    if turn.snapshot.is_none() {
+        files.extend(turn.written_files(|f| checks.items.iter().any(|c| c.triggered_by(std::slice::from_ref(&f.to_string())))));
+    }
     // Avant d'y ajouter les fichiers d'un tour précédent, restés à vérifier.
     let changed = !files.is_empty();
     let files = manager.inner.lock().unwrap().files_known(id, job, files);

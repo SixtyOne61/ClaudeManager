@@ -16,17 +16,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Temps laissé aux photos : au-delà, le hook se termine sans elles, avant que Claude Code ne
 /// l'arrête (`HOOK_TIMEOUT_S`, activity.rs).
 const PHOTO_TIMEOUT: Duration = Duration::from_secs(8);
+/// Temps laissé à [`TurnStart::written_files`] : au-delà, seuls les fichiers déjà trouvés comptent.
+const WALK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Dossiers générés, que [`TurnStart::written_files`] ne parcourt pas (en minuscules).
+const GENERATED_DIRS: [&str; 7] = ["node_modules", "target", "dist", "intermediate", "binaries", "saved", "deriveddatacache"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TurnStart {
     /// ms depuis 1970.
     pub started_at: u64,
+    /// Heure du hook qui a ouvert le tour (ms) : ce qui a été écrit entre les deux tours, par
+    /// l'utilisateur, est plus ancien.
+    pub opened_at: u64,
     /// Dossier de la conversation (son worktree s'il y en a un).
     pub root: String,
     pub transcript: Option<PathBuf>,
@@ -202,7 +209,7 @@ fn note_turn(app_dir: &Path, cfg: &Config, session_id: &str, root: &str, transcr
     }
     let excluded = is_excluded(app_dir, session_id);
     // Liste à proposer (`active` faux) : seuls les fichiers du `.jsonl` comptent.
-    let turn = TurnStart { started_at: at, root: root.to_string(), transcript, uses_photo: active && !excluded, snapshot: None, excluded };
+    let turn = TurnStart { started_at: at, opened_at: crate::fsutil::now_ms(), root: root.to_string(), transcript, uses_photo: active && !excluded, snapshot: None, excluded };
     save(app_dir, session_id, &turn);
 }
 
@@ -251,6 +258,44 @@ impl TurnStart {
             .collect();
         rel.into_iter().collect()
     }
+
+    /// Sans photo (Perforce, aucun gestionnaire) : fichiers écrits sur le disque depuis l'ouverture
+    /// du tour et retenus par `wanted`, relatifs au dossier de la conversation. Voit ainsi ce que
+    /// l'agent modifie par le shell ; une suppression ne se voit pas.
+    pub fn written_files(&self, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        written_since(Path::new(&self.root), self.started_at.max(self.opened_at), wanted, WALK_TIMEOUT)
+    }
+}
+
+fn written_since(root: &Path, since: u64, wanted: impl Fn(&str) -> bool, timeout: Duration) -> Vec<String> {
+    let start = Instant::now();
+    let (mut out, mut dirs) = (Vec::new(), vec![root.to_path_buf()]);
+    while let Some(dir) = dirs.pop() {
+        if start.elapsed() > timeout {
+            break;
+        }
+        let entries: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().collect();
+        let name = |e: &std::fs::DirEntry| e.file_name().to_string_lossy().to_lowercase();
+        // Assets d'un projet ou d'un plugin Unreal : des centaines de milliers de fichiers, pas de code.
+        let unreal = entries.iter().any(|e| [".uproject", ".uplugin"].iter().any(|x| name(e).ends_with(x)));
+        for e in &entries {
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                let n = name(e);
+                if !n.starts_with('.') && !GENERATED_DIRS.contains(&n.as_str()) && !(unreal && n == "content") {
+                    dirs.push(e.path());
+                }
+            } else if kind.is_file() {
+                // Sous Windows, la date vient avec la liste du dossier : pas d'accès de plus.
+                let modified = e.metadata().ok().and_then(|m| m.modified().ok()?.duration_since(UNIX_EPOCH).ok());
+                if modified.is_some_and(|m| m.as_millis() as u64 >= since) {
+                    out.extend(e.path().strip_prefix(root).ok().map(|p| p.to_string_lossy().replace('\\', "/")).filter(|p| wanted(p)));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[cfg(test)]
@@ -423,6 +468,28 @@ mod tests {
         if since == crate::messages::iso_ms("2026-12-25T10:04:00.000Z").unwrap() {
             assert_eq!(files, ["src/new.ts", "sub.ts"]);
         }
+    }
+
+    /// Perforce : pas de photo, l'agent modifie par le shell.
+    #[test]
+    fn files_written_during_the_turn_are_seen_without_a_photo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let write = |f: &str, at: u64| {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "x").unwrap();
+            fs::File::options().write(true).open(&p).unwrap().set_modified(UNIX_EPOCH + Duration::from_millis(at)).unwrap();
+        };
+        write("P.uproject", 1_000_000);
+        write("Source/avant.cpp", 1_000_000);
+        // Entre les deux tours, par l'utilisateur.
+        write("Source/entre.cpp", 2_500_000);
+        for f in ["Source/A/pendant.cpp", "Source/A/notes.txt", "Content/x.cpp", "Source/Content/y.cpp", "Intermediate/gen.cpp", "Plugins/Q/Intermediate/gen.cpp", ".claude/worktrees/w/z.cpp"] {
+            write(f, 4_000_000);
+        }
+        let turn = TurnStart { started_at: 2_000_000, opened_at: 3_000_000, root: d.to_string_lossy().into(), ..Default::default() };
+        assert_eq!(turn.written_files(|f| f.ends_with(".cpp")), ["Source/A/pendant.cpp", "Source/Content/y.cpp"]);
     }
 
     #[test]
