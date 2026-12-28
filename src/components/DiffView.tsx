@@ -5,6 +5,7 @@
 // - useDiffOptions()       choix d'affichage (le mode et les blancs sont retenus, pour les deux fenêtres)
 // - useExternalDiff(…)     « Ouvrir le diff » avec l'outil externe
 // - useTurnEnd(id, f)      appelle `f` à chaque fin de tour d'une conversation
+// - useReadingKeys(touches)  touches de lecture (L, N, P), sans effet pendant la frappe
 // - <DiffToolbar>          réglages et boutons de l'en-tête
 // - <DiffFiles>            liste et diffs ; chaque fenêtre y ajoute ses étiquettes et ses actions
 // - <FileDiff>             diff d'un fichier, avec de quoi placer des fils entre ses lignes
@@ -96,6 +97,24 @@ export function useTurnEnd(sessionId: string, f: () => void) {
   }, [sessionId]);
 }
 
+/** Appelle l'action d'une touche seule (lettre minuscule). `null` : aucune touche. */
+export function useReadingKeys(keys: Record<string, () => void> | null) {
+  const latest = useRef(keys);
+  latest.current = keys;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = latest.current?.[e.key.toLowerCase()];
+      if (!action || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
+      // Pas pendant la frappe ; une case à cocher, elle, garde le focus après un clic.
+      if ((e.target as Element).closest?.("textarea, select, [contenteditable], input:not([type=checkbox])")) return;
+      e.preventDefault();
+      action();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
 export function DiffToolbar({ options, loading, onReload }: { options: DiffOptions; loading: boolean; onReload: () => void }) {
   const { mode, chooseMode, ignoreWs, toggleIgnoreWs } = options;
   return (
@@ -160,6 +179,8 @@ interface DiffFilesProps<F> {
   onDismissError?: () => void;
   /** Texte affiché quand il n'y a aucun fichier. */
   empty: ReactNode;
+  /** Au-dessus de la liste des fichiers, avec son propre défilement. */
+  list?: ReactNode;
   /** Sous la liste des fichiers. */
   aside?: ReactNode;
   /** Au-dessus des diffs. */
@@ -234,21 +255,8 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
     const group = groups.find((g) => g.files.includes(next));
     if (group) show(group.key, next.path);
   };
-  const onMarkKey = useRef(markAndGoOn);
-  onMarkKey.current = markAndGoOn;
   const guided = !!reading;
-  useEffect(() => {
-    if (!guided) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "l" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.repeat) return;
-      // Pas pendant la frappe ; une case à cocher, elle, garde le focus après un clic.
-      if ((e.target as Element).closest?.("textarea, select, [contenteditable], input:not([type=checkbox])")) return;
-      e.preventDefault();
-      onMarkKey.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [guided]);
+  useReadingKeys(guided ? { l: markAndGoOn } : null);
 
   const total = groups?.reduce((n, g) => n + g.files.length, 0) ?? 0;
   const item = (g: FileGroup<F>, f: F) => (
@@ -303,15 +311,18 @@ export function DiffFiles<F extends VcsFileDiff>(props: DiffFilesProps<F>) {
 
   return (
     <div className="review-body">
-      <aside className="review-files">
-        <div className="review-files-title">{t("diff.files", { count: total })}</div>
-        {groups?.map((g) => (
-          <Fragment key={g.key}>
-            {g.title && <div className="review-files-title diff-group-name">{g.title}</div>}
-            {g.files.map((f) => item(g, f))}
-          </Fragment>
-        ))}
-        {props.aside}
+      <aside className="review-side">
+        {props.list}
+        <div className="review-files">
+          <div className="review-files-title">{t("diff.files", { count: total })}</div>
+          {groups?.map((g) => (
+            <Fragment key={g.key}>
+              {g.title && <div className="review-files-title diff-group-name">{g.title}</div>}
+              {g.files.map((f) => item(g, f))}
+            </Fragment>
+          ))}
+          {props.aside}
+        </div>
       </aside>
       <main className={"review-diff" + (guided ? " guided" : "")} ref={scroller}>
         {error && (

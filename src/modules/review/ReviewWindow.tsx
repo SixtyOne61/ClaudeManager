@@ -6,6 +6,7 @@
 // Commenter : « + » dans la marge d'une ligne (Maj+clic sur une autre ligne du même fichier
 // pour une plage), ou « Commenter le fichier ». Le commentaire part tout de suite chez
 // l'auteur, par sa file d'attente ; sa réponse s'affiche dans le fil.
+// Au-dessus des fichiers, la liste des fils ouverts ; N et P passent de l'un à l'autre.
 // Le diff se rafraîchit (et les fils se ré-ancrent) à chaque fin de tour de l'auteur, sans
 // perdre la position de lecture.
 
@@ -23,7 +24,7 @@ import {
 import { applyLanguage } from "../../i18n/translate";
 import { t } from "../../i18n";
 import { baseName } from "../../format";
-import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useTurnEnd } from "../../components/DiffView";
+import { DiffFiles, DiffToolbar, useDiffOptions, useExternalDiff, useReadingKeys, useTurnEnd } from "../../components/DiffView";
 import { LooseFiles } from "../../components/LooseFiles";
 import { EVT_REVIEW_RESUME, reviewOfAuthor, useReviews } from "./loop";
 import { ReviewCostLabel } from "./ReviewCost";
@@ -31,6 +32,8 @@ import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentedFile, newDraft, type CommentCtx, type Draft } from "./CommentedFile";
 import { ThreadView, type ThreadHost } from "./ThreadView";
 import type { ThreadFolds } from "./threadFold";
+import { ThreadList } from "./ThreadList";
+import { sortThreads, stepThread } from "./threadOrder";
 import { ApproveBar } from "./ApproveBar";
 
 export function ReviewWindow({ authorId }: { authorId: string }) {
@@ -150,6 +153,22 @@ function ReviewScreen({ review }: { review: Review }) {
   const orphanThreads = review.threads.filter((th) => !files?.some((f) => f.path === th.file));
   const unresolved = review.threads.filter((th) => th.status === "open").length;
 
+  // Sans les fichiers, aucun fil n'est affiché : rien à lister.
+  const sorted = useMemo(() => (files ? sortThreads(review.threads, files.map((f) => f.path)) : []), [review.threads, files]);
+  /** Dernier fil atteint par la liste ou par N et P. */
+  const [current, setCurrent] = useState<string | null>(null);
+  /** Fil à amener à l'écran. */
+  const [focused, setFocused] = useState<string | null>(null);
+  const goTo = (threadId: string | null) => {
+    if (threadId === null) return;
+    setCurrent(threadId);
+    setFocused(threadId);
+  };
+  useReadingKeys({
+    n: () => goTo(stepThread(sorted, current, 1)),
+    p: () => goTo(stepThread(sorted, current, -1)),
+  });
+
   const queue = useAuthorQueue(authorId);
   const host: ThreadHost = {
     locked,
@@ -160,6 +179,8 @@ function ReviewScreen({ review }: { review: Review }) {
     reply: async (threadId, text) => void sendThreadToAuthor(await api.reviewReply(authorId, threadId, text), threadId),
     setResolved: (threadId, resolved) => api.reviewSetResolved(authorId, threadId, resolved),
     onError: setError,
+    focused,
+    onFocused: () => setFocused(null),
   };
   const ctx: CommentCtx = { host, draft, onGutter, onDraft: setDraft, onSubmit: submit };
 
@@ -192,6 +213,7 @@ function ReviewScreen({ review }: { review: Review }) {
         error={error}
         onDismissError={() => setError(null)}
         empty={t("review.window.noFiles")}
+        list={<ThreadList threads={sorted} current={current} authorLabel={host.labels.author} onPick={goTo} />}
         aside={isP4 && <LooseFiles cwd={cwd} add={(files) => api.vcsAddToChangelist(cwd, review.change ?? "default", files)} onAdded={reload} />}
         before={
           <>

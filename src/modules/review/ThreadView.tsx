@@ -46,6 +46,22 @@ export interface ThreadHost {
   onError: (m: string) => void;
 }
 
+/** Nom affiché de l'émetteur d'un message. */
+const speakerName = (speaker: ReviewSpeaker, authorLabel: string) => (speaker === "author" ? authorLabel : t(SPEAKER_KEY[speaker]));
+
+/** Gravité d'un fil, ou son émetteur s'il n'en a pas (fil de l'utilisateur). */
+export function ThreadTag({ thread, authorLabel }: { thread: ReviewThread; authorLabel: string }) {
+  if (thread.severity) return <span className={"review-tag severity " + thread.severity}>{t(SEVERITY_LABEL[thread.severity])}</span>;
+  const speaker = thread.messages[0]?.speaker;
+  return speaker ? <span className={"review-tag speaker " + speaker}>{speakerName(speaker, authorLabel)}</span> : null;
+}
+
+/** « résolu » ou « obsolète » ; rien pour un fil ouvert. */
+export function ThreadStatusTag({ thread }: { thread: ReviewThread }) {
+  if (thread.status === "obsolete") return <span className="review-tag">{t("review.thread.obsolete")}</span>;
+  return thread.status === "resolved" ? <span className="review-tag resolved">{t("review.thread.resolved")}</span> : null;
+}
+
 /** `place` : fichier et lignes, pour un fil affiché loin de son code. */
 export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: ReviewThread; place?: string }) {
   const { locked, queue, typed, folds, onError } = host;
@@ -118,7 +134,6 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
     setOpen(!open);
   };
   const preview = useMemo(() => (open ? "" : previewText(first?.text ?? "")), [open, first?.text]);
-  const speakerLabel = (speaker: ReviewSpeaker) => (speaker === "author" ? host.labels.author : t(SPEAKER_KEY[speaker]));
   const replies = thread.messages.length - 1;
 
   return (
@@ -129,15 +144,10 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           <span className="review-thread-id">#{thread.id}</span>
           {place && <span className="review-thread-id place">{place}</span>}
-          {thread.severity ? (
-            <span className={"review-tag severity " + thread.severity}>{t(SEVERITY_LABEL[thread.severity])}</span>
-          ) : (
-            first && <span className={"review-tag speaker " + first.speaker}>{speakerLabel(first.speaker)}</span>
-          )}
+          <ThreadTag thread={thread} authorLabel={host.labels.author} />
           <span className="review-thread-preview">{preview}</span>
           {!open && replies > 0 && <span className="review-thread-state">{t("review.thread.replies", { count: replies })}</span>}
-          {thread.status === "obsolete" && <span className="review-tag">{t("review.thread.obsolete")}</span>}
-          {resolved && <span className="review-tag resolved">{t("review.thread.resolved")}</span>}
+          <ThreadStatusTag thread={thread} />
           {thread.resolutionProposed && !resolved && <span className="review-tag proposed">{t("review.thread.proposed")}</span>}
           {answering && (
             <span className="review-thread-state">
@@ -167,7 +177,7 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
         <>
           {thread.messages.map((m, i) => (
             <div key={i} className={"review-msg " + m.speaker}>
-              <span className="review-msg-who">{speakerLabel(m.speaker)}</span>
+              <span className="review-msg-who">{speakerName(m.speaker, host.labels.author)}</span>
               <div className="review-msg-text markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.text) }} />
             </div>
           ))}

@@ -1041,7 +1041,7 @@ function fakeChangesThreads(cmd: string, a: Record<string, unknown>) {
 }
 
 // ---- Review (voir src/modules/review/) : `?review=<auteur>`, tout identifiant convient ----
-// Un auteur qui finit par « p4 » est en Perforce. Des fils de chaque gravité et de chaque état ;
+// Un auteur qui finit par « p4 » est en Perforce, par « 30 » a une trentaine de fils de plus. Des fils de chaque gravité et de chaque état ;
 // « répond… » et « en attente » s'obtiennent en répondant à un ou plusieurs fils. La review n'existe
 // que dans cette fenêtre : la fenêtre principale (`recoverOrphanLoops`) n'en voit aucune.
 const reviewAuthor = new URLSearchParams(window.location.search).get("review");
@@ -1067,8 +1067,9 @@ function makeFakeReview(authorId: string): Review {
       thread("r6", "suggestion", "src/panier.test.ts", null, ["Il manque un test pour une remise négative."]),
       thread("r7", "blocking", "src/panier.test.ts", [2, 3], ["Ce test passe même sans la correction.", "Il vérifie maintenant la quantité."], { resolutionProposed: true }),
       thread("r8", "nit", "src/ancien.ts", [1, 1], ["Fichier à supprimer ?"]),
+      ...(authorId.endsWith("30") ? Array.from({ length: 30 }, (_, i) => thread(`r${i + 10}`, (["nit", "suggestion", "blocking"] as const)[i % 3], "src/panier.ts", [(i % 16) + 1, (i % 16) + 1], [`Remarque fictive numéro ${i + 1}, assez longue pour être coupée dans la liste.`])) : []),
     ],
-    nextRemark: 9, nextComment: 2, snapshot: 3, approvedSnapshot: null, commitMessage: "Panier : quantités et remise", startedAt: now - 3600_000, updatedAt: now,
+    nextRemark: 40, nextComment: 2, snapshot: 3, approvedSnapshot: null, commitMessage: "Panier : quantités et remise", startedAt: now - 3600_000, updatedAt: now,
   };
 }
 
