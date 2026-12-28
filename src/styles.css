@@ -1066,6 +1066,7 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--bg-elev); }
 .review-header-title { font-size: 13.5px; }
 .review-header-spacer { flex: 1; }
+.diff-ignore-ws { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .review-mode { display: flex; gap: 4px; }
 .review-mode .btn.active { border-color: var(--accent); color: var(--accent); }
 .review-cl { max-width: 360px; font-size: 12px; }

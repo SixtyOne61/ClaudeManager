@@ -5,12 +5,12 @@
 // - useDiffOptions()       choix d'affichage (le mode et les blancs sont retenus, pour les deux fenêtres)
 // - useExternalDiff(…)     « Ouvrir le diff » avec l'outil externe
 // - useTurnEnd(id, f)      appelle `f` à chaque fin de tour d'une conversation
-// - <DiffToolbar>          boutons de l'en-tête
+// - <DiffToolbar>          réglages et boutons de l'en-tête
 // - <DiffFiles>            liste et diffs ; chaque fenêtre y ajoute ses étiquettes et ses actions
 // - <FileDiff>             diff d'un fichier, avec de quoi placer des fils entre ses lignes
 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, Columns2, Eraser, ExternalLink, FileDiff as FileDiffIcon, FileMinus, FilePlus, FileText, Loader2, RefreshCw, Rows3, Scissors } from "lucide-react";
+import { ChevronDown, ChevronRight, Columns2, ExternalLink, FileDiff as FileDiffIcon, FileMinus, FilePlus, FileText, Loader2, RefreshCw, Rows3, Scissors } from "lucide-react";
 import type { VcsFileDiff, VcsStatus } from "../api";
 import { subscribeActivity } from "../activity";
 import { toSplit, type DiffRow } from "../diff";
@@ -100,14 +100,9 @@ export function DiffToolbar({ options, loading, onReload }: { options: DiffOptio
   const { mode, chooseMode, ignoreWs, toggleIgnoreWs } = options;
   return (
     <>
-      <button
-        className={"btn small" + (ignoreWs ? " active" : "")}
-        onClick={toggleIgnoreWs}
-        aria-pressed={ignoreWs}
-        title={t("diff.ignoreWsTitle")}
-      >
-        <Eraser size={13} /> {t("diff.ignoreWs")}
-      </button>
+      <label className="diff-ignore-ws" title={t("diff.ignoreWsTitle")}>
+        <input type="checkbox" checked={ignoreWs} onChange={toggleIgnoreWs} /> {t("diff.ignoreWs")}
+      </label>
       <div className="review-mode" role="group" aria-label={t("diff.modeLabel")}>
         <button className={"btn small" + (mode === "unified" ? " active" : "")} onClick={() => chooseMode("unified")}>
           <Rows3 size={13} /> {t("diff.unified")}
