@@ -87,7 +87,7 @@ const HOME: Record<HomeView, { Icon: LucideIcon; label: MessageKey; title: Messa
   project: { Icon: FolderKanban, label: "conversation.tabs.projects", title: "conversation.tabs.backToProject" },
   hub: { Icon: Network, label: "conversation.tabs.hub", title: "conversation.tabs.backToHub" },
   chantier: { Icon: ClipboardList, label: "chantier.entry.open", title: "chantier.view.backTo" },
-  skills: { Icon: BookOpen, label: "sidebar.footer.skills", title: "conversation.tabs.backToSkills" },
+  skills: { Icon: BookOpen, label: "sidebar.header.skills", title: "conversation.tabs.backToSkills" },
   scheduledTasks: { Icon: CalendarClock, label: "scheduledTasks.view.title", title: "scheduledTasks.view.backTo" },
 };
 

@@ -355,6 +355,13 @@ function SidebarImpl(props: Props) {
                 >
                   <Archive size={15} /> {t("sidebar.header.archives")} <span className="count">{config.archives.length}</span>
                 </button>
+                <button
+                  className={"nav-item" + (props.selection?.kind === "skills" && !props.searchActive ? " selected" : "")}
+                  onClick={() => props.onSelect({ kind: "skills" })}
+                  title={t("sidebar.header.skillsHint")}
+                >
+                  <BookOpen size={15} /> {t("sidebar.header.skills")}
+                </button>
                 {props.onSkills && (
                   <button className="nav-item" onClick={props.onSkills}>
                     <Lightbulb size={15} /> {t("skills.menu")}
@@ -523,13 +530,6 @@ function SidebarImpl(props: Props) {
           title={t("sidebar.footer.usageHint")}
         >
           <ChartColumn size={14} /> {t("sidebar.footer.usage")}
-        </button>
-        <button
-          className={"nav-item small" + (props.selection?.kind === "skills" && !props.searchActive ? " selected" : "")}
-          onClick={() => props.onSelect({ kind: "skills" })}
-          title={t("sidebar.footer.skillsHint")}
-        >
-          <BookOpen size={14} /> {t("sidebar.footer.skills")}
         </button>
         {scheduledTasksEnabled(config) && (
           <button

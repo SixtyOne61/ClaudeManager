@@ -1,4 +1,4 @@
-// Vue « Skills » (bas de la barre latérale, palette) : skills et anciennes commandes trouvés sur
+// Vue « Skills » (menu « … » de la barre latérale, palette) : skills et anciennes commandes trouvés sur
 // disque pour un projet, groupés par origine, avec leur contenu mis en forme. Consultation
 // seulement. À ne pas confondre avec le module Skills (propositions de skills).
 

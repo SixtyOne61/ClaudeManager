@@ -1604,7 +1604,7 @@ export default function App() {
         : action("login", t("account.palette.login"), openLogin),
       action("archives", t("sidebar.header.archives"), () => selectView({ kind: "archives" })),
       action("usage", t("sidebar.footer.usage"), () => selectView({ kind: "usage" })),
-      action("skillFiles", t("sidebar.footer.skills"), () => selectView({ kind: "skills" })),
+      action("skillFiles", t("sidebar.header.skills"), () => selectView({ kind: "skills" })),
       ...(scheduledTasksEnabled(config) ? [action("scheduledTasks", t("scheduledTasks.view.title"), () => selectView({ kind: "scheduledTasks" }))] : []),
       ...(skillsEnabled(config) ? [action("skills", t("skills.reminder"), openSkills)] : []),
       ...visible
