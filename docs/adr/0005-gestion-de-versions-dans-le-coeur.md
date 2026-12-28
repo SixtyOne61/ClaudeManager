@@ -29,5 +29,5 @@ Cette couche fait partie du **cœur**, et pas du module Review. Le `p4 edit` aut
 
 ## Conséquences
 
-- Les fichiers modifiés par Bash ou par un générateur n'entrent pas d'eux-mêmes dans la changelist. Ils apparaissent dans un encart « Hors changelist ».
+- Les fichiers modifiés par Bash ou par un générateur n'entrent pas d'eux-mêmes dans la changelist. Ils apparaissent dans un encart « Hors changelist ». Si l'agent les a quand même ouverts lui-même par `p4 edit` dans sa propre changelist, `/pair-review` la retrouve par la sortie de ces commandes, et elle devient la changelist de conversation.
 - En git, deux conversations qui travaillent dans le même dossier se retrouvent dans la même review. Un worktree par conversation évite ce mélange.

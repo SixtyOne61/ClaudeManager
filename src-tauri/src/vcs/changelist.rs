@@ -161,6 +161,44 @@ pub fn edits_in(transcript: &Path, during: std::ops::Range<u64>) -> Vec<(u64, St
     out
 }
 
+/// Fichiers ouverts par les commandes p4 de l'agent lui-même (`p4 edit`, `add`, `delete` lancés dans
+/// un shell) : chemins dépôt des lignes `//depot/x#3 - opened for edit` des résultats d'outils.
+/// Les lignes de `p4 opened` (`- edit change 12`) ne comptent pas : elles citent aussi les fichiers
+/// d'autres conversations.
+fn opened_by_commands(transcript: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(transcript) else { return Vec::new() };
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().filter(|l| l.contains(" - opened for ")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(items) = v["message"]["content"].as_array() else { continue };
+        for item in items.iter().filter(|i| i["type"] == "tool_result") {
+            let texts: Vec<&str> = match &item["content"] {
+                Value::String(s) => vec![s],
+                Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+                _ => Vec::new(),
+            };
+            for l in texts.iter().flat_map(|t| t.lines()) {
+                let Some((file, _)) = l.split_once(" - opened for ") else { continue };
+                let path = file.rsplit_once('#').map_or(file, |(p, _)| p);
+                if path.starts_with("//") && !out.iter().any(|o| o == path) {
+                    out.push(path.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Changelist d'une conversation qui n'en a pas d'enregistrée, retrouvée par ses fichiers : ceux de
+/// ses outils d'édition ; s'ils ne donnent aucune changelist numérotée, ceux qu'elle a ouverts par
+/// ses propres commandes p4 (fichiers modifiés par un shell, changelist créée par l'agent).
+pub fn find(repo: &Repo, transcript: &Path) -> Option<String> {
+    match p4::changelist_of_files(repo, &edited_files(transcript)) {
+        Some(c) if c != "default" => Some(c),
+        other => p4::changelist_of_files(repo, &opened_by_commands(transcript)).or(other),
+    }
+}
+
 /// Changelist où ajouter des fichiers à la main : celle de la conversation (ou de son lot), créée
 /// si elle n'existe pas ou n'est plus en attente. Y ajoute `files` (chemins locaux) ; une
 /// changelist créée pour rien est supprimée.
@@ -679,6 +717,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(edited_files(&p), vec!["C:\\w\\a.cpp".to_string(), "C:\\w\\b.h".to_string()]);
+    }
+
+    /// Conversation qui n'a modifié ses fichiers que par des commandes : sa changelist est celle des
+    /// fichiers qu'elle a ouverts, pas celle d'un fichier cité par `p4 opened`.
+    #[test]
+    fn changelist_found_from_p4_commands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("t.jsonl");
+        std::fs::write(
+            &p,
+            [
+                r##"{"type":"user","message":{"content":[{"type":"tool_result","content":"//depot/other.md#1 - add change 7 (text)"}]}}"##,
+                r##"{"type":"user","message":{"content":[{"type":"tool_result","content":"CL=42\n//depot/a.h#39 - opened for edit\r\n//depot/b.cpp#6 - opened for delete"}]}}"##,
+                r##"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"//depot/a.h#39 - opened for edit"}]}]}}"##,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        assert_eq!(opened_by_commands(&p), ["//depot/a.h", "//depot/b.cpp"]);
+
+        p4::fake::serve(|args, stdin| {
+            assert!(args.ends_with("opened"), "{args}");
+            stdin.lines().map(|f| format!("{}\n", serde_json::json!({ "depotFile": f, "change": if f.contains("other") { "7" } else { "42" } }))).collect()
+        });
+        let repo = Repo { kind: Kind::P4, root: PathBuf::from("C:\\w"), client: None, user: None };
+        assert_eq!(find(&repo, &p).as_deref(), Some("42"));
     }
 
     #[test]

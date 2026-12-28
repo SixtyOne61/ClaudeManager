@@ -360,7 +360,8 @@ pub mod commands {
 
     /// Changelist relue en p4 : la changelist de conversation ; à défaut (conversation commencée
     /// avant le module, changelist faite à la main), celle où sont ouverts les fichiers que la
-    /// conversation a modifiés, qui devient sa changelist de conversation ; à défaut `default`.
+    /// conversation a modifiés, par ses outils d'édition ou ses propres commandes p4,
+    /// qui devient sa changelist de conversation ; à défaut `default`.
     /// Une changelist de conversation vide (fichiers déplacés à la main dans une autre), supprimée
     /// ou soumise depuis : la recherche par fichiers prend le relais, et la changelist trouvée
     /// devient celle de la conversation. Supprimée ou soumise et rien trouvé : elle est oubliée.
@@ -378,8 +379,7 @@ pub mod commands {
         }
         let state = app.state::<crate::AppState>();
         let found = crate::conversation::locate(state.scanner.root(), author_id, Some(cwd))
-            .map(|t| vcs::changelist::edited_files(&t))
-            .and_then(|files| vcs::p4::changelist_of_files(repo, &files));
+            .and_then(|t| vcs::changelist::find(repo, &t));
         match (found, stored) {
             (Some(c), _) if c != "default" => {
                 vcs::changelist::adopt(&dir, author_id, cwd, repo, &c);

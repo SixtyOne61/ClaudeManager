@@ -425,18 +425,18 @@ pub fn has_opened(repo: &Repo, change: &str) -> Option<bool> {
     Some(!recs.is_empty())
 }
 
-/// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux) : `default` si aucun
+/// Changelist où sont ouverts la plupart de ces fichiers (chemins locaux ou dépôt) : `default` si aucun
 /// n'est dans une changelist numérotée, `None` si aucun n'est ouvert.
 pub fn changelist_of_files(repo: &Repo, files: &[String]) -> Option<String> {
     most_common_change(opened_among(repo, files)?.iter().map(|r| field(r, "change")))
 }
 
-/// Enregistrements `p4 opened` de ceux de ces fichiers (chemins locaux) qui sont ouverts.
+/// Enregistrements `p4 opened` de ceux de ces fichiers (chemins locaux ou dépôt) qui sont ouverts.
 fn opened_among(repo: &Repo, files: &[String]) -> Option<Vec<Record>> {
     // Seulement les fichiers du projet (pas les fichiers temporaires de l'agent) ; une erreur
     // sur un fichier n'empêche pas de lire les autres.
     let root = repo.root.to_string_lossy().replace('/', "\\").to_lowercase();
-    let inside: Vec<&str> = files.iter().map(String::as_str).filter(|f| f.replace('/', "\\").to_lowercase().starts_with(&root)).collect();
+    let inside: Vec<&str> = files.iter().map(String::as_str).filter(|f| f.starts_with("//") || f.replace('/', "\\").to_lowercase().starts_with(&root)).collect();
     if inside.is_empty() {
         return None;
     }
@@ -750,7 +750,6 @@ mod live_cl {
         let dir = std::env::var("CM_P4_TEST_DIR").unwrap();
         let repo = super::detect(std::path::Path::new(&dir)).unwrap();
         let t = std::env::var("CM_TRANSCRIPT").unwrap();
-        let files = crate::vcs::changelist::edited_files(std::path::Path::new(&t));
-        println!("{} fichiers -> {:?}", files.len(), super::changelist_of_files(&repo, &files));
+        println!("{:?}", crate::vcs::changelist::find(&repo, std::path::Path::new(&t)));
     }
 }
