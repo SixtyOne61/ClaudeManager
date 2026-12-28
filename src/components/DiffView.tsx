@@ -17,6 +17,7 @@ import { subscribeActivity } from "../activity";
 import { toSplit, type DiffRow } from "../diff";
 import { t } from "../i18n";
 import { nextUnread } from "../changes";
+import type { ThreadKind } from "../modules/review/threadOrder";
 import { loadPref, readPref, savePref } from "../prefs";
 
 type Mode = "unified" | "split";
@@ -355,11 +356,15 @@ interface LineSlots {
   /** Fils (et formulaire) à placer après la ligne `line`. */
   after: (line: number | null) => ReactNode;
   selected: (line: number | null) => boolean;
+  /** Fil ouvert qui vise la ligne : trait dans la marge, de sa couleur. */
+  mark: (line: number | null) => ThreadKind | undefined;
   gutter: (line: number | null) => ReactNode;
   /** Note d'un bloc : dans son en-tête `@@`, ou au-dessus de la ligne. */
   notes?: ReadonlyMap<DiffRow, ReactNode>;
 }
-const NO_SLOTS: LineSlots = { after: () => null, selected: () => false, gutter: () => null };
+const NO_SLOTS: LineSlots = { after: () => null, selected: () => false, mark: () => undefined, gutter: () => null };
+
+const markClass = (kind: ThreadKind | undefined) => (kind ? " marked " + kind : "");
 
 /** En-tête d'un bloc (`row`), ou note seule au-dessus d'une ligne. */
 function HunkRow({ row, note, columns }: { row?: DiffRow; note: ReactNode; columns: number }) {
@@ -389,7 +394,7 @@ function RowText({ row }: { row: DiffRow }) {
   );
 }
 
-function UnifiedDiff({ rows, after, selected, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
+function UnifiedDiff({ rows, after, selected, mark, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
   return (
     <table className="review-table unified">
       <colgroup>
@@ -407,7 +412,7 @@ function UnifiedDiff({ rows, after, selected, gutter, notes }: LineSlots & { row
               {note && <HunkRow note={note} columns={3} />}
               <tr className={"review-row " + r.kind + (selected(r.new) ? " selected" : "")}>
                 <td className="review-ln">{r.old ?? ""}</td>
-                <td className="review-ln review-ln-new">
+                <td className={"review-ln review-ln-new" + markClass(mark(r.new))}>
                   {gutter(r.new)}
                   {r.new ?? ""}
                 </td>
@@ -429,7 +434,7 @@ function UnifiedDiff({ rows, after, selected, gutter, notes }: LineSlots & { row
   );
 }
 
-function SplitDiff({ rows, after, selected, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
+function SplitDiff({ rows, after, selected, mark, gutter, notes }: LineSlots & { rows: DiffRow[] }) {
   const split = useMemo(() => toSplit(rows), [rows]);
   return (
     <table className="review-table split">
@@ -451,7 +456,7 @@ function SplitDiff({ rows, after, selected, gutter, notes }: LineSlots & { rows:
               <tr className={"review-row" + (selected(right) ? " selected" : "")}>
                 <td className={"review-ln" + (s.left ? "" : " empty")}>{s.left?.old ?? ""}</td>
                 <td className={"review-code" + (s.left ? " " + s.left.kind : " empty")}>{s.left && <RowText row={s.left} />}</td>
-                <td className={"review-ln review-ln-new" + (s.right ? "" : " empty")}>
+                <td className={"review-ln review-ln-new" + (s.right ? "" : " empty") + markClass(mark(right))}>
                   {gutter(right)}
                   {right ?? ""}
                 </td>

@@ -7,8 +7,10 @@
 import type { ReviewThread } from "../../api";
 
 /** Fils de l'utilisateur (sans gravité) avant les détails du reviewer. */
-const RANK = { blocking: 0, suggestion: 1, user: 2, nit: 3 } as const;
-const rank = (th: ReviewThread) => RANK[th.severity ?? "user"];
+export const RANK = { blocking: 0, suggestion: 1, user: 2, nit: 3 } as const;
+export type ThreadKind = keyof typeof RANK;
+export const threadKind = (th: ReviewThread): ThreadKind => th.severity ?? "user";
+const rank = (th: ReviewThread) => RANK[threadKind(th)];
 
 /**
  * Tous les fils, quel que soit leur état. `files` : chemins dans l'ordre affiché. Comme à l'écran,

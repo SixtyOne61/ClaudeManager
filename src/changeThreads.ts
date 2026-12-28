@@ -115,16 +115,16 @@ export function findShown(rows: DiffRow[], anchor: string[], near: number): numb
 }
 
 /**
- * Ligne affichée sous laquelle placer un fil, null s'il n'y est pas. Le texte commenté est cherché
+ * Lignes d'un fil dans le diff affiché (peut-être pas toutes affichées), null s'il n'y est pas. Le texte commenté est cherché
  * dans le diff : les lignes d'un fil sont celles du fichier actuel, pas celles d'un tour passé, ni
  * d'un diff lu avant la dernière modification de l'agent. `current` : diff jusqu'à l'état actuel.
  */
-export function placeThread(th: ReviewThread, rows: DiffRow[], current: boolean): number | null {
+export function placeThread(th: ReviewThread, rows: DiffRow[], current: boolean): [number, number] | null {
   if (!th.lines) return null;
   const [a, b] = th.lines;
   const start = findShown(rows, th.anchor ?? [], a);
-  if (start !== null) return start + (b - a);
-  return current && th.status !== "obsolete" && rows.some((r) => r.new === b) ? b : null;
+  if (start !== null) return [start, start + (b - a)];
+  return current && th.status !== "obsolete" ? [a, b] : null;
 }
 
 /** Lignes supprimées citées au plus dans une question. */
@@ -173,7 +173,7 @@ export function askedThread(threads: ReviewThread[], { lines, text, removed }: Q
   const placed = same.find((th) => {
     if (!th.lines || !lines) return !th.lines && !lines;
     const [a, b] = lines.range;
-    return th.lines[1] - th.lines[0] === b - a && placeThread(th, rows, current) === b;
+    return th.lines[1] - th.lines[0] === b - a && placeThread(th, rows, current)?.[1] === b;
   });
   if (placed || !removed || same.length === 0) return placed;
   const alike = blocksOf(rows).filter((b) => questionOn(rows, b, "modified").text === text);

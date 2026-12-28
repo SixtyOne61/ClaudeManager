@@ -1152,6 +1152,12 @@ button.conv-footer-item:disabled { cursor: default; opacity: .6; }
 .review-queue-note { margin: 0; color: var(--text-muted); font-size: 12.5px; }
 .review-tag.count { background: var(--accent); color: #fff; }
 .review-ln-new { position: relative; }
+/* Lignes d'un fil ouvert : à droite du numéro, loin du bouton « + » et du trait de la sélection. */
+.review-ln-new.marked::after { content: ""; position: absolute; top: 0; bottom: 0; right: 2px; width: 3px; background: var(--mark); pointer-events: none; }
+.review-ln-new.blocking { --mark: #f85149; }
+.review-ln-new.suggestion { --mark: #388bfd; }
+.review-ln-new.user { --mark: #d97757; }
+.review-ln-new.nit { --mark: var(--text-muted); }
 .review-gutter-btn { position: absolute; left: 2px; top: 1px; display: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer; align-items: center; justify-content: center; }
 .review-row:hover .review-gutter-btn { display: inline-flex; }
 .review-row.selected .review-code, .review-row.selected .review-ln { box-shadow: inset 3px 0 0 var(--accent); background-color: rgba(217,119,87,.12); }

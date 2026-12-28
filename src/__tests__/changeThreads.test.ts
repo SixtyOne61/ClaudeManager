@@ -70,14 +70,15 @@ describe("place d'un fil", () => {
   });
 
   it("tour passé : là où était le code, même si ses lignes ont bougé ou disparu depuis", () => {
-    expect(placeThread(thread({ lines: [90, 91], anchor: ["DEUX", "x"], status: "obsolete" }), rows, false)).toBe(3);
+    expect(placeThread(thread({ lines: [90, 91], anchor: ["DEUX", "x"], status: "obsolete" }), rows, false)).toEqual([2, 3]);
     expect(placeThread(thread({ anchor: ["absent"] }), rows, false)).toBeNull();
   });
 
   it("état actuel : à défaut du texte, les lignes du fil s'il n'est pas obsolète", () => {
-    expect(placeThread(thread({ anchor: ["absent"] }), rows, true)).toBe(2);
+    expect(placeThread(thread({ anchor: ["absent"] }), rows, true)).toEqual([2, 2]);
     expect(placeThread(thread({ anchor: ["absent"], status: "obsolete" }), rows, true)).toBeNull();
-    expect(placeThread(thread({ lines: [50, 50], anchor: ["absent"] }), rows, true)).toBeNull();
+    // Même si le diff ne les montre pas toutes.
+    expect(placeThread(thread({ lines: [4, 50], anchor: ["absent"] }), rows, true)).toEqual([4, 50]);
   });
 
   it("chemins", () => {

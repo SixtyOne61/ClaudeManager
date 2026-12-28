@@ -1,6 +1,6 @@
 # Lignes visées marquées
 
-Status: ready-for-agent
+Status: done
 Blocked by: 01
 
 Spec : [../spec.md](../spec.md), « Lignes visées »

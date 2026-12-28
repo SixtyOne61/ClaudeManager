@@ -434,7 +434,7 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
             mode={mode}
             binaryHelp={t(f.externalDiff ? "changes.binaryExternalHelp" : "changes.binaryHelp")}
             ctx={ctx}
-            placeOf={(th, rows) => placeThread(th, rows, turn === null)}
+            rangeOf={(th, rows) => placeThread(th, rows, turn === null)}
             notesOf={(rows) => {
               const placed = placeReasons(rows, reasons[f.path] ?? []);
               const show = (place: { line: number; uuid: string | null }) => void showPassage({ sessionId, ...place }).catch((e) => setOpenError(errorMessage(e)));

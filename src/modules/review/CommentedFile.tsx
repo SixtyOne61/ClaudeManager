@@ -7,6 +7,7 @@ import type { ReviewThread, VcsFileDiff } from "../../api";
 import { parseUnified, type DiffRow } from "../../diff";
 import { t } from "../../i18n";
 import { FileDiff } from "../../components/DiffView";
+import { lineMarks } from "./threadMarks";
 import { CommentComposer, ThreadView, type ThreadHost } from "./ThreadView";
 
 /** Commentaire en cours de rédaction : fichier et plage (null : le fichier entier). */
@@ -33,12 +34,7 @@ export function location(file: string, lines: [number, number] | null): string {
   return lines[0] === lines[1] ? `${file}:${lines[0]}` : `${file}:${lines[0]}-${lines[1]}`;
 }
 
-/** Ligne affichée sous laquelle placer un fil ; null : hors des lignes affichées, ou obsolète. */
-function lastLine(th: ReviewThread, rows: DiffRow[]): number | null {
-  if (!th.lines || th.status === "obsolete") return null;
-  const end = th.lines[1];
-  return rows.some((r) => r.new === end) ? end : null;
-}
+const ownRange = (th: ReviewThread) => (th.status === "obsolete" ? null : th.lines);
 
 interface Props {
   file: VcsFileDiff;
@@ -47,30 +43,34 @@ interface Props {
   /** Texte affiché pour un binaire. */
   binaryHelp: string;
   ctx: CommentCtx;
-  placeOf?: (th: ReviewThread, rows: DiffRow[]) => number | null;
+  /** Lignes d'un fil dans le diff affiché, null s'il n'y est pas. Par défaut, les siennes. */
+  rangeOf?: (th: ReviewThread, rows: DiffRow[]) => [number, number] | null;
   /** Notes des blocs du diff. */
   notesOf?: (rows: DiffRow[]) => ReadonlyMap<DiffRow, ReactNode>;
 }
 
-export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = lastLine, notesOf }: Props) {
+export function CommentedFile({ file, threads, mode, binaryHelp, ctx, rangeOf = ownRange, notesOf }: Props) {
   const { host } = ctx;
   const shownDiff = file.view ?? file.diff;
   const rows = useMemo(() => parseUnified(shownDiff), [shownDiff]);
   const draft = ctx.draft?.file === file.path ? ctx.draft : null;
+  const shown = useMemo(() => new Set(rows.flatMap((r) => r.new ?? [])), [rows]);
   // Le diff a pu être relu pendant la rédaction : sans sa ligne, le formulaire passe en tête.
-  const draftEnd = draft?.lines && rows.some((r) => r.new === draft.lines![1]) ? draft.lines[1] : null;
+  const draftEnd = draft?.lines && shown.has(draft.lines[1]) ? draft.lines[1] : null;
 
   // Fils par dernière ligne commentée ; les autres (fichier entier, lignes hors du diff,
   // obsolètes) vont en tête ou en fin de fichier.
   const byEnd = new Map<number, ReviewThread[]>();
   const top: ReviewThread[] = [];
   const bottom: ReviewThread[] = [];
+  const ranges = new Map(threads.map((th) => [th.id, rangeOf(th, rows)]));
   for (const th of threads) {
-    const end = th.lines && placeOf(th, rows);
+    const end = ranges.get(th.id)?.[1];
     if (!th.lines) top.push(th);
-    else if (end === null) bottom.push(th);
+    else if (end === undefined || !shown.has(end)) bottom.push(th);
     else byEnd.set(end, [...(byEnd.get(end) ?? []), th]);
   }
+  const marks = lineMarks(threads, [...shown], (th) => ranges.get(th.id) ?? null);
 
   const view = (th: ReviewThread) => <ThreadView key={th.id} host={host} thread={th} />;
   const composer = draft && (
@@ -94,6 +94,7 @@ export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = 
     );
   };
   const selected = (line: number | null) => line !== null && !!draft?.lines && line >= draft.lines[0] && line <= draft.lines[1];
+  const mark = (line: number | null) => (line === null ? undefined : marks.get(line));
   const gutter = (line: number | null) =>
     line !== null && !host.locked ? (
       <button className="review-gutter-btn" onClick={(e) => ctx.onGutter(file.path, line, e.shiftKey)} title={t("review.window.commentLine")}>
@@ -109,7 +110,7 @@ export function CommentedFile({ file, threads, mode, binaryHelp, ctx, placeOf = 
           {draftEnd === null && composer}
         </div>
       )}
-      <FileDiff file={file} rows={rows} mode={mode} binaryHelp={binaryHelp} slots={{ after, selected, gutter, notes: notesOf?.(rows) }} />
+      <FileDiff file={file} rows={rows} mode={mode} binaryHelp={binaryHelp} slots={{ after, selected, mark, gutter, notes: notesOf?.(rows) }} />
       {bottom.length > 0 && (
         <div className="review-threads">
           <div className="review-threads-title">{t("review.window.detachedThreads")}</div>
