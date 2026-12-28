@@ -167,6 +167,8 @@ export default {
   "review.thread.resolve": "Resolve",
   "review.thread.resolveTitle": "Mark this thread as resolved (only you can resolve)",
   "review.thread.reopen": "Reopen",
+  "review.thread.replies": "{count, plural, one {# reply} other {# replies}}",
+  "review.thread.reply": "Reply",
   "review.thread.replyPlaceholder": "Reply (Ctrl+Enter to send)…",
   "review.thread.send": "Send",
   "review.thread.rangeHelp": "Shift+click on another “+” to extend the range",

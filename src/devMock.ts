@@ -4,7 +4,7 @@
 
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { ERR_ACTIVE, type ChangeBlock, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
+import { ERR_ACTIVE, type ChangeBlock, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type Review, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
 import type { SkillFile } from "./skillFiles";
@@ -1040,6 +1040,122 @@ function fakeChangesThreads(cmd: string, a: Record<string, unknown>) {
   return null;
 }
 
+// ---- Review (voir src/modules/review/) : `?review=<auteur>`, tout identifiant convient ----
+// Un auteur qui finit par « p4 » est en Perforce. Des fils de chaque gravité et de chaque état ;
+// « répond… » et « en attente » s'obtiennent en répondant à un ou plusieurs fils. La review n'existe
+// que dans cette fenêtre : la fenêtre principale (`recoverOrphanLoops`) n'en voit aucune.
+const reviewAuthor = new URLSearchParams(window.location.search).get("review");
+let fakeReview: Review | null = reviewAuthor ? makeFakeReview(reviewAuthor) : null;
+
+function makeFakeReview(authorId: string): Review {
+  const thread = (id: string, severity: ReviewThread["severity"], file: string, lines: ReviewThread["lines"], texts: string[], more: Partial<ReviewThread> = {}): ReviewThread => ({
+    id, file, lines, severity, status: "open", resolutionProposed: false, pendingForAuthor: false, pendingForReviewer: false,
+    // Celui qui ouvre le fil, puis l'auteur, à tour de rôle.
+    messages: texts.map((text, i) => ({ speaker: i % 2 ? "author" : id.startsWith("c") ? "user" : "reviewer", text, at: now - (texts.length - i) * 60_000 })),
+    ...more,
+  });
+  return {
+    authorId, reviewerId: "reviewer-fictif", cwd: /p4$/i.test(authorId) ? "C:/fictif/p4" : "C:/fictif", projectKey: site.key,
+    change: /p4$/i.test(authorId) ? "1234" : null, phase: "diff", stopReason: "maxIterations", iteration: 3, maxIterations: 3,
+    threads: [
+      thread("r1", "blocking", "src/panier.ts", [4, 4], ["**Régression** : `l.quantite` peut être `undefined` pour un panier enregistré avant cette version, et le total vaut alors `NaN`.\n\n- relire les anciens paniers\n- ou prendre `1` par défaut"]),
+      thread("r2", "suggestion", "src/panier.ts", [5, 5], ["Une remise trop grande est ignorée **sans rien dire** : mieux vaut la refuser à la saisie.", "La saisie la refuse déjà, ce test n'est qu'une sécurité.", "Alors un commentaire le dirait."]),
+      thread("r3", "nit", "src/panier.ts", [6, 6], ["`arrondir` pourrait prendre le nombre de décimales."]),
+      thread("c1", null, "src/panier.ts", [9, 11], ["Pourquoi ne pas appeler `total()` ici ?", "Un panier vide n'a pas de total à recalculer."]),
+      thread("r4", "blocking", "src/panier.ts", [14, 14], ["`estVide` ne compte pas les lignes de quantité nulle.", "Corrigé."], { status: "resolved" }),
+      thread("r5", "blocking", "src/panier.ts", [40, 42], ["Cette boucle ne se termine pas si le panier est vide."], { status: "obsolete" }),
+      thread("r6", "suggestion", "src/panier.test.ts", null, ["Il manque un test pour une remise négative."]),
+      thread("r7", "blocking", "src/panier.test.ts", [2, 3], ["Ce test passe même sans la correction.", "Il vérifie maintenant la quantité."], { resolutionProposed: true }),
+      thread("r8", "nit", "src/ancien.ts", [1, 1], ["Fichier à supprimer ?"]),
+    ],
+    nextRemark: 9, nextComment: 2, snapshot: 3, approvedSnapshot: null, commitMessage: "Panier : quantités et remise", startedAt: now - 3600_000, updatedAt: now,
+  };
+}
+
+const fakeReviewFiles = [
+  { path: "package-lock.json", status: "modified", diff: "@@ -1 +1 @@\n-1\n+2\n" },
+  {
+    path: "src/panier.test.ts",
+    status: "modified",
+    diff: '@@ -1,4 +1,5 @@\n it("calcule le total", () => {\n-  expect(total([{ prix: 2 }])).toBe(2);\n+  const lignes = [{ prix: 2, quantite: 3 }];\n+  expect(total(lignes)).toBe(6);\n });\n \n',
+  },
+  {
+    path: "src/panier.ts",
+    status: "modified",
+    diff: `@@ -1,11 +1,16 @@
+ import { arrondir } from "./nombres";
+ 
+-export function total(lignes: Ligne[]): number {
+-  let somme = 0;
+-  for (const l of lignes) somme += l.prix;
+-  return somme;
++export function total(lignes: Ligne[], remise = 0): number {
++  const brut = lignes.reduce((somme, l) => somme + l.prix * l.quantite, 0);
++  if (remise > brut) return 0;
++  return arrondir(brut - remise);
+ }
+ 
++export function vider(panier: Panier): void {
++  panier.lignes.length = 0;
++  enregistrer(panier);
++}
++
+ export function estVide(lignes: Ligne[]): boolean {
+   return lignes.length === 0;
+ }
+`,
+  },
+  { path: "docs/panier.md", status: "added", diff: "@@ -0,0 +1,3 @@\n+# Panier\n+\n+Le total tient compte des quantités et de la remise.\n" },
+  { path: "logo.png", status: "added", diff: undefined },
+].map((f) => ({ ...f, binary: f.diff === undefined, wsOnly: false, externalDiff: false }));
+
+function fakeReviewCommand(cmd: string, a: Record<string, unknown>) {
+  if (cmd === "review_list") return fakeReview ? [fakeReview] : [];
+  if (cmd === "review_changed_since_approval") return [];
+  if (!fakeReview) return null;
+  const update = (more: Partial<Review>) => {
+    fakeReview = { ...fakeReview!, ...more, updatedAt: Date.now() };
+    void emit("review-changed", fakeReview);
+    return fakeReview;
+  };
+  const say = (speaker: "user" | "author", text: unknown) => ({ speaker, text: String(text), at: Date.now() });
+  const patch = (f: (th: ReviewThread) => Partial<ReviewThread>) => update({ threads: fakeReview!.threads.map((th) => (th.id === a.threadId ? { ...th, ...f(th) } : th)) });
+  switch (cmd) {
+    case "review_get":
+    case "review_reanchor":
+      return fakeReview;
+    case "review_add_comment": {
+      const threadId = `c${fakeReview.nextComment}`;
+      const thread: ReviewThread = {
+        id: threadId, file: String(a.file), lines: a.lines as ReviewThread["lines"], severity: null, status: "open",
+        resolutionProposed: false, messages: [say("user", a.text)], pendingForAuthor: true, pendingForReviewer: false,
+      };
+      return { review: update({ threads: [...fakeReview.threads, thread], nextComment: fakeReview.nextComment + 1 }), threadId };
+    }
+    case "review_reply":
+      return patch((th) => ({ status: th.status === "resolved" ? "open" : th.status, resolutionProposed: false, pendingForAuthor: true, messages: [...th.messages, say("user", a.text)] }));
+    case "review_set_resolved":
+      return patch((th) => ({ status: a.resolved ? "resolved" : "open", resolutionProposed: !!a.resolved && th.resolutionProposed }));
+    case "review_thread_prompt":
+      return `[Review #${a.threadId}] Commentaire fictif`;
+    case "review_thread_reply_read":
+      patch((th) => ({ pendingForAuthor: false, resolutionProposed: true, messages: [...th.messages, say("author", "C'est corrigé (réponse **fictive**).")] }));
+      return true;
+    case "review_commit_request":
+      return "Message de commit fictif ?";
+    case "review_commit_read":
+      return update({ commitMessage: "Panier : quantités et remise (fictif)" });
+    case "review_set_commit_message":
+      return update({ commitMessage: String(a.message) });
+    case "review_set_change":
+      return update({ change: String(a.change) });
+    case "review_approve":
+      return { review: update({ phase: "approved" }), output: "" };
+    default:
+      return null;
+  }
+}
+
 // ---- Vérifications de fin de tour (voir src/checks.ts) ----------------------------------
 // Chaque tour d'une conversation de « SiteVitrine » lance deux commandes fictives, alternativement
 // en échec (premier tour) et réussies. « introuvable » dans le message : commande à corriger.
@@ -1708,6 +1824,9 @@ export function installDevMock() {
       return false;
     }
     if (cmd === "vcs_commit") return "abc1234";
+    if (cmd.startsWith("review_")) return fakeReviewCommand(cmd, a);
+    if (cmd === "vcs_files") return fakeReviewFiles;
+    if (cmd === "vcs_pending_changelists") return [{ change: "1234", description: "Panier" }];
     if (cmd === "vcs_detect") return { kind: /p4$/i.test(String(a.path)) ? "p4" : "git", root: String(a.path) };
     if (cmd === "changes_turns") return fakeChangesTurns(String(a.sessionId));
     if (cmd === "changes_files") return fakeChanges(a);
@@ -2065,8 +2184,6 @@ export function installDevMock() {
         emitSuggestions();
         return 1;
       }
-      case "review_list":
-        return []; // aucune review en cours (sinon `recoverOrphanLoops` échoue au démarrage)
       default:
         return null;
     }

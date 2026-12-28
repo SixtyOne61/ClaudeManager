@@ -167,6 +167,8 @@ export default {
   "review.thread.resolve": "Résoudre",
   "review.thread.resolveTitle": "Marquer ce fil comme résolu (seul toi peux résoudre)",
   "review.thread.reopen": "Rouvrir",
+  "review.thread.replies": "{count, plural, one {# réponse} other {# réponses}}",
+  "review.thread.reply": "Répondre",
   "review.thread.replyPlaceholder": "Répondre (Ctrl+Entrée pour envoyer)…",
   "review.thread.send": "Envoyer",
   "review.thread.rangeHelp": "Maj+clic sur un autre « + » pour étendre la plage",

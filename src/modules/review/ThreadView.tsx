@@ -1,13 +1,15 @@
 // Un fil de commentaire dans la fenêtre de diff d'une review ou dans celle des Changements (voir
 // `ThreadHost`, que chacune fournit). Spec de la review, « Fils de commentaire » : messages
 // colorés et étiquetés par émetteur (reviewer IA, auteur IA, humain), état dans la file de
-// l'auteur, réponse, résolution (par l'utilisateur seulement), repli une fois résolu.
+// l'auteur, réponse, résolution (par l'utilisateur seulement). Replié, un fil tient sur une ligne ;
+// ce qui le déplie est dans threadFold.ts.
 
-import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Loader2, RotateCcw, Send } from "lucide-react";
+import { useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from "react";
+import { Check, ChevronDown, ChevronRight, Loader2, Reply, RotateCcw, Send } from "lucide-react";
 import { errorMessage, type ReviewSeverity, type ReviewSpeaker, type ReviewThread } from "../../api";
 import { t } from "../../i18n";
 import { renderMarkdown } from "../../markdown";
+import { isUnfolded, previewText, type ThreadFolds } from "./threadFold";
 import type { AuthorTask, QueueState } from "./turns";
 
 const SPEAKER_KEY = {
@@ -31,6 +33,8 @@ export interface ThreadHost {
   labels: { author: string; answering: string; commentPlaceholder: string };
   /** Réponses en cours de rédaction, par fil : un fil redessiné ailleurs dans le diff garde la sienne. */
   typed: Map<string, string>;
+  /** Fils dépliés ou repliés par l'utilisateur, gardés de la même façon. */
+  folds: ThreadFolds;
   /** Enregistre une réponse de l'utilisateur et l'envoie. */
   reply: (threadId: string, text: string) => Promise<void>;
   setResolved: (threadId: string, resolved: boolean) => Promise<unknown>;
@@ -44,21 +48,37 @@ export interface ThreadHost {
 
 /** `place` : fichier et lignes, pour un fil affiché loin de son code. */
 export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: ReviewThread; place?: string }) {
-  const { locked, queue, typed, onError } = host;
+  const { locked, queue, typed, folds, onError } = host;
   const resolved = thread.status === "resolved";
-  const [open, setOpen] = useState(!resolved);
+  const first = thread.messages[0];
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const open = isUnfolded(thread, folds);
+  const setOpen = (value: boolean) => {
+    folds.set(thread.id, value);
+    redraw();
+  };
   const [text, setTextState] = useState(typed.get(thread.id) ?? "");
   const setText = (value: string) => {
     typed.set(thread.id, value);
     setTextState(value);
   };
+  /** Zone de réponse affichée : demandée, ou réponse déjà commencée. */
+  const [replying, setReplying] = useState(!!text.trim());
+  const replyBox = useRef<HTMLTextAreaElement>(null);
+  const askedReply = useRef(false);
+  useLayoutEffect(() => {
+    // Au clic sur « Répondre » seulement : un fil redessiné ne prend pas le focus.
+    if (askedReply.current) replyBox.current?.focus();
+    askedReply.current = false;
+  }, [replying]);
   const box = useRef<HTMLDivElement>(null);
   const focused = host.focused === thread.id;
   const { onFocused } = host;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focused) return;
     setOpen(true);
-    box.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    // Une fois déplié : sa hauteur compte pour le centrer.
+    requestAnimationFrame(() => box.current?.scrollIntoView({ block: "center", behavior: "smooth" }));
     onFocused?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focused]);
@@ -73,33 +93,60 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
     try {
       await host.reply(thread.id, body);
       setText("");
+      setReplying(false);
+      // Pour voir arriver la réponse.
+      setOpen(true);
     } catch (e) {
       onError(errorMessage(e));
     }
   };
-  const resolve = (value: boolean) => host.setResolved(thread.id, value).catch((e) => onError(errorMessage(e)));
+  // Résoudre replie, rouvrir déplie.
+  const resolve = async (value: boolean) => {
+    // Avant l'enregistrement : le fil peut ensuite changer de place dans le diff.
+    setOpen(!value);
+    try {
+      await host.setResolved(thread.id, value);
+    } catch (e) {
+      setOpen(open);
+      onError(errorMessage(e));
+    }
+  };
+  const toggle = (e: MouseEvent) => {
+    // Toute la ligne, sauf ses boutons d'action.
+    if ((e.target as Element).closest(".btn")) return;
+    if (open && !text.trim()) setReplying(false);
+    setOpen(!open);
+  };
+  const preview = useMemo(() => (open ? "" : previewText(first?.text ?? "")), [open, first?.text]);
+  const speakerLabel = (speaker: ReviewSpeaker) => (speaker === "author" ? host.labels.author : t(SPEAKER_KEY[speaker]));
+  const replies = thread.messages.length - 1;
 
   return (
     <div className={"review-thread " + thread.status} ref={box}>
-      <div className="review-thread-head">
-        <button className="icon-btn bare" onClick={() => setOpen(!open)} aria-expanded={open}>
+      {/* Au clavier, le clic vient du bouton. */}
+      <div className="review-thread-head foldable" onClick={toggle}>
+        <button className="review-thread-toggle" aria-expanded={open}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <span className="review-thread-id">#{thread.id}</span>
+          {place && <span className="review-thread-id place">{place}</span>}
+          {thread.severity ? (
+            <span className={"review-tag severity " + thread.severity}>{t(SEVERITY_LABEL[thread.severity])}</span>
+          ) : (
+            first && <span className={"review-tag speaker " + first.speaker}>{speakerLabel(first.speaker)}</span>
+          )}
+          <span className="review-thread-preview">{preview}</span>
+          {!open && replies > 0 && <span className="review-thread-state">{t("review.thread.replies", { count: replies })}</span>}
+          {thread.status === "obsolete" && <span className="review-tag">{t("review.thread.obsolete")}</span>}
+          {resolved && <span className="review-tag resolved">{t("review.thread.resolved")}</span>}
+          {thread.resolutionProposed && !resolved && <span className="review-tag proposed">{t("review.thread.proposed")}</span>}
+          {answering && (
+            <span className="review-thread-state">
+              <Loader2 size={12} className="spin" /> {host.labels.answering}
+            </span>
+          )}
+          {waiting && !answering && <span className="review-thread-state">{t("review.thread.waiting")}</span>}
+          {unanswered && <span className="review-thread-state">{t("review.thread.unanswered")}</span>}
         </button>
-        <span className="review-thread-id">#{thread.id}</span>
-        {place && <span className="review-thread-id">{place}</span>}
-        {thread.severity && <span className={"review-tag severity " + thread.severity}>{t(SEVERITY_LABEL[thread.severity])}</span>}
-        {thread.status === "obsolete" && <span className="review-tag">{t("review.thread.obsolete")}</span>}
-        {resolved && <span className="review-tag resolved">{t("review.thread.resolved")}</span>}
-        {thread.resolutionProposed && !resolved && <span className="review-tag proposed">{t("review.thread.proposed")}</span>}
-        {!open && <span className="review-thread-preview">{thread.messages[0]?.text.split("\n")[0]}</span>}
-        <span className="review-header-spacer" />
-        {answering && (
-          <span className="review-thread-state">
-            <Loader2 size={12} className="spin" /> {host.labels.answering}
-          </span>
-        )}
-        {waiting && !answering && <span className="review-thread-state">{t("review.thread.waiting")}</span>}
-        {unanswered && <span className="review-thread-state">{t("review.thread.unanswered")}</span>}
         {unanswered && !locked && (
           <button className="btn small" onClick={() => host.resend?.(thread.id)} title={t("review.thread.resendTitle")}>
             <Send size={12} /> {t("review.thread.resend")}
@@ -120,23 +167,41 @@ export function ThreadView({ host, thread, place }: { host: ThreadHost; thread: 
         <>
           {thread.messages.map((m, i) => (
             <div key={i} className={"review-msg " + m.speaker}>
-              <span className="review-msg-who">{m.speaker === "author" ? host.labels.author : t(SPEAKER_KEY[m.speaker])}</span>
+              <span className="review-msg-who">{speakerLabel(m.speaker)}</span>
               <div className="review-msg-text markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.text) }} />
             </div>
           ))}
-          {!locked && (
+          {!locked && !replying && (
+            <div className="review-reply">
+              <button
+                className="btn small"
+                onClick={() => {
+                  askedReply.current = true;
+                  setReplying(true);
+                }}
+              >
+                <Reply size={12} /> {t("review.thread.reply")}
+              </button>
+            </div>
+          )}
+          {!locked && replying && (
             <div className="review-reply">
               <textarea
+                ref={replyBox}
                 className="settings-textarea"
                 rows={2}
                 value={text}
                 placeholder={t("review.thread.replyPlaceholder")}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  // Le fil peut devenir obsolète pendant la rédaction : il ne se replie pas.
+                  if (!folds.has(thread.id)) setOpen(true);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     void send();
-                  }
+                  } else if (e.key === "Escape" && !text.trim()) setReplying(false);
                 }}
               />
               <button className="btn small primary" disabled={!text.trim()} onClick={send}>

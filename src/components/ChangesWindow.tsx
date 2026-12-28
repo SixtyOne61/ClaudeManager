@@ -26,6 +26,7 @@ import { applyLanguage } from "../i18n/translate";
 import { CommentedFile, location, newDraft, type CommentCtx, type Draft } from "../modules/review/CommentedFile";
 import { useReviews } from "../modules/review/loop";
 import { ThreadView, type ThreadHost } from "../modules/review/ThreadView";
+import type { ThreadFolds } from "../modules/review/threadFold";
 import { EMPTY_QUEUE } from "../modules/review/turns";
 import { ChangesWhy } from "./ChangesWhy";
 import { DiffFiles, DiffToolbar, keepInView, useDiffOptions, useExternalDiff, useTurnEnd } from "./DiffView";
@@ -175,10 +176,14 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
       }
       return { ...newDraft(file, [line, line]), body: d?.file === file ? d.body : { text: "" }, anchor: shownText(rows, [line, line]) ?? [] };
     });
+  const typed = useRef(new Map<string, string>()).current;
+  const folds = useRef<ThreadFolds>(new Map()).current;
   const submit = async (text: string) => {
     if (!draft) return;
     try {
       const { threadId } = await api.changesAddComment(sessionId, fullPath(root, draft.file), draft.lines && { range: draft.lines, text: draft.anchor }, text, false);
+      // Le fil que l'utilisateur vient d'ouvrir reste déplié, pour voir arriver la réponse.
+      folds.set(threadId, true);
       setDraft(null);
       send(threadId);
     } catch (e) {
@@ -211,12 +216,12 @@ function ChangesScreen({ target: { sessionId, cwd, title, turn: initialTurn } }:
     }
   };
 
-  const typed = useRef(new Map<string, string>()).current;
   const host: ThreadHost = {
     locked,
     queue: queue ?? EMPTY_QUEUE,
     labels: { author: t("changes.thread.author"), answering: t("changes.thread.answering"), commentPlaceholder: t("changes.thread.placeholder") },
     typed,
+    folds,
     reply: async (threadId, text) => {
       await api.changesReply(sessionId, threadId, text);
       send(threadId);

@@ -30,6 +30,7 @@ import { ReviewCostLabel } from "./ReviewCost";
 import { enqueueAuthor, useAuthorQueue } from "./turns";
 import { CommentedFile, newDraft, type CommentCtx, type Draft } from "./CommentedFile";
 import { ThreadView, type ThreadHost } from "./ThreadView";
+import type { ThreadFolds } from "./threadFold";
 import { ApproveBar } from "./ApproveBar";
 
 export function ReviewWindow({ authorId }: { authorId: string }) {
@@ -126,10 +127,14 @@ function ReviewScreen({ review }: { review: Review }) {
     });
   };
 
+  const typed = useRef(new Map<string, string>()).current;
+  const folds = useRef<ThreadFolds>(new Map()).current;
   const submit = async (text: string) => {
     if (!draft) return;
     try {
       const { review: r, threadId } = await api.reviewAddComment(authorId, draft.file, draft.lines, text);
+      // Le fil que l'utilisateur vient d'ouvrir reste déplié, pour voir arriver la réponse.
+      folds.set(threadId, true);
       setDraft(null);
       void sendThreadToAuthor(r, threadId);
     } catch (e) {
@@ -146,12 +151,12 @@ function ReviewScreen({ review }: { review: Review }) {
   const unresolved = review.threads.filter((th) => th.status === "open").length;
 
   const queue = useAuthorQueue(authorId);
-  const typed = useRef(new Map<string, string>()).current;
   const host: ThreadHost = {
     locked,
     queue,
     labels: { author: t("review.thread.author"), answering: t("review.thread.answering"), commentPlaceholder: t("review.thread.commentPlaceholder") },
     typed,
+    folds,
     reply: async (threadId, text) => void sendThreadToAuthor(await api.reviewReply(authorId, threadId, text), threadId),
     setResolved: (threadId, resolved) => api.reviewSetResolved(authorId, threadId, resolved),
     onError: setError,

@@ -1,6 +1,6 @@
 # Fils compacts
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md), « Fils compacts »
