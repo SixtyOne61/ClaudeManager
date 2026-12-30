@@ -30,14 +30,14 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// Supprime de `dir` les fichiers `<id>.json` d'une conversation qui n'est plus gardée
+/// Supprime de `dir` les fichiers `<id>.json` et `<id>.lock` d'une conversation qui n'est plus gardée
 /// (`keep(id)` faux) et qui n'ont pas changé depuis `min_age_ms` : une conversation lancée hors
 /// de l'app peut écrire son état avant que son `.jsonl` n'apparaisse. Toute erreur est ignorée.
 pub fn remove_stale_session_files(dir: &Path, keep: impl Fn(&str) -> bool, min_age_ms: u64) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let limit = now_ms().saturating_sub(min_age_ms);
     for path in entries.flatten().map(|e| e.path()) {
-        if path.extension().is_none_or(|x| x != "json") {
+        if path.extension().is_none_or(|x| x != "json" && x != "lock") {
             continue;
         }
         let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };

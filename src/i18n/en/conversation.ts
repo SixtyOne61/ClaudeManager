@@ -151,6 +151,7 @@ export default {
   "conversation.confirm.label": "Claude Code is asking for confirmation",
   "conversation.confirm.cancelTitle": "Close the question without choosing anything (Esc)",
   // Permission card (src/components/PermissionCard.tsx)
+  "conversation.boxPending": "Claude Code is waiting for an answer in the terminal: nothing was sent.",
   "conversation.permission.label": "Claude is asking for permission",
   "conversation.permission.reading": "Reading the request in the terminal…",
   "conversation.permission.waiting": "Answer sent, waiting for Claude Code…",

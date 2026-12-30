@@ -3,7 +3,8 @@
 //
 // - useConversation(id, cwd)   éléments de la conversation, relus en direct (seule la fin
 //                              du fichier est relue à chaque changement, voir conversation.rs)
-// - sendMessage(key, texte)    envoie un message au terminal (collage encadré puis Entrée)
+// - sendMessage(key, texte)    envoie un message au terminal (collage encadré puis Entrée), sauf si
+//                              une boîte de Claude Code attend une réponse (src/pendingBox.ts)
 // - sendInterrupt(key)         Échap : interrompt l'agent, comme dans Claude Code
 // - useToolResultText(result)  texte complet d'un résultat d'outil, demandé au dépliage
 //                              (la lecture n'en envoie que l'aperçu, voir conversation.rs)
@@ -15,6 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ptyApi } from "./pty";
 import { sleep } from "./async";
+import { assertNoBox } from "./pendingBox";
 import { ENTER, ESC } from "./screen";
 
 export interface DiffLine {
@@ -595,12 +597,21 @@ const ENTER_DELAY_MS = 60;
  * Envoie un message au terminal. Le texte est collé (« bracketed paste », ESC[200~ … ESC[201~)
  * pour qu'un texte sur plusieurs lignes arrive en un seul message, puis Entrée. Une commande
  * `/…` est tapée telle quelle (son menu ou son autocomplétion fonctionnent comme au clavier).
+ * Rejetée (`PendingBoxError`) si une boîte attend une réponse : l'Entrée la validerait.
  */
 export async function sendMessage(key: string, text: string): Promise<void> {
+  assertNoBox(key);
   await clearRestoredMessage(key);
   const isCommand = text.startsWith("/");
   await ptyApi.write(key, isCommand ? text : `\x1b[200~${text.replace(/\r\n?/g, "\n")}\x1b[201~`);
   await sleep(ENTER_DELAY_MS);
+  try {
+    assertNoBox(key);
+  } catch (e) {
+    // Boîte ouverte pendant le collage : le texte déjà collé sera effacé avant l'envoi suivant.
+    markInterrupted(key);
+    throw e;
+  }
   await ptyApi.write(key, ENTER);
 }
 

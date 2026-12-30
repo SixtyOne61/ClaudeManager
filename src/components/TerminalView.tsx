@@ -17,8 +17,8 @@
 // une permission s'affiche en carte à la place de la zone de saisie (PermissionCard), avec les
 // options lues sur l'écran du terminal ; un clic envoie les mêmes touches qu'au clavier. Si la
 // boîte n'est pas reconnue à l'écran (PERMISSION_APPEAR_MS), le terminal remonte comme avant.
-// Tant qu'une boîte de permission est à l'écran, la zone de saisie n'envoie rien (Entrée la
-// validerait).
+// Tant qu'une boîte est à l'écran, rien n'est envoyé, quel que soit l'état connu (Entrée la
+// validerait) : voir src/pendingBox.ts.
 // Même voie pour les questions AskUserQuestion (ticket 13, QuestionCard) : formulaire à la
 // place de la zone de saisie ; « Envoyer » saisit les réponses dans le terminal étape par étape
 // en relisant l'écran (driveQuestionAnswers), repli sur le terminal au moindre écart.
@@ -87,7 +87,8 @@ import { ChecksProposal } from "./ChecksProposal";
 import { ReviewBanner } from "../modules/review/ReviewBanner";
 import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/loop";
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
-import { registerScreen } from "../limitResume";
+import { assertNoBox, registerScreen } from "../pendingBox";
+import { parseConfirmPrompt } from "../terminalPrompt";
 
 
 /**
@@ -314,13 +315,13 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   const permissionCardsRef = useRef(permissionCards);
   permissionCardsRef.current = permissionCards;
 
-  /** Lignes visibles de l'écran du terminal. */
+  /** Écran du terminal, même si l'utilisateur a remonté l'historique. */
   const screenLines = useCallback(() => {
     const term = termRef.current;
     if (!term) return [];
     const buf = term.buffer.active;
     const lines: string[] = [];
-    for (let y = buf.viewportY; y < buf.viewportY + term.rows; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+    for (let y = buf.baseY; y < buf.baseY + term.rows; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? "");
     return lines;
   }, []);
   /** Réaction attendue non reconnue à l'écran : bandeau « Ouvrir le terminal » (voir en-tête). */
@@ -332,9 +333,9 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   };
   useTrustWatch(sessionId, screenLines, dispatchUp, { reportReadMiss, clearReadMiss });
 
-  // File du Chantier et tâches planifiées : à la reprise après la limite d'utilisation, le menu de
-  // la limite est lu à l'écran (voir src/limitResume.ts).
-  useEffect(() => registerScreen(sessionId, screenLines), [sessionId, screenLines]);
+  // Écran relu avant chaque envoi, y compris ceux de l'app (hand off, review, file du Chantier…).
+  const showBoxRef = useRef<() => void>(() => {});
+  useEffect(() => registerScreen(sessionId, screenLines, () => showBoxRef.current()), [sessionId, screenLines]);
 
   // Échap envoyé par l'app ou tapé dans le terminal : Claude Code ne signale pas toujours
   // l'interruption, elle est alors lue à l'écran (voir src/interrupt.ts).
@@ -355,7 +356,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       stopWatch();
     };
   }, [sessionId, screenLines]);
-  const { confirm, watchConfirm, guardConfirm } = useConfirmWatch(screenLines, conversation.meta.modelSwitch?.line ?? null, reportReadMiss);
+  const { confirm, watchConfirm, showConfirm } = useConfirmWatch(screenLines, conversation.meta.modelSwitch?.line ?? null, reportReadMiss);
   /** Réponse à la boîte depuis la carte : touches envoyées au terminal, comme au clavier. */
   const answerConfirm = (keys: string) => {
     ptyApi.write(sessionId, keys).catch(() => {});
@@ -416,9 +417,15 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   /** Change à chaque refus : la zone de saisie reprend le focus pour la consigne. */
   const [inputFocus, setInputFocus] = useState(0);
   const focusInput = useCallback(() => setInputFocus((n) => n + 1), []);
+  /** Boîte de permission trouvée à l'écran avant un envoi, alors que l'état ne la disait pas. */
+  const [boxFound, setBoxFound] = useState(false);
   /** Une permission attend et doit s'afficher en carte. */
-  const awaitingPermission = permissionCards && state.kind === "running" && activity?.state === "waiting" && activity.kind === "permission";
+  const awaitingPermission = permissionCards && state.kind === "running" && (boxFound || (activity?.state === "waiting" && activity.kind === "permission"));
   const { perm, answerPermission, showPermission } = usePermissionCard(sessionId, awaitingPermission, screenLines, dispatchUp, focusInput);
+  const boxGone = state.kind !== "running" || perm?.phase === "closed" || perm?.phase === "fallback";
+  useEffect(() => {
+    if (boxGone) setBoxFound(false);
+  }, [boxGone]);
   const { askList, questionKey, ask, sendQuestionAnswers, declineQuestions, showQuestions } = useQuestionCard(
     sessionId,
     activity,
@@ -430,33 +437,26 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   /** Le terminal garde sa taille (voir l'ajustement au conteneur). */
   const freezeFitRef = useRef(false);
 
-  /**
-   * Boîte de permission (ou questions AskUserQuestion) encore à l'écran : un message envoyé
-   * maintenant la validerait (Entrée). Rien n'est envoyé, la carte (ou le terminal) revient ;
-   * le texte reste dans la zone de saisie.
-   */
-  const guardPermission = () => {
+  /** Envoi refusé, une boîte est à l'écran : sa carte revient, ou le terminal si elle n'en a pas. */
+  showBoxRef.current = () => {
+    const lines = screenLines();
     const a = getActivity(sessionId);
     const qs = a?.state === "waiting" && a.kind === "question" ? askQuestions(a.request) : null;
-    if (qs) {
-      const screen = parseQuestionScreen(screenLines(), qs);
-      if (!screen) return;
-      if (permissionCards) showQuestions(screen.kind === "question" && screen.otherRow !== null);
-      else dispatchUp({ type: "fallback", reason: "question" });
-      throw new Error("question pending");
+    const questions = qs && parseQuestionScreen(lines, qs);
+    if (questions && permissionCards) return showQuestions(questions.kind === "question" && questions.otherRow !== null);
+    const box = parseConfirmPrompt(lines);
+    if (box) return showConfirm(box);
+    const prompt = parsePermissionPrompt(lines);
+    if (prompt && permissionCards) {
+      setBoxFound(true);
+      return showPermission(prompt);
     }
-    if (a?.state !== "waiting" || a.kind !== "permission") return;
-    const prompt = parsePermissionPrompt(screenLines());
-    if (!prompt) return;
-    if (permissionCards) showPermission(prompt);
-    else dispatchUp({ type: "fallback", reason: "permission" });
-    throw new Error("permission pending");
+    dispatchUp({ type: "fallback", reason: prompt ? "permission" : "question" });
   };
   /** `quiet` : commande dont on connaît l'effet (ex. `/model opus`), qui n'ouvre aucun menu.
    *  `auto` : message de la correction automatique, pas de l'utilisateur. */
   const send = async (text: string, opts?: { quiet?: boolean; auto?: boolean }) => {
-    guardPermission();
-    guardConfirm();
+    assertNoBox(sessionId); // le texte reste dans la zone de saisie
     if (!opts?.quiet && !opts?.auto) noteUserMessage(sessionId);
     const review = onReview && parsePairReview(text);
     if (onReview && review) {

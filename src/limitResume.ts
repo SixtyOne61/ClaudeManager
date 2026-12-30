@@ -5,13 +5,13 @@
 // Le menu de la limite est reconnu à l'écran puis fermé, jamais à l'aveugle : écran illisible ou
 // boîte inconnue → rien n'est tapé.
 //
-// - registerScreen(id, read)                 lignes visibles du terminal d'une conversation (TerminalView)
 // - resumeLimited(id, message, isWaiting)    ferme le menu et envoie `message` à cette conversation
 // - createLimitTimers(resume)                une minuterie par attente en cours
 
 import { api } from "./api";
 import { sleep } from "./async";
 import { sendMessage } from "./conversation";
+import { PendingBoxError, readScreen } from "./pendingBox";
 import { isTerminalRunning, writeToTerminal } from "./pty";
 import { ESC } from "./screen";
 import { answerKeys, parseConfirmPrompt } from "./terminalPrompt";
@@ -19,16 +19,6 @@ import { LIMIT_RETRY_MS, limitResumeAt, limitWait } from "./usageLimit";
 
 /** Après avoir fermé le menu de la limite, délai avant de relire l'écran. */
 const MENU_SETTLE_MS = 1_500;
-
-const screens = new Map<string, () => string[]>();
-
-/** Renvoie le retrait. */
-export function registerScreen(sessionId: string, read: () => string[]): () => void {
-  screens.set(sessionId, read);
-  return () => {
-    if (screens.get(sessionId) === read) screens.delete(sessionId);
-  };
-}
 
 type LimitResume =
   /** Message envoyé. */
@@ -51,22 +41,23 @@ export async function resumeLimited(id: string, message: string, isWaiting: () =
   if (!isWaiting()) return { kind: "moved" };
   if (later !== null) return { kind: "retry", ...limitWait(later, now) };
   // Aucun terminal affiché pour cette conversation : impossible de savoir si le menu est ouvert.
-  const read = screens.get(id);
-  if (!read) return menuUnknown(null);
-  const box = parseConfirmPrompt(read());
+  const lines = readScreen(id);
+  if (!lines) return menuUnknown(null);
+  const box = parseConfirmPrompt(lines);
   if (box) {
     const wait = box.options.findIndex((o) => /wait/i.test(o));
     if (!/limit/i.test([box.title, ...box.details, ...box.options].join(" "))) return menuUnknown(box.title);
     await writeToTerminal(id, wait >= 0 ? answerKeys(box, wait) : ESC).catch(() => {});
     await sleep(MENU_SETTLE_MS);
     if (!isWaiting()) return { kind: "moved" };
-    const still = parseConfirmPrompt(read());
+    const still = parseConfirmPrompt(readScreen(id) ?? []);
     if (still) return menuUnknown(still.title);
   }
   try {
     await sendMessage(id, message);
     return { kind: "sent" };
-  } catch {
+  } catch (e) {
+    if (e instanceof PendingBoxError) return menuUnknown(e.message);
     return { kind: "retry", until: Date.now() + LIMIT_RETRY_MS, known: false };
   }
 }

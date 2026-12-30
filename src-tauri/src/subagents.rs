@@ -76,7 +76,7 @@ fn companion_by_meta(main: &Path, tool_use_id: &str) -> Option<(PathBuf, Value)>
 }
 
 /// Identifiant d'agent utilisable dans un nom de fichier.
-fn valid_agent_id(id: &str) -> bool {
+pub fn valid_agent_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 

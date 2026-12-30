@@ -584,7 +584,7 @@ describe("limite d'utilisation", () => {
   const full = (resetsAt: number) => ({ fiveHour: { usedPercentage: 100, resetsAt: resetsAt / 1000 }, sevenDay: null, at: Date.now() });
   /** Écran du terminal de `s1` ; null : aucun terminal affiché. */
   async function screen(lines: string[] | null, id = "s1") {
-    const { registerScreen } = await import("../limitResume");
+    const { registerScreen } = await import("../pendingBox");
     const shown = { lines: lines ?? [] };
     const off = registerScreen(id, () => shown.lines);
     if (!lines) off();

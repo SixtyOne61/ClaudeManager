@@ -35,7 +35,7 @@ vi.mock("../notify", () => ({ notifySystem: () => {} }));
 vi.mock("../pty", () => ({ isTerminalRunning: () => true, writeToTerminal }));
 vi.mock("../modules/review/loop", () => ({ isReviewRunning: () => false, reviewLimit: () => null, startQueueReview: vi.fn(), subscribeReviewRun: () => () => {} }));
 
-import { registerScreen } from "../limitResume";
+import { registerScreen } from "../pendingBox";
 import { addLot, newQueue, reduce, RESUME_MESSAGE } from "../modules/chantier/queue";
 import { startQueueRunner } from "../modules/chantier/queueRunner";
 import { getQueue, updateQueue } from "../modules/chantier/queueStore";

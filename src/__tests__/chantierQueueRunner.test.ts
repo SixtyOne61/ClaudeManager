@@ -48,7 +48,7 @@ vi.mock("../modules/review/loop", () => ({
 
 import { getQueue, loadQueues, updateQueue } from "../modules/chantier/queueStore";
 import { reduce, addLot, newQueue, RESUME_MESSAGE, type TicketQueue } from "../modules/chantier/queue";
-import { registerScreen } from "../limitResume";
+import { registerScreen } from "../pendingBox";
 import { startQueue, startQueueRunner } from "../modules/chantier/queueRunner";
 
 const P = (n: number) => `.scratch/lot/issues/0${n}-t.md`;

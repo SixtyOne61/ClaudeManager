@@ -7,7 +7,7 @@
 // - useConfirmWatch : boîte de confirmation (« Switch model? »), seulement après l'envoi d'une
 //   commande « silencieuse » ou un tour arrêté par une erreur (menu de la limite d'utilisation),
 //   arrêtée quand la boîte disparaît ou si elle n'est pas apparue après CONFIRM_APPEAR_MS.
-//   Relue aussi une fois avant chaque envoi (`guardConfirm`).
+//   Montrée aussi quand elle fait refuser un envoi (`showConfirm`, voir src/pendingBox.ts).
 // - usePermissionCard : seulement pendant qu'une permission attend (hook `PermissionRequest`).
 // - useQuestionCard : seulement pendant qu'une question AskUserQuestion attend.
 // - useReadMiss : réaction attendue non reconnue à temps, bandeau de repli (voir TerminalView).
@@ -152,18 +152,12 @@ export function useConfirmWatch(screenLines: ScreenLines, modelSwitchLine: numbe
     },
     [screenLines, reportReadMiss],
   );
-  /**
-   * Boîte de Claude Code encore ouverte : le texte collé serait ignoré et l'Entrée choisirait
-   * une option. Rien n'est envoyé (exception), la boîte revient en carte.
-   */
-  const guardConfirm = () => {
-    const box = parseConfirmPrompt(screenLines());
-    if (!box) return;
+  /** Boîte relue à l'écran avant un envoi : la carte revient. */
+  const showConfirm = (box: ConfirmPrompt) => {
     setConfirm(box);
     watchConfirm(false);
-    throw new Error("confirm pending");
   };
-  return { confirm, watchConfirm, guardConfirm };
+  return { confirm, watchConfirm, showConfirm };
 }
 
 /**

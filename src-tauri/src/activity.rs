@@ -7,6 +7,7 @@
 //! |------------------------------------------------|-----------------------|-----------------|
 //! | `UserPromptSubmit`                             | running / prompt      | en cours        |
 //! | `PreToolUse`, `PostToolUse`                    | running / tool        | en cours        |
+//! | les mêmes, d'un autre outil que celui qui attend| inchangé (en attente) | action requise  |
 //! | `PermissionRequest` (AskUserQuestion)          | waiting / question    | action requise  |
 //! | `PermissionRequest` (autre outil)              | waiting / permission  | action requise  |
 //! | `Notification` permission_prompt               | waiting / permission  | action requise  |
@@ -39,6 +40,9 @@
 //!   outil, paramètres raccourcis, identifiant de l'appel), repris par la `Notification`
 //!   permission_prompt qui suit ([`carry_request`]) : l'interface l'affiche en carte dans la
 //!   conversation (ADR 0008).
+//! - Pendant qu'une permission ou une question attend, les autres outils continuent (sous-agents,
+//!   lectures en parallèle), et l'agent principal peut finir son tour avant ses sous-agents : leurs
+//!   hooks n'effacent pas la demande ([`still_pending`]).
 //! - Un travail lancé en arrière-plan pendant le tour (commande ou sous-agent en fond,
 //!   `Monitor`, `ScheduleWakeup`, `CronCreate`) marque l'état ([`Activity::background`]) :
 //!   l'agent « à toi » attend en fait ce travail, l'onglet n'est pas mis en veille. À la fin de
@@ -58,8 +62,10 @@ use crate::pty::PtyManager;
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::fs::{File, TryLockError};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Sous-commande de l'exécutable appelée par les hooks.
@@ -137,6 +143,9 @@ pub struct PermissionRequest {
     pub tool_input: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,
+    /// Sous-agent qui demande (absent : l'agent principal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// Un texte de `tool_input` a été raccourci.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
@@ -168,11 +177,87 @@ fn truncate_json(v: &Value, budget: &mut usize, cut: &mut bool) -> Value {
 }
 
 impl PermissionRequest {
-    fn from_hook(tool_name: &str, tool_input: Option<&Value>, tool_use_id: Option<String>) -> Self {
+    fn from_hook(tool_name: &str, tool_input: Option<&Value>, tool_use_id: Option<String>, agent_id: Option<String>) -> Self {
         let (mut budget, mut truncated) = (MAX_REQUEST_CHARS, false);
         let tool_input = tool_input.map_or(Value::Null, |v| truncate_json(v, &mut budget, &mut truncated));
-        Self { tool_name: tool_name.to_string(), tool_input, tool_use_id, truncated }
+        Self { tool_name: tool_name.to_string(), tool_input, tool_use_id, agent_id, truncated }
     }
+
+    /// `h` parle de l'appel d'outil qui a fait cette demande. Claude Code 2.1.358 ne donne pas de
+    /// `tool_use_id` à `PermissionRequest` : les paramètres sont alors comparés.
+    fn is_call(&self, h: &HookInput) -> bool {
+        if self.agent_id != h.agent_id || h.tool_name.as_deref() != Some(self.tool_name.as_str()) {
+            return false;
+        }
+        match (&self.tool_use_id, &h.tool_use_id) {
+            (Some(a), Some(b)) => a == b,
+            // La réponse complète leurs paramètres (`answers`…).
+            _ if matches!(self.tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode") => true,
+            _ => self.same_input(h.tool_input.as_ref()),
+        }
+    }
+
+    fn same_input(&self, input: Option<&Value>) -> bool {
+        Self::from_hook(&self.tool_name, input, None, None).tool_input == self.tool_input
+    }
+
+    /// `tail` (fin du `.jsonl` de l'agent qui demande) contient le résultat de l'appel, écrit après
+    /// `since` (ms) : exécuté, en échec ou refusé. Un refus ne déclenche aucun hook.
+    fn answered_in(&self, tail: &str, since: u64) -> bool {
+        let mut calls = std::collections::HashSet::new();
+        for line in tail.lines().filter(|l| l.contains("\"tool_use\"") || l.contains("\"tool_result\"")) {
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            for b in v["message"]["content"].as_array().into_iter().flatten() {
+                if b["type"] == "tool_use" && b["name"] == self.tool_name.as_str() {
+                    let id = b["id"].as_str().unwrap_or_default();
+                    if self.tool_use_id.as_deref().map_or_else(|| self.same_input(b.get("input")), |t| t == id) {
+                        calls.insert(id.to_string());
+                    }
+                } else if b["type"] == "tool_result"
+                    && b["tool_use_id"].as_str().is_some_and(|id| calls.contains(id))
+                    && v["timestamp"].as_str().and_then(crate::messages::iso_ms).is_some_and(|at| at >= since)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Une permission ou une question attend la réponse de l'utilisateur.
+fn is_pending(a: &Activity) -> bool {
+    a.state == State::Waiting && matches!(a.kind, Kind::Permission | Kind::Question)
+}
+
+/// La demande de `prev` attend toujours après le hook `h` : il vient d'un autre outil, ou d'un
+/// tour de l'agent principal qui finit ou reprend sans le sous-agent qui demande. Demande inconnue
+/// (notification seule, formulaire MCP) : `false`, on ne sait pas quel outil l'a posée.
+fn still_pending(prev: &Activity, h: &HookInput) -> bool {
+    let Some(req) = prev.request.as_ref().filter(|_| is_pending(prev)) else { return false };
+    let other = match h.hook_event_name.as_deref() {
+        Some("PreToolUse") => true,
+        Some("PostToolUse") => !req.is_call(h),
+        // Fin d'un sous-agent, annoncée à l'agent principal : ce n'est pas l'utilisateur.
+        Some("UserPromptSubmit") => h.prompt.as_deref().is_some_and(|p| p.trim_start().starts_with("<task-notification>")),
+        // Rappel d'inactivité : ni une réponse, ni une fin de tour.
+        Some("Notification") => h.notification_type.as_deref() == Some("idle_prompt"),
+        Some("Stop") => req.agent_id.as_deref().is_some_and(|id| {
+            h.background_tasks.as_ref().and_then(Value::as_array).is_some_and(|tasks| tasks.iter().any(|t| t["id"] == id))
+        }),
+        _ => false,
+    };
+    other && !answered(req, h, prev.at)
+}
+
+fn answered(req: &PermissionRequest, h: &HookInput, since: u64) -> bool {
+    let Some(main) = &h.transcript_path else { return false };
+    let file = match &req.agent_id {
+        None => main.clone(),
+        Some(id) if crate::subagents::valid_agent_id(id) => main.with_extension("").join("subagents").join(format!("agent-{id}.jsonl")),
+        Some(_) => return false,
+    };
+    read_tail(&file, ANSWER_TAIL_BYTES).is_some_and(|tail| req.answered_in(&tail, since))
 }
 
 /// La `Notification` permission_prompt ne porte pas la demande : elle garde celle du
@@ -270,6 +355,10 @@ struct HookInput {
     tool_name: Option<String>,
     tool_input: Option<Value>,
     tool_use_id: Option<String>,
+    /// Sous-agent d'où vient l'évènement (absent : l'agent principal).
+    agent_id: Option<String>,
+    prompt: Option<String>,
+    transcript_path: Option<PathBuf>,
     error: Option<String>,
     reason: Option<String>,
     background_tasks: Option<Value>,
@@ -292,7 +381,7 @@ pub fn activity_from_hook(input: &str, at: u64) -> Option<Activity> {
         "PermissionRequest" => {
             let kind = if h.tool_name.as_deref() == Some("AskUserQuestion") { Kind::Question } else { Kind::Permission };
             if let Some(name) = h.tool_name.as_deref() {
-                request = Some(PermissionRequest::from_hook(name, h.tool_input.as_ref(), h.tool_use_id.clone()));
+                request = Some(PermissionRequest::from_hook(name, h.tool_input.as_ref(), h.tool_use_id.clone(), h.agent_id.clone()));
             }
             (State::Waiting, kind, h.tool_name)
         }
@@ -377,8 +466,30 @@ pub fn read_activity(dir: &Path, session_id: &str) -> Option<Activity> {
     serde_json::from_str(&text).ok()
 }
 
+/// Attente maximale de [`lock`] : un hook ne doit pas retarder Claude Code.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Verrou sur l'état d'une conversation, de sa lecture à son écriture : les hooks de plusieurs
+/// outils arrivent en même temps, chacun dans son processus. Rendu quand le fichier est fermé, donc
+/// aussi si le processus est tué. `None` (délai dépassé, dossier illisible) : on continue sans.
+fn lock(dir: &Path, session_id: &str) -> Option<File> {
+    std::fs::create_dir_all(dir).ok()?;
+    let file = File::options().create(true).truncate(false).write(true).open(dir.join(format!("{session_id}.lock"))).ok()?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(TryLockError::WouldBlock) if start.elapsed() < LOCK_TIMEOUT => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return None,
+        }
+    }
+}
+
 /// Fin du `.jsonl` relue pour y trouver une interruption (elle est écrite en dernier).
 const TRANSCRIPT_TAIL_BYTES: u64 = 64 * 1024;
+/// Fin du `.jsonl` relue pour y trouver la réponse à une demande : l'appel (fichier écrit en entier,
+/// parfois) et son résultat doivent y tenir.
+const ANSWER_TAIL_BYTES: u64 = 512 * 1024;
 
 /// Horodatage (ms) de la dernière interruption du tour par l'utilisateur dans `tail` (fin
 /// d'un `.jsonl`) : message utilisateur `[Request interrupted by user]` ou `[… for tool use]`
@@ -429,16 +540,19 @@ pub fn on_transcript_changed(session_id: &str, transcript: &Path) {
         return;
     }
     let Some(tail) = read_tail(transcript, TRANSCRIPT_TAIL_BYTES) else { return };
-    if let Some(next) = last_interrupt_ms(&tail).and_then(|at| after_interrupt(&prev, at)) {
-        interrupt(&dir, &next);
+    if let Some(at) = last_interrupt_ms(&tail) {
+        interrupt(&dir, session_id, at);
     }
 }
 
-/// Écrit l'état d'un tour interrompu et photographie sa fin (aucun hook ne le fait), sans
-/// attendre git.
-fn interrupt(dir: &Path, next: &Activity) {
-    let _ = write_activity(dir, next);
-    let id = next.session_id.clone();
+/// Écrit l'état d'un tour interrompu à `at`, sauf état plus récent ([`after_interrupt`]), et
+/// photographie sa fin (aucun hook ne le fait), sans attendre git.
+fn interrupt(dir: &Path, session_id: &str, at: u64) {
+    let locked = lock(dir, session_id);
+    let Some(next) = read_activity(dir, session_id).and_then(|prev| after_interrupt(&prev, at)) else { return };
+    let _ = write_activity(dir, &next);
+    drop(locked);
+    let id = next.session_id;
     std::thread::spawn(move || crate::turn_photo::end(&AppPaths::detect().app_dir, &id));
 }
 
@@ -446,9 +560,8 @@ fn interrupt(dir: &Path, next: &Activity) {
 /// l'Échap. Un état plus récent est gardé, comme dans [`on_transcript_changed`].
 #[tauri::command]
 pub fn activity_interrupted(session_id: String, at: u64) {
-    let dir = state_dir(&AppPaths::detect().app_dir);
-    if let Some(next) = read_activity(&dir, &session_id).and_then(|prev| after_interrupt(&prev, at)) {
-        interrupt(&dir, &next);
+    if crate::actions::validate_session_id(&session_id).is_ok() {
+        interrupt(&state_dir(&AppPaths::detect().app_dir), &session_id, at);
     }
 }
 
@@ -473,11 +586,7 @@ pub fn run_hook() {
     if std::io::stdin().read_to_string(&mut input).is_err() {
         return;
     }
-    if let Some(a) = activity_from_hook(&input, now_ms()) {
-        let dir = state_dir(&AppPaths::detect().app_dir);
-        let prev = read_activity(&dir, &a.session_id);
-        let a = next_activity(&input, prev.as_ref(), a);
-        let _ = write_activity(&dir, &a);
+    if let Some((prev, a)) = record_hook(&state_dir(&AppPaths::detect().app_dir), &input, now_ms()) {
         // Photos de tour, et consigne des vérifications à la création. Seule
         // sortie du hook : Claude Code l'ajoute au contexte de la conversation.
         if let Some(out) = crate::checks::turn::on_hook(&input, prev.as_ref(), &a) {
@@ -488,18 +597,34 @@ pub fn run_hook() {
     crate::vcs::changelist::on_hook(&input, now_ms());
 }
 
+/// Écrit l'état après le hook `input`. Renvoie l'état d'avant et le nouveau.
+fn record_hook(dir: &Path, input: &str, at: u64) -> Option<(Option<Activity>, Activity)> {
+    let a = activity_from_hook(input, at)?;
+    let _locked = lock(dir, &a.session_id);
+    let prev = read_activity(dir, &a.session_id);
+    let next = next_activity(input, prev.as_ref(), a);
+    let _ = write_activity(dir, &next);
+    Some((prev, next))
+}
+
 /// État après le hook `input`, lu dans `a`, compte tenu de l'état d'avant.
 ///
 /// Compaction automatique en plein tour (`SessionStart`, source `compact`) : l'agent continue,
-/// la conversation reste « en cours » et le tour n'est pas fini.
+/// la conversation reste « en cours » et le tour n'est pas fini. Une demande encore en attente
+/// ([`still_pending`]) garde son état ; seule la marque « travail en arrière-plan » suit.
 pub fn next_activity(input: &str, prev: Option<&Activity>, a: Activity) -> Activity {
     if a.event == "SessionStart" {
         let compact = serde_json::from_str::<Value>(input).is_ok_and(|v| v["source"] == "compact");
-        if let Some(p) = prev.filter(|p| compact && p.state == State::Running) {
+        if let Some(p) = prev.filter(|p| compact && (p.state == State::Running || is_pending(p))) {
             return Activity { at: a.at, ..p.clone() };
         }
     }
-    apply_listed_background(input, carry_background(prev, carry_request(prev, a)))
+    let next = apply_listed_background(input, carry_background(prev, carry_request(prev, a)));
+    let pending = prev.filter(|p| p.session_id == next.session_id && serde_json::from_str(input).is_ok_and(|h| still_pending(p, &h)));
+    match pending {
+        Some(p) => Activity { background: next.background, background_listed: next.background_listed, ..p.clone() },
+        None => next,
+    }
 }
 
 /// Prépare un lancement de `claude` dans le terminal intégré : écrit le fichier de
@@ -525,7 +650,9 @@ pub fn settings_args() -> Vec<String> {
 /// éventuel état périmé d'un lancement précédent. Le hook `SessionStart` suivra.
 pub fn on_launched(session_id: &str) {
     let a = Activity { session_id: session_id.into(), state: State::Waiting, kind: Kind::Start, event: "Launch".into(), detail: None, at: now_ms(), request: None, background: false, background_listed: false };
-    let _ = write_activity(&state_dir(&AppPaths::detect().app_dir), &a);
+    let dir = state_dir(&AppPaths::detect().app_dir);
+    let _locked = lock(&dir, session_id);
+    let _ = write_activity(&dir, &a);
 }
 
 /// État effectif d'une conversation dont le terminal intégré tourne (l'appelant le vérifie) :
@@ -853,6 +980,152 @@ mod tests {
         let elicit = hook("Notification", r#","notification_type":"elicitation_dialog""#).unwrap();
         let kept = carry_request(Some(&elicit), notif);
         assert_eq!((kept.kind, kept.request), (Kind::Permission, None));
+    }
+
+    /// Enchaîne des hooks comme `run_hook` et renvoie l'état après le dernier.
+    fn after(steps: &[(&str, &str)]) -> Activity {
+        let mut prev: Option<Activity> = None;
+        for (event, extra) in steps {
+            let input = format!(r#"{{"session_id":"{ID}","hook_event_name":"{event}"{extra}}}"#);
+            prev = Some(next_activity(&input, prev.as_ref(), activity_from_hook(&input, 42).unwrap()));
+        }
+        prev.unwrap()
+    }
+
+    /// Hooks relevés avec Claude Code 2.1.358 : `PermissionRequest` sans `tool_use_id`.
+    const ASK_WRITE: &str = r#","agent_id":"a1","tool_name":"Write","tool_input":{"file_path":"one.txt","content":"hello"}"#;
+    const DONE_WRITE: &str = r#","agent_id":"a1","tool_name":"Write","tool_input":{"file_path":"one.txt","content":"hello"},"tool_use_id":"t1""#;
+    const OTHER: &str = r#","agent_id":"a2","tool_name":"Bash","tool_input":{"command":"node slow.js 6"},"tool_use_id":"t2""#;
+    const PROMPT_NOTIF: &str = r#","notification_type":"permission_prompt""#;
+
+    #[test]
+    fn other_tools_keep_the_pending_permission() {
+        use Kind::*;
+        let base = [("PreToolUse", DONE_WRITE), ("PermissionRequest", ASK_WRITE)];
+        let kind = |more: &[(&str, &str)]| after(&[&base[..], more].concat()).kind;
+        assert_eq!(kind(&[("PreToolUse", OTHER), ("PostToolUse", OTHER)]), Permission);
+        assert_eq!(kind(&[("PreToolUse", OTHER), ("Notification", PROMPT_NOTIF), ("PostToolUse", OTHER)]), Permission);
+        let kept = after(&[base[1], ("PostToolUse", OTHER)]);
+        assert_eq!((kept.state, kept.event.as_str(), kept.request.unwrap().agent_id.as_deref()), (State::Waiting, "PermissionRequest", Some("a1")));
+        // L'outil autorisé, lui, l'efface.
+        assert_eq!(kind(&[("PostToolUse", OTHER), ("PostToolUse", DONE_WRITE)]), Tool);
+        // Même outil et mêmes paramètres, mais d'un autre agent.
+        assert_eq!(kind(&[("PostToolUse", &DONE_WRITE.replace("a1", "a3"))]), Permission);
+        // Lecture en parallèle dans le même agent.
+        let ask = r#","tool_name":"Read","tool_input":{"file_path":"C:/Windows/win.ini"}"#;
+        let read = r#","tool_name":"Read","tool_input":{"file_path":"slow.js"},"tool_use_id":"r2""#;
+        assert_eq!(after(&[("PermissionRequest", ask), ("PreToolUse", read), ("PostToolUse", read)]).kind, Permission);
+        assert_eq!(after(&[("PermissionRequest", ask), ("PostToolUse", read), ("PostToolUse", ask)]).kind, Tool);
+        // Un travail de fond lancé pendant l'attente reste signalé.
+        let bg = r#","agent_id":"a2","tool_name":"Bash","tool_input":{"command":"x","run_in_background":true}"#;
+        assert!(after(&[base[1], ("PostToolUse", bg)]).background);
+        // Demande inconnue : comme avant, tout outil l'efface.
+        assert_eq!(after(&[("Notification", PROMPT_NOTIF), ("PostToolUse", OTHER)]).kind, Tool);
+    }
+
+    /// Deux demandes : les boîtes passent dans l'ordre d'arrivée, la dernière demande reste.
+    #[test]
+    fn second_request_stays_after_the_first_answer() {
+        let second = ASK_WRITE.replace("a1", "a2").replace("one", "two");
+        let done = DONE_WRITE.replace("a1", "a2").replace("one", "two");
+        let steps = [("PermissionRequest", ASK_WRITE), ("PermissionRequest", second.as_str()), ("PostToolUse", DONE_WRITE)];
+        assert_eq!(after(&steps).kind, Kind::Permission);
+        assert_eq!(after(&[&steps[..], &[("PostToolUse", done.as_str())]].concat()).kind, Kind::Tool);
+    }
+
+    #[test]
+    fn question_waits_for_its_answer() {
+        let ask = r#","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Quel cadre ?"}]}"#;
+        let done = r#","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Quel cadre ?"}],"answers":{"Quel cadre ?":"React"}},"tool_use_id":"q1""#;
+        assert_eq!(after(&[("PermissionRequest", ask), ("PostToolUse", OTHER)]).kind, Kind::Question);
+        assert_eq!(after(&[("PermissionRequest", ask), ("PostToolUse", OTHER), ("PostToolUse", done)]).kind, Kind::Tool);
+    }
+
+    #[test]
+    fn turn_end_and_pending_permission() {
+        use Kind::*;
+        let stop = |ids: &str| format!(r#","background_tasks":[{ids}],"session_crons":[]"#);
+        let (both, other) = (stop(r#"{"id":"a1"},{"id":"a2"}"#), stop(r#"{"id":"a2"}"#));
+        let ask = ("PermissionRequest", ASK_WRITE);
+        // L'agent principal a fini, pas le sous-agent qui demande.
+        let kept = after(&[ask, ("Stop", &both)]);
+        assert_eq!((kept.kind, kept.background), (Permission, true));
+        let notified = r#","prompt":"<task-notification>\n<task-id>a2</task-id>""#;
+        assert_eq!(after(&[ask, ("Stop", &both), ("UserPromptSubmit", notified)]).kind, Permission);
+        let idle = ("Notification", r#","notification_type":"idle_prompt""#);
+        assert_eq!(after(&[ask, ("Stop", &both), idle]).kind, Permission);
+        assert_eq!(after(&[ask, ("Stop", &other), idle]).kind, Turn);
+        // Le sous-agent ne tourne plus, ou versions sans liste.
+        assert_eq!(after(&[ask, ("Stop", &other)]).kind, Turn);
+        assert_eq!(after(&[ask, ("Stop", "")]).kind, Turn);
+        // Demande de l'agent principal : sa fin de tour l'efface, comme un message de l'utilisateur.
+        let main = ("PermissionRequest", r#","tool_name":"Bash","tool_input":{"command":"x"}"#);
+        assert_eq!(after(&[main, ("Stop", &both)]).kind, Turn);
+        assert_eq!(after(&[ask, ("UserPromptSubmit", r#","prompt":"continue""#)]).kind, Prompt);
+        assert_eq!(after(&[ask, ("StopFailure", r#","error":"rate_limit""#)]).kind, Error);
+        assert_eq!(after(&[ask, ("SessionEnd", "")]).kind, End);
+        assert_eq!(after(&[ask, ("SessionStart", r#","source":"compact""#)]).kind, Permission);
+    }
+
+    /// Hooks simultanés : ceux d'un autre outil n'écrasent ni la demande, ni la réponse.
+    #[test]
+    fn simultaneous_hooks_do_not_overwrite_each_other() {
+        let input = |event: &str, extra: &str| format!(r#"{{"session_id":"{ID}","hook_event_name":"{event}"{extra}}}"#);
+        for _ in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let burst = |event: &str, extra: &str| {
+                std::thread::scope(|s| {
+                    for i in 0..6 {
+                        let one = if i == 3 { input(event, extra) } else { input("PostToolUse", OTHER) };
+                        s.spawn(move || record_hook(path, &one, 42).unwrap());
+                    }
+                });
+                read_activity(dir.path(), ID).unwrap().kind
+            };
+            assert_eq!(burst("PermissionRequest", ASK_WRITE), Kind::Permission);
+            assert_eq!(burst("PostToolUse", DONE_WRITE), Kind::Tool);
+        }
+    }
+
+    #[test]
+    fn a_held_lock_only_delays_the_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = lock(dir.path(), ID).unwrap();
+        assert!(lock(dir.path(), ID).is_none());
+        drop(held);
+        assert!(lock(dir.path(), ID).is_some());
+    }
+
+    /// Refus : aucun hook, seul le résultat de l'appel dans le `.jsonl` de l'agent le dit.
+    #[test]
+    fn refusal_read_in_the_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("s.jsonl");
+        let agents = tmp.path().join("s").join("subagents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let call = |id: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"{id}","name":"Write","input":{{"file_path":"one.txt","content":"hello"}}}}]}}}}"#);
+        let result = |id: &str, at: &str| format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","is_error":true,"tool_use_id":"{id}","content":"denied"}}]}},"timestamp":"{at}"}}"#);
+        let asked = crate::messages::iso_ms("2026-12-30T18:39:20.000Z").unwrap();
+        let other = format!(r#","transcript_path":{}{OTHER}"#, json!(main));
+        let kind = |agent: &str, lines: &[String]| {
+            std::fs::write(agents.join("agent-a1.jsonl"), "").unwrap();
+            std::fs::write(&main, "").unwrap();
+            std::fs::write(if agent.is_empty() { main.clone() } else { agents.join("agent-a1.jsonl") }, lines.join("\n")).unwrap();
+            let ask = if agent.is_empty() { ASK_WRITE.replace(r#""agent_id":"a1","#, "") } else { ASK_WRITE.to_string() };
+            let input = |event: &str, extra: &str| format!(r#"{{"session_id":"{ID}","hook_event_name":"{event}"{extra}}}"#);
+            let prev = activity_from_hook(&input("PermissionRequest", &ask), asked).unwrap();
+            let next = input("PreToolUse", &other);
+            next_activity(&next, Some(&prev), activity_from_hook(&next, asked + 9000).unwrap()).kind
+        };
+        let (before, later) = ("2026-12-30T18:39:10.000Z", "2026-12-30T18:39:30.639Z");
+        for agent in ["a1", ""] {
+            assert_eq!(kind(agent, &[call("t1")]), Kind::Permission);
+            assert_eq!(kind(agent, &[call("t1"), result("t1", later)]), Kind::Tool);
+            // Résultat d'un autre appel, ou d'un appel identique d'avant la demande.
+            assert_eq!(kind(agent, &[call("t1"), result("t2", later)]), Kind::Permission);
+            assert_eq!(kind(agent, &[call("t0"), result("t0", before), call("t1")]), Kind::Permission);
+        }
     }
 
     #[test]
