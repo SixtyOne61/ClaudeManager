@@ -126,6 +126,8 @@ Tests du backend Rust :
 cd src-tauri; cargo test
 ```
 
+À chaque push et pull request, `.github/workflows/ci.yml` lance sous Windows `tsc`, `npm test`, `npm run i18n:check`, `npm run knip` et `cargo test`. Les tests Rust marqués `#[ignore]` lisent de vraies données ou demandent un outil installé (serveur Perforce, éditeur Unreal…) : ils ne se lancent qu'à la main, comme dans l'exemple suivant.
+
 Lire vos vraies sessions et afficher un résumé (temps de lecture, titres) :
 
 ```powershell
@@ -191,7 +193,7 @@ Le skill Claude Code `/release` (`.claude/skills/release/`) fait toutes ces éta
    git tag v0.2.0; git push origin v0.2.0
    ```
 
-4. Le workflow `.github/workflows/release.yml` compile, signe et crée une release **en brouillon** avec ces notes. Relisez-la, puis publiez-la. Les utilisateurs la verront à leur prochaine vérification.
+4. Le workflow `.github/workflows/release.yml` refait les contrôles de `ci.yml` et s'arrête s'ils échouent, puis compile, signe et crée une release **en brouillon** avec ces notes. Relisez-la, puis publiez-la. Les utilisateurs la verront à leur prochaine vérification.
 
 ## Structure du code
 

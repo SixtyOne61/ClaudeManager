@@ -1,6 +1,6 @@
 # CI à chaque push, avec les tests Rust
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)
@@ -22,3 +22,8 @@ Le seul workflow est `release.yml`, lancé par un tag. Il fait `npm test`, mais 
 ## Vérifications
 
 - Le workflow passe sur `master`, et un test cassé sur une branche d'essai le fait échouer.
+
+## Comments
+
+- Vérifié en local sur un clone neuf qui imite la machine GitHub (sans `claude` ni `p4`, sans configuration git globale, `TEMP` en nom court 8.3) : tous les contrôles passent, aucun test Rust à corriger. Les 19 tests `#[ignore]` restent manuels (vraies données, serveur p4, éditeur Unreal…).
+- Reste à voir sur GitHub, après le push : passage sur `master`, et échec avec un test cassé sur une branche d'essai.

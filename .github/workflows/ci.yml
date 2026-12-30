@@ -1,0 +1,67 @@
+# Contrôles lancés à chaque push sur une branche et à chaque pull request. `release.yml` les
+# appelle aussi (workflow_call) et ne publie rien s'ils échouent.
+#
+# Lecture seule, aucun secret. Sous Windows, la plateforme principale de l'app.
+# `clippy` n'est pas lancé ici.
+#
+# Les tests Rust marqués `#[ignore]` lisent de vraies données ou demandent un serveur p4, un
+# éditeur Unreal… : ils se lancent à la main (voir le README).
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Un nouveau push annule l'exécution précédente de la même branche. Appelé par release.yml, la
+# référence est le tag : une publication n'est donc jamais annulée par un push.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  interface:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24  # même npm (11) que celui qui génère package-lock.json
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx tsc
+
+      - run: npm test
+
+      - run: npm run i18n:check
+
+      - run: npm run knip
+
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # --locked : échoue si Cargo.lock n'est pas à jour, au lieu de le modifier.
+      - run: cargo test --locked
+        working-directory: src-tauri

@@ -4,6 +4,8 @@
 # brouillon avec les installateurs, leurs signatures et latest.json (les deux plateformes).
 # Les utilisateurs ne voient la mise à jour qu'une fois le brouillon publié.
 #
+# Rien n'est compilé ni publié si les contrôles de ci.yml échouent (job `checks`).
+#
 # Les deux compilations passent l'une après l'autre (max-parallel: 1) : la seconde retrouve
 # le brouillon créé par la première et complète son latest.json, sans course entre les deux.
 #
@@ -24,7 +26,13 @@ permissions:
   contents: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
+    needs: checks
     strategy:
       max-parallel: 1
       matrix:
