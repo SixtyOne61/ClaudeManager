@@ -45,6 +45,14 @@ it("tour normal, même long : attendu jusqu'au bout", async () => {
   expect(act.subs.size).toBe(0);
 });
 
+it("tour interrompu dans le terminal par l'utilisateur : la réponse déjà écrite est lue", async () => {
+  const out = talkOutcome("s", "C:/p", "salut");
+  await vi.advanceTimersByTimeAsync(10);
+  emit("running", "prompt");
+  emit("waiting", "turn", "Interrupt");
+  await expect(out).resolves.toBe("done");
+});
+
 it("message jamais parti : échec au bout d'une minute", async () => {
   const out = talkOutcome("s", "C:/p", "salut");
   await vi.advanceTimersByTimeAsync(61_000);

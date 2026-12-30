@@ -66,7 +66,8 @@ async function stopTurn(sessionId: string): Promise<void> {
 type TalkOutcome = "done" | "limit" | "failed" | "held";
 
 function outcomeOf(sessionId: string, end: Awaited<ReturnType<typeof waitForTurnEnd>>): TalkOutcome {
-  if (end === "done") return "done";
+  // Interrompu dans le terminal par l'utilisateur : la réponse déjà écrite est lue quand même.
+  if (end === "done" || end === "interrupted") return "done";
   return end === "error" && getActivity(sessionId)?.detail === "rate_limit" ? "limit" : "failed";
 }
 

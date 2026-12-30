@@ -14,7 +14,8 @@
 //
 // - useHandoffBlocker(id)    raison pour laquelle Hand off est grisé (null : disponible)
 // - useHandoffState(id)      hand off en cours pour cette conversation (bandeau, Annuler)
-// - cancelHandoff(id)        « Annuler » pendant la rédaction du résumé
+// - cancelHandoff(id)        « Annuler » pendant la rédaction du résumé (Échap dans le terminal
+//                            annule aussi : voir requestSummary)
 // - handoffPrompt(cfg)       consigne du résumé de passation (réglages, ou texte par défaut)
 // - successorOf / parentOf   lien parente → suite enregistré dans config.json
 
@@ -130,15 +131,18 @@ export function useHandoffBlocker(sessionId: string): string | null {
 
 type SummaryResult = { kind: "ok"; summary: HandoffSummary } | { kind: "cancelled" } | { kind: "failed"; message: string };
 
+/** Fin d'un tour : fini, interrompu par l'utilisateur, erreur d'API, terminal fermé, ou attente abandonnée. */
+type TurnEnd = "done" | "interrupted" | "error" | "closed" | "cancelled";
+
 /**
  * Attend la fin du tour lancé par la consigne : l'agent passe « en cours », puis « à toi ».
  * Une permission ou une question en cours de route se règle dans le terminal, comme d'habitude.
  */
-export function waitForTurnEnd(sessionId: string, signal: AbortSignal): Promise<"done" | "error" | "closed" | "cancelled"> {
+export function waitForTurnEnd(sessionId: string, signal: AbortSignal): Promise<TurnEnd> {
   return new Promise((resolve) => {
     let started = false;
     let unsubscribe = () => {};
-    const finish = (r: "done" | "error" | "closed" | "cancelled") => {
+    const finish = (r: TurnEnd) => {
       unsubscribe();
       signal.removeEventListener("abort", onAbort);
       resolve(r);
@@ -148,7 +152,7 @@ export function waitForTurnEnd(sessionId: string, signal: AbortSignal): Promise<
       if (!a) return finish("closed");
       if (a.state === "running") started = true;
       else if (started && a.kind === "error") finish("error");
-      else if (started && a.kind === "turn") finish("done");
+      else if (started && a.kind === "turn") finish(a.event === "Interrupt" ? "interrupted" : "done");
     });
     signal.addEventListener("abort", onAbort);
   });
@@ -176,8 +180,9 @@ export async function requestSummary(sessionId: string, cwd: string | null, prom
     return fail(t("handoff.failed.impossible", { error: errorMessage(e) }));
   }
   const outcome = await turn;
-  if (outcome === "cancelled") {
-    // L'agent rédigeait encore : on l'arrête, comme la touche Échap.
+  // Échap dans le terminal pendant la rédaction : le résumé serait incomplet, comme « Annuler ».
+  if (outcome === "cancelled" || outcome === "interrupted") {
+    // Annulé alors que l'agent rédigeait encore : on l'arrête, comme la touche Échap.
     if (getActivity(sessionId)?.state === "running") sendInterrupt(sessionId).catch(() => {});
     endHandoff(sessionId);
     return { kind: "cancelled" };

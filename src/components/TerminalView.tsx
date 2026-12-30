@@ -399,8 +399,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
 
   /**
    * « Arrêter » : interrompt l'agent. Pendant la rédaction d'un résumé de hand off, c'est aussi
-   * l'annulation du hand off (une interruption ne déclenche aucun hook de fin de tour : sans
-   * cela, le hand off attendrait indéfiniment). `cancelHandoff` interrompt lui-même l'agent.
+   * l'annulation du hand off, sans attendre que l'interruption soit constatée (aucun hook ne la
+   * signale). `cancelHandoff` interrompt lui-même l'agent.
    */
   const stop = () => {
     if (handoffPhase === "summary") cancelHandoff(sessionId);
