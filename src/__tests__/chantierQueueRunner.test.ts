@@ -64,7 +64,7 @@ const tk = (n: number, status: string): Ticket => ({
 });
 const lot = (s1: string, s2 = "ready-for-agent"): Lot => ({ dir: "lot", kind: "feature", title: "Lot", spec: ".scratch/lot/spec.md", tickets: [tk(1, s1), tk(2, s2)] });
 
-const config = { modules: { review: { enabled: true }, chantier: { enabled: true } } } as unknown as Config;
+const config = { projects: {}, modules: { review: { enabled: true }, chantier: { enabled: true } } } as unknown as Config;
 const turn = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "turn", event: "Stop", at: 0 });
 
 let seq = 0;
@@ -260,9 +260,57 @@ describe("fin de tour sans done", () => {
   });
 });
 
+const limited = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "error", event: "StopFailure", detail: "rate_limit", at: 0 });
+const working = (id: string): Activity => ({ sessionId: id, state: "running", kind: "prompt", event: "UserPromptSubmit", at: 0 });
+
+/** Change l'état de la conversation `id`, comme le fait le suivi de l'activité. */
+function setActivity(id: string, next: Activity) {
+  const prev = activity.current.get(id) ?? null;
+  activity.current.set(id, next);
+  activity.listener?.(id, prev, next);
+}
+
+/** Le prochain relevé de la limite reste en attente jusqu'à l'appel de la fonction renvoyée. */
+function pendingLimits() {
+  let release!: (v: null) => void;
+  api.usageLimits.mockImplementationOnce(() => new Promise((r) => (release = r)));
+  return async () => {
+    release(null);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+}
+
+describe("limite d'utilisation pendant un ticket", () => {
+  it("limite réelle : attente", async () => {
+    runningQueue();
+    const release = pendingLimits();
+    setActivity("s1", limited("s1"));
+    await release();
+    expect(getQueue(key)!.status).toMatchObject({ kind: "waitingLimit", known: false });
+  });
+
+  it("conversation repartie pendant le relevé : la file reste en marche", async () => {
+    runningQueue();
+    const release = pendingLimits();
+    setActivity("s1", limited("s1"));
+    setActivity("s1", working("s1"));
+    await release();
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+    expect(notifySystem).not.toHaveBeenCalled();
+  });
+
+  it("file passée au ticket suivant pendant le relevé : inchangée", async () => {
+    runningQueue();
+    const release = pendingLimits();
+    setActivity("s1", limited("s1"));
+    updateQueue(key, (q) => reduce(reduce(q!, { type: "ticketDone", ticket: P(1) }), { type: "launched", ticket: P(2), sessionId: "s2" }));
+    const before = getQueue(key);
+    await release();
+    expect(getQueue(key)).toBe(before);
+  });
+});
+
 describe("limite d'utilisation pendant la review", () => {
-  const limited = (id: string): Activity => ({ sessionId: id, state: "waiting", kind: "error", event: "StopFailure", detail: "rate_limit", at: 0 });
-  const working = (id: string): Activity => ({ sessionId: id, state: "running", kind: "prompt", event: "UserPromptSubmit", at: 0 });
 
   // Écrans des deux conversations affichés, sans boîte ouverte.
   let offScreens: (() => void)[] = [];
@@ -387,6 +435,16 @@ describe("limite d'utilisation pendant la review", () => {
     release();
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(sendMessage).not.toHaveBeenCalled();
+    expect(getQueue(key)!.status).toEqual({ kind: "running" });
+  });
+
+  it("reviewer reparti pendant le relevé, auteur arrêté sur la limite : la file reste en marche", async () => {
+    await reviewing();
+    activity.current.set("s1", limited("s1"));
+    const release = pendingLimits();
+    setActivity("r1", limited("r1"));
+    setActivity("r1", working("r1"));
+    await release();
     expect(getQueue(key)!.status).toEqual({ kind: "running" });
   });
 

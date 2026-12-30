@@ -430,6 +430,8 @@ export function reduce(q: TicketQueue, ev: QueueEvent): TicketQueue {
       if (!waitsForUser(q.status) && q.status.kind !== "waitingLimit") return q;
       return { ...q, status: { kind: "running" } };
     case "rateLimited": {
+      // En retard : ce ticket n'est plus en cours.
+      if (runningItem(q)?.ticket !== ev.ticket) return q;
       if (q.status.kind !== "running" && !waitsForUser(q.status)) return q;
       if (!q.options.resumeAfterLimit) return { ...q, status: { kind: "paused", reason: { code: "limit" } } };
       return { ...q, status: { kind: "waitingLimit", ...limitWait(ev.until, ev.now) } };

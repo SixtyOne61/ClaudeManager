@@ -381,8 +381,14 @@ async function checkTurn(key: string, it: QueueItem, sessionId: string) {
   dispatch(key, { type: "needsUser", ticket: it.ticket, reason });
 }
 
-async function rateLimited(key: string, it: QueueItem) {
+/** `sessionId` (conversation du ticket, auteur ou reviewer de sa review) vient de s'arrêter sur la limite. */
+async function rateLimited(key: string, it: QueueItem, sessionId: string) {
   const limits = await api.usageLimits().catch(() => null);
+  // Repartie ou fermée pendant le relevé, ou plus suivie pour ce ticket (ticket suivant, review finie).
+  const a = getActivity(sessionId);
+  if (a?.kind !== "error" || a.detail !== "rate_limit") return;
+  const found = itemOf(sessionId);
+  if (found?.key !== key || found.item.ticket !== it.ticket) return;
   const now = Date.now();
   dispatch(key, { type: "rateLimited", ticket: it.ticket, until: limitResumeAt(limits, now), now });
 }
@@ -400,7 +406,7 @@ function onActivity(sessionId: string, next: Activity | null) {
     working: () => dispatch(key, { type: "working", ticket: item.ticket }),
     // Le ticket est relu : `done` → réussi, sinon échec (après quelques relectures).
     turnEnded: () => void checkTurn(key, item, sessionId),
-    rateLimited: () => void rateLimited(key, item),
+    rateLimited: () => void rateLimited(key, item, sessionId),
     turnError: () => needsUser({ code: "turnError", ticket: item.number }),
     waitingUser: () => needsUser({ code: "waitingUser", ticket: item.number }),
     closed: () => {
@@ -420,7 +426,7 @@ function onReviewActivity(key: string, item: QueueItem, role: Role, sessionId: s
     working: () => dispatch(key, { type: "working", ticket: item.ticket }),
     // Limite d'utilisation : la boucle attend que la conversation arrêtée retravaille ; la file
     // la relance à la remise à zéro (option active) ou attend que l'utilisateur le fasse.
-    rateLimited: () => void rateLimited(key, item),
+    rateLimited: () => void rateLimited(key, item, sessionId),
     turnError: waitingUser,
     waitingUser,
     closed: () => {

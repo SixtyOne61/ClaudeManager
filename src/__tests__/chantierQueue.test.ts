@@ -266,6 +266,16 @@ describe("limite d'utilisation", () => {
     expect(reduce(running(), { type: "rateLimited", ticket: P(1), until: now - 1, now }).status).toMatchObject({ known: false });
   });
 
+  it("ticket qui n'est plus en cours : file inchangée", () => {
+    const two = reduce(addLot(newQueue({}), lotOf(tk(1, "ready-for-agent"), tk(2, "ready-for-agent"))), { type: "start" });
+    const first = reduce(two, { type: "launched", ticket: P(1), sessionId: "s1" });
+    const between = reduce(first, { type: "ticketDone", ticket: P(1) });
+    const second = reduce(between, { type: "launched", ticket: P(2), sessionId: "s2" });
+    const late = { type: "rateLimited", ticket: P(1), until: null, now } as const;
+    expect(reduce(between, late)).toBe(between);
+    expect(reduce(second, late)).toBe(second);
+  });
+
   it("option inactive : pause, levée quand la conversation retravaille (pas par Reprendre)", () => {
     const paused = reduce(running(false), { type: "rateLimited", ticket: P(1), until: now + 5000, now });
     expect(paused.status).toEqual({ kind: "paused", reason: { code: "limit" } });
