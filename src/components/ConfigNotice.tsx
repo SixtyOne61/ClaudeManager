@@ -29,7 +29,7 @@ export function ConfigNotice({ onReloaded }: { onReloaded: () => void }) {
   };
 
   return (
-    <div className="config-notice" role="alert">
+    <div className="top-notice" role="alert">
       <TriangleAlert size={14} aria-hidden />
       <span>
         {issue.kind === "blocked"

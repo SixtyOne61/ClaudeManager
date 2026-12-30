@@ -945,6 +945,9 @@ export const api = {
   configIssue: () => invoke<ConfigIssue | null>("config_issue"),
   /** Relit une configuration `blocked` et la renvoie ; erreur si elle est toujours illisible. */
   configRetry: () => invoke<Config>("config_retry"),
+  /** Journal du dernier plantage de l'app, donné une seule fois (null : rien à signaler). */
+  crashLogTake: () => invoke<string | null>("crash_log_take"),
+  crashLogOpen: (name: string) => invoke<void>("crash_log_open", { name }),
   /** `cfg` : `base` (dernière config reçue du backend) modifiée ; seuls les champs changés sont appliqués. */
   saveConfig: (base: Config, cfg: Config) => invoke<Config>("save_config", { base, cfg }),
   /** `language` : langue des réponses de Claude dans ce projet (null = inchangée). */

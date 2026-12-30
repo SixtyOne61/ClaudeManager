@@ -59,6 +59,8 @@ windows-core = "0.62"
 codegen-units = 1
 lto = true
 opt-level = 3
+# Une panique arrête l'app après avoir écrit son journal (crash_log.rs). `unwind` laisserait des
+# verrous empoisonnés, et l'app continuerait à moitié morte (`.lock().unwrap()`).
 panic = "abort"
 strip = true
 

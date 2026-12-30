@@ -1897,6 +1897,7 @@ export function installDevMock() {
         // Copie neuve à chaque appel, comme le JSON du vrai backend (mesure du partage d'objets).
         return structuredClone(scan);
       case "config_issue":
+      case "crash_log_take":
         return null;
       case "get_config":
         return config;

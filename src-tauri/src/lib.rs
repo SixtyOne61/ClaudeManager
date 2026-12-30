@@ -27,6 +27,7 @@ mod commands_list;
 mod config;
 mod context;
 mod conversation;
+mod crash_log;
 mod export;
 mod files_list;
 mod fsutil;
@@ -443,6 +444,20 @@ fn config_retry(app: AppHandle, state: State<AppState>) -> Result<Config, String
     app.state::<archive_purge::PurgeWorker>().wake();
     emit_suggestions(&app);
     Ok(get_config(state))
+}
+
+/// Journal du dernier plantage de l'app, donné une seule fois (null : aucun plantage à signaler).
+#[tauri::command]
+fn crash_log_take(state: State<AppState>) -> Option<String> {
+    crash_log::take_pending(&state.paths.app_dir)
+}
+
+/// Ouvre un journal de plantage avec l'application par défaut.
+#[tauri::command]
+fn crash_log_open(app: AppHandle, state: State<AppState>, name: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = crash_log::log_path(&state.paths.app_dir, &name).ok_or_else(|| ui_err("attachments.fileNotFound", json!({})))?;
+    app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Enregistre une modification de la configuration faite par l'interface : `cfg` est `base`
@@ -1357,11 +1372,14 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
 /// Renvoie le code de sortie si la ligne de commande était l'une d'elles : toujours 0 pour les deux
 /// premières, même en cas d'erreur.
 pub fn run_subcommand() -> Option<i32> {
-    match std::env::args().nth(1).as_deref() {
-        Some(activity::HOOK_SUBCOMMAND) => activity::run_hook(),
-        Some(limits::STATUSLINE_SUBCOMMAND) => limits::run_statusline(),
-        Some(trash_command::TRASH_SUBCOMMAND) => return Some(trash_command::run(std::env::args_os().skip(2))),
-        _ => return None,
+    let arg = std::env::args().nth(1)?;
+    let known = [activity::HOOK_SUBCOMMAND, limits::STATUSLINE_SUBCOMMAND, trash_command::TRASH_SUBCOMMAND];
+    let name = known.into_iter().find(|n| *n == arg)?;
+    crash_log::install(&AppPaths::detect().app_dir, name);
+    match name {
+        activity::HOOK_SUBCOMMAND => activity::run_hook(),
+        limits::STATUSLINE_SUBCOMMAND => limits::run_statusline(),
+        _ => return Some(trash_command::run(std::env::args_os().skip(2))),
     }
     Some(0)
 }
@@ -1389,10 +1407,11 @@ fn on_second_instance(app: &AppHandle, _argv: Vec<String>, _cwd: String) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let paths = AppPaths::detect();
+    crash_log::install(&paths.app_dir, crash_log::APP);
     // Avant tout autre thread : `PATH` du shell de l'utilisateur (voir shell_env.rs).
     #[cfg(target_os = "macos")]
     shell_env::import_login_path();
-    let paths = AppPaths::detect();
     let _ = std::fs::create_dir_all(&paths.app_dir);
     let app_dir = paths.app_dir.clone();
     let (config_file, config) = ConfigFile::open(paths.config_file.clone());
@@ -1488,6 +1507,8 @@ pub fn run() {
             save_config,
             config_issue,
             config_retry,
+            crash_log_take,
+            crash_log_open,
             add_project,
             project_language,
             set_project_language,

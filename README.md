@@ -57,6 +57,7 @@ Prérequis : Claude Code installé (`claude` dans le `PATH`).
 | Limites d'utilisation du forfait (écrites par la ligne d'état) | `%APPDATA%\claude-manager\limits.json` |
 | Cache des résumés de conversations (supprimable sans risque) | `%APPDATA%\claude-manager\cache.json` |
 | Dossier de travail des conversations hors projet (créé au premier usage) | `%APPDATA%\claude-manager\no-project\` |
+| Journaux de plantage (les 10 derniers de l'app et de chaque sous-commande, jamais envoyés) | `%APPDATA%\claude-manager\crashes\` |
 | Conversations archivées | `%APPDATA%\claude-manager\archive\<projet>\` |
 
 Sous macOS, `%USERPROFILE%` correspond à `~` et `%APPDATA%\claude-manager` à `~/Library/Application Support/claude-manager`. L'exécutable s'appelle `claude-manager` (sans `.exe`).

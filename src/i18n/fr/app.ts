@@ -8,6 +8,8 @@ export default {
   "app.config.recovered": "Le fichier de configuration contenait des caractères invalides, qui ont été remplacés : vérifiez les noms accentués. L'ancien fichier est copié ici : {path}",
   "app.config.blocked": "Le fichier de configuration n'a pu être ni lu ni copié ({detail}). Pour ne pas l'écraser, rien n'est enregistré tant qu'il n'a pas été relu.",
   "app.config.retry": "Réessayer",
+  "app.crash.notice": "Claude Manager s'est arrêté à cause d'une erreur lors de sa dernière utilisation. Un journal a été enregistré sur cet ordinateur.",
+  "app.crash.open": "Ouvrir le journal",
   "app.selectProject": "Sélectionnez un projet.",
   "app.newConversationTitle": "Nouvelle conversation",
   "app.worktreeAutoName": "(nom automatique)",

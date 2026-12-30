@@ -1,6 +1,6 @@
 # Journal de plantage et paniques Rust
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)
@@ -22,3 +22,11 @@ Catégorie : fiabilité.
 ## Vérifications
 
 - Panique provoquée dans une version de test : journal écrit, message au démarrage suivant, une seule fois.
+
+## Comments
+
+- **`panic = "abort"` est gardé.** Environ 150 `.lock().unwrap()` : avec `unwind`, une panique sous verrou ferait échouer tous les appels suivants, et un fil de surveillance pourrait mourir sans que rien ne le montre. Un arrêt net avec un journal est préférable. À revoir seulement si les verrous empoisonnés sont traités partout.
+- Journaux dans `%APPDATA%\claude-manager\crashes\` : les 10 derniers par origine (`app`, `hook`, `statusline`, `trash`), message et pile bornés. Seuls ceux de l'app sont signalés au démarrage suivant.
+- Quand un découpage de chaîne échoue, Rust cite la chaîne dans le message : cette partie est retirée, elle peut venir d'une conversation.
+- La version publiée est compilée sans symboles (`strip = true`) : sa pile peut être peu lisible. L'emplacement (fichier et ligne) est toujours là.
+- Vérifié par une vraie panique dans un autre processus (test Rust), puis dans un petit programme compilé avec `panic = "abort"` : journal écrit, signalé une fois. Le bandeau n'a pas été vu dans l'app elle-même.
