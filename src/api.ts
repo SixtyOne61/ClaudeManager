@@ -511,6 +511,8 @@ export interface Config {
   showThinking: boolean;
   /** Demandes de permission en carte dans la conversation (ADR 0008). */
   permissionCards: boolean;
+  /** Taille du texte du terminal intégré, en pixels (voir src/terminalFont.ts). */
+  terminalFontSize: number;
   suggestions: SuggestionSettings;
   /** Hand off : suite de chaque parente, par identifiant de la parente. Géré par le backend. */
   handoffLinks: Record<string, HandoffLink>;

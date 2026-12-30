@@ -309,9 +309,11 @@ interface StackProps {
   review: boolean;
   checkSkill: boolean;
   permissionCards: boolean;
+  /** Taille du texte du terminal intégré. */
+  fontSize: number;
 }
 
-export function TerminalStack({ terminals, active, focus, host, stateOf, review, checkSkill, permissionCards }: StackProps) {
+export function TerminalStack({ terminals, active, focus, host, stateOf, review, checkSkill, permissionCards, fontSize }: StackProps) {
   return (
     <div className="terminal-stack" style={{ display: active ? undefined : "none" }}>
       {terminals.map((t) => {
@@ -326,6 +328,7 @@ export function TerminalStack({ terminals, active, focus, host, stateOf, review,
             review={review}
             checkSkill={checkSkill}
             permissionCards={permissionCards}
+            fontSize={fontSize}
             parent={s.lineage.parent}
             successor={s.lineage.successor}
             sleepAfterMs={s.sleepAfterMs}
@@ -347,7 +350,7 @@ const sameLink = (a: HandoffLineage["parent"], b: HandoffLineage["parent"]) => a
 
 /** Un terminal, redessiné seulement si ses propres données changent. */
 const TerminalSlot = memo(
-  function TerminalSlot({ term, active, focus, host, review, checkSkill, permissionCards, parent, successor, sleepAfterMs, cacheAlertPercent, board }: SlotProps) {
+  function TerminalSlot({ term, active, focus, host, review, checkSkill, permissionCards, fontSize, parent, successor, sleepAfterMs, cacheAlertPercent, board }: SlotProps) {
     const id = term.sessionId;
     const lineage = useMemo(() => ({ parent, successor }), [parent, successor]);
     const on = useMemo<TerminalActions>(
@@ -378,8 +381,8 @@ const TerminalSlot = memo(
       [host, term, id, checkSkill, review, board],
     );
     const options = useMemo(
-      () => ({ sleepAfterMs, cacheAlertPercent, permissionCards }),
-      [sleepAfterMs, cacheAlertPercent, permissionCards],
+      () => ({ sleepAfterMs, cacheAlertPercent, permissionCards, fontSize }),
+      [sleepAfterMs, cacheAlertPercent, permissionCards, fontSize],
     );
     return <TerminalView term={term} active={active} focus={focus} lineage={lineage} on={on} options={options} />;
   },

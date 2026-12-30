@@ -130,6 +130,7 @@ let config: Config = {
   notifyActionRequired: true,
   showThinking: true,
   permissionCards: true,
+  terminalFontSize: 13,
   suggestions: { disabled: [], contextThreshold: rules.contextThreshold.default, cacheAlertPercent: rules.cacheAlertPercent.default },
   handoffLinks: {},
   handoffPrompt: null,

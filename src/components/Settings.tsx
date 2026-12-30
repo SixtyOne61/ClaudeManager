@@ -30,6 +30,7 @@ import { ChecksSettings } from "./ChecksSettings";
 import { AccountSettings } from "./Account";
 import { t, type MessageKey } from "../i18n";
 import { SLEEP_MINUTES_MAX, SLEEP_MINUTES_MIN } from "../sleep";
+import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN, terminalFontSize } from "../terminalFont";
 import { notificationSettings } from "../notifications";
 import { readPref, savePref } from "../prefs";
 
@@ -243,6 +244,19 @@ export function SettingsDialog(props: {
             {t("settings.display.permissionCards")}
           </label>
           <small className="settings-rule-help">{t("settings.display.permissionCardsHelp")}</small>
+        </div>
+        <div className="settings-rule">
+          <NumberSetting
+            before={t("settings.display.terminalFontBefore")}
+            after={t("settings.display.terminalFontAfter")}
+            min={TERMINAL_FONT_MIN}
+            max={TERMINAL_FONT_MAX}
+            step={1}
+            value={terminalFontSize(config)}
+            disabled={false}
+            onCommit={(n) => onChange((c) => ({ ...c, terminalFontSize: n }))}
+          />
+          <small className="settings-rule-help">{t("settings.display.terminalFontHelp", { min: TERMINAL_FONT_MIN, max: TERMINAL_FONT_MAX })}</small>
         </div>
       </>
     ),

@@ -436,6 +436,9 @@ pub struct Config {
     /// Demandes de permission affichées en carte dans la conversation (activé par défaut,
     /// ADR 0008) ; coupé : le terminal intégré remonte, comme avant.
     pub permission_cards: bool,
+    /// Taille du texte du terminal intégré, en pixels (bornée par l'interface, voir
+    /// `src/terminalFont.ts`).
+    pub terminal_font_size: u32,
     pub suggestions: SuggestionSettings,
     /// Hand off : suite de chaque parente, par identifiant de la parente. Gérée uniquement
     /// par le backend (voir handoff.rs) ; conservée tant que l'une des deux conversations existe.
@@ -479,6 +482,7 @@ impl Default for Config {
             notify_action_required: true,
             show_thinking: true,
             permission_cards: true,
+            terminal_font_size: 13,
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
@@ -1137,6 +1141,14 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{"permissionCards":false}"#).unwrap();
         assert!(!cfg.permission_cards);
         assert_eq!(serde_json::to_value(&cfg).unwrap()["permissionCards"], false);
+    }
+
+    #[test]
+    fn terminal_font_size_default_when_missing() {
+        let cfg: Config = serde_json::from_str(r#"{"version":7}"#).unwrap();
+        assert_eq!(cfg.terminal_font_size, 13);
+        let cfg: Config = serde_json::from_str(r#"{"terminalFontSize":16}"#).unwrap();
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["terminalFontSize"], 16);
     }
 
     #[test]

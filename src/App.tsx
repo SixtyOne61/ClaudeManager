@@ -45,6 +45,7 @@ import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
 import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, worktreeNameError, type NewSessionOptions } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
+import { terminalFontSize } from "./terminalFont";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
 import { awaitsBackground, getActivities, getActivity, interruptionWarning, isAgentBusy } from "./activity";
@@ -1509,6 +1510,7 @@ export default function App() {
         review={reviewEnabled(config)}
         checkSkill={skillsEnabled(config)}
         permissionCards={config.permissionCards}
+        fontSize={terminalFontSize(config)}
       />
       {activeTerminal !== null ? null : (
       <ErrorBoundary scope="view" resetKey={searchOpen ? "search" : JSON.stringify(selection)}>

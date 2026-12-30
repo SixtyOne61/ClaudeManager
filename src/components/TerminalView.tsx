@@ -90,6 +90,7 @@ import { reviewOfReviewer, useReviewRun, useReviews } from "../modules/review/lo
 import { CHECK_SKILL_COMMAND } from "../modules/skills/settings";
 import { assertNoBox, registerScreen } from "../pendingBox";
 import { parseConfirmPrompt } from "../terminalPrompt";
+import { fittingFontSize } from "../terminalFont";
 
 
 /**
@@ -158,6 +159,8 @@ interface TerminalOptions {
   cacheAlertPercent: number | null;
   /** Demandes de permission en carte dans la conversation (ADR 0008) ; sinon le terminal remonte. */
   permissionCards: boolean;
+  /** Taille du texte du terminal intégré, déjà bornée (src/terminalFont.ts). */
+  fontSize: number;
 }
 
 interface Props {
@@ -245,7 +248,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     board: onBoard,
     muteCacheAlert: onMuteCacheAlert,
   } = on;
-  const { sleepAfterMs, cacheAlertPercent, permissionCards } = options;
+  const { sleepAfterMs, cacheAlertPercent, permissionCards, fontSize } = options;
   const hostRef = useRef<HTMLDivElement>(null);
   /** Boucle automatique de review en cours : la saisie est verrouillée (ADR 0004). */
   const reviewRun = useReviewRun(sessionId);
@@ -516,7 +519,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   /** Carte de questions AskUserQuestion à la place de la zone de saisie. */
   const questionVisible = !!askList && questionCardVisible(ask) && !terminalShown;
   // Carte de permission ou de questions affichée : le terminal caché garde sa taille.
-  freezeFitRef.current = permissionVisible || questionVisible;
+  const fitFrozen = permissionVisible || questionVisible;
+  freezeFitRef.current = fitFrozen;
   /** Série de questions affichée en formulaire plein espace (la conversation et le terminal sont repliés). */
   const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible && !questionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
@@ -542,7 +546,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     const term = new Terminal({
       cursorBlink: true,
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
-      fontSize: 13,
+      fontSize,
       // La conversation complète est relue dans le `.jsonl` : inutile de tout garder ici
       // (chaque ligne de défilement coûte de la mémoire, onglet par onglet).
       scrollback: 1000,
@@ -619,7 +623,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
-  // Ajuste la taille au conteneur (fenêtre redimensionnée, onglet réaffiché).
+  // Ajuste la taille au conteneur (fenêtre redimensionnée, onglet réaffiché, taille du texte
+  // changée, carte fermée).
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -629,8 +634,21 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       // le terminal garde sa taille, sinon Claude Code redessinerait sa boîte sur quelques lignes
       // et l'écran ne serait plus lisible.
       if (freezeFitRef.current) return;
+      // La taille du texte suit les mêmes règles : elle change les lignes et les colonnes.
+      const term = termRef.current;
+      const fit = fitRef.current;
+      if (!term || !fit) return;
+      const setSize = (size: number) => {
+        if (term.options.fontSize !== size) term.options.fontSize = size;
+      };
       try {
-        fitRef.current?.fit();
+        setSize(
+          fittingFontSize(fontSize, (size) => {
+            setSize(size);
+            return fit.proposeDimensions();
+          }),
+        );
+        fit.fit();
       } catch {
         /* ignoré */
       }
@@ -639,7 +657,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     ro.observe(host);
     if (active) refit();
     return () => ro.disconnect();
-  }, [active]);
+  }, [active, fontSize, fitFrozen]);
 
   // Le terminal affiché reçoit le clavier (sinon c'est la zone de saisie).
   useEffect(() => {
