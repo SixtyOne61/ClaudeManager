@@ -36,6 +36,7 @@ export default {
   "error.chantier.conventionP4Failed": "Perforce refused to open the convention file: {detail}",
   "error.chantier.conventionMalformed": "{path} has the convention's start marker without its end marker: fix the file by hand.",
   "error.chantier.openFailed": "Couldn't open the file: {detail}",
+  "error.chantier.queueLoadFailed": "Couldn't read the ticket queue: {detail}",
   "error.chantier.queueSaveFailed": "Couldn't save the ticket queue: {detail}",
   "error.scheduledTasks.loadFailed": "Couldn't read the scheduled tasks: {detail}",
   "error.scheduledTasks.saveFailed": "Couldn't save the scheduled tasks: {detail}",

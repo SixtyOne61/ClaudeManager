@@ -21,12 +21,13 @@
 //
 // File de tickets (voir QueuePanel.tsx et .scratch/file-chantier/spec.md) : clic sur le rond d'un
 // ticket (l'ajoute, ou le retire s'il attend), « Ajouter à la file » (menu ▾ d'un ticket) et « Mettre le lot en file » (ligne d'un lot) ; le bloc File
-// s'affiche en haut dès qu'elle contient un ticket.
+// s'affiche en haut dès qu'elle contient un ticket. Files enregistrées illisibles : un avis avec
+// « Réessayer » le remplace, et rien ne peut être mis en file.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, Ban, FolderX, TriangleAlert, Trash2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Circle, CircleCheck, CircleDot, ClipboardList, FileText, GitBranchPlus, ListOrdered, ListPlus, MessageSquare, Play } from "lucide-react";
-import { api, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket, type TicketConvention } from "../../api";
+import { api, errorMessage, type Config, type Lot, type PendingPrompt, type ProjectInfo, type Stray, type Ticket, type TicketConvention } from "../../api";
 import { colorStyle } from "../../util";
 import { t } from "../../i18n";
 import { confirmWarning } from "../../confirm";
@@ -41,7 +42,7 @@ import { ticketConversations, withLiveConversations } from "./links";
 import { ticketLaunchId, ticketPrompt } from "./launch";
 import { chantierTemplate, queueDefaults } from "./settings";
 import { addLot, addTicket, canAdd, isWaiting, lotCandidates, newQueue, toggleTicket, type TicketQueue } from "./queue";
-import { isQueueConversation, updateQueue, useQueue } from "./queueStore";
+import { isQueueConversation, loadQueues, updateQueue, useQueue, useQueuesLoad } from "./queueStore";
 import { QueuePanel } from "./QueuePanel";
 import { reviewEnabled } from "../review/settings";
 
@@ -202,6 +203,9 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
   const runOf = (ticket: Ticket): PromptRun | undefined => promptRuns[ticketLaunchId(project.key, ticket)];
 
   const queue = useQueue(project.key);
+  const queuesLoad = useQueuesLoad();
+  // Lecture échouée au démarrage : nouvel essai à l'ouverture de la vue (sans effet si elle a réussi).
+  useEffect(() => void loadQueues(), []);
   const queueOptions = queue?.options ?? newQueue(queueDefaults(config)).options;
   const queueLot = (lot: Lot) => updateQueue(project.key, (q) => addLot(q ?? newQueue(queueDefaults(config)), lot));
   /**
@@ -261,6 +265,19 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
         {((convention && convention.state !== "current") || unreadable.length > 0) && (
           <ConventionNotice convention={convention} unreadable={unreadable} installing={installing} onInstall={() => void installConvention()} onOpenFile={openFile} />
         )}
+        {queuesLoad.error !== null && (
+          <section className="chantier-notice">
+            <div className="chantier-notice-row" role="alert">
+              <TriangleAlert size={14} className="chantier-notice-icon" aria-hidden />
+              <span>
+                {errorMessage(queuesLoad.error)} {t("chantier.queue.loadBlocked")}
+              </span>
+              <button className="btn small" onClick={() => void loadQueues()}>
+                {t("chantier.queue.loadRetry")}
+              </button>
+            </div>
+          </section>
+        )}
         {queue && queue.items.length > 0 && (
           <QueuePanel
             projectKey={project.key}
@@ -292,6 +309,7 @@ export function ChantierView({ project, name, color, config, promptRuns, onLaunc
                 onToggleGroup={(g) => toggleGroup(lot, g)}
                 onOpenFile={openFile}
                 canLaunch={!!path}
+                canQueue={!!path && queuesLoad.ready}
                 runOf={runOf}
                 queue={queue}
                 queueCount={lotCandidates(queue, lot, queueOptions).length}
@@ -331,6 +349,8 @@ const isBlocked = (tk: Ticket) => tk.blocked && tk.group !== "done" && tk.group 
 interface TicketActions {
   onOpenFile: (rel: string) => void;
   canLaunch: boolean;
+  /** Files lues : un ticket peut être mis en file. */
+  canQueue: boolean;
   /** File de tickets du projet (undefined : aucune). */
   queue: TicketQueue | undefined;
   runOf: (ticket: Ticket) => PromptRun | undefined;
@@ -456,7 +476,7 @@ function LotBlock({ lot, queueCount, onQueueLot, open, onToggle, isGroupOpen, on
           </span>
           <span className="chantier-progress-text">{t("chantier.lot.progress", { done: progress.done, total: progress.total })}</span>
         </span>
-        {queueCount > 0 && actions.canLaunch && (
+        {queueCount > 0 && actions.canQueue && (
           <button
             className="icon-btn bare chantier-spec chantier-queue-lot-btn"
             title={t("chantier.queue.addLotHint", { count: queueCount })}
@@ -527,7 +547,7 @@ function TicketIcon({ ticket: tk }: { ticket: Ticket }) {
   return <Circle size={14} className="chantier-ticket-icon todo" />;
 }
 
-function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, onToggleQueued, queue, ...conv }: { ticket: Ticket } & TicketActions) {
+function TicketRow({ ticket: tk, onOpenFile, canLaunch, canQueue, runOf, onLaunch, onToggleQueued, queue, ...conv }: { ticket: Ticket } & TicketActions) {
   const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
   const run = runOf(tk);
   const launching = run?.status === "launching";
@@ -540,7 +560,7 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, onToggl
   };
   return (
     <div className={"chantier-ticket " + tk.group + (launching || menuAt ? " active" : "")}>
-      {canLaunch && (waiting || canAdd(queue, tk)) ? (
+      {canQueue && (waiting || canAdd(queue, tk)) ? (
         <button
           className={"chantier-ticket-select" + (waiting ? " on" : "")}
           title={toggleLabel}
@@ -601,7 +621,7 @@ function TicketRow({ ticket: tk, onOpenFile, canLaunch, runOf, onLaunch, onToggl
           <button className="menu-item" onClick={() => pick("prompt")}>
             <ListPlus size={13} /> {t("chantier.launch.queue")}
           </button>
-          {canAdd(queue, tk) && (
+          {canQueue && canAdd(queue, tk) && (
             <button className="menu-item" onClick={() => pick("addToQueue")}>
               <ListOrdered size={13} /> {t("chantier.queue.addTicket")}
             </button>

@@ -32,20 +32,11 @@ fn file(app_dir: &Path) -> PathBuf {
     app_dir.join("scheduled-tasks.json")
 }
 
-/// Contenu enregistré (null : aucun). Un fichier qui n'est pas du JSON est d'abord copié à part
-/// (`scheduled-tasks.json.bad-<date>`), pour que le prochain enregistrement ne l'écrase pas sans
-/// trace. Erreur si le fichier existe mais ne peut pas être lu (verrouillé un instant).
+/// Contenu enregistré (null : aucun). JSON invalide ou fichier illisible : voir
+/// [`crate::config::read_json_or_set_aside`].
 pub fn load(app_dir: &Path) -> Result<Value, String> {
-    let path = file(app_dir);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
-        Err(e) => return Err(crate::ui_error::ui_err("scheduledTasks.loadFailed", json!({ "detail": e.to_string() }))),
-    };
-    Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        crate::config::backup_unreadable(&path);
-        Value::Null
-    }))
+    crate::config::read_json_or_set_aside(&file(app_dir))
+        .map_err(|e| crate::ui_error::ui_err("scheduledTasks.loadFailed", json!({ "detail": e.to_string() })))
 }
 
 pub fn save(app_dir: &Path, value: &Value) -> Result<(), String> {

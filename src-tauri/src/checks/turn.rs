@@ -78,13 +78,13 @@ fn save(app_dir: &Path, session_id: &str, t: &TurnStart) {
 /// Conversation lancée par la file du Chantier (`queues.json`), ou reviewer d'une review.
 pub fn is_excluded(app_dir: &Path, session_id: &str) -> bool {
     read(app_dir, session_id).is_some_and(|t| t.excluded)
-        || in_queues(&crate::chantier_queue::load(app_dir), |it| it["sessionId"] == session_id)
+        || in_queues(&crate::chantier_queue::peek(app_dir), |it| it["sessionId"] == session_id)
         || is_reviewer(app_dir, session_id)
 }
 
 /// Reviewer d'une review ou d'un ticket de la file, tant que celle-ci le retient.
 pub fn is_reviewer(app_dir: &Path, session_id: &str) -> bool {
-    in_queues(&crate::chantier_queue::load(app_dir), |it| it["review"]["reviewerId"] == session_id)
+    in_queues(&crate::chantier_queue::peek(app_dir), |it| it["review"]["reviewerId"] == session_id)
         || crate::review::state::list(app_dir).iter().any(|r| r.reviewer_id == session_id)
 }
 

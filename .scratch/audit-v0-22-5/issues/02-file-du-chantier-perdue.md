@@ -1,6 +1,6 @@
 # La file du Chantier est écrasée si sa lecture échoue
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)

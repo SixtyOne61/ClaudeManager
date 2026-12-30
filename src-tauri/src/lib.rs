@@ -972,7 +972,7 @@ fn chantier_unwatch(watches: State<chantier_watch::BoardWatches>, project: Strin
 
 /// Files de tickets du Chantier enregistrées (voir chantier_queue.rs) ; null : aucune.
 #[tauri::command(async)]
-fn chantier_queues_load(state: State<AppState>) -> serde_json::Value {
+fn chantier_queues_load(state: State<AppState>) -> Result<serde_json::Value, String> {
     chantier_queue::load(&state.paths.app_dir)
 }
 

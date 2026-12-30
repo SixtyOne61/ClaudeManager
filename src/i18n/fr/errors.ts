@@ -36,6 +36,7 @@ export default {
   "error.chantier.conventionP4Failed": "Perforce a refusé d'ouvrir le fichier de la convention : {detail}",
   "error.chantier.conventionMalformed": "{path} contient une balise de début de la convention sans sa balise de fin : corrigez le fichier à la main.",
   "error.chantier.openFailed": "Impossible d'ouvrir le fichier : {detail}",
+  "error.chantier.queueLoadFailed": "Impossible de lire la file de tickets : {detail}",
   "error.chantier.queueSaveFailed": "Impossible d'enregistrer la file de tickets : {detail}",
   "error.scheduledTasks.loadFailed": "Impossible de lire les tâches planifiées : {detail}",
   "error.scheduledTasks.saveFailed": "Impossible d'enregistrer les tâches planifiées : {detail}",

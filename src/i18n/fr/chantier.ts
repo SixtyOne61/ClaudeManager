@@ -58,6 +58,8 @@ export default {
   "chantier.settings.resetDefault": "Revenir au modèle par défaut",
   "chantier.settings.queueHelp": "Options d'une nouvelle file de tickets (chaque file garde ensuite les siennes, modifiables dans son bloc).",
   "chantier.queue.title": "File",
+  "chantier.queue.loadBlocked": "La file ne peut pas être modifiée tant qu'elle n'a pas été lue.",
+  "chantier.queue.loadRetry": "Réessayer",
   "chantier.queue.start": "Démarrer",
   "chantier.queue.resume": "Reprendre",
   "chantier.queue.pause": "Pause",

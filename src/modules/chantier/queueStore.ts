@@ -4,14 +4,19 @@
 // `config.json`, un enregistrement de la configuration fait depuis un état un peu ancien les
 // écraserait.
 //
-// - loadQueues()              lecture au démarrage ; une file en marche revient en pause
+// - loadQueues()              lecture au démarrage (une seule fois si elle réussit) ; une file en
+//                             marche revient en pause
 // - getQueue(key)             file d'un projet (undefined : aucune)
-// - updateQueue(key, f)       change la file d'un projet et l'enregistre
+// - updateQueue(key, f)       change la file d'un projet et l'enregistre ; sans effet avant la lecture
 // - subscribeQueues(f)        appelé à chaque changement
 // - useQueue(key)             file d'un projet (composants React)
+// - useQueuesLoad()           lecture faite, ou son erreur (composants React)
 // - isQueueConversation(id)   conversation d'un ticket en cours d'une file, ou de son reviewer
 //                             (jamais en veille, pas de notification de fin de tour : c'est
 //                             l'app qui l'a lancée)
+//
+// Si la lecture échoue, rien n'est changé ni enregistré : le fichier garde son contenu, et le
+// prochain `loadQueues` relit.
 
 import { useSyncExternalStore } from "react";
 import { api } from "../../api";
@@ -19,23 +24,38 @@ import { reduce, type TicketQueue } from "./queue";
 
 let queues: ReadonlyMap<string, TicketQueue> = new Map();
 const listeners = new Set<() => void>();
-let loaded: Promise<void> | null = null;
+let loading: Promise<void> | null = null;
 
-/** Lit les files enregistrées (une seule fois). Une file en marche revient en pause : l'app a redémarré. */
+interface QueuesLoad {
+  /** Files lues : elles peuvent changer. */
+  ready: boolean;
+  /** Erreur de la dernière lecture (null : aucune). */
+  error: unknown;
+}
+let load: QueuesLoad = { ready: false, error: null };
+
+/**
+ * Lit les files enregistrées. Une file en marche revient en pause : l'app a redémarré. Jamais
+ * rejetée : l'erreur est donnée par `useQueuesLoad`.
+ */
 export function loadQueues(): Promise<void> {
-  loaded ??= api
+  loading ??= api
     .chantierQueuesLoad()
     .then((raw) => {
-      if (!raw || typeof raw !== "object") return;
       const next = new Map<string, TicketQueue>();
-      for (const [key, q] of Object.entries(raw as Record<string, TicketQueue>)) {
+      for (const [key, q] of Object.entries((raw && typeof raw === "object" ? raw : {}) as Record<string, TicketQueue>)) {
         if (q && Array.isArray(q.items) && q.status && q.options) next.set(key, reduce(q, { type: "restarted" }));
       }
       queues = next;
-      listeners.forEach((f) => f());
+      load = { ready: true, error: null };
     })
-    .catch(() => {});
-  return loaded;
+    .catch((error) => {
+      console.warn("[ClaudeManager] Files du Chantier non lues", error);
+      loading = null;
+      load = { ready: false, error };
+    })
+    .then(() => listeners.forEach((f) => f()));
+  return loading;
 }
 
 export function getQueue(key: string): TicketQueue | undefined {
@@ -48,8 +68,12 @@ export function allQueues(): ReadonlyMap<string, TicketQueue> {
 
 let saving: Promise<void> = Promise.resolve();
 
-/** Change la file du projet `key` (undefined : la supprimer) et l'enregistre. */
+/**
+ * Change la file du projet `key` (undefined : la supprimer) et l'enregistre. Sans effet tant que
+ * les files n'ont pas été lues : l'enregistrement écraserait celles du fichier.
+ */
 export function updateQueue(key: string, change: (q: TicketQueue | undefined) => TicketQueue | undefined) {
+  if (!load.ready) return;
   const prev = queues.get(key);
   const next = change(prev);
   if (next === prev) return;
@@ -78,6 +102,12 @@ export function useQueues(): ReadonlyMap<string, TicketQueue> {
 
 export function useQueue(key: string): TicketQueue | undefined {
   return useQueues().get(key);
+}
+
+const getLoad = () => load;
+
+export function useQueuesLoad(): QueuesLoad {
+  return useSyncExternalStore(subscribeQueues, getLoad);
 }
 
 export function isQueueConversation(sessionId: string): boolean {

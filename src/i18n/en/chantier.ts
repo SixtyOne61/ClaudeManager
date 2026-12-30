@@ -58,6 +58,8 @@ export default {
   "chantier.settings.resetDefault": "Reset to the default template",
   "chantier.settings.queueHelp": "Options of a new ticket queue (each queue then keeps its own, editable in its block).",
   "chantier.queue.title": "Queue",
+  "chantier.queue.loadBlocked": "The queue can't be changed until it has been read.",
+  "chantier.queue.loadRetry": "Retry",
   "chantier.queue.start": "Start",
   "chantier.queue.resume": "Resume",
   "chantier.queue.pause": "Pause",

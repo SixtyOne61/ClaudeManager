@@ -576,6 +576,21 @@ pub fn load(path: &Path) -> Config {
     }
 }
 
+/// JSON d'un fichier de l'app (null : absent). Un fichier qui n'est pas du JSON est d'abord copié à
+/// part (`x.json.bad-<date>`), pour que le prochain enregistrement ne l'écrase pas sans trace, et
+/// donne null. Erreur si le fichier existe mais ne peut pas être lu (verrouillé un instant).
+pub(crate) fn read_json_or_set_aside(path: &Path) -> std::io::Result<serde_json::Value> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Value::Null),
+        Err(e) => return Err(e),
+    };
+    Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        backup_unreadable(path);
+        serde_json::Value::Null
+    }))
+}
+
 /// Copie un fichier `x.json` en `x.json.bad-<secondes>` à côté de l'original.
 pub(crate) fn backup_unreadable(path: &Path) {
     let stamp = std::time::SystemTime::now()
