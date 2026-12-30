@@ -12,6 +12,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { errorMessage } from "../api";
 import { flushBeforeExit } from "../drafts";
 import { t } from "../i18n";
+import { noteTabsReleased } from "../openTabs";
 
 type State = { kind: "idle" } | { kind: "checking" } | { kind: "downloading"; percent: number | null };
 
@@ -59,6 +60,7 @@ export async function checkForUpdates() {
     });
     // Sous Windows, l'installation ferme l'app : les brouillons sont écrits avant.
     await flushBeforeExit();
+    noteTabsReleased();
     await update.install();
   } catch (e) {
     await message(t("app.update.failed", { message: errorMessage(e) }), {

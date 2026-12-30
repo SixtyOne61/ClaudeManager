@@ -7,11 +7,13 @@ import { getActivities, interruptionWarning } from "./activity";
 import { confirmWarning } from "./confirm";
 import { flushBeforeExit } from "./drafts";
 import { t } from "./i18n";
+import { noteTabsReleased } from "./openTabs";
 import { ptyApi } from "./pty";
 
-/** Quitte, brouillons enregistrés. */
+/** Quitte, brouillons et fermeture des terminaux enregistrés. */
 async function quit() {
   await flushBeforeExit();
+  noteTabsReleased();
   await ptyApi.quit();
 }
 

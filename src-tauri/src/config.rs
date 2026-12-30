@@ -410,6 +410,8 @@ pub struct Config {
     pub show_temp_projects: bool,
     /// Onglets des conversations ouvertes regroupés par hub ou par projet (activé par défaut).
     pub group_tabs: bool,
+    /// Onglets rouverts au démarrage (activé par défaut, voir `src/openTabs.ts`).
+    pub reopen_tabs: bool,
     /// Onglets inactifs mis en veille : `claude` arrêté, relancé au retour sur l'onglet
     /// (activé par défaut, voir `src/sleep.ts`).
     pub sleep_idle_tabs: bool,
@@ -467,6 +469,7 @@ impl Default for Config {
             archives: Vec::new(),
             show_temp_projects: false,
             group_tabs: true,
+            reopen_tabs: true,
             sleep_idle_tabs: true,
             sleep_idle_minutes: 30,
             archive_auto_trash: true,
@@ -1066,6 +1069,7 @@ mod tests {
         assert!(cfg.show_temp_projects);
         // Réglage absent d'un vieux fichier : onglets regroupés.
         assert!(cfg.group_tabs);
+        assert!(cfg.reopen_tabs);
         // Mise en veille absente d'un vieux fichier : activée, 30 minutes.
         assert!(cfg.sleep_idle_tabs);
         assert_eq!(cfg.sleep_idle_minutes, 30);

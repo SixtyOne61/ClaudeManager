@@ -38,7 +38,7 @@ Le terminal affiché dans Claude Manager où tourne la conversation, avec Claude
 _Éviter_ : console, shell, chat
 
 **Veille** :
-Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni pendant l'exécution d'une tâche planifiée, ni pendant les vérifications de fin de tour ou une correction automatique, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet).
+Onglet resté en arrière-plan alors que l'agent attendait le prochain message : Claude Code y est arrêté pour libérer la mémoire, puis relancé quand on revient sur l'onglet. Marqué d'une lune à la place de la pastille d'activité. Jamais pour un membre d'un hub actif, ni pendant un hand off ou une review, ni pendant l'exécution d'une tâche planifiée, ni pendant les vérifications de fin de tour ou une correction automatique, ni quand l'agent attend une tâche qu'il a lancée en arrière-plan (sablier sur l'onglet). Au démarrage de l'app, tous les onglets rouverts sont en veille, sauf celui affiché, même s'ils appartiennent à un hub actif ou sont gardés éveillés.
 _Éviter_ : suspendu, hibernation, endormi
 
 **Worktree** :

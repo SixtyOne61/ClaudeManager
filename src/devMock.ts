@@ -120,6 +120,7 @@ let config: Config = {
   archives: [],
   showTempProjects: false,
   groupTabs: true,
+  reopenTabs: true,
   sleepIdleTabs: true,
   sleepIdleMinutes: 30,
   archiveAutoTrash: true,

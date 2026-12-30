@@ -493,6 +493,8 @@ export interface Config {
   showTempProjects: boolean;
   /** Onglets des conversations ouvertes regroupés par hub ou par projet. */
   groupTabs: boolean;
+  /** Onglets rouverts au démarrage (voir src/openTabs.ts). */
+  reopenTabs: boolean;
   /** Onglets inactifs mis en veille (`claude` arrêté, relancé au retour). */
   sleepIdleTabs: boolean;
   /** Minutes d'inactivité avant la mise en veille. */

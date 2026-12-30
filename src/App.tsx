@@ -37,6 +37,7 @@ import { CrashNotice } from "./components/CrashNotice";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { showError, toast } from "./toasts";
 import { initialView, shownSelection, viewReducer, type TabOwner } from "./view";
+import { loadTabs, restoreTabs, saveTabs } from "./openTabs";
 import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
@@ -486,11 +487,25 @@ export default function App() {
     if (ready) void checkDue();
   }, [ready, tasksOn]);
 
+  // Onglets de la dernière fois (voir src/openTabs.ts), rouverts une fois les conversations connues ;
+  // la liste est enregistrée à chaque changement ensuite. À garder après la sélection par défaut
+  // du projet : celui de l'onglet affiché la remplace.
+  const [tabsRestored, setTabsRestored] = useState(false);
+  useEffect(() => {
+    if (!ready || tabsRestored) return;
+    stable.get<() => void>("reopenTabs")();
+    setTabsRestored(true);
+  }, [stable, ready, tabsRestored]);
+  useEffect(() => {
+    if (tabsRestored) saveTabs(terminals, activeTerminal);
+  }, [tabsRestored, terminals, activeTerminal]);
+
   /** Actions des conversations ouvertes (terminaux), un seul objet stable. */
   const host = useMemo<ConversationHost>(() => {
     const get = stable.get;
     return {
       close: get("host.close"),
+      mayWake: async (term) => (await get<ConversationHost["mayWake"]>("host.mayWake")(term)) ?? false,
       started: get("host.started"),
       dismissSuggestion: get("host.dismissSuggestion"),
       suggestionActions: { [ACTION_HUB]: { run: get("host.acceptHub") } },
@@ -541,6 +556,37 @@ export default function App() {
       .catch(showError);
   };
 
+  stable.fn("reopenTabs", () => {
+    const { tabs: reopened, active, releasedAt: released } = restoreTabs(loadTabs(), { enabled: config.reopenTabs, find: findSession, isRunning: isTerminalRunning });
+    released.forEach((at, id) => releasedAt.current.set(id, at));
+    if (reopened.length === 0) return;
+    // Un onglet déjà ouvert (file du Chantier, tâche planifiée) garde le sien.
+    setTerminals((ts) => [...reopened.filter((r) => !ts.some((x) => x.sessionId === r.sessionId)), ...ts]);
+    if (active) showTab(active);
+  });
+
+  /**
+   * Conversation peut-être ouverte dans un autre programme (fichier modifié à l'instant) : demande
+   * s'il faut continuer. Faux si l'utilisateur renonce.
+   */
+  const confirmNotElsewhere = async (s: SessionInfo): Promise<boolean> => {
+    try {
+      await api.checkOpenElsewhere(s.projectKey, s.id, releasedAt.current.get(s.id) ?? null);
+    } catch (e) {
+      // Autre erreur (fichier introuvable…) : le terminal l'affichera au lancement.
+      if (isUiError(e, ERR_ACTIVE)) return confirmWarning(t("app.openElsewhere.confirm", { message: errorMessage(e) }), t("app.maybeActive.title"), t("app.maybeActive.continue"));
+    }
+    return true;
+  };
+
+  /** Premier affichage d'un onglet rouvert au démarrage. Refusé : il reste en veille, on revient à la vue principale. */
+  const mayWake = async ({ sessionId }: OpenTerminal): Promise<boolean> => {
+    const found = findSession(sessionId);
+    if (isTerminalRunning(sessionId) || !found || (await confirmNotElsewhere(found.s).catch(() => false))) return true;
+    dispatch({ type: "tabClosed", id: sessionId });
+    return false;
+  };
+
   /**
    * Ouvre (ou affiche) la conversation dans un onglet du terminal intégré. Déjà ouverte
    * dans l'app : on bascule sur son onglet. Sinon, si son fichier vient d'être modifié par
@@ -561,20 +607,8 @@ export default function App() {
     }
     if (opening.current.has(s.id)) return; // double clic : une seule vérification
     opening.current.add(s.id);
-    try {
-      await api.checkOpenElsewhere(s.projectKey, s.id, releasedAt.current.get(s.id) ?? null);
-    } catch (e) {
-      const msg = errorMessage(e);
-      // Autre erreur (fichier introuvable…) : le terminal l'affichera au lancement.
-      if (isUiError(e, ERR_ACTIVE)) {
-        const ok = await confirmWarning(t("app.openElsewhere.confirm", { message: msg }), t("app.maybeActive.title"), t("app.maybeActive.continue"));
-        if (!ok) {
-          opening.current.delete(s.id);
-          return;
-        }
-      }
-    }
-    opening.current.delete(s.id);
+    const ok = await confirmNotElsewhere(s).finally(() => opening.current.delete(s.id));
+    if (!ok) return;
     setTerminals((ts) => (ts.some((t) => t.sessionId === s.id) ? ts : [...ts, { sessionId: s.id, cwd, title: s.title }]));
     showTab(s.id);
   };
@@ -767,6 +801,7 @@ export default function App() {
    * place (terminal ouvert) même sans fichier.
    */
   const terminalStarted = (term: OpenTerminal) => {
+    if (term.restored) setTerminals((ts) => ts.map((x) => (x.sessionId === term.sessionId ? { ...x, restored: undefined } : x)));
     const launch = launches.get(term.sessionId);
     if (!launch || (!launch.place && !launch.hubId)) return;
     const id = term.sessionId;
@@ -823,7 +858,8 @@ export default function App() {
   /** Ferme l'onglet et son terminal, sans confirmation. */
   const closeTab = async (tab: OpenTerminal) => {
     await killTerminal(tab.sessionId).catch(() => {});
-    releasedAt.current.set(tab.sessionId, Date.now());
+    // Rouvert au démarrage et jamais lancé : une écriture récente vient d'un autre programme.
+    if (!tab.restored) releasedAt.current.set(tab.sessionId, Date.now());
     dropTab(tab.sessionId);
     dispatch({ type: "tabClosed", id: tab.sessionId });
     if (tab.isNew) await dropIfEmpty(tab.sessionId);
@@ -1312,6 +1348,7 @@ export default function App() {
 
   // Actions des terminaux (voir `host`).
   stable.fn("host.close", closeTerminal);
+  stable.fn("host.mayWake", mayWake);
   stable.fn("host.started", terminalStarted);
   stable.fn("host.dismissSuggestion", (s: Suggestion) => {
     dismissLocal(s.sessionId);

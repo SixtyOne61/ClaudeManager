@@ -144,6 +144,17 @@ export function SettingsDialog(props: {
           <label className="checkbox">
             <input
               type="checkbox"
+              checked={config.reopenTabs}
+              onChange={(e) => onChange((c) => ({ ...c, reopenTabs: e.target.checked }))}
+            />
+            {t("settings.display.reopenTabs")}
+          </label>
+          <small className="settings-rule-help">{t("settings.display.reopenTabsHelp")}</small>
+        </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
               checked={config.sleepIdleTabs}
               onChange={(e) => onChange((c) => ({ ...c, sleepIdleTabs: e.target.checked }))}
             />

@@ -41,7 +41,8 @@
 // message depuis `sleepAfterMs` voit son `claude` arrêté pour libérer la mémoire ; il est
 // relancé (`--resume`) dès que l'onglet est réaffiché. Jamais pendant un tour, une permission
 // ou une question en attente, un hand off, une boucle de review (auteur ou reviewer), les
-// vérifications de fin de tour ou une correction automatique.
+// vérifications de fin de tour ou une correction automatique. Un onglet rouvert au démarrage
+// (`term.restored`, src/openTabs.ts) commence en veille ; son premier lancement passe par `mayWake`.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -97,7 +98,10 @@ import { parseConfirmPrompt } from "../terminalPrompt";
  */
 export interface TerminalActions {
   close: () => void;
-  /** Appelé après chaque lancement réussi de `claude`. */
+  /** Avant de lancer un onglet rouvert au démarrage : faux si l'utilisateur y renonce (conversation
+   *  peut-être ouverte ailleurs), l'onglet n'est alors plus affiché. */
+  mayWake: () => Promise<boolean>;
+  /** Appelé après chaque lancement réussi de `claude`, y compris hors de l'onglet pendant sa veille. */
   started: () => void;
   /** « Ignorer » sur une suggestion de cette conversation. */
   dismissSuggestion: (s: Suggestion) => void;
@@ -216,9 +220,10 @@ function upReason(up: TerminalUp): string | null {
 }
 
 export function TerminalView({ term, active, focus, lineage, on, options }: Props) {
-  const { sessionId, cwd, isNew } = term;
+  const { sessionId, cwd, isNew, restored } = term;
   const {
     close: onClose,
+    mayWake: onMayWake,
     started: onStarted,
     dismissSuggestion: onDismissSuggestion,
     suggestionActions,
@@ -271,11 +276,11 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   );
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const [state, setState] = useState<RunState>({ kind: "starting" });
+  const [state, setState] = useState<RunState>({ kind: restored ? "asleep" : "starting" });
   const stateRef = useRef(state);
   stateRef.current = state;
   /** `claude` est arrêté pour la mise en veille : sa fin n'est pas une sortie à signaler. */
-  const sleepingRef = useRef(false);
+  const sleepingRef = useRef(!!restored);
 
   const conversation = useConversation(sessionId, cwd);
   /** Cache expiré sur un contexte au-dessus du seuil : jetons à relire et dernière réponse ;
@@ -362,16 +367,21 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     ptyApi.write(sessionId, keys).catch(() => {});
   };
 
+  const onStartedRef = useRef(onStarted);
+  onStartedRef.current = onStarted;
+
   // Suit l'état de la conversation (hooks de Claude Code, ticket 04).
   useEffect(() => {
     const onActivity = (a: Activity | null) => {
       setAgentBusy(isAgentBusy(a));
       setActivity(a);
-      // Relancé ailleurs pendant la veille (boucle de review) : la conversation se réveille.
+      // Relancé ailleurs pendant la veille (boucle de review, commentaire des Changements) : la
+      // conversation se réveille, et un onglet rouvert au démarrage compte comme lancé.
       if (a && stateRef.current.kind === "asleep") {
         sleepingRef.current = false;
         setAsleep(sessionId, false);
         setState({ kind: "running" });
+        onStartedRef.current();
       }
       if (a && isAwaitingPermission(a)) {
         // Permission ou question AskUserQuestion en carte : le terminal ne remonte qu'en repli
@@ -511,9 +521,6 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible && !questionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
   const confirmVisible = !!confirm && !terminalShown && !permissionVisible && !questionVisible;
-  const onStartedRef = useRef(onStarted);
-  onStartedRef.current = onStarted;
-
   /** Lance `claude --resume` ou `--session-id` (au montage, et via « Relancer »). */
   const start = useCallback(async () => {
     const term = termRef.current;
@@ -583,6 +590,9 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
 
     let unsubscribe: (() => void) | null = null;
     let disposed = false;
+    // Rouvert au démarrage : lancé seulement à l'affichage.
+    const asleep = stateRef.current.kind === "asleep";
+    if (asleep) setAsleep(sessionId, true);
     subscribePty(sessionId, {
       onData: (d) => term.write(d),
       onExit: (code) => {
@@ -593,7 +603,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
       if (disposed) u();
       else {
         unsubscribe = u;
-        start();
+        if (!asleep) start();
       }
     });
 
@@ -679,9 +689,19 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   }, [canSleep, sleepAfterMs, activity, sessionId]);
 
   // Retour sur un onglet en veille : `claude --resume`.
+  const waking = useRef(false);
   useEffect(() => {
-    if (active && state.kind === "asleep") start();
-  }, [active, state.kind, start]);
+    if (!active || state.kind !== "asleep" || waking.current) return;
+    if (!restored) {
+      start();
+      return;
+    }
+    waking.current = true;
+    void onMayWake().then((ok) => {
+      waking.current = false;
+      if (ok && stateRef.current.kind === "asleep") start();
+    });
+  }, [active, state.kind, start, restored, onMayWake]);
 
   const parentText = tSplit("conversation.toolbar.parent", "title");
   const successorText = tSplit("conversation.toolbar.successor", "title");

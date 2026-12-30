@@ -34,6 +34,8 @@ export interface OpenTerminal {
   title: string;
   /** Nouvelle conversation créée par l'app : lancée avec `--session-id`. */
   isNew?: boolean;
+  /** Rouvert au démarrage et pas encore lancé : en veille jusqu'à son affichage (voir src/openTabs.ts). */
+  restored?: boolean;
 }
 
 /** Onglet de la barre, avec son groupe quand les onglets sont regroupés (voir les réglages). */
@@ -259,6 +261,8 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
  */
 export interface ConversationHost {
   close: (t: OpenTerminal) => void;
+  /** Onglet rouvert au démarrage, affiché pour la première fois : `claude` peut-il être lancé ? */
+  mayWake: (t: OpenTerminal) => Promise<boolean>;
   /** `claude` a démarré dans le terminal. */
   started: (t: OpenTerminal) => void;
   dismissSuggestion: (s: Suggestion) => void;
@@ -346,6 +350,7 @@ const TerminalSlot = memo(
     const on = useMemo<TerminalActions>(
       () => ({
         close: () => host.close(term),
+        mayWake: () => host.mayWake(term),
         started: () => host.started(term),
         dismissSuggestion: host.dismissSuggestion,
         suggestionActions: host.suggestionActions,

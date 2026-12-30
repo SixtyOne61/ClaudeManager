@@ -12,6 +12,8 @@ export default {
   "settings.display.showTempProjectsHelp": "Projets situés dans un dossier temporaire, masqués par défaut dans la barre latérale.",
   "settings.display.groupTabs": "Regrouper les onglets par hub ou par projet",
   "settings.display.groupTabsHelp": "Les onglets des conversations ouvertes, en haut de l'écran, sont rangés sous le nom de leur hub, sinon de leur projet.",
+  "settings.display.reopenTabs": "Rouvrir les onglets au démarrage",
+  "settings.display.reopenTabsHelp": "Au démarrage, les conversations ouvertes à la fermeture de l'app retrouvent leur onglet. Seul l'onglet affiché relance Claude Code ; les autres restent en veille jusqu'à ce que tu les affiches. Aucun message n'est envoyé.",
   "settings.display.archiveAutoTrash": "Mettre les archives anciennes à la Corbeille",
   "settings.display.archiveAutoTrashHelp":
     "Une conversation archivée depuis trop longtemps part dans la Corbeille, d'où elle reste récupérable. Un projet ou un hub archivé depuis trop longtemps disparaît des Archives quand il n'a plus de conversation archivée (son dossier n'est pas touché). Vérifié au démarrage puis toutes les heures.",

@@ -1,6 +1,6 @@
 # Rouvrir les onglets au démarrage
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)

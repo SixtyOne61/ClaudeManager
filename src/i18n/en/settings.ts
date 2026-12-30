@@ -12,6 +12,8 @@ export default {
   "settings.display.showTempProjectsHelp": "Projects located in a temporary folder, hidden by default in the sidebar.",
   "settings.display.groupTabs": "Group tabs by hub or by project",
   "settings.display.groupTabsHelp": "The tabs of open conversations, at the top of the screen, are grouped under the name of their hub, or else their project.",
+  "settings.display.reopenTabs": "Reopen tabs at startup",
+  "settings.display.reopenTabsHelp": "At startup, the conversations that were open when the app closed get their tab back. Only the displayed tab restarts Claude Code; the others stay asleep until you display them. No message is sent.",
   "settings.display.archiveAutoTrash": "Move old archives to Trash",
   "settings.display.archiveAutoTrashHelp":
     "A conversation archived for too long goes to the Trash, where it can still be recovered. A project or hub archived for too long leaves the Archives once it has no archived conversation left (its folder is not touched). Checked at startup, then every hour.",
