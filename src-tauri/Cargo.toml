@@ -1,6 +1,6 @@
 [package]
 name = "claude-manager"
-version = "0.22.5"
+version = "0.22.6"
 description = "Application de bureau Windows et macOS pour travailler avec Claude Code"
 authors = ["SixtyOne61"]
 edition = "2024"
