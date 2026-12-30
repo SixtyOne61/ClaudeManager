@@ -34,13 +34,14 @@ import { TerminalStack, TerminalTabBar, type ConversationHost, type OpenTerminal
 import { Toasts } from "./components/Toasts";
 import { ConfigNotice } from "./components/ConfigNotice";
 import { CrashNotice } from "./components/CrashNotice";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { showError, toast } from "./toasts";
 import { initialView, shownSelection, viewReducer, type TabOwner } from "./view";
 import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions } from "./pty";
+import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, worktreeNameError, type NewSessionOptions } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -253,27 +254,8 @@ export default function App() {
     });
   }, []);
 
-  // Fermeture de l'app alors qu'un terminal tourne : le backend suspend la fermeture
-  // et demande confirmation ici.
   // Compte Anthropic : lu au démarrage (bandeau « Non connecté » de la barre latérale).
   useEffect(() => void refreshAccount(), []);
-
-  useEffect(() => {
-    const unlisten = listen("pty-close-requested", async () => {
-      // Comme pour un onglet : on ne demande que si quitter interromprait un agent au travail
-      // ou une action en attente de permission.
-      const busy = [...getActivities().values()].filter((a) => interruptionWarning(a)).length;
-      if (busy === 0) {
-        ptyApi.quit();
-        return;
-      }
-      const ok = await confirmWarning(t("app.quit.busy", { count: busy }), t("app.quit.title"), t("app.quit.ok"));
-      if (ok) ptyApi.quit();
-    });
-    return () => {
-      unlisten.then((f) => f());
-    };
-  }, []);
 
   // Propositions de skills (module Skills, voir src/modules/skills/) : relues au démarrage,
   // toutes les heures, après chaque analyse de fin de conversation et quand leurs réglages
@@ -1447,7 +1429,9 @@ export default function App() {
         checkSkill={skillsEnabled(config)}
         permissionCards={config.permissionCards}
       />
-      {activeTerminal !== null ? null : searchOpen ? (
+      {activeTerminal !== null ? null : (
+      <ErrorBoundary scope="view" resetKey={searchOpen ? "search" : JSON.stringify(selection)}>
+      {searchOpen ? (
         <GlobalSearch
           config={config}
           projects={projects}
@@ -1528,6 +1512,8 @@ export default function App() {
         />
       ) : (
         <main className="main empty-main">{t("app.selectProject")}</main>
+      )}
+      </ErrorBoundary>
       )}
       </div>
 

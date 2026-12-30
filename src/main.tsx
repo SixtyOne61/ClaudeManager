@@ -2,7 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { changesWindowTarget } from "./changes";
+import { startCloseGuard } from "./closeGuard";
 import { ChangesWindow } from "./components/ChangesWindow";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ReviewWindow } from "./modules/review/ReviewWindow";
 import { reviewWindowAuthor } from "./modules/review/window";
 import { syncTerminals } from "./pty";
@@ -19,8 +21,14 @@ async function start() {
   const reviewAuthor = reviewWindowAuthor();
   // Changements d'une conversation : `?changes=<id>`.
   const changes = changesWindowTarget();
+  const mainWindow = !reviewAuthor && !changes;
+  if (mainWindow) startCloseGuard();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <React.StrictMode>{reviewAuthor ? <ReviewWindow authorId={reviewAuthor} /> : changes ? <ChangesWindow target={changes} /> : <App />}</React.StrictMode>,
+    <React.StrictMode>
+      <ErrorBoundary scope={mainWindow ? "window" : "sideWindow"}>
+        {reviewAuthor ? <ReviewWindow authorId={reviewAuthor} /> : changes ? <ChangesWindow target={changes} /> : <App />}
+      </ErrorBoundary>
+    </React.StrictMode>,
   );
 }
 

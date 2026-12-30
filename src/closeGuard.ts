@@ -1,0 +1,24 @@
+// Fermeture de l'app alors qu'un terminal tourne : le backend suspend la fermeture et demande
+// confirmation ici (`on_window_event` dans src-tauri/src/pty.rs). Suivi hors des composants : après
+// une erreur d'affichage (ErrorBoundary), la fenêtre doit encore pouvoir se fermer.
+
+import { listen } from "@tauri-apps/api/event";
+import { getActivities, interruptionWarning } from "./activity";
+import { confirmWarning } from "./confirm";
+import { t } from "./i18n";
+import { ptyApi } from "./pty";
+
+/** À appeler une fois, dans la fenêtre principale seulement. */
+export function startCloseGuard(): void {
+  void listen("pty-close-requested", async () => {
+    // Comme pour un onglet : on ne demande que si quitter interromprait un agent au travail
+    // ou une action en attente de permission.
+    const busy = [...getActivities().values()].filter((a) => interruptionWarning(a)).length;
+    if (busy === 0) {
+      ptyApi.quit();
+      return;
+    }
+    const ok = await confirmWarning(t("app.quit.busy", { count: busy }), t("app.quit.title"), t("app.quit.ok"));
+    if (ok) ptyApi.quit();
+  });
+}

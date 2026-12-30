@@ -13,6 +13,7 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dn
 import { CSS } from "@dnd-kit/utilities";
 import { BookOpen, CalendarClock, ClipboardList, Coffee, Copy, FileDown, FolderKanban, Hourglass, Moon, Network, SquareTerminal, X, type LucideIcon } from "lucide-react";
 import { ChangesMenuItem } from "./ChangesMenuItem";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { ContextMenu, type MenuPosition } from "./ContextMenu";
 import { TerminalView, type TerminalActions } from "./TerminalView";
 import { ActivityDot } from "./Activity";
@@ -309,8 +310,8 @@ export function TerminalStack({ terminals, active, focus, host, stateOf, review,
       {terminals.map((t) => {
         const s = stateOf(t.sessionId);
         return (
+          <ErrorBoundary key={t.sessionId} scope="tab" hidden={active !== t.sessionId}>
           <TerminalSlot
-            key={t.sessionId}
             term={t}
             active={active === t.sessionId}
             focus={focus?.sessionId === t.sessionId ? focus : null}
@@ -324,6 +325,7 @@ export function TerminalStack({ terminals, active, focus, host, stateOf, review,
             cacheAlertPercent={s.cacheAlertPercent}
             board={s.board}
           />
+          </ErrorBoundary>
         );
       })}
     </div>

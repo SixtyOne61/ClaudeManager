@@ -46,6 +46,16 @@ code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; backg
 .app { display: flex; height: 100%; }
 .loading-screen, .empty-main { display: grid; place-items: center; height: 100%; color: var(--text-muted); flex: 1; }
 
+/* Écran d'erreur (ErrorBoundary.tsx) : une fenêtre, un onglet ou la vue principale. */
+.error-screen { display: flex; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: auto; padding: 24px; background: var(--bg); }
+.error-screen-body { width: 100%; max-width: 640px; margin: auto; }
+.error-screen h2 { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.error-screen p { margin: 0 0 12px; color: var(--text-muted); }
+.error-screen .error-screen-message { color: var(--text); overflow-wrap: anywhere; user-select: text; }
+.error-screen-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.error-screen summary { cursor: pointer; color: var(--text-muted); }
+.error-screen pre { max-height: 40vh; overflow: auto; margin: 8px 0 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-elev); font-size: 12px; user-select: text; }
+
 /* ---------- Boutons ---------- */
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
