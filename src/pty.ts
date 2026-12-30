@@ -6,7 +6,7 @@
 // chaque fois, car le backend numérote les messages de chaque canal à partir de 0. Tous les
 // canaux d'une clé alimentent la même distribution : terminal affiché (`subscribePty`) et
 // observateurs (`watchPtyOutput`). La fin de `claude` arrive par le même canal, après la
-// dernière sortie.
+// dernière sortie ; celle d'un canal remplacé est ignorée (ancien `claude`, déjà relancé).
 //
 // Un terminal est repéré par une clé : l'identifiant de la conversation.
 // - ptyApi.resume(...)        lance `claude --resume <id>` (ou retrouve le terminal ouvert)
@@ -35,15 +35,14 @@ export type PtyMessage = { kind: "data"; data: string } | { kind: "exit"; code: 
 export const ptyApi = {
   /** `headless` : lancé sans terminal affiché (l'app répond elle-même à la console). */
   resume: (sessionId: string, cwd: string, cols: number, rows: number, headless = false) =>
-    invoke<PtyInfo>("pty_resume", { sessionId, cwd, cols, rows, headless, onOutput: outputChannel(sessionId) }),
+    launch("pty_resume", sessionId, { cwd, cols, rows, headless }),
   /**
    * `claude --session-id <id>` (ou `--resume` si le fichier existe déjà). `worktree` : nom du
    * nouveau worktree (`claude --worktree [nom] --session-id <id>`, vide = nom choisi par Claude Code).
    * `forkOf` : conversation dupliquée (`claude --resume <forkOf> --fork-session --session-id <id>`).
    */
   newSession: (sessionId: string, cwd: string, cols: number, rows: number, worktree?: string, reviewOf?: string, forkOf?: string, name?: string, rights?: SessionRights) =>
-    invoke<PtyInfo>("pty_new_session", {
-      sessionId,
+    launch("pty_new_session", sessionId, {
       cwd,
       cols,
       rows,
@@ -54,7 +53,6 @@ export const ptyApi = {
       permissionMode: rights?.permissionMode ?? null,
       disallowedTools: rights?.disallowedTools ?? null,
       addDirs: rights?.addDirs ?? null,
-      onOutput: outputChannel(sessionId),
     }),
   write: (key: string, data: string) => invoke<void>("pty_write", { key, data }),
   resize: (key: string, cols: number, rows: number) => invoke<void>("pty_resize", { key, cols, rows }),
@@ -84,12 +82,16 @@ export async function syncTerminals(): Promise<void> {
   for (const p of await ptyApi.list()) if (p.running) running.add(p.key);
 }
 
+/** Dernier canal donné pour chaque clé, jusqu'à la fin de `claude`. */
+const channels = new Map<string, Channel<PtyMessage>>();
+
 /** Répartit un message du terminal `key` : terminal affiché, puis observateurs. */
-function dispatch(key: string, m: PtyMessage) {
+function dispatch(key: string, channel: Channel<PtyMessage>, m: PtyMessage) {
   if (m.kind === "data") {
     handlers.get(key)?.onData(m.data);
     outputWatchers.get(key)?.forEach((w) => w(m.data));
-  } else {
+  } else if (channels.get(key) === channel) {
+    channels.delete(key);
     running.delete(key);
     handlers.get(key)?.onExit(m.code);
   }
@@ -97,7 +99,22 @@ function dispatch(key: string, m: PtyMessage) {
 
 /** Canal neuf pour la sortie du terminal `key`, à donner au backend (lancement, rattachement). */
 export function outputChannel(key: string): Channel<PtyMessage> {
-  return new Channel<PtyMessage>((m) => dispatch(key, m));
+  const channel: Channel<PtyMessage> = new Channel<PtyMessage>((m) => dispatch(key, channel, m));
+  channels.set(key, channel);
+  return channel;
+}
+
+/** Lance le terminal d'une conversation, ou s'y rattache, avec un canal neuf. */
+async function launch(command: string, sessionId: string, args: Record<string, unknown>): Promise<PtyInfo> {
+  const previous = channels.get(sessionId);
+  const onOutput = outputChannel(sessionId);
+  try {
+    return await invoke<PtyInfo>(command, { sessionId, ...args, onOutput });
+  } catch (e) {
+    // Refusé : un terminal déjà ouvert garde son canal, sa fin doit encore compter.
+    if (previous && channels.get(sessionId) === onOutput) channels.set(sessionId, previous);
+    throw e;
+  }
 }
 
 /** Observateurs supplémentaires de la sortie (lecture seule, en plus du terminal affiché). */

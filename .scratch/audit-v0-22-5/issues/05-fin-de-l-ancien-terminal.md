@@ -1,6 +1,6 @@
 # La fin de l'ancien terminal peut être attribuée au nouveau
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)
