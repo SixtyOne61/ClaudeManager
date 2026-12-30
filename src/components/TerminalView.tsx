@@ -67,8 +67,9 @@ import type { SearchFocus } from "./GlobalSearch";
 import { SuggestionBanners, type SuggestionActionHandler } from "./Suggestions";
 import { ACTION_HAND_OFF, cacheBannerSeen, dismissLocal, forgetLocal, getSuggestions, noteReply, type ColdInfo, type Suggestion } from "../suggestions";
 import { cacheAlertTokens, cacheWarningTokens } from "../cacheWarning";
-import { cancelHandoff, useHandoffBlocker, useHandoffState, type HandoffLineage } from "../handoff";
+import { cancelHandoff, useHandoffBlocker, useHandoffReview, useHandoffState, type HandoffLineage } from "../handoff";
 import { ConfirmCard } from "./ConfirmCard";
+import { HandoffReviewCard } from "./HandoffReviewCard";
 import { PermissionCard } from "./PermissionCard";
 import { QuestionCard } from "./QuestionCard";
 import { askQuestions, parseQuestionScreen, questionCardVisible } from "../questionPrompt";
@@ -263,6 +264,8 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   /** Raison pour laquelle Hand off est grisé (null : disponible). */
   const handoffReason = useHandoffBlocker(sessionId);
   const handoffPhase = useHandoffState(sessionId);
+  /** Résumé de passation à relire, à la place de la zone de saisie. */
+  const handoffReview = useHandoffReview(sessionId);
   /** Actions des bandeaux de suggestion, avec Hand off pour cette conversation. */
   const bannerActions = useMemo(
     () => ({
@@ -522,7 +525,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
   const fitFrozen = permissionVisible || questionVisible;
   freezeFitRef.current = fitFrozen;
   /** Série de questions affichée en formulaire plein espace (la conversation et le terminal sont repliés). */
-  const formVisible = grillMode.showForm && !terminalShown && !confirm && !permissionVisible && !questionVisible;
+  const formVisible = grillMode.showForm && !handoffReview && !terminalShown && !confirm && !permissionVisible && !questionVisible;
   /** Confirmation de Claude Code affichée en carte (le terminal remonté la montre déjà). */
   const confirmVisible = !!confirm && !terminalShown && !permissionVisible && !questionVisible;
   /** Lance `claude --resume` ou `--session-id` (au montage, et via « Relancer »). */
@@ -793,7 +796,7 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
           </span>
         )}
       </div>
-      {handoffPhase && (
+      {handoffPhase && handoffPhase !== "review" && (
         <div className="banner handoff-banner" role="status">
           <Loader2 size={14} className="spin" />
           <span className="handoff-banner-text">
@@ -881,15 +884,24 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
           onOpenTerminal={() => dispatchUp({ type: "set", up: "question" })}
         />
       )}
+      {/* Reste monté sous une carte ou le terminal : le texte modifié est gardé. */}
+      {handoffReview && (
+        <HandoffReviewCard
+          sessionId={sessionId}
+          review={handoffReview}
+          hidden={terminalShown || confirmVisible || permissionVisible || questionVisible}
+          autoFocus={active}
+        />
+      )}
       {/* Bandeau d'activité : seulement pendant l'état « en cours » (voir ActivityBanner). */}
       {state.kind === "running" && activityDisplay(activity) === "running" && <ActivityBanner key={sessionId} sessionId={sessionId} />}
       {/* Gardée montée sous le formulaire : son brouillon reste. */}
-      <div className="conv-input-slot" hidden={formVisible || confirmVisible || permissionVisible || questionVisible}>
+      <div className="conv-input-slot" hidden={!!handoffReview || formVisible || confirmVisible || permissionVisible || questionVisible}>
       <ConversationInput
         enabled={state.kind === "running" && !reviewRun}
         onSend={send}
         onStop={stop}
-        autoFocus={active && !terminalShown && !formVisible}
+        autoFocus={active && !terminalShown && !formVisible && !handoffReview}
         cwd={cwd}
         sessionId={sessionId}
         editing={editing}

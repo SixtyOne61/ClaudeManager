@@ -22,6 +22,7 @@ export default {
   // Fermeture de l'app
   "app.quit.busy":
     "{count, plural, one {Une conversation a un agent au travail ou une action en attente.} other {# conversations ont un agent au travail ou une action en attente.}}\nQuitter les interrompra (les conversations restent enregistrées).",
+  "app.quit.handoffReview": "{count, plural, one {Un résumé de passation est en relecture} other {# résumés de passation sont en relecture}} : quitter annulera le hand off et perdra tes corrections.",
   "app.quit.title": "Quitter Claude Manager",
   "app.quit.ok": "Quitter",
 

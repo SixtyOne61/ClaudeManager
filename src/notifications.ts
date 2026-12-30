@@ -5,8 +5,8 @@
 // Une conversation dont le terminal intégré tourne passe à l'état *à toi* ou *action requise*
 // alors que l'utilisateur ne la regarde pas (autre onglet affiché, ou fenêtre de l'app sans le
 // focus) : notification Windows / macOS. Une seule par conversation et par changement d'état.
-// Pas de fin de tour pour les tours tapés par l'app elle-même (résumé de passation, boucle de
-// review) ; *action requise* est toujours signalée, sauf pendant l'analyse de fin de
+// Pas de fin de tour pour les tours tapés par l'app elle-même (résumé de passation sauf s'il est
+// à relire, boucle de review) ; *action requise* est toujours signalée, sauf pendant l'analyse de fin de
 // conversation (la conversation est déjà fermée pour l'utilisateur).
 // Correction automatique active : la fin de tour attend les vérifications, puis la correction
 // (src/notify.ts), et le texte dit l'issue s'il y a eu correction.

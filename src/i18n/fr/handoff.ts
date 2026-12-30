@@ -5,6 +5,7 @@
 export default {
   "handoff.blocker.running": "Hand off en cours…",
   "handoff.blocker.unavailable": "Disponible quand l'agent a fini son tour",
+  "handoff.review.closeWarning": "Un résumé de passation est en relecture : fermer annulera le hand off et perdra tes corrections.",
   "handoff.failed.impossible": "Hand off impossible : {error}",
   "handoff.failed.terminalClosed": "Hand off annulé : le terminal de la conversation s'est fermé.",
   "handoff.failed.turnError": "Hand off annulé : une erreur a interrompu la rédaction du résumé de passation.",

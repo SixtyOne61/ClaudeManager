@@ -330,6 +330,17 @@ export function SettingsDialog(props: {
             {t("settings.handoff.resetDefault")}
           </button>
         </div>
+        <div className="settings-rule">
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={config.handoffReview}
+              onChange={(e) => onChange((c) => ({ ...c, handoffReview: e.target.checked }))}
+            />
+            {t("settings.handoff.review")}
+          </label>
+          <small className="settings-rule-help">{t("settings.handoff.reviewHelp")}</small>
+        </div>
       </>
     ),
   };

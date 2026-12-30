@@ -42,6 +42,8 @@ export default {
   "settings.handoff.help": "Consigne tapée dans la conversation pour lui faire rédiger son résumé de passation. La réponse devient le premier message de la nouvelle conversation.",
   "settings.handoff.promptLabel": "Consigne du résumé de passation",
   "settings.handoff.resetDefault": "Rétablir le texte par défaut",
+  "settings.handoff.review": "Relire le résumé avant de créer la suite",
+  "settings.handoff.reviewHelp": "Le résumé s'affiche dans la conversation, modifiable, avec « Créer la suite » et « Annuler ». Jamais pour une conversation de la file du Chantier.",
   "settings.tab.language": "Langue",
   "settings.tab.modules": "Modules",
   "settings.modules.help": "Fonctionnalités optionnelles. Les réglages d'un module n'apparaissent que s'il est activé, et sont conservés quand on le désactive.",

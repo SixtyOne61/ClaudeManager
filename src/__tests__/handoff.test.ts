@@ -1,5 +1,5 @@
 // Rédaction du résumé de passation (src/handoff.ts) : tour fini ou interrompu dans le terminal.
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Activity } from "../activity";
 
 const act = vi.hoisted(() => ({ current: null as unknown, subs: new Set<(a: unknown) => void>() }));
@@ -22,7 +22,7 @@ vi.mock("../activity", async (importOriginal) => ({
   },
 }));
 
-import { cancelHandoff, endHandoff, isHandoffRunning, requestSummary, waitForTurnEnd } from "../handoff";
+import { acceptHandoff, cancelHandoff, handoffNeedsReview, handoffsInReview, isHandoffInReview, endHandoff, isHandoffRunning, requestSummary, waitForTurnEnd } from "../handoff";
 
 function emit(state: Activity["state"], kind: Activity["kind"], event: string) {
   act.current = { sessionId: "s", state, kind, event, at: Date.now() };
@@ -75,4 +75,52 @@ it("« Annuler » pendant la rédaction : annulé, et l'agent est arrêté", asy
   cancelHandoff("s");
   await expect(r).resolves.toEqual({ kind: "cancelled" });
   expect(conv.sendInterrupt).toHaveBeenCalledWith("s");
+});
+
+describe("relecture du résumé", () => {
+  const FIRST = { summary: "Résumé", firstMessage: "Suite de « Résumé » :\n\n<handoff-summary>\nRésumé\n</handoff-summary>\n\n---\n\nHub" };
+
+  /** Hand off arrêté sur la relecture (la promesse est dans un objet : renvoyée seule, elle serait attendue). */
+  async function toReview() {
+    handoffSummary.mockResolvedValue(FIRST);
+    const r = requestSummary("s", "C:/p", "consigne", "Parente", () => true);
+    emit("running", "prompt", "UserPromptSubmit");
+    expect(handoffNeedsReview("s")).toBe(true);
+    emit("waiting", "turn", "Stop");
+    await vi.waitFor(() => expect(act.subs.size).toBe(1));
+    return { r };
+  }
+
+  it("le texte modifié est celui envoyé, le texte de l'app est gardé", async () => {
+    const { r } = await toReview();
+    expect([isHandoffInReview("s"), handoffsInReview()]).toEqual([true, 1]);
+    acceptHandoff("s", "  "); // vide : sans effet
+    acceptHandoff("s", "Corrigé\n");
+    await expect(r).resolves.toEqual({
+      kind: "ok",
+      summary: { summary: "Corrigé", firstMessage: "Suite de « Résumé » :\n\n<handoff-summary>\nCorrigé\n</handoff-summary>\n\n---\n\nHub" },
+    });
+    expect(isHandoffRunning("s")).toBe(true);
+    expect([isHandoffInReview("s"), handoffsInReview()]).toEqual([false, 0]);
+    expect(act.subs.size).toBe(0);
+  });
+
+  it("« Annuler » : annulé, sans interrompre l'agent", async () => {
+    const { r } = await toReview();
+    cancelHandoff("s");
+    await expect(r).resolves.toEqual({ kind: "cancelled" });
+    expect(conv.sendInterrupt).not.toHaveBeenCalled();
+    expect(isHandoffRunning("s")).toBe(false);
+  });
+
+  it("parente au travail : la suite n'est pas créée ; terminal fermé : hand off arrêté", async () => {
+    const { r } = await toReview();
+    emit("running", "prompt", "UserPromptSubmit");
+    acceptHandoff("s", "Corrigé");
+    expect(act.subs.size).toBe(1);
+    act.current = null;
+    [...act.subs].forEach((f) => f(null));
+    await expect(r).resolves.toMatchObject({ kind: "failed" });
+    expect(isHandoffRunning("s")).toBe(false);
+  });
 });

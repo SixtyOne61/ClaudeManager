@@ -16,7 +16,7 @@ import { listen } from "@tauri-apps/api/event";
 import { activityDisplay, getActivity, onActivityChange, type Activity, type ActivityDisplay } from "./activity";
 import { api, type Config } from "./api";
 import { awaitsTurnOutcome, onTurnSettled, type TurnOutcome } from "./autoFixLoop";
-import { isHandoffRunning } from "./handoff";
+import { handoffNeedsReview, isHandoffRunning } from "./handoff";
 import { isAnalysing } from "./modules/skills/analysis";
 import { isInReviewLoop } from "./modules/review/loop";
 import { isQueueConversation } from "./modules/chantier/queueStore";
@@ -77,7 +77,8 @@ export function startNotifications(target: () => NotifyTarget | null): () => voi
   const contextOf = (tg: NotifyTarget, sessionId: string, next: Activity | null): NotifyContext => ({
     settings: notificationSettings(tg.config),
     watched: focused && tg.activeTab === sessionId,
-    appDriven: isHandoffRunning(sessionId) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
+    // Résumé de passation à relire : la main revient à l'utilisateur.
+    appDriven: (isHandoffRunning(sessionId) && !handoffNeedsReview(sessionId)) || isInReviewLoop(sessionId) || isQueueConversation(sessionId) || isRunConversation(sessionId),
     // Erreur d'une tâche planifiée : son échec, ou l'attente de la limite d'utilisation, est signalé
     // par le suivi des exécutions. Suppose d'être prévenu avant ce suivi
     // (ordre des effets dans App.tsx) : après lui, l'exécution est finie et n'est plus reconnue.

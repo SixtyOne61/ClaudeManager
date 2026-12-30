@@ -446,6 +446,9 @@ pub struct Config {
     /// Consigne du résumé de passation choisie dans les réglages (`None` : texte par défaut,
     /// défini côté interface dans `src/handoff.ts`).
     pub handoff_prompt: Option<String>,
+    /// Résumé de passation relu par l'utilisateur avant la création de la suite (désactivé par
+    /// défaut : le hand off reste en un clic).
+    pub handoff_review: bool,
     /// Hubs, dans l'ordre d'affichage. Gérés uniquement par le backend (voir hubs.rs) ; un
     /// membre est gardé tant que sa conversation existe (sur le disque ou dans les archives).
     pub hubs: Vec<Hub>,
@@ -486,6 +489,7 @@ impl Default for Config {
             suggestions: SuggestionSettings::default(),
             handoff_links: HashMap::new(),
             handoff_prompt: None,
+            handoff_review: false,
             hubs: Vec::new(),
             language: None,
             legacy_skills: None,
@@ -1319,9 +1323,9 @@ mod tests {
         fs::write(&p, r#"{"version":3,"categories":[]}"#).unwrap();
         let cfg = load(&p).config;
         assert_eq!(cfg.version, CONFIG_VERSION);
-        assert!(cfg.handoff_links.is_empty() && cfg.handoff_prompt.is_none());
+        assert!(cfg.handoff_links.is_empty() && cfg.handoff_prompt.is_none() && !cfg.handoff_review);
 
-        let mut cfg = Config { handoff_prompt: Some("Résume.".into()), ..Default::default() };
+        let mut cfg = Config { handoff_prompt: Some("Résume.".into()), handoff_review: true, ..Default::default() };
         cfg.handoff_links.insert("parente".into(), HandoffLink { successor_id: "suite".into(), at: 9 });
         save(&p, &cfg).unwrap();
         let text = fs::read_to_string(&p).unwrap();
@@ -1329,6 +1333,7 @@ mod tests {
         let back = load(&p).config;
         assert_eq!(back.handoff_links["parente"], HandoffLink { successor_id: "suite".into(), at: 9 });
         assert_eq!(back.handoff_prompt.as_deref(), Some("Résume."));
+        assert!(back.handoff_review && text.contains("\"handoffReview\": true"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Hand off : relire le résumé avant de créer la suite
 
-Status: ready-for-agent
+Status: done
 Blocked by: 04
 
 Spec : [../spec.md](../spec.md)

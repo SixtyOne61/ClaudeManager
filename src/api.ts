@@ -518,6 +518,8 @@ export interface Config {
   handoffLinks: Record<string, HandoffLink>;
   /** Consigne du résumé de passation choisie dans les réglages (null : texte par défaut). */
   handoffPrompt: string | null;
+  /** Résumé de passation relu par l'utilisateur avant la création de la suite. */
+  handoffReview: boolean;
   /** Hubs, dans l'ordre d'affichage. Gérés par le backend : commandes `hub*`. */
   hubs: Hub[];
   /** Langue de l'interface (code BCP 47) ; null : celle du système si elle est intégrée (anglais), sinon le français (voir `resolveLanguage` dans src/i18n/index.ts). */

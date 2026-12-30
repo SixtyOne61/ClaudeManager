@@ -22,6 +22,7 @@ export default {
   // Quitting the app
   "app.quit.busy":
     "{count, plural, one {One conversation has an agent working or an action pending.} other {# conversations have an agent working or an action pending.}}\nQuitting will interrupt them (conversations stay saved).",
+  "app.quit.handoffReview": "{count, plural, one {A handoff summary is being reviewed} other {# handoff summaries are being reviewed}}: quitting will cancel the hand off and lose your edits.",
   "app.quit.title": "Quit Claude Manager",
   "app.quit.ok": "Quit",
 

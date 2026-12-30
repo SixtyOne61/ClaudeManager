@@ -7,6 +7,9 @@
 // Déroulé (conduit par src/actions/handoff.ts) :
 // 1. requestSummary()        tape la consigne dans le terminal de la parente, attend la fin du
 //                            tour et lit sa réponse dans le `.jsonl` (handoff_summary) ;
+//                            réglage « Relire le résumé » activé : attend ensuite que
+//                            l'utilisateur le valide, modifié ou non (jamais pour une
+//                            conversation de la file du Chantier) ;
 // 2. la suite est créée dans le même dossier, puis sendWhenReady() lui tape son premier
 //    message dès que Claude Code a démarré ;
 // 3. api.handoffFinish()     section et couleur de la parente pour la suite, lien
@@ -15,7 +18,11 @@
 // - useHandoffBlocker(id)    raison pour laquelle Hand off est grisé (null : disponible)
 // - useHandoffState(id)      hand off en cours pour cette conversation (bandeau, Annuler)
 // - cancelHandoff(id)        « Annuler » pendant la rédaction du résumé (Échap dans le terminal
-//                            annule aussi : voir requestSummary)
+//                            annule aussi : voir requestSummary) ou sa relecture
+// - useHandoffReview(id)     résumé à relire, avec le texte de l'app qui l'entoure (null : aucun)
+// - acceptHandoff(id, text)  « Créer la suite » : la suite reçoit le résumé `text`
+// - isHandoffInReview(id)    relecture en cours : fermer le terminal perdrait les corrections
+// - handoffNeedsReview(id)   la main reviendra à l'utilisateur à la fin de la rédaction
 // - handoffPrompt(cfg)       consigne du résumé de passation (réglages, ou texte par défaut)
 // - successorOf / parentOf   lien parente → suite enregistré dans config.json
 
@@ -62,12 +69,31 @@ export function parentOf(cfg: Config, successorId: string): string | null {
   return null;
 }
 
-/** Étape d'un hand off en cours : rédaction du résumé (annulable), puis création de la suite. */
-type HandoffPhase = "summary" | "creating";
+/** Étape d'un hand off en cours : rédaction du résumé, relecture (réglage) — annulables —, puis création de la suite. */
+type HandoffPhase = "summary" | "review" | "creating";
+
+/** Premier message de la suite, découpé autour du résumé : `before` et `after` sont écrits par l'app. */
+export interface HandoffReview {
+  before: string;
+  summary: string;
+  after: string;
+}
+
+/** Le résumé commence après cette balise (`SUMMARY_OPEN` dans handoff.rs) ; un titre, sur une ligne, ne peut pas la contenir. */
+const SUMMARY_OPEN = "<handoff-summary>\n";
+
+function splitFirstMessage({ summary, firstMessage }: HandoffSummary): HandoffReview {
+  const start = firstMessage.indexOf(SUMMARY_OPEN) + SUMMARY_OPEN.length;
+  return { before: firstMessage.slice(0, start), summary, after: firstMessage.slice(start + summary.length) };
+}
 
 interface Running {
   phase: HandoffPhase;
   abort: AbortController;
+  /** Le résumé doit être relu par l'utilisateur avant la création de la suite. */
+  needsReview: () => boolean;
+  /** Pendant la relecture : le texte affiché, et la suite à donner à « Créer la suite ». */
+  review?: { text: HandoffReview; accept: (summary: string) => void };
 }
 
 let running: ReadonlyMap<string, Running> = new Map();
@@ -96,10 +122,27 @@ export function isHandoffRunning(sessionId: string): boolean {
   return running.has(sessionId);
 }
 
+export function useHandoffReview(sessionId: string): HandoffReview | null {
+  return useSyncExternalStore(subscribe, () => running.get(sessionId)?.review?.text ?? null);
+}
+
+export function isHandoffInReview(sessionId: string): boolean {
+  return running.get(sessionId)?.phase === "review";
+}
+
+/** Nombre de résumés de passation en relecture. */
+export function handoffsInReview(): number {
+  return [...running.values()].filter((r) => r.phase === "review").length;
+}
+
+export function handoffNeedsReview(sessionId: string): boolean {
+  return running.get(sessionId)?.needsReview() ?? false;
+}
+
 /** Passe le hand off à l'étape suivante (création de la suite : il n'est plus annulable). */
 function markHandoffCreating(sessionId: string) {
   const r = running.get(sessionId);
-  if (r) setRunning(sessionId, { ...r, phase: "creating" });
+  if (r) setRunning(sessionId, { ...r, phase: "creating", review: undefined });
 }
 
 /** Fin du hand off (réussi, annulé ou en échec). */
@@ -109,7 +152,13 @@ export function endHandoff(sessionId: string) {
 
 export function cancelHandoff(sessionId: string) {
   const r = running.get(sessionId);
-  if (r?.phase === "summary") r.abort.abort();
+  if (r && r.phase !== "creating") r.abort.abort();
+}
+
+/** Sans effet si le résumé est vide, ou si la parente travaille (son terminal va être fermé). */
+export function acceptHandoff(sessionId: string, summary: string) {
+  const text = summary.trim();
+  if (text && !handoffBlocker(sessionId, getActivity(sessionId), null)) running.get(sessionId)?.review?.accept(text);
 }
 
 /** Raison pour laquelle Hand off est indisponible (null : disponible). */
@@ -158,15 +207,37 @@ export function waitForTurnEnd(sessionId: string, signal: AbortSignal): Promise<
   });
 }
 
+/** Attend « Créer la suite » (résumé relu), « Annuler » ou la fermeture du terminal de la parente. */
+function waitForReview(sessionId: string, text: HandoffReview): Promise<{ summary: string } | "cancelled" | "closed"> {
+  return new Promise((resolve) => {
+    const r = running.get(sessionId);
+    if (!r || r.abort.signal.aborted) return resolve("cancelled");
+    if (!getActivity(sessionId)) return resolve("closed");
+    const { signal } = r.abort;
+    let unsubscribe = () => {};
+    const finish = (result: { summary: string } | "cancelled" | "closed") => {
+      unsubscribe();
+      signal.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = () => finish("cancelled");
+    signal.addEventListener("abort", onAbort);
+    unsubscribe = subscribeActivity(sessionId, (a) => {
+      if (!a) finish("closed");
+    });
+    setRunning(sessionId, { ...r, phase: "review", review: { text, accept: (summary) => finish({ summary }) } });
+  });
+}
+
 /**
  * Étape 1 : tape la consigne dans le terminal de la parente, attend la fin du tour et lit
  * sa réponse. Marque le hand off comme en cours (il le reste jusqu'à `endHandoff`, sauf
- * annulation ou échec ici).
+ * annulation ou échec ici). `needsReview` : l'utilisateur relit le résumé avant la suite.
  */
-export async function requestSummary(sessionId: string, cwd: string | null, prompt: string, parentTitle: string): Promise<SummaryResult> {
+export async function requestSummary(sessionId: string, cwd: string | null, prompt: string, parentTitle: string, needsReview: () => boolean = () => false): Promise<SummaryResult> {
   if (running.has(sessionId)) return { kind: "cancelled" };
   const abort = new AbortController();
-  setRunning(sessionId, { phase: "summary", abort });
+  setRunning(sessionId, { phase: "summary", abort, needsReview });
   const fail = (message: string): SummaryResult => {
     endHandoff(sessionId);
     return { kind: "failed", message };
@@ -200,6 +271,16 @@ export async function requestSummary(sessionId: string, cwd: string | null, prom
     return { kind: "cancelled" };
   }
   if (!summary) return fail(t("handoff.failed.emptySummary"));
+  if (needsReview()) {
+    const text = splitFirstMessage(summary);
+    const reviewed = await waitForReview(sessionId, text);
+    if (reviewed === "closed") return fail(t("handoff.failed.terminalClosed"));
+    if (reviewed === "cancelled") {
+      endHandoff(sessionId);
+      return { kind: "cancelled" };
+    }
+    summary = { summary: reviewed.summary, firstMessage: text.before + reviewed.summary + text.after };
+  }
   markHandoffCreating(sessionId);
   return { kind: "ok", summary };
 }

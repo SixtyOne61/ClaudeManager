@@ -134,6 +134,7 @@ let config: Config = {
   suggestions: { disabled: [], contextThreshold: rules.contextThreshold.default, cacheAlertPercent: rules.cacheAlertPercent.default },
   handoffLinks: {},
   handoffPrompt: null,
+  handoffReview: false,
   language: null,
   modules: {
     review: { enabled: false, basePitch: null, maxIterations: 3, model: null, effort: null, projects: {} },

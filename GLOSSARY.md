@@ -65,7 +65,7 @@ Passer le relais d'une conversation dont le contexte est trop rempli à une nouv
 _Éviter_ : compactage, `/compact`, passation (pour le nom de l'action), relais
 
 **Résumé de passation** :
-Le texte que la parente rédige pour sa suite lors d'un hand off : objectif, état actuel, décisions, fichiers touchés, prochaines étapes.
+Le texte que la parente rédige pour sa suite lors d'un hand off : objectif, état actuel, décisions, fichiers touchés, prochaines étapes. Réglage « Relire le résumé avant de créer la suite » (désactivé par défaut) : il s'affiche, modifiable, et la suite n'est créée qu'après validation ; jamais pour une conversation de la file du Chantier.
 _Éviter_ : résumé (seul), handoff doc
 
 **Terminer** :

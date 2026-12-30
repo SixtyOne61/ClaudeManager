@@ -42,6 +42,8 @@ export default {
   "settings.handoff.help": "Instruction typed into the conversation to have it write its handoff summary. The reply becomes the first message of the new conversation.",
   "settings.handoff.promptLabel": "Handoff summary instruction",
   "settings.handoff.resetDefault": "Restore default text",
+  "settings.handoff.review": "Review the summary before creating the continuation",
+  "settings.handoff.reviewHelp": "The summary appears in the conversation, editable, with “Create the continuation” and “Cancel”. Never for a conversation in the Board queue.",
   "settings.tab.language": "Language",
   "settings.tab.modules": "Modules",
   "settings.modules.help": "Optional features. A module's settings only appear when it is enabled, and are kept when it is disabled.",

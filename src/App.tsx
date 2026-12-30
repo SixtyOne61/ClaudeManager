@@ -79,6 +79,7 @@ import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type 
 import { activeHubs, coordinatorOf, defaultRole, executorBlocker, executorFirstMessage, hubOf } from "./hubs";
 import {
   handoffBlocker,
+  isHandoffInReview,
   parentOf,
   sendWhenReady,
   successorOf,
@@ -858,17 +859,20 @@ export default function App() {
   /**
    * Retire un onglet de la barre en figeant l'ordre affiché : regroupés, les groupes suivent leur
    * premier onglet dans la liste, et fermer cet onglet pourrait sinon les faire changer de place.
+   * Stable : appelée après une attente (relecture d'un hand off…), elle lit l'ordre du moment.
    */
-  const dropTab = (sessionId: string) => {
+  const dropTab = stable.fn("dropTab", (sessionId: string) => {
     const order = removeTab(tabs, (t) => t.sessionId === sessionId).map((t) => t.sessionId);
     setTerminals((ts) => sortBySessionOrder(ts.filter((x) => x.sessionId !== sessionId), order));
-  };
+  });
 
   const closeTerminal = async (tab: OpenTerminal) => {
-    // On ne prévient que si fermer interromprait quelque chose : l'agent travaille, ou une
-    // action attend ta permission. Une conversation qui attend simplement ton message se ferme
+    // On ne prévient que si fermer interromprait quelque chose : l'agent travaille, une action
+    // attend ta permission, ou un résumé de passation est en relecture (corrections perdues). Une conversation qui attend simplement ton message se ferme
     // sans question : elle reste enregistrée et se reprend plus tard.
-    const warning = isTerminalRunning(tab.sessionId) ? interruptionWarning(getActivity(tab.sessionId)) : null;
+    const warning = isTerminalRunning(tab.sessionId)
+      ? [interruptionWarning(getActivity(tab.sessionId)), isHandoffInReview(tab.sessionId) && t("handoff.review.closeWarning")].filter(Boolean).join("\n")
+      : null;
     if (warning) {
       const ok = await confirmWarning(t("app.closeConversation.confirm", { warning, title: tab.title }), t("app.closeConversation.title"), t("common.close"));
       if (!ok) return;

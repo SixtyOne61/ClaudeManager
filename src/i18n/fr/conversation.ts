@@ -197,6 +197,11 @@ export default {
   "conversation.handoff.summary": "Hand off en cours… L'agent rédige le résumé de passation.",
   "conversation.handoff.creating": "Hand off en cours… Création de la nouvelle conversation.",
   "conversation.handoff.cancelTitle": "Arrêter le hand off : rien n'est créé ni archivé",
+  "conversation.handoff.review.title": "Résumé de passation à relire",
+  "conversation.handoff.review.help": "Le texte grisé est ajouté par l'app. La suite reçoit l'ensemble.",
+  "conversation.handoff.review.label": "Résumé de passation",
+  "conversation.handoff.review.create": "Créer la suite",
+  "conversation.handoff.review.createTitle": "Créer la nouvelle conversation avec ce texte et archiver celle-ci",
 
   // Onglets (src/components/TerminalTabs.tsx)
   "conversation.tabs.backToHub": "Revenir au hub",

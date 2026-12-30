@@ -197,6 +197,11 @@ export default {
   "conversation.handoff.summary": "Hand off in progress… The agent is writing the handoff summary.",
   "conversation.handoff.creating": "Hand off in progress… Creating the new conversation.",
   "conversation.handoff.cancelTitle": "Stop the hand off: nothing is created or archived",
+  "conversation.handoff.review.title": "Handoff summary to review",
+  "conversation.handoff.review.help": "The greyed text is added by the app. The continuation receives all of it.",
+  "conversation.handoff.review.label": "Handoff summary",
+  "conversation.handoff.review.create": "Create the continuation",
+  "conversation.handoff.review.createTitle": "Create the new conversation with this text and archive this one",
 
   // Tabs (src/components/TerminalTabs.tsx)
   "conversation.tabs.backToHub": "Back to the hub",

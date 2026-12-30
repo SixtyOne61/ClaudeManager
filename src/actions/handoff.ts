@@ -6,6 +6,7 @@ import { getActivity } from "../activity";
 import { setConfig } from "../configStore";
 import { endHandoff, handoffBlocker, handoffPrompt, isHandoffRunning, requestSummary, sendWhenReady } from "../handoff";
 import { t } from "../i18n";
+import { isQueueConversation } from "../modules/chantier/queueStore";
 import { killTerminal } from "../pty";
 import { showError, toast } from "../toasts";
 import type { ViewAction } from "../view";
@@ -29,7 +30,8 @@ export function handoffAction({ config, terminals, findSession, startNewConversa
    * Hand off de la conversation (clic sur le bouton) : résumé de passation demandé à la
    * parente, suite créée dans le même dossier avec ce résumé pour premier message, puis la
    * suite prend la section et la couleur de la parente, qui est archivée. Annulé ou réponse
-   * vide : rien n'est créé ni archivé.
+   * vide : rien n'est créé ni archivé. Réglage « Relire le résumé » : la suite attend la
+   * validation, sauf pour une conversation de la file du Chantier, qui avance sans surveillance.
    */
   return async (sessionId: string) => {
     const found = findSession(sessionId);
@@ -42,7 +44,10 @@ export function handoffAction({ config, terminals, findSession, startNewConversa
     const { s: parent, p } = found;
     const cwd = terminals.find((t) => t.sessionId === sessionId)?.cwd ?? parent.cwd ?? p.path;
     if (!cwd) return;
-    const r = await requestSummary(sessionId, cwd, handoffPrompt(config), parent.title);
+    // Relevé aussi au clic : la fin du tour du résumé peut sortir le ticket de la file.
+    const inQueue = isQueueConversation(sessionId);
+    const needsReview = () => config.handoffReview && !inQueue && !isQueueConversation(sessionId);
+    const r = await requestSummary(sessionId, cwd, handoffPrompt(config), parent.title, needsReview);
     if (r.kind === "cancelled") {
       toast(t("app.handoff.cancelled"));
       return;
