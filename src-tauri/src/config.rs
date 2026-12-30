@@ -5,10 +5,13 @@
 //! sections, préférences par conversation, projets créés depuis l'appli, liste des archives,
 //! réglages des suggestions, liens des hand off (parente → suite) et hubs.
 
+use crate::ui_error::ui_err;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Historique : 1 catégories, préférences de projet, archives ; 2 sections et préférences par
 /// conversation ; 3 suggestions ; 4 hand off ; 5 hubs ; 6 modules et gestionnaire de versions
@@ -537,67 +540,171 @@ impl AppPaths {
     }
 }
 
-/// Charge la configuration. Seul un fichier absent donne d'emblée une configuration vide.
-/// Une lecture qui échoue (fichier verrouillé un instant par un antivirus ou OneDrive) est
-/// retentée. Tout fichier qui n'est pas lu tel quel est d'abord copié à part
-/// (`config.json.bad-<date>`), pour qu'aucun enregistrement ne l'écrase sans trace :
-/// un fichier qui n'est pas en UTF-8 (réenregistré en ANSI) est lu en remplaçant les
-/// caractères invalides ; un JSON invalide ou un fichier toujours illisible donne une
-/// configuration vide.
-pub fn load(path: &Path) -> Config {
+/// Ce qui n'a pas marché à la lecture de `config.json`, pour l'interface.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LoadIssue {
+    /// Fichier copié dans `copy`. `recovered` : lu quand même, des caractères ont été remplacés ;
+    /// sinon l'app repart d'une configuration vide.
+    SetAside { copy: String, recovered: bool },
+    /// Fichier ni lu tel quel ni copié : aucun enregistrement ne doit le remplacer.
+    Blocked { detail: String },
+}
+
+/// Résultat de [`load`].
+pub struct Loaded {
+    pub config: Config,
+    pub issue: Option<LoadIssue>,
+}
+
+/// Contenu du fichier (`None` : absent). Une lecture qui échoue (fichier verrouillé un instant par
+/// un antivirus ou OneDrive) est retentée.
+fn read_with_retries(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     let mut attempt = 0;
-    let bytes = loop {
+    loop {
         match fs::read(path) {
-            Ok(bytes) => break Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) if attempt < 4 => {
                 attempt += 1;
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            Err(_) => break None,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Configuration lue pour un hook : vide si le fichier est absent, invalide ou illisible. Ne fait
+/// jamais de copie : un hook passe à chaque tour.
+pub fn peek(path: &Path) -> Config {
+    let bytes = read_with_retries(path).ok().flatten().unwrap_or_default();
+    serde_json::from_str(&String::from_utf8_lossy(&bytes)).map(migrate).unwrap_or_default()
+}
+
+/// Charge la configuration, pour l'app (les hooks : [`peek`]). Seul un fichier absent donne
+/// d'emblée une configuration vide. Tout fichier qui n'est pas lu tel quel est d'abord copié à part
+/// (`config.json.bad-<date>`), pour qu'aucun enregistrement ne l'écrase sans trace :
+/// un fichier qui n'est pas en UTF-8 (réenregistré en ANSI) est lu en remplaçant les
+/// caractères invalides ; un JSON invalide ou un fichier toujours illisible donne une
+/// configuration vide. Un fichier illisible dont la copie se lit est chargé depuis elle. Copie
+/// impossible : [`LoadIssue::Blocked`].
+pub fn load(path: &Path) -> Loaded {
+    load_with(path, backup_unreadable)
+}
+
+/// Configuration contenue dans `bytes` (`None` : JSON invalide), et ce qui n'allait pas.
+fn parse(bytes: &[u8]) -> (Option<Config>, Option<String>) {
+    let not_utf8 = std::str::from_utf8(bytes).err().map(|e| e.to_string());
+    match serde_json::from_str::<Config>(&String::from_utf8_lossy(bytes)) {
+        Ok(cfg) => (Some(migrate(cfg)), not_utf8),
+        Err(e) => (None, Some(e.to_string())),
+    }
+}
+
+fn load_with(path: &Path, backup: impl FnOnce(&Path) -> std::io::Result<PathBuf>) -> Loaded {
+    let (read, unread) = match read_with_retries(path) {
+        Ok(None) => return Loaded { config: Config::default(), issue: None },
+        Ok(Some(bytes)) => (parse(&bytes), false),
+        Err(e) => ((None, Some(e.to_string())), true),
+    };
+    let (mut config, problem) = read;
+    let Some(problem) = problem else {
+        return Loaded { config: config.unwrap_or_default(), issue: None };
+    };
+    let issue = match backup(path) {
+        Ok(copy) => {
+            // Verrou relâché entre la dernière lecture et la copie : le contenu est dans la copie.
+            let reread = if unread { fs::read(&copy).ok().map(|bytes| parse(&bytes)) } else { None };
+            if let Some((Some(cfg), None)) = reread {
+                let _ = fs::remove_file(&copy);
+                return Loaded { config: cfg, issue: None };
+            }
+            config = config.or(reread.and_then(|(cfg, _)| cfg));
+            LoadIssue::SetAside { copy: copy.to_string_lossy().into_owned(), recovered: config.is_some() }
+        }
+        Err(e) => {
+            let copy_error = e.to_string();
+            LoadIssue::Blocked { detail: if copy_error == problem { problem } else { format!("{problem} ; {copy_error}") } }
         }
     };
-    let parsed = bytes.and_then(|bytes| {
-        let text = match String::from_utf8(bytes) {
-            Ok(text) => text,
-            Err(e) => {
-                backup_unreadable(path);
-                String::from_utf8_lossy(e.as_bytes()).into_owned()
-            }
-        };
-        serde_json::from_str::<Config>(&text).ok()
-    });
-    match parsed {
-        Some(cfg) => migrate(cfg),
-        None => {
-            backup_unreadable(path);
-            Config::default()
+    Loaded { config: config.unwrap_or_default(), issue: Some(issue) }
+}
+
+/// `config.json` vu par l'app : tous ses enregistrements passent par [`ConfigFile::save`], refusé
+/// tant que le fichier n'a pu être ni lu ni copié ([`LoadIssue::Blocked`]).
+pub struct ConfigFile {
+    path: PathBuf,
+    issue: Mutex<Option<LoadIssue>>,
+}
+
+impl ConfigFile {
+    pub fn open(path: PathBuf) -> (Self, Config) {
+        let Loaded { config, issue } = load(&path);
+        (Self { path, issue: Mutex::new(issue) }, config)
+    }
+
+    pub fn issue(&self) -> Option<LoadIssue> {
+        self.issue.lock().unwrap().clone()
+    }
+
+    /// Erreur si les enregistrements sont refusés. À vérifier avant de déplacer des fichiers que
+    /// la configuration doit ensuite retenir (archives).
+    pub fn check_writable(&self) -> Result<(), String> {
+        match &*self.issue.lock().unwrap() {
+            Some(LoadIssue::Blocked { detail }) => Err(ui_err("config.saveBlocked", json!({ "detail": detail }))),
+            _ => Ok(()),
         }
+    }
+
+    pub fn save(&self, cfg: &Config) -> Result<(), String> {
+        self.check_writable()?;
+        save(&self.path, cfg).map_err(|e| ui_err("config.saveFailed", json!({ "detail": e.to_string() })))
+    }
+
+    /// Relit le fichier si les enregistrements sont refusés, et remplace alors `current`. Sans
+    /// effet s'ils sont permis. Erreur si le fichier n'est toujours ni lisible ni copiable.
+    pub fn retry(&self, current: &Mutex<Config>) -> Result<(), String> {
+        if self.check_writable().is_ok() {
+            return Ok(());
+        }
+        // Lecture lente (nouveaux essais) : hors des verrous.
+        let loaded = load(&self.path);
+        let mut current = current.lock().unwrap();
+        if self.check_writable().is_ok() {
+            return Ok(()); // débloqué entre-temps par un autre appel
+        }
+        *self.issue.lock().unwrap() = loaded.issue;
+        self.check_writable()?;
+        *current = loaded.config;
+        Ok(())
     }
 }
 
 /// JSON d'un fichier de l'app (null : absent). Un fichier qui n'est pas du JSON est d'abord copié à
 /// part (`x.json.bad-<date>`), pour que le prochain enregistrement ne l'écrase pas sans trace, et
-/// donne null. Erreur si le fichier existe mais ne peut pas être lu (verrouillé un instant).
+/// donne null. Erreur si le fichier existe mais ne peut pas être lu (verrouillé un instant), ou s'il
+/// est invalide et ne peut pas être copié.
 pub(crate) fn read_json_or_set_aside(path: &Path) -> std::io::Result<serde_json::Value> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Value::Null),
         Err(e) => return Err(e),
     };
-    Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        backup_unreadable(path);
-        serde_json::Value::Null
-    }))
+    match serde_json::from_slice(&bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => backup_unreadable(path).map(|_| serde_json::Value::Null),
+    }
 }
 
-/// Copie un fichier `x.json` en `x.json.bad-<secondes>` à côté de l'original.
-pub(crate) fn backup_unreadable(path: &Path) {
+/// Copie un fichier `x.json` en `x.json.bad-<secondes>` à côté de l'original. Renvoie la copie.
+fn backup_unreadable(path: &Path) -> std::io::Result<PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let _ = fs::copy(path, path.with_extension(format!("json.bad-{stamp}")));
+    let copy = path.with_extension(format!("json.bad-{stamp}"));
+    fs::copy(path, &copy)?;
+    Ok(copy)
 }
 
 /// Met une configuration lue sur disque au format courant.
@@ -764,6 +871,7 @@ pub fn merge_edit(base: &serde_json::Value, mine: serde_json::Value, current: se
     Value::Object(c)
 }
 
+/// Écrit la configuration sans vérification : l'app passe par [`ConfigFile::save`].
 pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     let text = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
     crate::fsutil::write_atomic(path, text.as_bytes())
@@ -801,20 +909,20 @@ mod tests {
     fn roundtrip_and_corrupt_file() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("config.json");
-        assert!(load(&p).categories.is_empty());
+        assert!(load(&p).config.categories.is_empty());
 
         let mut cfg = Config::default();
         cfg.categories.push(Category { id: "c1".into(), name: "Perso".into(), ..Default::default() });
         save(&p, &cfg).unwrap();
-        assert_eq!(load(&p).categories[0].name, "Perso");
+        assert_eq!(load(&p).config.categories[0].name, "Perso");
 
         // Champs inconnus / manquants tolérés.
         fs::write(&p, r#"{"categories":[{"name":"X","futur":1}]}"#).unwrap();
-        assert_eq!(load(&p).categories[0].name, "X");
+        assert_eq!(load(&p).config.categories[0].name, "X");
 
         // Fichier corrompu : configuration vide, original conservé à part.
         fs::write(&p, "{oups").unwrap();
-        assert!(load(&p).categories.is_empty());
+        assert!(load(&p).config.categories.is_empty());
         assert!(fs::read_dir(dir.path()).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("bad-")));
     }
 
@@ -827,7 +935,7 @@ mod tests {
         ansi.push(0xE9);
         ansi.extend_from_slice(br#""}]}"#);
         fs::write(&p, &ansi).unwrap();
-        let cfg = load(&p);
+        let cfg = load(&p).config;
         assert_eq!(cfg.categories.len(), 1);
         assert_eq!(cfg.categories[0].id, "c1");
         let backups: Vec<_> = fs::read_dir(dir.path())
@@ -837,6 +945,98 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         assert_eq!(fs::read(&backups[0]).unwrap(), ansi);
+    }
+
+    #[test]
+    fn save_is_refused_while_the_file_is_neither_read_nor_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        fs::write(&p, "{oups").unwrap();
+        let Loaded { config, issue } = load_with(&p, |_| Err(std::io::Error::other("copie refusée")));
+        assert!(matches!(&issue, Some(LoadIssue::Blocked { detail }) if detail.contains("copie refusée")));
+        let file = ConfigFile { path: p.clone(), issue: Mutex::new(issue) };
+        assert!(file.save(&config).unwrap_err().contains("config.saveBlocked"));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{oups");
+
+        // Fichier redevenu lisible : son contenu est repris, les enregistrements sont permis.
+        fs::write(&p, r#"{"categories":[{"name":"X"}]}"#).unwrap();
+        let current = Mutex::new(config);
+        file.retry(&current).unwrap();
+        assert_eq!(file.issue(), None);
+        assert_eq!(current.lock().unwrap().categories[0].name, "X");
+        file.save(&current.lock().unwrap()).unwrap();
+        // Rien à relire : la configuration en mémoire est gardée.
+        current.lock().unwrap().categories.clear();
+        file.retry(&current).unwrap();
+        assert!(current.lock().unwrap().categories.is_empty());
+    }
+
+    #[test]
+    fn save_is_allowed_once_the_file_is_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        fs::write(&p, "{oups").unwrap();
+        let (file, config) = ConfigFile::open(p.clone());
+        let Some(LoadIssue::SetAside { copy, recovered: false }) = file.issue() else { panic!("{:?}", file.issue()) };
+        file.save(&config).unwrap();
+        assert_eq!(fs::read_to_string(copy).unwrap(), "{oups");
+        assert_eq!(load(&p).issue, None);
+    }
+
+    /// Verrou exclusif d'un autre programme : ni lecture ni copie.
+    #[cfg(windows)]
+    #[test]
+    fn locked_file_blocks_saves_until_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        let text = r#"{"categories":[{"name":"X"}]}"#;
+        fs::write(&p, text).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        let (file, config) = ConfigFile::open(p.clone());
+        let current = Mutex::new(config);
+        assert!(file.save(&current.lock().unwrap()).is_err());
+        assert!(file.retry(&current).is_err());
+        drop(lock);
+        assert_eq!(fs::read_to_string(&p).unwrap(), text);
+        file.retry(&current).unwrap();
+        assert_eq!(current.lock().unwrap().categories[0].name, "X");
+    }
+
+    /// Verrou relâché juste après la dernière lecture : la copie réussit, son contenu est repris.
+    #[cfg(windows)]
+    #[test]
+    fn file_unlocked_before_the_copy_is_loaded_from_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        let load_unlocking = |text: &str| {
+            fs::write(&p, text).unwrap();
+            let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+            load_with(&p, |path| {
+                drop(lock);
+                backup_unreadable(path)
+            })
+        };
+        let loaded = load_unlocking(r#"{"categories":[{"name":"X"}]}"#);
+        assert_eq!(loaded.issue, None);
+        assert_eq!(loaded.config.categories[0].name, "X");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        let Some(LoadIssue::SetAside { copy, recovered: false }) = load_unlocking("{oups").issue else { panic!() };
+        assert_eq!(fs::read_to_string(copy).unwrap(), "{oups");
+    }
+
+    #[test]
+    fn peek_never_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        assert!(peek(&p).categories.is_empty());
+        fs::write(&p, "{oups").unwrap();
+        assert!(peek(&p).categories.is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        fs::write(&p, r#"{"categories":[{"name":"X"}]}"#).unwrap();
+        assert_eq!(peek(&p).categories[0].name, "X");
     }
 
     #[test]
@@ -851,7 +1051,7 @@ mod tests {
           "showTempProjects": true
         }"##;
         fs::write(&p, v1).unwrap();
-        let cfg = load(&p);
+        let cfg = load(&p).config;
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert_eq!(cfg.categories[0].project_keys, vec!["C--p"]);
         assert_eq!(cfg.categories[0].color.as_deref(), Some("#7c3aed"));
@@ -872,7 +1072,7 @@ mod tests {
 
         // Enregistrée puis relue au nouveau format : identique.
         save(&p, &cfg).unwrap();
-        let again = load(&p);
+        let again = load(&p).config;
         assert_eq!(serde_json::to_value(&again).unwrap(), serde_json::to_value(&cfg).unwrap());
         assert!(fs::read_to_string(&p).unwrap().contains(&format!("\"version\": {CONFIG_VERSION}")));
         // Réglages des suggestions absents : valeurs par défaut.
@@ -886,21 +1086,21 @@ mod tests {
         let p = dir.path().join("config.json");
         // Version 6 : réglages à la racine, analyse coupée.
         fs::write(&p, r#"{"version":6,"skills":{"enabled":false,"windowDays":14,"threshold":5}}"#).unwrap();
-        let cfg = load(&p);
+        let cfg = load(&p).config;
         assert_eq!(cfg.modules.skills, SkillSettings { enabled: false, window_days: 14, threshold: 5 });
         assert!(cfg.legacy_skills.is_none());
         save(&p, &cfg).unwrap();
         let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         assert!(json.get("skills").is_none());
         assert_eq!(json["modules"]["skills"]["windowDays"], 14);
-        assert_eq!(load(&p).modules.skills, cfg.modules.skills);
+        assert_eq!(load(&p).config.modules.skills, cfg.modules.skills);
 
         // Sans réglage : module activé par défaut.
         fs::write(&p, r#"{"version":6}"#).unwrap();
-        assert!(load(&p).modules.skills.enabled);
+        assert!(load(&p).config.modules.skills.enabled);
         // Version 7 : un `skills` à la racine est ignoré.
         fs::write(&p, r#"{"version":7,"skills":{"enabled":false}}"#).unwrap();
-        assert!(load(&p).modules.skills.enabled);
+        assert!(load(&p).config.modules.skills.enabled);
     }
 
     #[test]
@@ -975,7 +1175,7 @@ mod tests {
         let text = fs::read_to_string(&p).unwrap();
         assert!(text.contains("\"conversationIds\"") && text.contains("\"conversations\""));
         assert_eq!(text.matches("\"parentId\"").count(), 1);
-        let back = load(&p);
+        let back = load(&p).config;
         let s = &back.projects["C--p"].sections[0];
         assert_eq!((s.name.as_str(), s.collapsed, s.conversation_ids.len()), ("Backend", true, 2));
         assert_eq!(s.parent_id, None);
@@ -1085,7 +1285,7 @@ mod tests {
         assert!(text.contains("\"contextThreshold\": 70") && text.contains("\"dismissedSuggestions\""));
         // Aucune suggestion ignorée : le champ n'est pas écrit.
         assert_eq!(text.matches("dismissedSuggestions").count(), 1);
-        let back = load(&p);
+        let back = load(&p).config;
         assert_eq!(back.suggestions, cfg.suggestions);
         assert_eq!(back.conversations["a"].dismissed_suggestions["context"], Dismissal { level: 80, at: 5 });
         // Une conversation qui n'a qu'une suggestion ignorée garde ses préférences.
@@ -1101,7 +1301,7 @@ mod tests {
         let p = dir.path().join("config.json");
         // Fichier en version 3 : pas de lien, consigne par défaut.
         fs::write(&p, r#"{"version":3,"categories":[]}"#).unwrap();
-        let cfg = load(&p);
+        let cfg = load(&p).config;
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert!(cfg.handoff_links.is_empty() && cfg.handoff_prompt.is_none());
 
@@ -1110,7 +1310,7 @@ mod tests {
         save(&p, &cfg).unwrap();
         let text = fs::read_to_string(&p).unwrap();
         assert!(text.contains("\"handoffLinks\"") && text.contains("\"successorId\": \"suite\"") && text.contains("\"handoffPrompt\": \"Résume.\""));
-        let back = load(&p);
+        let back = load(&p).config;
         assert_eq!(back.handoff_links["parente"], HandoffLink { successor_id: "suite".into(), at: 9 });
         assert_eq!(back.handoff_prompt.as_deref(), Some("Résume."));
     }
@@ -1123,7 +1323,7 @@ mod tests {
         cfg.projects.entry("C--p".into()).or_default().archived =
             Some(ProjectArchive { archived_at: 7, session_ids: vec!["a".into(), "b".into()] });
         save(&p, &cfg).unwrap();
-        let mut cfg = load(&p);
+        let mut cfg = load(&p).config;
         assert_eq!(cfg.projects["C--p"].archived.as_ref().unwrap().session_ids, vec!["a", "b"]);
         assert_eq!(archived_project_of(&cfg, "b").as_deref(), Some("C--p"));
         assert_eq!(archived_project_of(&cfg, "z"), None);
@@ -1138,7 +1338,7 @@ mod tests {
 
         // Ancien fichier sans le champ : projet non archivé.
         fs::write(&p, r#"{"projects":{"C--p":{"displayName":"X"}}}"#).unwrap();
-        assert!(load(&p).projects["C--p"].archived.is_none());
+        assert!(load(&p).config.projects["C--p"].archived.is_none());
     }
 
     fn tool(pattern: &str, command: &str) -> ExternalDiffTool {

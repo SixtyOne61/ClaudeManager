@@ -1,6 +1,6 @@
 # Configuration repartie de zéro sans avertissement ni copie garantie
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)

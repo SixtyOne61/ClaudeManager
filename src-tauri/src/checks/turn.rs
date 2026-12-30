@@ -137,7 +137,7 @@ pub fn on_hook(input: &str, prev: Option<&Activity>, next: &Activity) -> Option<
     let h: HookInput = serde_json::from_str(input).ok()?;
     let root = root_of(h.cwd.as_deref()?, std::env::var("CLAUDE_PROJECT_DIR").ok().as_deref());
     let paths = AppPaths::detect();
-    let cfg = crate::config::load(&paths.config_file);
+    let cfg = crate::config::peek(&paths.config_file);
     if created {
         return (h.source.as_deref() == Some("startup")).then(|| session_context(&paths.app_dir, &cfg, &next.session_id, &root)).flatten();
     }

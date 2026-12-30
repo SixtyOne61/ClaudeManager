@@ -4,6 +4,10 @@ export default {
   "app.session.fallbackTitle": "Session {id}",
   // Écran principal
   "app.loading": "Lecture des conversations…",
+  "app.config.setAside": "Le fichier de configuration est illisible : l'app est repartie d'une configuration vide. L'ancien fichier est copié ici : {path}",
+  "app.config.recovered": "Le fichier de configuration contenait des caractères invalides, qui ont été remplacés : vérifiez les noms accentués. L'ancien fichier est copié ici : {path}",
+  "app.config.blocked": "Le fichier de configuration n'a pu être ni lu ni copié ({detail}). Pour ne pas l'écraser, rien n'est enregistré tant qu'il n'a pas été relu.",
+  "app.config.retry": "Réessayer",
   "app.selectProject": "Sélectionnez un projet.",
   "app.newConversationTitle": "Nouvelle conversation",
   "app.worktreeAutoName": "(nom automatique)",

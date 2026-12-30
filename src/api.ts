@@ -928,12 +928,23 @@ function parseUiError(e: unknown): { uiError: string; params?: Vars } | null {
 /** L'erreur est l'erreur codée `code` du backend. */
 export const isUiError = (e: unknown, code: string) => parseUiError(e)?.uiError === code;
 
+/**
+ * Lecture de `config.json` en échec (voir `LoadIssue`, src-tauri/src/config.rs). `setAside` : fichier
+ * copié dans `copy` ; `recovered` : lu quand même, des caractères ont été remplacés. `blocked` :
+ * ni lu ni copié, rien n'est enregistré.
+ */
+export type ConfigIssue = { kind: "setAside"; copy: string; recovered: boolean } | { kind: "blocked"; detail: string };
+
 export const api = {
   scan: () => invoke<ScanResult>("scan").then(localizeScan),
   searchSessions: (projectKey: string, query: string) =>
     invoke<string[]>("search_sessions", { projectKey, query }),
   searchAll: (query: string) => invoke<SearchResult>("search_all", { query }),
   getConfig: () => invoke<Config>("get_config"),
+  /** Problème rencontré à la lecture de la configuration (null : aucun). */
+  configIssue: () => invoke<ConfigIssue | null>("config_issue"),
+  /** Relit une configuration `blocked` et la renvoie ; erreur si elle est toujours illisible. */
+  configRetry: () => invoke<Config>("config_retry"),
   /** `cfg` : `base` (dernière config reçue du backend) modifiée ; seuls les champs changés sont appliqués. */
   saveConfig: (base: Config, cfg: Config) => invoke<Config>("save_config", { base, cfg }),
   /** `language` : langue des réponses de Claude dans ce projet (null = inchangée). */

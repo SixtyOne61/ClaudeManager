@@ -4,6 +4,10 @@ export default {
   "app.session.fallbackTitle": "Conversation {id}",
   // Main screen
   "app.loading": "Reading conversations…",
+  "app.config.setAside": "The configuration file is unreadable: the app started from an empty configuration. The old file was copied here: {path}",
+  "app.config.recovered": "The configuration file contained invalid characters, which were replaced: check accented names. The old file was copied here: {path}",
+  "app.config.blocked": "The configuration file could be neither read nor copied ({detail}). To avoid overwriting it, nothing is saved until it has been read again.",
+  "app.config.retry": "Retry",
   "app.selectProject": "Select a project.",
   "app.newConversationTitle": "New conversation",
   "app.worktreeAutoName": "(automatic name)",

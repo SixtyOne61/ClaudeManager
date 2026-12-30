@@ -32,6 +32,7 @@ import { modKey, newId, projectShown, worktreePath } from "./util";
 import { baseName, projectLabel as pathLabel, projectName, relativeDate } from "./format";
 import { TerminalStack, TerminalTabBar, type ConversationHost, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
 import { Toasts } from "./components/Toasts";
+import { ConfigNotice } from "./components/ConfigNotice";
 import { showError, toast } from "./toasts";
 import { initialView, shownSelection, viewReducer, type TabOwner } from "./view";
 import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
@@ -1427,6 +1428,7 @@ export default function App() {
       />
 
       <div className="main-column">
+        <ConfigNotice onReloaded={refresh} />
       <TerminalTabBar terminals={tabs} home={shownHub ? "hub" : boardProject ? "chantier" : selection?.kind === "skills" || selection?.kind === "scheduledTasks" ? selection.kind : "project"} active={activeTerminal} onSelect={(id) => showTab(id)} onClose={closeTerminal} onExport={(tab) => exportMarkdown(tab.sessionId, tab.cwd, tab.title)} onDuplicate={(tab) => duplicateConversation(tab.sessionId)} canDuplicate={(tab) => canDuplicate(tab.sessionId)} onChanges={(tab) => openChanges(tab.sessionId, tab.cwd, tab.title)} onMoveGroup={moveTabGroup} onMoveTab={moveTab} isKeptAwake={(id) => keptAwake(config, id)} onToggleKeepAwake={(tab) => updateConfig((c) => setKeepAwake(c, tab.sessionId, !keptAwake(c, tab.sessionId)))} extra={skillsEnabled(config) && skillListing?.due ? <SkillsReminder onOpen={openSkills} /> : null} />
       <TerminalStack
         terminals={terminals}

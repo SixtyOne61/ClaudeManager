@@ -363,6 +363,9 @@ span.session-check { visibility: hidden !important; }
 /* ---------- Terminal intégré ---------- */
 .main-column { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .main-column > .main { min-height: 0; }
+.config-notice { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-elev); font-size: 13px; }
+.config-notice > svg { color: var(--activity-action); flex-shrink: 0; }
+.config-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .terminal-tabs {
   display: flex; gap: 2px; padding: 6px 8px 0; overflow-x: auto; flex: none;
   background: var(--bg-elev); border-bottom: 1px solid var(--border);

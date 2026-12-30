@@ -8,6 +8,7 @@
 //
 // - setConfig(cfg)       config reçue du backend (les modifications en attente y sont rejouées)
 // - updateConfig(change) modifie puis enregistre ; rejette si l'enregistrement échoue
+// - reloadConfig(load)   config relue par le backend, après les enregistrements en cours
 // - getConfig()          config courante (null avant le chargement)
 // - useConfig()          config courante (composants React)
 
@@ -79,6 +80,16 @@ export function updateConfig(change: Change): Promise<void> {
   const mine = saving;
   // La file continue après un échec ; seul l'appelant le reçoit.
   saving = saving.catch(() => {});
+  return mine;
+}
+
+/**
+ * Config relue par le backend (`load`), à la suite des enregistrements : une modification faite
+ * pendant la lecture est rejouée sur la nouvelle config, elle ne part pas de l'ancienne.
+ */
+export function reloadConfig(load: () => Promise<Config>): Promise<void> {
+  const mine = saving.then(async () => setConfig(await load()));
+  saving = mine.catch(() => {});
   return mine;
 }
 

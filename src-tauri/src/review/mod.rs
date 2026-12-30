@@ -419,6 +419,8 @@ pub mod commands {
         queue: Option<bool>,
     ) -> Result<Started, String> {
         crate::actions::validate_session_id(&reviewer_id)?;
+        // Avant d'enregistrer la review : sinon elle resterait active sans que sa boucle parte.
+        app.state::<crate::AppState>().config_file.check_writable()?;
         let settings = settings(&app);
         if !settings.enabled {
             return Err(ui_err("review.disabled", json!({})));

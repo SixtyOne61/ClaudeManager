@@ -381,7 +381,7 @@ struct HookInput {
 
 /// Gestionnaire de versions forcé dans les préférences du projet de `cwd`.
 fn forced_kind(cwd: &str) -> Option<Kind> {
-    super::project_pref(&crate::config::load(&AppPaths::detect().config_file), cwd, |p| p.vcs)
+    super::project_pref(&crate::config::peek(&AppPaths::detect().config_file), cwd, |p| p.vcs)
 }
 
 /// Sous-commande `hook` : ouvre dans la changelist de conversation le fichier que l'agent

@@ -42,6 +42,7 @@ export default {
   "error.scheduledTasks.saveFailed": "Impossible d'enregistrer les tâches planifiées : {detail}",
   "error.scheduledTasks.notGit": "Ce projet n'est pas dans un dépôt git : {path}",
   "error.config.saveFailed": "Enregistrement de la configuration impossible : {detail}",
+  "error.config.saveBlocked": "Configuration non enregistrée : son fichier n'a pu être ni lu ni copié ({detail}). Cliquez sur « Réessayer » en haut de la fenêtre.",
   "error.hubs.notFound": "Ce hub n'existe plus.",
   "error.hubs.emptyName": "Le nom du hub est vide.",
   "error.hubs.notArchived": "Ce hub n'est pas archivé.",

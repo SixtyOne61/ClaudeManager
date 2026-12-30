@@ -62,7 +62,7 @@ mod vcs;
 mod worktrees;
 
 use actions::{SessionFiles, Terminal};
-use config::{AppPaths, ArchiveEntry, Config};
+use config::{AppPaths, ArchiveEntry, Config, ConfigFile};
 use notify::{RecursiveMode, Watcher};
 use scanner::{ProjectInfo, Scanner};
 use serde::Serialize;
@@ -79,6 +79,8 @@ struct AppState {
     paths: AppPaths,
     scanner: Scanner,
     config: Mutex<Config>,
+    /// Enregistrement de `config`, refusé tant que le fichier n'a pu être ni lu ni copié.
+    config_file: ConfigFile,
     /// Sérialise les déplacements de fichiers des archives (archivage, restauration,
     /// Corbeille), faits hors du verrou de `config` pour ne pas figer l'interface.
     archive_io: Mutex<()>,
@@ -87,7 +89,7 @@ struct AppState {
 
 impl AppState {
     fn save_config(&self, cfg: &Config) -> Result<(), String> {
-        config::save(&self.paths.config_file, cfg).map_err(|e| ui_err("config.saveFailed", json!({ "detail": e.to_string() })))
+        self.config_file.save(cfg)
     }
 
     fn archived_entry(&self, session_id: &str) -> Option<ArchiveEntry> {
@@ -143,15 +145,17 @@ fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) ->
     let open: Vec<String> = ptys.list().into_iter().map(|p| p.key).collect();
     let listed: Vec<(&str, Vec<&str>)> = projects.iter().map(|p| (p.key.as_str(), p.sessions.iter().map(|s| s.id.as_str()).collect())).collect();
     let root_found = state.scanner.root().is_dir();
-    let (cfg, changed) = {
+    // Configuration illisible : celle en mémoire est vide, rien ne doit être oublié d'après elle.
+    let (cfg, changed, readable) = {
         let mut cfg = state.config.lock().unwrap();
-        let changed = config::reconcile(&mut cfg, &listed, &open, root_found);
+        let readable = state.config_file.check_writable().is_ok();
+        let changed = readable && config::reconcile(&mut cfg, &listed, &open, root_found);
         if changed {
             let _ = state.save_config(&cfg);
         }
-        (cfg.clone(), changed)
+        (cfg.clone(), changed, readable)
     };
-    if root_found {
+    if root_found && readable {
         let mut keep: HashSet<&str> = listed.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
         keep.extend(open.iter().map(String::as_str));
         keep.extend(cfg.archives.iter().map(|a| a.session_id.as_str()));
@@ -426,6 +430,21 @@ fn get_config(state: State<AppState>) -> Config {
     state.config.lock().unwrap().clone()
 }
 
+/// Problème rencontré à la lecture de la configuration, à montrer (null : aucun).
+#[tauri::command]
+fn config_issue(state: State<AppState>) -> Option<config::LoadIssue> {
+    state.config_file.issue()
+}
+
+/// « Réessayer » : relit la configuration qui n'a pu être ni lue ni copiée, et la renvoie.
+#[tauri::command(async)]
+fn config_retry(app: AppHandle, state: State<AppState>) -> Result<Config, String> {
+    state.config_file.retry(&state.config)?;
+    app.state::<archive_purge::PurgeWorker>().wake();
+    emit_suggestions(&app);
+    Ok(get_config(state))
+}
+
 /// Enregistre une modification de la configuration faite par l'interface : `cfg` est `base`
 /// (dernière config que l'interface a reçue) modifiée, et seuls les champs changés sont
 /// appliqués à la config courante (voir [`config::merge_edit`]) : une copie périmée n'écrase
@@ -507,6 +526,7 @@ fn add_project(state: State<AppState>, path: String, language: Option<String>) -
     if state.paths.is_no_project(&path) {
         return Err(ui_err("projects.noProjectFolder", json!({})));
     }
+    state.config_file.check_writable()?;
     let p = project_dir(&path)?;
     if let Some(lang) = language.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
         project_settings::update_language(p, Some(lang))?;
@@ -576,6 +596,7 @@ fn archive_session(state: State<AppState>, project_key: String, session_id: Stri
 /// Archive une conversation et l'enregistre dans la configuration (voir [`archive_session`]).
 fn archive_one(state: &AppState, project_key: &str, session_id: &str, force: bool) -> Result<(), String> {
     let (project_key, session_id) = (project_key.to_string(), session_id.to_string());
+    state.config_file.check_writable()?;
     let _io = state.archive_io.lock().unwrap();
     let files = SessionFiles::locate(state.scanner.root(), &project_key, &session_id)?;
     if !force {
@@ -614,6 +635,7 @@ fn archive_one(state: &AppState, project_key: &str, session_id: &str, force: boo
 
 #[tauri::command(async)]
 fn restore_archive(state: State<AppState>, session_id: String) -> Result<Config, String> {
+    state.config_file.check_writable()?;
     let _io = state.archive_io.lock().unwrap();
     let entry = state.archived_entry(&session_id).ok_or_else(|| ui_err("archives.notFound", json!({})))?;
     actions::restore(&entry)?;
@@ -629,6 +651,7 @@ fn restore_archive(state: State<AppState>, session_id: String) -> Result<Config,
 #[tauri::command]
 fn mark_project_archived(state: State<AppState>, project_key: String, session_ids: Vec<String>) -> Result<Config, String> {
     actions::validate_project_key(&project_key)?;
+    state.config_file.check_writable()?;
     let mut cfg = state.config.lock().unwrap();
     cfg.projects.entry(project_key).or_default().archived =
         Some(config::ProjectArchive { archived_at: fsutil::now_ms(), session_ids });
@@ -656,6 +679,7 @@ fn restore_project(app: AppHandle, project_key: String) -> Result<RestoreProject
 }
 
 fn restore_project_inner(state: &AppState, project_key: &str) -> Result<RestoreProjectResult, String> {
+    state.config_file.check_writable()?;
     let _io = state.archive_io.lock().unwrap();
     let ids = state
         .config
@@ -712,6 +736,7 @@ fn trash_session(state: State<AppState>, project_key: String, session_id: String
 /// Envoie une conversation archivée dans la Corbeille et la retire de la liste des archives.
 #[tauri::command(async)]
 fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, String> {
+    state.config_file.check_writable()?;
     let _io = state.archive_io.lock().unwrap();
     if let Some(entry) = state.archived_entry(&session_id) {
         actions::trash_archive(&entry)?;
@@ -725,9 +750,12 @@ fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, S
 /// Met à la Corbeille les conversations archivées depuis plus de `days` jours de la config,
 /// puis oublie les projets et hubs archivés depuis plus de `days` jours qui n'ont plus rien
 /// dans les archives (voir archive_purge.rs), et range le bilan pour l'interface. Sans effet si
-/// le réglage est coupé.
+/// le réglage est coupé, ou si la configuration ne peut pas être enregistrée.
 fn purge_expired_archives(app: &AppHandle) {
     let state = app.state::<AppState>();
+    if state.config_file.check_writable().is_err() {
+        return;
+    }
     let days = {
         let cfg = state.config.lock().unwrap();
         if !cfg.archive_auto_trash {
@@ -833,6 +861,7 @@ struct HandoffFinish {
 fn handoff_finish(app: AppHandle, state: State<AppState>, project_key: String, parent_id: String, successor_id: String) -> Result<HandoffFinish, String> {
     actions::validate_session_id(&parent_id)?;
     actions::validate_session_id(&successor_id)?;
+    state.config_file.check_writable()?;
     // Le terminal de la parente vient d'être arrêté : son fichier peut rester verrouillé un
     // court instant. Elle vient d'écrire son résumé : pas de vérification « modifiée il y a peu ».
     let mut archive_error = None;
@@ -866,6 +895,15 @@ fn skill_settings(state: &AppState) -> config::SkillSettings {
     s
 }
 
+/// Retire les occurrences trop anciennes des propositions de skills. Sans effet si la configuration
+/// est illisible : la durée réglée par l'utilisateur est inconnue.
+fn purge_skills(state: &AppState, skills: &skills::SkillStore, settings: &config::SkillSettings) -> Result<(), String> {
+    if state.config_file.check_writable().is_err() {
+        return Ok(());
+    }
+    skills.update(|s| skills::purge(s, fsutil::now_ms(), settings.window_days))
+}
+
 /// Question de l'analyse de fin de conversation pour cette conversation : skills et
 /// commandes disponibles dans son dossier (hors commandes intégrées), skills que l'agent y a
 /// lancés et propositions connues.
@@ -873,7 +911,7 @@ fn skill_settings(state: &AppState) -> config::SkillSettings {
 fn skills_analysis_prompt(state: State<AppState>, skills: State<skills::SkillStore>, session_id: String, cwd: String) -> Result<String, String> {
     actions::validate_session_id(&session_id)?;
     let settings = skill_settings(&state);
-    let _ = skills.update(|s| skills::purge(s, fsutil::now_ms(), settings.window_days));
+    let _ = purge_skills(&state, &skills, &settings);
     let used = conversation::locate(state.scanner.root(), &session_id, Some(&cwd))
         .map(|path| skills::skills_used_by_agent(&conversation::read_chunk(&path, 0, 0).entries))
         .unwrap_or_default();
@@ -1043,7 +1081,7 @@ fn skills_record(state: State<AppState>, skills: State<skills::SkillStore>, sess
 fn skills_list(state: State<AppState>, skills: State<skills::SkillStore>) -> Result<skills::Listing, String> {
     let settings = skill_settings(&state);
     let now = fsutil::now_ms();
-    skills.update(|s| skills::purge(s, now, settings.window_days))?;
+    purge_skills(&state, &skills, &settings)?;
     Ok(skills::listing(&skills.get(), now, &settings))
 }
 
@@ -1145,6 +1183,7 @@ fn hub_restore(app: AppHandle, hub_id: String) -> Result<RestoreProjectResult, S
 }
 
 fn hub_restore_inner(state: &AppState, hub_id: &str) -> Result<RestoreProjectResult, String> {
+    state.config_file.check_writable()?;
     let _io = state.archive_io.lock().unwrap();
     let ids = hubs::archived_ids(&state.config.lock().unwrap(), hub_id)?;
     let (restored, errors) = restore_ids(state, &ids);
@@ -1356,9 +1395,11 @@ pub fn run() {
     let paths = AppPaths::detect();
     let _ = std::fs::create_dir_all(&paths.app_dir);
     let app_dir = paths.app_dir.clone();
+    let (config_file, config) = ConfigFile::open(paths.config_file.clone());
     let state = AppState {
         scanner: Scanner::new(paths.claude_projects.clone(), paths.cache_file.clone()),
-        config: Mutex::new(config::load(&paths.config_file)),
+        config: Mutex::new(config),
+        config_file,
         archive_io: Mutex::new(()),
         terminal: actions::detect_terminal(),
         paths,
@@ -1445,6 +1486,8 @@ pub fn run() {
             list_files,
             get_config,
             save_config,
+            config_issue,
+            config_retry,
             add_project,
             project_language,
             set_project_language,

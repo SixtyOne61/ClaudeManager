@@ -42,6 +42,7 @@ export default {
   "error.scheduledTasks.saveFailed": "Couldn't save the scheduled tasks: {detail}",
   "error.scheduledTasks.notGit": "This project isn't in a git repository: {path}",
   "error.config.saveFailed": "Couldn't save the configuration: {detail}",
+  "error.config.saveBlocked": "Configuration not saved: its file could be neither read nor copied ({detail}). Click “Retry” at the top of the window.",
   "error.hubs.notFound": "This hub no longer exists.",
   "error.hubs.emptyName": "The hub name is empty.",
   "error.hubs.notArchived": "This hub is not archived.",

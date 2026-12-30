@@ -6,7 +6,7 @@ import type { Config, ScanResult } from "../api";
 const api = vi.hoisted(() => ({ saveConfig: vi.fn(), getConfig: vi.fn(), scan: vi.fn() }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), api }));
 
-import { getConfig, resetConfigStore, setConfig, updateConfig } from "../configStore";
+import { getConfig, reloadConfig, resetConfigStore, setConfig, updateConfig } from "../configStore";
 import { getScan, invalidateScans, rescan } from "../scanStore";
 
 const cfg = (language: string | null, extra: Partial<Config> = {}) => ({ language, categories: [], projects: {}, ...extra }) as unknown as Config;
@@ -28,6 +28,19 @@ describe("updateConfig", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     resetConfigStore(cfg("fr"));
+  });
+
+  it("config relue : une modification faite pendant la lecture part de la nouvelle config", async () => {
+    api.saveConfig.mockImplementation(async (_base: Config, c: Config) => c);
+    const read = deferred<Config>();
+    const reloaded = reloadConfig(() => read.promise);
+    const change = updateConfig((c) => ({ ...c, language: "en" }));
+    await flush();
+    expect(api.saveConfig).not.toHaveBeenCalled();
+    const real = cfg("fr", { categories: [{ id: "x", name: "X", color: "", projectKeys: [] }] });
+    read.resolve(real);
+    await Promise.all([reloaded, change]);
+    expect(api.saveConfig).toHaveBeenCalledWith(real, { ...real, language: "en" });
   });
 
   it("applique chaque modification à la valeur courante", async () => {

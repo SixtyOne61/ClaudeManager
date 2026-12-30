@@ -259,10 +259,10 @@ mod tests {
         save(&p, &cfg).unwrap();
         let text = std::fs::read_to_string(&p).unwrap();
         assert!(text.contains("\"hubs\"") && text.contains("\"role\": \"coordinateur\"") && text.contains("\"conversationId\": \"c1\""));
-        assert_eq!(load(&p).hubs, cfg.hubs);
+        assert_eq!(load(&p).config.hubs, cfg.hubs);
         // Fichier en version 4 : aucun hub.
         std::fs::write(&p, r#"{"version":4}"#).unwrap();
-        assert!(load(&p).hubs.is_empty());
+        assert!(load(&p).config.hubs.is_empty());
 
         // Supprimer un hub ne touche qu'au regroupement.
         delete(&mut cfg, &a).unwrap();

@@ -1896,6 +1896,8 @@ export function installDevMock() {
       case "scan":
         // Copie neuve à chaque appel, comme le JSON du vrai backend (mesure du partage d'objets).
         return structuredClone(scan);
+      case "config_issue":
+        return null;
       case "get_config":
         return config;
       case "is_git_repo":
