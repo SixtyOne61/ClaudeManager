@@ -1,7 +1,7 @@
 //! Hand off (voir GLOSSARY.md, « Hand off » et « Résumé de passation ») : une conversation
 //! dont le contexte est trop rempli passe le relais à une nouvelle conversation du même projet.
 //!
-//! Le déroulé est conduit par l'interface (`src/handoff.ts`, `App.tsx`), sur un clic de
+//! Le déroulé est conduit par l'interface (`src/handoff.ts`, `src/actions/handoff.ts`), sur un clic de
 //! l'utilisateur seulement (ADR 0002) :
 //! 1. la consigne du résumé de passation est tapée dans le terminal intégré de la parente ;
 //! 2. à la fin du tour, [`read_summary`] lit la dernière réponse de l'agent dans le `.jsonl`

@@ -7,7 +7,6 @@ import {
   ERR_ACTIVE,
   isUiError,
   errorMessage,
-  type ArchiveEntry,
   type Category,
   type Config,
   type Hub,
@@ -39,7 +38,7 @@ import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
-import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions, type SessionRights } from "./pty";
+import { forgetNewSession, isTerminalRunning, killTerminal, prepareNewSession, ptyApi, worktreeNameError, type NewSessionOptions } from "./pty";
 import { keptAwake, setKeepAwake, sleepDelayFor } from "./sleep";
 import { putConversationAfter, putConversationInSection } from "./sections";
 import { addPendingPrompt, removePendingPrompt, type PromptRun } from "./pendingPrompts";
@@ -73,12 +72,8 @@ import { EVT_REVIEW_APPROVED } from "./modules/review/ApproveBar";
 import { ExecutorDialog, HubDialog, type ExecutorRequest, type HubActions, type HubChoice } from "./components/Hubs";
 import { activeHubs, coordinatorOf, defaultRole, executorBlocker, executorFirstMessage, hubOf } from "./hubs";
 import {
-  endHandoff,
   handoffBlocker,
-  handoffPrompt,
-  isHandoffRunning,
   parentOf,
-  requestSummary,
   sendWhenReady,
   successorOf,
   type HandoffLineage,
@@ -93,15 +88,14 @@ import { startQueueRunner, type QueueHost } from "./modules/chantier/queueRunner
 import { isQueueConversation, useQueues } from "./modules/chantier/queueStore";
 import { scheduledTasksEnabled } from "./modules/scheduledTasks/settings";
 import { ScheduledTasksView } from "./modules/scheduledTasks/ScheduledTasksView";
-import { isRunConversation, isTaskConversation, updateScheduledTasks, useScheduledTasks } from "./modules/scheduledTasks/store";
+import { isRunConversation, isTaskConversation, useScheduledTasks } from "./modules/scheduledTasks/store";
 import { checkDue, startRunner, type RunHost } from "./modules/scheduledTasks/runner";
-import { withoutProject } from "./modules/scheduledTasks/task";
 import { SkillsDialog, SkillsReminder } from "./modules/skills/SkillProposals";
-import { resolveLanguage, t, useLanguage, type MessageKey } from "./i18n";
+import { resolveLanguage, t, useLanguage } from "./i18n";
 import { confirmWarning } from "./confirm";
 import { currentAccount, logout, openLogin, refreshAccount } from "./account";
 import { LoginHost } from "./components/Account";
-import { invalidateScans, rescan, useScan } from "./scanStore";
+import { rescan, useScan } from "./scanStore";
 import { getConfig, setConfig, updateConfig as saveConfigChange, useConfig } from "./configStore";
 import { useStable } from "./useStable";
 import { exportConversation } from "./conversationExport";
@@ -109,35 +103,14 @@ import { arrangeCopies, type CopyInfo, type CopyTitleCache } from "./duplicate";
 import { CommandPalette } from "./components/CommandPalette";
 import { checkForUpdates } from "./components/UpdateButton";
 import type { Command } from "./palette";
+import { archiveActions, shortList } from "./actions/archives";
+import { handoffAction } from "./actions/handoff";
+import { projectActions } from "./actions/projects";
+import type { FindSession, StartConversation } from "./actions/types";
 import { applyLanguage, pendingCount, startTranslation, translationRunning } from "./i18n/translate";
 
 /** Titre provisoire d'une nouvelle conversation, en attendant celui de son fichier. */
 const newConversationTitle = () => t("app.newConversationTitle");
-
-/** Liste à puces des titres (8 au plus), pour les confirmations. */
-const titleList = (l: SessionInfo[]) =>
-  l.slice(0, 8).map((s) => `• ${s.title}`).join("\n") + (l.length > 8 ? "\n" + t("app.andMore", { count: l.length - 8 }) : "");
-
-/** Les 5 premières lignes, puis « … et N autre(s) ». */
-const shortList = (l: string[]) => l.slice(0, 5).join("\n") + (l.length > 5 ? "\n" + t("app.andMore", { count: l.length - 5 }) : "");
-
-/** Textes de l'archivage d'un projet ou d'un hub (voir `archiveGroup`). */
-type GroupTexts = Record<"closeTabsFirst" | "archiveConfirm" | "archiveTitle" | "notArchived" | "archived", MessageKey>;
-const PROJECT_TEXTS: GroupTexts = {
-  closeTabsFirst: "app.project.closeTabsFirst",
-  archiveConfirm: "app.project.archiveConfirm",
-  archiveTitle: "app.project.archiveTitle",
-  notArchived: "app.project.notArchived",
-  archived: "app.project.archived",
-};
-const HUB_TEXTS: GroupTexts = {
-  closeTabsFirst: "app.hub.closeTabsFirst",
-  archiveConfirm: "app.hub.archiveConfirm",
-  archiveTitle: "app.hub.archiveTitle",
-  notArchived: "app.hub.notArchived",
-  archived: "app.hub.archived",
-};
-type RestoreResult = Awaited<ReturnType<typeof api.restoreProject>>;
 
 /** Boîte de dialogue ouverte (une seule à la fois). */
 type DialogState =
@@ -262,9 +235,9 @@ export default function App() {
     };
   }, [refresh]);
 
-  /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
   /** Projets dont Claude cherche les vérifications (voir askChecks). */
   const checkSearches = useRef(new Set<string>());
+  /** Modifie la configuration (voir src/configStore.ts) ; un échec d'enregistrement est signalé. */
   const updateConfig = useCallback((change: (c: Config) => Config) => saveConfigChange(change).catch(showError), []);
 
   /** Futurs prompts en cours de lancement ou échoués, par id (voir src/pendingPrompts.ts). */
@@ -386,7 +359,7 @@ export default function App() {
   projectsRef.current = projects;
 
   /** Conversation et projet affiché qui la contient (null : archivée ou disparue). */
-  const findSession = (id: string): { s: SessionInfo; p: ProjectInfo } | null => {
+  const findSession: FindSession = (id) => {
     for (const p of projects.values()) {
       const s = p.sessions.find((x) => x.id === id);
       if (s) return { s, p };
@@ -574,39 +547,7 @@ export default function App() {
   /** Affiche une vue de la zone principale (projet, hub, archives, usage, Chantier). */
   const selectView = (selection: Selection) => dispatch({ type: "show", selection });
 
-  const setProjectPref = (key: string, patch: Partial<Config["projects"][string]>) =>
-    updateConfig((c) => ({ ...c, projects: { ...c.projects, [key]: { ...c.projects[key], ...patch } } }));
-
-  /** Place un projet dans une catégorie (null = Non classés). */
-  const moveProject = (key: string, categoryId: string | null) =>
-    updateConfig((c) => ({
-      ...c,
-      categories: c.categories.map((cat) => {
-        const keys = cat.projectKeys.filter((k) => k !== key);
-        return { ...cat, projectKeys: cat.id === categoryId ? [...keys, key] : keys };
-      }),
-    }));
-
-  const deleteCategory = async (cat: Category) => {
-    const ok = await confirmWarning(t("app.category.deleteConfirm", { name: cat.name, count: cat.projectKeys.length }), t("app.category.deleteTitle"), t("common.delete"));
-    if (ok) updateConfig((c) => ({ ...c, categories: c.categories.filter((x) => x.id !== cat.id) }));
-  };
-
-  /** Retire un projet sans conversation de la liste (le dossier n'est pas touché). */
-  const forgetProject = (p: ProjectInfo) => {
-    updateConfig((c) => {
-      const projectsPrefs = { ...c.projects };
-      delete projectsPrefs[p.key];
-      return {
-        ...c,
-        projects: projectsPrefs,
-        categories: c.categories.map((cat) => ({ ...cat, projectKeys: cat.projectKeys.filter((k) => k !== p.key) })),
-      };
-    }).then(refresh);
-    // Module désactivé ou non : ses données restent, le projet n'y est plus.
-    updateScheduledTasks((tasks) => withoutProject(tasks, p.key)).catch(showError);
-    dispatch({ type: "deselectProject", key: p.key });
-  };
+  const { setProjectPref, moveProject, addCategory, renameCategory, deleteCategory, addProject, forgetProject } = projectActions({ updateConfig, refresh, dispatch });
 
   const launch = (path: string | null, sessionId?: string) => {
     if (!path) return;
@@ -665,13 +606,7 @@ export default function App() {
    * `opts.ticket` : ticket du Chantier auquel la lier ; `opts.hubId` : hub où la ranger comme
    * exécutant ; `opts.rights` : droits de l'agent (tâche planifiée). Renvoie son identifiant.
    */
-  const startNewConversation = (
-    projectKey: string,
-    path: string | null,
-    sectionId: string | null,
-    worktree?: string,
-    opts?: { title?: string; inWorktree?: WorktreeInfo | null; copyOf?: SessionInfo; name?: string; background?: boolean; ticket?: string; hubId?: string; rights?: SessionRights },
-  ): string | null => {
+  const startNewConversation: StartConversation = (projectKey, path, sectionId, worktree, opts) => {
     if (!path) return null;
     const id = newId();
     const title = opts?.name || opts?.title || newConversationTitle();
@@ -994,62 +929,11 @@ export default function App() {
     }
   };
 
-
   const openChanges = (sessionId: string, cwd: string | null, title: string, turn: number | null = null) => {
     if (cwd) void openChangesWindow({ sessionId, cwd, title, turn }).catch(showError);
   };
 
-  /**
-   * Hand off de la conversation (clic sur le bouton) : résumé de passation demandé à la
-   * parente, suite créée dans le même dossier avec ce résumé pour premier message, puis la
-   * suite prend la section et la couleur de la parente, qui est archivée. Annulé ou réponse
-   * vide : rien n'est créé ni archivé.
-   */
-  const startHandoff = async (sessionId: string) => {
-    const found = findSession(sessionId);
-    if (!found || isHandoffRunning(sessionId)) return;
-    const blocked = handoffBlocker(sessionId, getActivity(sessionId), null);
-    if (blocked) {
-      toast(blocked, true);
-      return;
-    }
-    const { s: parent, p } = found;
-    const cwd = terminals.find((t) => t.sessionId === sessionId)?.cwd ?? parent.cwd ?? p.path;
-    if (!cwd) return;
-    const r = await requestSummary(sessionId, cwd, handoffPrompt(config), parent.title);
-    if (r.kind === "cancelled") {
-      toast(t("app.handoff.cancelled"));
-      return;
-    }
-    if (r.kind === "failed") {
-      toast(r.message, true);
-      return;
-    }
-    try {
-      // Même dossier (même worktree le cas échéant), même projet affiché.
-      const successorId = startNewConversation(p.key, cwd, null, undefined, { title: t("app.handoff.successorTitle", { title: parent.title }), inWorktree: parent.worktree });
-      if (!successorId) return;
-      await api.vcsInheritChangelist(sessionId, successorId).catch(() => {});
-      if (!(await sendWhenReady(successorId, r.summary.firstMessage))) {
-        toast(t("app.handoff.notStarted"), true);
-        return;
-      }
-      // La parente : terminal arrêté et onglet fermé (son fichier va être déplacé), puis archivée.
-      await killTerminal(sessionId).catch(() => {});
-      releasedAt.current.set(sessionId, Date.now());
-      dropTab(sessionId);
-      dispatch({ type: "tabClosed", id: sessionId, next: successorId });
-      const done = await api.handoffFinish(parent.projectKey, sessionId, successorId);
-      setConfig(done.config);
-      if (done.archiveError) toast(t("app.handoff.archiveFailed", { title: parent.title, error: errorMessage(done.archiveError) }), true);
-      else toast(t("app.handoff.done", { title: parent.title }));
-      refresh();
-    } catch (e) {
-      showError(e);
-    } finally {
-      endHandoff(sessionId);
-    }
-  };
+  const startHandoff = handoffAction({ config, terminals, findSession, startNewConversation, releasedAt: releasedAt.current, dropTab, refresh, dispatch });
 
   /** Titre d'une conversation, dans un projet ou dans les archives. */
   const conversationTitle = (id: string): string | null =>
@@ -1123,189 +1007,17 @@ export default function App() {
     else toast(t("app.conversationMissing"), true);
   };
 
-  /**
-   * Exécute une action sur une session ; si le backend signale une session peut-être
-   * encore ouverte, demande confirmation puis recommence en forçant.
-   */
-  const withActiveCheck = async (run: (force: boolean) => Promise<unknown>) => {
-    try {
-      await run(false);
-      return true;
-    } catch (e) {
-      const msg = errorMessage(e);
-      if (!isUiError(e, ERR_ACTIVE)) throw e;
-      const ok = await confirmWarning(t("app.maybeActive.confirm", { message: msg }), t("app.maybeActive.title"), t("app.maybeActive.continue"));
-      if (!ok) return false;
-      await run(true);
-      return true;
-    }
-  };
-
-  const archiveSession = async (s: SessionInfo) => {
-    try {
-      const done = await withActiveCheck(async (force) => setConfig(await api.archiveSession(s.projectKey, s.id, force)));
-      if (done) toast(t("app.conversation.archived", { title: s.title }));
-    } catch (e) {
-      showError(e);
-    }
-    refresh();
-  };
-
-  const trashSession = async (s: SessionInfo) => {
-    const ok = await confirmWarning(t("app.conversation.trashConfirm", { title: s.title }), t("app.conversation.trashTitle"), t("app.moveToTrash"));
-    if (!ok) return;
-    try {
-      const done = await withActiveCheck((force) => api.trashSession(s.projectKey, s.id, force));
-      if (done) toast(t("app.conversation.trashed"));
-    } catch (e) {
-      showError(e);
-    }
-    refresh();
-  };
-
-  /**
-   * Archive ou met à la Corbeille plusieurs conversations (sélection multiple d'un projet) :
-   * une seule confirmation, un seul avertissement pour celles modifiées il y a moins de
-   * 2 minutes (toutes continuées ou toutes ignorées), un seul message pour les échecs et
-   * un seul rafraîchissement à la fin. `confirmed` : la confirmation a déjà été demandée
-   * (archivage d'un projet). Renvoie `null` si l'utilisateur a annulé, sinon les
-   * conversations traitées et le nombre de celles qui ne l'ont pas été (ignorées ou en échec).
-   */
-  const bulkSessionAction = async (
-    list: SessionInfo[],
-    kind: "archive" | "trash",
-    confirmed = false,
-  ): Promise<{ done: SessionInfo[]; remaining: number } | null> => {
-    if (list.length === 0) return null;
-    const trash = kind === "trash";
-    const ok =
-      confirmed ||
-      (await confirmWarning(t(trash ? "app.bulk.trashConfirm" : "app.bulk.archiveConfirm", { count: list.length, titles: titleList(list) }), trash ? t("app.bulk.trashTitle") : t("app.bulk.archiveTitle"), trash ? t("app.moveToTrash") : t("common.archive")));
-    if (!ok) return null;
-
-    const run = async (s: SessionInfo, force: boolean) => {
-      if (trash) await api.trashSession(s.projectKey, s.id, force);
-      else setConfig(await api.archiveSession(s.projectKey, s.id, force));
-    };
-    const doneList: SessionInfo[] = [];
-    const active: SessionInfo[] = [];
-    const failed: string[] = [];
-    const attempt = async (s: SessionInfo, force: boolean) => {
-      try {
-        await run(s, force);
-        doneList.push(s);
-      } catch (e) {
-        const msg = errorMessage(e);
-        if (!force && isUiError(e, ERR_ACTIVE)) active.push(s);
-        else failed.push(t("app.bulk.failedItem", { title: s.title, message: msg }));
-      }
-    };
-    for (const s of list) await attempt(s, false);
-
-    let skipped = 0;
-    if (active.length > 0) {
-      const go = await confirmWarning(t("app.bulk.activeConfirm", { count: active.length, titles: titleList(active) }), t("app.bulk.activeTitle"), trash ? t("app.bulk.trashToo") : t("app.bulk.archiveToo"), t("app.bulk.ignore"));
-      if (go) for (const s of active) await attempt(s, true);
-      else skipped = active.length;
-    }
-
-    const done = doneList.length;
-    if (done > 0) {
-      toast(t(trash ? "app.bulk.trashed" : "app.bulk.archived", { count: done, skipped }));
-    } else if (skipped) {
-      toast(t(trash ? "app.bulk.noneTrashed" : "app.bulk.noneArchived", { skipped }));
-    }
-    if (failed.length > 0) {
-      toast(t("app.bulk.failed", { count: failed.length, list: shortList(failed) }), true);
-    }
-    await refresh();
-    return { done: doneList, remaining: skipped + failed.length };
-  };
-
-  /**
-   * Archive un projet ou un hub : ses conversations partent dans les archives (une à une, avec
-   * la confirmation habituelle), puis `mark` le masque de la barre latérale. S'il reste une
-   * conversation (ignorée ou en échec), il n'est pas archivé. Renvoie `true` s'il l'est.
-   */
-  const archiveGroup = async (
-    name: string,
-    all: SessionInfo[],
-    texts: GroupTexts,
-    mark: (ids: string[]) => Promise<Config>,
-  ) => {
-    if (terminals.some((t) => all.some((s) => s.id === t.sessionId))) {
-      toast(t(texts.closeTabsFirst, { name }), true);
-      return false;
-    }
-    const sessions = all.filter((s) => !s.provisional);
-    const n = sessions.length;
-    const ok = await confirmWarning(t(texts.archiveConfirm, { name, count: n }), t(texts.archiveTitle), t(texts.archiveTitle));
-    if (!ok) return false;
-    let ids: string[] = [];
-    if (n > 0) {
-      const r = await bulkSessionAction(sessions, "archive", true);
-      if (!r) return false;
-      if (r.remaining > 0) {
-        toast(t(texts.notArchived, { name, count: r.remaining }), true);
-        return false;
-      }
-      ids = r.done.map((s) => s.id);
-    }
-    try {
-      const archived = await mark(ids);
-      // Un scan lu avant l'archivage montrerait encore ses conversations et le désarchiverait.
-      invalidateScans();
-      setConfig(archived);
-      toast(t(texts.archived, { name }));
-      return true;
-    } catch (e) {
-      showError(e);
-      return false;
-    }
-  };
-
-  /** Restaure un projet ou un hub archivé, en signalant les conversations restées archivées. */
-  const restoreGroup = async (name: string, restoredText: MessageKey, run: () => Promise<RestoreResult>) => {
-    try {
-      const r = await run();
-      setConfig(r.config);
-      toast(t(restoredText, { name, count: r.restored }));
-      if (r.errors.length > 0) toast(t("app.restore.errors", { count: r.errors.length, list: shortList(r.errors.map(errorMessage)) }), true);
-    } catch (e) {
-      showError(e);
-    }
-    await refresh();
-  };
-
-  /** Archive un projet (worktrees compris) ; il garde sa catégorie, sa couleur et ses sections. */
-  const archiveProject = async (p: ProjectInfo) => {
-    if (await archiveGroup(projectName(p, config), p.sessions, PROJECT_TEXTS, (ids) => api.markProjectArchived(p.key, ids))) {
-      dispatch({ type: "deselectProject", key: p.key });
-    }
-  };
-
-  const restoreProject = (key: string, name: string) => restoreGroup(name, "app.project.restored", () => api.restoreProject(key));
-
-  const restoreArchive = async (a: ArchiveEntry) => {
-    try {
-      setConfig(await api.restoreArchive(a.sessionId));
-      toast(t("app.conversation.restored", { title: a.title }));
-    } catch (e) {
-      showError(e);
-    }
-    refresh();
-  };
-
-  const trashArchive = async (a: ArchiveEntry) => {
-    const ok = await confirmWarning(t("app.archive.trashConfirm", { title: a.title }), t("app.archive.trashTitle"), t("app.moveToTrash"));
-    if (!ok) return;
-    try {
-      setConfig(await api.trashArchive(a.sessionId));
-      toast(t("app.archive.trashed"));
-    } catch (e) {
-      showError(e);
-    }
-  };
+  const {
+    archiveSession,
+    trashSession,
+    bulkSessionAction,
+    archiveProject,
+    restoreProject,
+    archiveHub,
+    restoreHub,
+    restoreArchive,
+    trashArchive,
+  } = archiveActions({ config, terminals, findSession, refresh, dispatch });
 
   /** Modification des hubs par le backend (règles garanties côté Rust). */
   const hubCall = async (run: () => Promise<Config>) => {
@@ -1346,20 +1058,6 @@ export default function App() {
     if (!hub || hub.members.some((m) => m.conversationId === sessionId)) return;
     hubCall(() => api.hubSetMember(hubId, sessionId, defaultRole(hub)));
   };
-
-  /**
-   * Archive un hub (voir `archiveGroup`). Les membres déjà archivés seuls restent dans les
-   * archives à la restauration du hub.
-   */
-  const archiveHub = async (hub: Hub) => {
-    const sessions = hub.members.flatMap((m) => {
-      const found = findSession(m.conversationId);
-      return found ? [found.s] : [];
-    });
-    await archiveGroup(hub.name, sessions, HUB_TEXTS, (ids) => api.hubMarkArchived(hub.id, ids));
-  };
-
-  const restoreHub = (hub: Hub) => restoreGroup(hub.name, "app.hub.restored", () => api.hubRestore(hub.id));
 
   const deleteHub = async (hub: Hub) => {
     const ok = await confirmWarning(t("app.hub.deleteConfirm", { name: hub.name }), t("app.hub.deleteTitle"), t("common.delete"));
@@ -1835,7 +1533,7 @@ export default function App() {
           label={t("common.name")}
           onClose={() => setDialog(null)}
           onSubmit={(name) => {
-            updateConfig((c) => ({ ...c, categories: [...c.categories, { id: newId(), name, color: null, projectKeys: [] }] }));
+            addCategory(name);
             setDialog(null);
           }}
         />
@@ -1847,7 +1545,7 @@ export default function App() {
           initial={dialog.category.name}
           onClose={() => setDialog(null)}
           onSubmit={(name) => {
-            updateConfig((c) => ({ ...c, categories: c.categories.map((x) => (x.id === dialog.category.id ? { ...x, name } : x)) }));
+            renameCategory(dialog.category.id, name);
             setDialog(null);
           }}
         />
@@ -1872,24 +1570,10 @@ export default function App() {
           onClose={() => setDialog(null)}
           onSubmit={async (r) => {
             setDialog(null);
-            try {
-              const key = await api.addProject(r.path, r.language);
-              // add_project a enregistré le chemin côté backend : on repart de la config à jour.
-              setConfig(await api.getConfig());
-              await saveConfigChange((c) => ({
-                ...c,
-                projects: { ...c.projects, [key]: { ...c.projects[key], ...(r.displayName ? { displayName: r.displayName } : {}) } },
-                categories: c.categories.map((cat) => {
-                  const keys = cat.projectKeys.filter((k) => k !== key);
-                  return { ...cat, projectKeys: cat.id === r.categoryId ? [...keys, key] : keys };
-                }),
-              }));
-              await refresh();
-              selectView({ kind: "project", key });
-              if (r.startConversation) newConversation(key, r.path, null);
-            } catch (e) {
-              showError(e);
-            }
+            const key = await addProject(r);
+            if (!key) return;
+            selectView({ kind: "project", key });
+            if (r.startConversation) newConversation(key, r.path, null);
           }}
         />
       )}

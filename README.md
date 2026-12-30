@@ -196,7 +196,8 @@ Le skill Claude Code `/release` (`.claude/skills/release/`) fait toutes ces éta
 
 ```
 src/                      Interface React + TypeScript
-  App.tsx                 État global, actions, onglets, boîtes de dialogue
+  App.tsx                 État global, onglets, lancements, boîtes de dialogue
+  actions/                Actions sorties d'App : projets et catégories, archives et Corbeille, hand off
   api.ts                  Types et appels au backend
   pty.ts                  Terminal intégré : appels au backend et évènements
   runner.ts               Commandes ▶ des blocs de code (terminal intégré ou externe)

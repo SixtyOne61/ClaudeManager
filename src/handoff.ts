@@ -4,7 +4,7 @@
 // l'utilisateur (ADR 0002) ; l'app tape seulement des messages, elle ne répond jamais à une
 // permission.
 //
-// Déroulé (conduit par App.tsx) :
+// Déroulé (conduit par src/actions/handoff.ts) :
 // 1. requestSummary()        tape la consigne dans le terminal de la parente, attend la fin du
 //                            tour et lit sa réponse dans le `.jsonl` (handoff_summary) ;
 // 2. la suite est créée dans le même dossier, puis sendWhenReady() lui tape son premier

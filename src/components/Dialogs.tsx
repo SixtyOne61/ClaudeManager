@@ -147,7 +147,7 @@ export function WorktreeOfferDialog(props: {
   );
 }
 
-interface NewProjectResult {
+export interface NewProjectResult {
   path: string;
   categoryId: string | null;
   displayName: string;
