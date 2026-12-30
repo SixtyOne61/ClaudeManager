@@ -2,6 +2,7 @@
 // passent par `api` ; quelques modules (terminal, conversation, activité…) appellent `invoke`
 // directement.
 
+import type { Draft, SavedDraft } from "./drafts";
 import type { SkillFile } from "./skillFiles";
 import { hasKey, t, type Vars } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
@@ -1124,6 +1125,9 @@ export const api = {
     invoke<Config>("mark_project_archived", { projectKey, sessionIds }),
   /** Restaure un projet archivé et les conversations archivées avec lui. */
   restoreProject: (projectKey: string) => invoke<RestoreProjectResult>("restore_project", { projectKey }),
+  /** Brouillon de la zone de saisie (voir src/drafts.ts). */
+  draftRead: (sessionId: string) => invoke<SavedDraft | null>("draft_read", { sessionId }),
+  draftWrite: (sessionId: string, draft: Draft) => invoke<void>("draft_write", { sessionId, draft }),
   trashSession: (projectKey: string, sessionId: string, force: boolean) =>
     invoke<void>("trash_session", { projectKey, sessionId, force }),
   trashArchive: (sessionId: string) => invoke<Config>("trash_archive", { sessionId }),

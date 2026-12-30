@@ -7,6 +7,7 @@ import { emit } from "@tauri-apps/api/event";
 import { ERR_ACTIVE, type ChangeBlock, type CheckDrift, type Config, type ConversationUsage, type DayUsage, type Hub, type HubRole, type OpenConversation, type ProjectCheck, type ProjectInfo, type Review, type ReviewThread, type ScanResult, type SearchResult, type SessionHits, type SessionInfo, type Tokens, type TurnCheckResult, type TurnChecks, type UsageReport } from "./api";
 import type { ChunkMeta, ConversationEntry, DiffLine, Todo } from "./conversation";
 import type { SlashEntry } from "./slashCommands";
+import type { Draft } from "./drafts";
 import type { SkillFile } from "./skillFiles";
 import type { FileList } from "./fileMentions";
 import type { PtyMessage } from "./pty";
@@ -178,6 +179,9 @@ function setHubMember(hubId: string, conversationId: string, role: HubRole): Con
   };
   return config;
 }
+
+/** Brouillons enregistrés, par conversation. */
+const fakeDrafts = new Map<string, Draft>();
 
 /** Une conversation supprimée quitte son hub. */
 function dropFromHubs(id: string) {
@@ -1935,6 +1939,13 @@ export function installDevMock() {
       }
       case "search_all":
         return mockSearchAll(String(a.query ?? ""));
+      case "draft_read": {
+        const d = fakeDrafts.get(String(a.sessionId));
+        return d ? { ...d, missing: [] } : null;
+      }
+      case "draft_write":
+        fakeDrafts.set(String(a.sessionId), a.draft as Draft);
+        return null;
       case "trash_session": {
         const p = scan.projects.find((x) => x.sessions.some((s) => s.id === a.sessionId))!;
         const s = p.sessions.find((x) => x.id === a.sessionId)!;

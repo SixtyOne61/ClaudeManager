@@ -461,10 +461,12 @@ export function TerminalView({ term, active, focus, lineage, on, options }: Prop
     const review = onReview && parsePairReview(text);
     if (onReview && review) {
       await onReview(review.agent);
+      setEditing(null); // la zone de saisie se vide, le brouillon mis de côté revient
       return;
     }
     if (onCheckSkill && text.trim() === `/${CHECK_SKILL_COMMAND}`) {
       onCheckSkill();
+      setEditing(null);
       return;
     }
     if (editing) {

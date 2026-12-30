@@ -10,6 +10,7 @@ import { ask, message } from "@tauri-apps/plugin-dialog";
 import { check } from "@tauri-apps/plugin-updater";
 import { Download, RefreshCw } from "lucide-react";
 import { errorMessage } from "../api";
+import { flushBeforeExit } from "../drafts";
 import { t } from "../i18n";
 
 type State = { kind: "idle" } | { kind: "checking" } | { kind: "downloading"; percent: number | null };
@@ -49,13 +50,16 @@ export async function checkForUpdates() {
     let total = 0;
     let received = 0;
     setState({ kind: "downloading", percent: null });
-    await update.downloadAndInstall((e) => {
+    await update.download((e) => {
       if (e.event === "Started") total = e.data.contentLength ?? 0;
       else if (e.event === "Progress") {
         received += e.data.chunkLength;
         setState({ kind: "downloading", percent: total ? Math.round((received / total) * 100) : null });
       }
     });
+    // Sous Windows, l'installation ferme l'app : les brouillons sont écrits avant.
+    await flushBeforeExit();
+    await update.install();
   } catch (e) {
     await message(t("app.update.failed", { message: errorMessage(e) }), {
       title: t("app.update.title"),

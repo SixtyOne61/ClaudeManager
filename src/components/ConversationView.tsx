@@ -10,6 +10,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
+import { draftOf, emptyInput, endEditing, loadDraft, restoreDraft, saveDraft, sendInput, startEditing, type InputContent } from "../drafts";
 import { composeMessage, isImagePath, splitAttachments } from "../attachments";
 import { Brain, ChevronDown, ChevronRight, CircleDot, FileDiff as FileDiffIcon, File as FileIcon, Image as ImageIcon, Inbox, ListTodo, Paperclip, Pencil, Send, SendHorizontal, Sparkle, Square, SquareCheck, TriangleAlert, X } from "lucide-react";
 import {
@@ -614,19 +615,22 @@ interface CacheGuard {
 }
 
 export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = null, sessionId = null, editing = null, onCancelEdit, onTyping, onDraft, appCommands, onManageReviewers, cacheGuard, focusSignal }: InputProps) {
-  const [text, setText] = useState("");
+  /** Texte et pièces jointes, et le brouillon mis de côté pendant une modification (src/drafts.ts). */
+  const [input, setInput] = useState<InputContent<Attachment>>(emptyInput);
+  const { text, attachments } = input;
+  const setText = useCallback((v: string) => setInput((s) => ({ ...s, text: v })), []);
+  const setAttachments = (f: (l: Attachment[]) => Attachment[]) => setInput((s) => ({ ...s, attachments: f(s.attachments) }));
+  /** Conversation dont le brouillon a été relu : rien n'est enregistré avant. */
+  const [draftLoaded, setDraftLoaded] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   /** Envoi refusé (voir `InputError`), effacé dès que le texte change. */
   const [inputError, setInputError] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [viewing, setViewing] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const slash = useSlashMenu({ text, setText, cwd, sessionId, inputRef: ref, appCommands });
   const files = useFileMenu({ text, setText, cwd, inputRef: ref });
   const reviewers = useReviewerMenu({ text, setText, cwd, inputRef: ref, onManage: onManageReviewers, onPickDefault: slash.dismiss });
-  /** Brouillon en cours quand la modification a commencé. */
-  const draft = useRef<{ text: string; attachments: Attachment[] } | null>(null);
 
   useEffect(() => {
     if (autoFocus) ref.current?.focus();
@@ -636,22 +640,35 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
     if (focusSignal) requestAnimationFrame(() => ref.current?.focus());
   }, [focusSignal]);
 
+  // Brouillon de la conversation : relu à l'ouverture de l'onglet, puis enregistré à chaque
+  // changement (peu après la frappe).
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    void loadDraft(sessionId).then((saved) => {
+      if (cancelled) return;
+      if (saved) setInput((s) => restoreDraft(s, { text: saved.text, attachments: toAttachments(saved.paths) }));
+      if (saved?.missing.length) setInputError(t("conversation.input.draftFilesMissing", { count: saved.missing.length, names: saved.missing.map(baseName).join(", ") }));
+      setDraftLoaded(sessionId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+  useEffect(() => {
+    if (sessionId && draftLoaded === sessionId) saveDraft(sessionId, draftOf(input));
+  }, [sessionId, draftLoaded, input]);
+
   // Début de modification : le texte et les pièces jointes du message remplacent le brouillon
-  // (gardé de côté), curseur à la fin. Fin sans envoi : le brouillon revient.
+  // (gardé de côté), curseur à la fin. Fin, message relancé ou non : le brouillon revient.
   const editingKey = editing ? messageKey(editing) : null;
   useEffect(() => {
     if (!editing) {
-      if (draft.current !== null) {
-        setText(draft.current.text);
-        setAttachments(draft.current.attachments);
-      }
-      draft.current = null;
+      setInput(endEditing);
       return;
     }
-    if (draft.current === null) draft.current = { text, attachments };
     const parts = splitAttachments(editing.text);
-    setText(parts.text);
-    setAttachments(toAttachments(parts.paths));
+    setInput((s) => startEditing(s, { text: parts.text, attachments: toAttachments(parts.paths) }));
     requestAnimationFrame(() => {
       const el = ref.current;
       if (!el) return;
@@ -751,10 +768,7 @@ export function ConversationInput({ enabled, onSend, onStop, autoFocus, cwd = nu
     setSending(true);
     setInputError(null);
     try {
-      await onSend(composeMessage(trimmed, attachments.map((a) => a.path)));
-      draft.current = null;
-      setText("");
-      setAttachments([]);
+      await sendInput(() => onSend(composeMessage(trimmed, attachments.map((a) => a.path))), setInput, !!editing);
     } catch (e) {
       /* terminal fermé entre-temps, envoi refusé : le texte reste dans la zone */
       if (e instanceof InputError) setInputError(e.message);

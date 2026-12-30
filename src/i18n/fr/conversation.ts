@@ -40,6 +40,7 @@ export default {
     "{actions, plural, one {# action déjà faite ne sera pas annulée} other {# actions déjà faites ne seront pas annulées}}{fileChanges, plural, =0 {} one { (dont # modification de fichier)} other { (dont # modifications de fichiers)}}",
   "conversation.input.cancelEditTitle": "Abandonner la modification (Échap)",
   "conversation.input.removeAttachment": "Retirer",
+  "conversation.input.draftFilesMissing": "{count, plural, one {Pièce jointe introuvable, retirée} other {Pièces jointes introuvables, retirées}} du brouillon : {names}",
   "conversation.input.attachTitle": "Joindre des fichiers (ou glisser-déposer, Ctrl+V pour une capture)",
   "conversation.input.placeholder": "Message à Claude… (Entrée : envoyer, Maj+Entrée : nouvelle ligne)",
   "conversation.input.placeholderDisabled": "Claude Code ne tourne pas dans ce terminal.",

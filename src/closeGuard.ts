@@ -5,8 +5,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { getActivities, interruptionWarning } from "./activity";
 import { confirmWarning } from "./confirm";
+import { flushBeforeExit } from "./drafts";
 import { t } from "./i18n";
 import { ptyApi } from "./pty";
+
+/** Quitte, brouillons enregistrés. */
+async function quit() {
+  await flushBeforeExit();
+  await ptyApi.quit();
+}
 
 /** À appeler une fois, dans la fenêtre principale seulement. */
 export function startCloseGuard(): void {
@@ -15,10 +22,10 @@ export function startCloseGuard(): void {
     // ou une action en attente de permission.
     const busy = [...getActivities().values()].filter((a) => interruptionWarning(a)).length;
     if (busy === 0) {
-      ptyApi.quit();
+      await quit();
       return;
     }
     const ok = await confirmWarning(t("app.quit.busy", { count: busy }), t("app.quit.title"), t("app.quit.ok"));
-    if (ok) ptyApi.quit();
+    if (ok) await quit();
   });
 }

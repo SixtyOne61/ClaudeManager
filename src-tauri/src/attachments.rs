@@ -1,15 +1,17 @@
 //! Pièces jointes : image collée (Ctrl+V) dans la zone de saisie, écrite dans un fichier
 //! temporaire dont le chemin est ensuite cité dans le message (`@chemin`) : Claude Code le
 //! lit comme une pièce jointe. Les fichiers déjà sur le disque sont cités tels quels, sans copie.
-//! Les images collées sont supprimées à la fermeture de l'app.
+//! Les images collées sont supprimées à la fermeture de l'app, sauf celles d'un brouillon.
 //!
 //! [`preview`] lit une pièce jointe pour la visionneuse de l'app (image, texte, PDF). Une
 //! image disparue (image collée supprimée, fichier déplacé) est retrouvée dans le `.jsonl` de
 //! la conversation, où Claude Code en garde une copie.
 
+use crate::fsutil::path_key;
 use crate::ui_error::ui_err;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,9 +22,19 @@ fn dir() -> std::path::PathBuf {
     std::env::temp_dir().join("claude-manager-attachments")
 }
 
-/// Supprime les images collées (à la fermeture de l'app, et au démarrage pour les restes).
-pub fn clear() {
-    let _ = std::fs::remove_dir_all(dir());
+/// Supprime les images collées (à la fermeture de l'app, et au démarrage pour les restes), sauf
+/// celles qu'un brouillon cite encore (`kept`, voir [`crate::drafts::attached`]).
+pub fn clear(kept: &HashSet<String>) {
+    clear_dir(&dir(), kept);
+}
+
+fn clear_dir(dir: &Path, kept: &HashSet<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|e| e.path()) {
+        if !kept.contains(&path_key(&path.to_string_lossy())) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// Écrit l'image reçue (octets bruts du corps de la requête, extension dans l'en-tête `x-ext`)
@@ -175,6 +187,18 @@ mod tests {
         assert_eq!(preview(b.to_str().unwrap(), None), Preview::Unsupported);
 
         assert_eq!(preview(r"C:\nulle\part.png", None), Preview::Missing);
+    }
+
+    #[test]
+    fn images_des_brouillons_gardees() {
+        let d = tempfile::tempdir().unwrap();
+        let (kept, gone) = (d.path().join("image-1.png"), d.path().join("image-2.png"));
+        std::fs::write(&kept, "x").unwrap();
+        std::fs::write(&gone, "x").unwrap();
+        clear_dir(d.path(), &HashSet::from([path_key(&kept.to_string_lossy())]));
+        assert!(kept.exists());
+        assert!(!gone.exists());
+        clear_dir(&d.path().join("absent"), &HashSet::new());
     }
 
     #[test]

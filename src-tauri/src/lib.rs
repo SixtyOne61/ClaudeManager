@@ -28,6 +28,7 @@ mod config;
 mod context;
 mod conversation;
 mod crash_log;
+mod drafts;
 mod export;
 mod files_list;
 mod fsutil;
@@ -193,7 +194,7 @@ fn scan(app: AppHandle, state: State<AppState>, ptys: State<pty::PtyManager>) ->
 static LAST_PURGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Oublie les conversations qui n'existent plus (ni sur le disque, ni ouvertes, ni archivées) :
-/// leurs fichiers d'état, de contexte, de changelist, de début de tour et leurs photos de tour
+/// leurs fichiers d'état, de contexte, de changelist, de début de tour, leur brouillon, leurs photos de tour
 /// (inchangés depuis un jour) et leurs entrées en mémoire. Les conversations archivées n'ont plus
 /// de photos : celles restées après un échec sont supprimées ici. Au plus une fois par heure.
 fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet<&str>, archives: &[ArchiveEntry]) {
@@ -204,7 +205,7 @@ fn purge_forgotten_conversations(app: &AppHandle, app_dir: &Path, keep: &HashSet
         return;
     }
     let kept = |id: &str| keep.contains(id);
-    for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir), checks::turn::dir(app_dir)] {
+    for dir in [activity::state_dir(app_dir), context::context_dir(app_dir), vcs::changelist::dir(app_dir), checks::turn::dir(app_dir), drafts::dir(app_dir)] {
         fsutil::remove_stale_session_files(&dir, kept, fsutil::DAY_MS);
     }
     turn_photo::purge(app_dir, kept, fsutil::DAY_MS);
@@ -331,6 +332,20 @@ fn attachment_preview(state: State<AppState>, path: String, session_id: Option<S
         .filter(|id| actions::validate_session_id(id).is_ok())
         .and_then(|id| conversation::locate(state.scanner.root(), &id, cwd.as_deref()));
     attachments::preview(&path, transcript.as_deref())
+}
+
+/// Brouillon de la zone de saisie d'une conversation (voir drafts.rs), s'il y en a un.
+#[tauri::command(async)]
+fn draft_read(state: State<AppState>, session_id: String) -> Result<Option<drafts::SavedDraft>, String> {
+    actions::validate_session_id(&session_id)?;
+    Ok(drafts::read(&state.paths.app_dir, &session_id))
+}
+
+/// Enregistre le brouillon d'une conversation ; vide, il est supprimé.
+#[tauri::command(async)]
+fn draft_write(state: State<AppState>, session_id: String, draft: drafts::Draft) -> Result<(), String> {
+    actions::validate_session_id(&session_id)?;
+    drafts::write(&state.paths.app_dir, &session_id, &draft).map_err(|e| e.to_string())
 }
 
 /// Ouvre une pièce jointe avec l'application par défaut de Windows.
@@ -744,6 +759,7 @@ fn trash_session(state: State<AppState>, project_key: String, session_id: String
     paths.extend(files.dir.clone());
     actions::to_trash(&paths)?;
     turn_photo::remove(&state.paths.app_dir, &session_id);
+    drafts::remove(&state.paths.app_dir, &session_id);
     state.scanner.forget(&files.file);
     Ok(())
 }
@@ -755,6 +771,7 @@ fn trash_archive(state: State<AppState>, session_id: String) -> Result<Config, S
     let _io = state.archive_io.lock().unwrap();
     if let Some(entry) = state.archived_entry(&session_id) {
         actions::trash_archive(&entry)?;
+        drafts::remove(&state.paths.app_dir, &entry.session_id);
     }
     let mut cfg = state.config.lock().unwrap();
     leave_archives(&mut cfg, &session_id, false);
@@ -786,6 +803,7 @@ fn purge_expired_archives(app: &AppHandle) {
     for entry in expired {
         match actions::trash_archive(&entry) {
             Ok(()) => {
+                drafts::remove(&state.paths.app_dir, &entry.session_id);
                 leave_archives(&mut state.config.lock().unwrap(), &entry.session_id, false);
                 trashed += 1;
             }
@@ -1453,7 +1471,7 @@ pub fn run() {
         .on_window_event(pty::on_window_event)
         .setup(|app| {
             // Restes d'une fermeture brutale (plantage, arrêt forcé).
-            attachments::clear();
+            attachments::clear(&drafts::attached(&app.state::<AppState>().paths.app_dir));
             // Fichiers « avant » du diff externe (voir vcs/external.rs) : en tâche de fond, un
             // gros dossier ou un fichier tenu par un éditeur Unreal ne retarde pas le démarrage.
             std::thread::spawn(|| {
@@ -1543,6 +1561,8 @@ pub fn run() {
             messaging_name,
             attachments::save_pasted_image,
             attachment_preview,
+            draft_read,
+            draft_write,
             open_attachment,
             pty::commands::pty_resume,
             pty::commands::pty_new_session,
@@ -1647,10 +1667,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Les images collées sont des fichiers temporaires : supprimées à la fermeture.
+            // Les images collées sont des fichiers temporaires : supprimées à la fermeture, sauf
+            // celles d'un brouillon.
             if let tauri::RunEvent::Exit = event {
                 app.state::<checks::TurnChecksManager>().stop_all();
-                attachments::clear();
+                attachments::clear(&drafts::attached(&app.state::<AppState>().paths.app_dir));
             }
         });
 }

@@ -40,6 +40,7 @@ export default {
     "{actions, plural, one {# action already done will not be undone} other {# actions already done will not be undone}}{fileChanges, plural, =0 {} one { (including # file change)} other { (including # file changes)}}",
   "conversation.input.cancelEditTitle": "Discard the edit (Esc)",
   "conversation.input.removeAttachment": "Remove",
+  "conversation.input.draftFilesMissing": "{count, plural, one {Attachment} other {Attachments}} not found, removed from the draft: {names}",
   "conversation.input.attachTitle": "Attach files (or drag and drop, Ctrl+V for a screenshot)",
   "conversation.input.placeholder": "Message to Claude… (Enter: send, Shift+Enter: new line)",
   "conversation.input.placeholderDisabled": "Claude Code is not running in this terminal.",
