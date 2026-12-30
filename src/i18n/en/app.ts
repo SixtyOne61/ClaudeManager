@@ -199,7 +199,9 @@ export default {
   "app.palette.closeTab": "Close tab “{title}”",
   "app.palette.exportTab": "Export “{title}” as Markdown…",
   "app.palette.duplicateTab": "Duplicate “{title}”",
-  "app.palette.searchShortcut": "{mod}+Shift+F",
+  "app.palette.nextTab": "Next tab",
+  "app.palette.previousTab": "Previous tab",
+  "app.palette.shiftShortcut": "{mod}+Shift+{key}",
 
   // Usage limits
   "app.limits.tooltip":

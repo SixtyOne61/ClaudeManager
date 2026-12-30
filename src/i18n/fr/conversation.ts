@@ -202,6 +202,7 @@ export default {
   "conversation.tabs.backToHub": "Revenir au hub",
   "conversation.tabs.backToSkills": "Revenir aux skills",
   "conversation.tabs.backToProject": "Revenir au projet",
+  "conversation.tabs.switchHint": "Onglet suivant : {next} · précédent : {previous}",
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projets",
   "conversation.tabs.asleep": "En veille : Claude Code sera relancé à l'ouverture de l'onglet",

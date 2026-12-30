@@ -31,6 +31,7 @@ import {
 import { api, errorMessage, type Config, type McpServer, type PendingPrompt, type ProjectInfo, type SessionInfo } from "../api";
 import type { PromptRun } from "../pendingPrompts";
 import { colorStyle, isMac, modKey } from "../util";
+import { tabShortcutLabel } from "../tabShortcuts";
 import { formatDate, projectName, relativeDate } from "../format";
 import {
   DEFAULT_SECTION_ID,
@@ -399,7 +400,7 @@ function ProjectViewImpl(props: Props) {
             className="btn primary"
             disabled={!canLaunch}
             onClick={() => props.onNew(null)}
-            title={t("project.header.newConversationHint", { section: defaultName })}
+            title={t("project.header.newConversationHint", { section: defaultName, shortcut: tabShortcutLabel("new") })}
           >
             <MessageSquarePlus size={15} /> {t("project.header.newConversation")}
           </button>

@@ -202,6 +202,7 @@ export default {
   "conversation.tabs.backToHub": "Back to the hub",
   "conversation.tabs.backToSkills": "Back to skills",
   "conversation.tabs.backToProject": "Back to the project",
+  "conversation.tabs.switchHint": "Next tab: {next} · previous: {previous}",
   "conversation.tabs.hub": "Hub",
   "conversation.tabs.projects": "Projects",
   "conversation.tabs.asleep": "Sleeping: Claude Code will be restarted when the tab is opened",

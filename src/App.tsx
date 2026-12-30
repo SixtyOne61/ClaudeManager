@@ -28,7 +28,7 @@ import { UsageView } from "./components/UsageView";
 import { SkillsView } from "./components/SkillsView";
 import { GlobalSearch } from "./components/GlobalSearch";
 import { NewProjectDialog, TextPrompt, WorktreeOfferDialog } from "./components/Dialogs";
-import { modKey, newId, projectShown, worktreePath } from "./util";
+import { newId, projectShown, worktreePath } from "./util";
 import { baseName, projectLabel as pathLabel, projectName, relativeDate } from "./format";
 import { TerminalStack, TerminalTabBar, type ConversationHost, type OpenTerminal, type TabInfo } from "./components/TerminalTabs";
 import { Toasts } from "./components/Toasts";
@@ -38,7 +38,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { showError, toast } from "./toasts";
 import { initialView, shownSelection, viewReducer, type TabOwner } from "./view";
 import { loadTabs, restoreTabs, saveTabs } from "./openTabs";
-import { moveGroup, removeTab, sortBySessionOrder } from "./tabGroups";
+import { moveGroup, removeTab, shownOrder, sortBySessionOrder } from "./tabGroups";
+import { neighbourTab, shiftShortcut, tabShortcut, tabShortcutLabel, type TabShortcut } from "./tabShortcuts";
 import { HubView } from "./components/HubView";
 import { PendingPromptDialog } from "./components/PendingPrompts";
 import { ConversationLinksContext, messagesApi } from "./messages";
@@ -396,6 +397,24 @@ export default function App() {
   // et aux abonnements créés une fois : elles appellent toujours la version du dernier rendu
   // (voir src/useStable.ts).
   const stable = useStable();
+
+  // Raccourcis des onglets (voir src/tabShortcuts.ts), écoutés à la capture pour passer avant le
+  // terminal intégré. Sans effet par-dessus une boîte de dialogue, d'où qu'elle vienne (connexion,
+  // pièce jointe agrandie, palette…), mais la touche n'atteint pas non plus ce qui est dessous.
+  useEffect(() => {
+    const run = stable.get<(s: TabShortcut) => void>("tabShortcut");
+    const onKey = (e: KeyboardEvent) => {
+      const shortcut = tabShortcut(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Touche gardée enfoncée : seul le parcours des onglets se répète.
+      if (e.repeat && (shortcut === "close" || shortcut === "new")) return;
+      if (!document.querySelector(".modal-backdrop, .palette-backdrop")) run(shortcut);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [stable]);
 
   // Fin de la boucle automatique d'une review : la fenêtre de diff s'ouvre. Review de la file du
   // Chantier : pas de fenêtre ; approuvée, son reviewer (déjà arrêté par la boucle) perd son onglet.
@@ -1300,17 +1319,24 @@ export default function App() {
       .sort((a, b) => (b.s.updatedAt ?? "").localeCompare(a.s.updatedAt ?? ""))
       .map(({ s, p }) => conversation(s, p, false));
 
+    const newHint = tabShortcutLabel("new");
     const action = (id: string, label: string, run: () => void, hint?: string): Command => ({ id: `action:${id}`, kind: "action", label, hint, run });
     const tab = activeTerminal !== null ? tabs.find((tb) => tb.sessionId === activeTerminal) : undefined;
     const actions: Command[] = [
       ...(currentProject?.path && !currentProject.noProject
-        ? [action("new", t("app.palette.newConversation", { project: projectName(currentProject, config) }), () => void newConversation(currentProject.key, currentProject.path, null))]
+        ? [action("new", t("app.palette.newConversation", { project: projectName(currentProject, config) }), () => void newConversation(currentProject.key, currentProject.path, null), newHint)]
         : []),
-      ...(noProject ? [action("newNoProject", t("sidebar.noProject.new"), () => void newConversation(noProject.key, noProject.path, null))] : []),
-      action("search", t("sidebar.footer.searchAll"), openGlobalSearch, t("app.palette.searchShortcut", { mod: modKey })),
+      ...(noProject ? [action("newNoProject", t("sidebar.noProject.new"), () => void newConversation(noProject.key, noProject.path, null), currentProject?.noProject ? newHint : undefined)] : []),
+      action("search", t("sidebar.footer.searchAll"), openGlobalSearch, shiftShortcut("F")),
+      ...(tabs.length > 0
+        ? [
+            action("nextTab", t("app.palette.nextTab"), () => switchTab(1), tabShortcutLabel("next")),
+            action("previousTab", t("app.palette.previousTab"), () => switchTab(-1), tabShortcutLabel("previous")),
+          ]
+        : []),
       ...(tab
         ? [
-            action("close", t("app.palette.closeTab", { title: tab.title }), () => void closeTerminal(tab)),
+            action("close", t("app.palette.closeTab", { title: tab.title }), () => void closeTerminal(tab), tabShortcutLabel("close")),
             action("export", t("app.palette.exportTab", { title: tab.title }), () => void exportMarkdown(tab.sessionId, tab.cwd, tab.title)),
             ...(paletteChanges ? [action("changes", t("changes.palette", { title: tab.title }), () => openChanges(tab.sessionId, tab.cwd, tab.title))] : []),
             ...(canDuplicate(tab.sessionId) ? [action("duplicate", t("app.palette.duplicateTab", { title: tab.title }), () => duplicateConversation(tab.sessionId))] : []),
@@ -1342,6 +1368,24 @@ export default function App() {
     activeTerminal !== null ? findSession(activeTerminal)?.p : undefined;
   const currentProject = activeProject ?? selectedProject ?? boardProject;
   if (currentProject) lastProjectKey.current = currentProject.key;
+
+  /** Affiche l'onglet voisin, dans l'ordre de la barre (vue principale comprise). */
+  const switchTab = (step: 1 | -1) => {
+    const id = neighbourTab(shownOrder(tabs).map((x) => x.sessionId), activeTerminal, step);
+    if (id !== activeTerminal) showTab(id);
+  };
+  stable.fn("tabShortcut", (s: TabShortcut) => {
+    if (s === "next") return switchTab(1);
+    if (s === "previous") return switchTab(-1);
+    if (s === "close") {
+      const tab = tabs.find((x) => x.sessionId === activeTerminal);
+      if (tab) void closeTerminal(tab);
+      return;
+    }
+    if (!currentProject) return toast(t("app.selectProject"), true);
+    if (!currentProject.path || !currentProject.exists) return toast(t("pendingPrompts.error.noFolder"), true);
+    void newConversation(currentProject.key, currentProject.path, null);
+  });
 
   const shownHub = selection?.kind === "hub" ? (activeHubs(config).find((h) => h.id === selection.id) ?? null) : null;
   const conversationLinks = { titleOf: conversationTitle, open: openConversationById };

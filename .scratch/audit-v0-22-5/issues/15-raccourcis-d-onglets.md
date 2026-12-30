@@ -1,6 +1,6 @@
 # Raccourcis clavier pour les onglets
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)

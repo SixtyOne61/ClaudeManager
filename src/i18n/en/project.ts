@@ -7,7 +7,7 @@ export default {
   "project.header.openInExplorer": "Open in Explorer",
   "project.header.unknownPath": "Unknown path",
   "project.header.newConversation": "New conversation",
-  "project.header.newConversationHint": "Runs “claude” in the built-in terminal (filed under “{section}”)",
+  "project.header.newConversationHint": "Runs “claude” in the built-in terminal (filed under “{section}”) · {shortcut}",
   "project.header.newWorktree": "In a new worktree",
   "project.header.newWorktreeHint": "New conversation in a new worktree: separate working copy (claude --worktree)",
   "project.header.more": "More actions",

@@ -199,7 +199,9 @@ export default {
   "app.palette.closeTab": "Fermer l'onglet « {title} »",
   "app.palette.exportTab": "Exporter « {title} » en Markdown…",
   "app.palette.duplicateTab": "Dupliquer « {title} »",
-  "app.palette.searchShortcut": "{mod}+Maj+F",
+  "app.palette.nextTab": "Onglet suivant",
+  "app.palette.previousTab": "Onglet précédent",
+  "app.palette.shiftShortcut": "{mod}+Maj+{key}",
 
   // Limites d'utilisation
   "app.limits.tooltip":

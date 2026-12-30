@@ -26,6 +26,7 @@ import type { ColdInfo, Suggestion } from "../suggestions";
 import type { HandoffLineage } from "../handoff";
 import { t as tr, type MessageKey } from "../i18n";
 import { groupTabs, type TabGroup } from "../tabGroups";
+import { tabShortcutLabel } from "../tabShortcuts";
 
 /** Une conversation ouverte dans le terminal intégré. */
 export interface OpenTerminal {
@@ -130,6 +131,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
   // Un léger déplacement avant de glisser : un simple clic sélectionne toujours l'onglet.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   if (terminals.length === 0 && !extra) return null;
+  const switchHint = tr("conversation.tabs.switchHint", { next: tabShortcutLabel("next"), previous: tabShortcutLabel("previous") });
   const renderTab = (t: TabInfo) => (
     <div
       key={t.sessionId}
@@ -155,8 +157,8 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       }
       title={
         t.group
-          ? `${t.title}\n${tr(t.group.kind === "hub" ? "conversation.tabs.groupHub" : "conversation.tabs.groupProject", { name: t.group.name })}\n${t.cwd}`
-          : `${t.title}\n${t.cwd}`
+          ? `${t.title}\n${tr(t.group.kind === "hub" ? "conversation.tabs.groupHub" : "conversation.tabs.groupProject", { name: t.group.name })}\n${t.cwd}\n${switchHint}`
+          : `${t.title}\n${t.cwd}\n${switchHint}`
       }
     >
       <SquareTerminal size={14} />
@@ -180,7 +182,8 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       <span className="terminal-tab-title">{t.title}</span>
       <button
         className="icon-btn bare"
-        title={tr("common.close")}
+        // Le raccourci ferme l'onglet affiché : indiqué sur lui seul.
+        title={active === t.sessionId ? `${tr("common.close")} (${tabShortcutLabel("close")})` : tr("common.close")}
         onClick={(e) => {
           e.stopPropagation();
           onClose(t);
@@ -197,7 +200,7 @@ export function TerminalTabBar({ terminals, home = "project", active, onSelect, 
       <button
         className={"terminal-tab home" + (active === null ? " active" : "")}
         onClick={() => onSelect(null)}
-        title={tr(homeTab.title)}
+        title={terminals.length > 0 ? `${tr(homeTab.title)}\n${switchHint}` : tr(homeTab.title)}
       >
         <homeTab.Icon size={14} /> {tr(homeTab.label)}
       </button>
