@@ -16,7 +16,7 @@ const SEVERITY_ERROR: u64 = 3;
 fn run(program: &str, args: &[&str], dir: &Path, stdin: Option<&str>) -> Result<Output, String> {
     #[cfg(test)]
     if let Some(out) = fake::answer(args, stdin) {
-        return Ok(out);
+        return if out.stdout == fake::TIMEOUT { Err(super::timed_out(program, args, super::QUICK)) } else { Ok(out) };
     }
     super::run(program, args, dir, stdin)
 }
@@ -26,6 +26,9 @@ fn run(program: &str, args: &[&str], dir: &Path, stdin: Option<&str>) -> Result<
 pub(crate) mod fake {
     use super::Output;
     use std::cell::RefCell;
+
+    /// Réponse d'un serveur bloqué : la commande dépasse son délai.
+    pub const TIMEOUT: &str = "<délai dépassé>";
 
     /// Arguments sans `-Mj -ztag`, joints par des espaces, et stdin → sortie standard.
     type Server = Box<dyn Fn(&str, &str) -> String>;
@@ -101,20 +104,21 @@ fn field<'a>(rec: &'a Record, name: &str) -> &'a str {
 
 /// Le dossier est-il couvert par un workspace p4 ? Lit le workspace et l'utilisateur
 /// (`p4 info`), puis vérifie que le dossier est dans la vue du workspace (`p4 where`).
-pub fn detect(dir: &Path) -> Option<Repo> {
-    let info = p4(dir, &["info"], None).ok()?;
-    let info = info.first()?;
+/// Erreur : p4 n'a pas répondu à temps, on ne sait pas.
+pub fn detect(dir: &Path) -> Result<Option<Repo>, String> {
+    let info = super::answered(p4(dir, &["info"], None))?.unwrap_or_default();
+    let Some(info) = info.first() else { return Ok(None) };
     let client = field(info, "clientName");
     if client.is_empty() || client == "*unknown*" {
-        return None;
+        return Ok(None);
     }
-    let mapped = p4(dir, &["where", &tree_spec(dir)], None).ok()?;
-    mapped.iter().any(|r| !field(r, "depotFile").is_empty()).then(|| Repo {
+    let mapped = super::answered(p4(dir, &["where", &tree_spec(dir)], None))?.unwrap_or_default();
+    Ok(mapped.iter().any(|r| !field(r, "depotFile").is_empty()).then(|| Repo {
         kind: Kind::P4,
         root: dir.to_path_buf(),
         client: Some(client.to_string()),
         user: Some(field(info, "userName").to_string()).filter(|u| !u.is_empty()),
-    })
+    }))
 }
 
 /// Changelists en attente du workspace : `default` d'abord, puis les numérotées.
@@ -483,7 +487,7 @@ fn most_common_change<'a>(changes: impl Iterator<Item = &'a str>) -> Option<Stri
 }
 
 /// Texte brut d'une erreur p4 (message du serveur), pour la changelist de conversation.
-fn raw_error(e: &str) -> String {
+pub(super) fn raw_error(e: &str) -> String {
     serde_json::from_str::<Value>(e)
         .ok()
         .and_then(|v| v["params"]["detail"].as_str().map(str::to_string))
@@ -500,7 +504,7 @@ pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, Strin
         Some(i) => form[..i + 1].to_string(),
         None => form,
     };
-    let out = run("p4", &["change", "-i"], &repo.root, Some(&set_description(&form, description)))?;
+    let out = run("p4", &["change", "-i"], &repo.root, Some(&set_description(&form, description))).map_err(|e| raw_error(&e))?;
     if !out.ok {
         return Err(out.raw());
     }
@@ -517,7 +521,7 @@ pub fn create_changelist(repo: &Repo, description: &str) -> Result<String, Strin
 /// `p4 <verb> -n` (simulation) : le fichier serait-il ouvert ? Non s'il est déjà ouvert, déjà
 /// suivi (`add`) ou inconnu du serveur (`edit`). Erreur : texte brut du serveur.
 pub fn would_open(repo: &Repo, verb: &str, path: &str) -> Result<bool, String> {
-    let out = run("p4", &["-Mj", "-ztag", verb, "-n", path], &repo.root, None)?;
+    let out = run("p4", &["-Mj", "-ztag", verb, "-n", path], &repo.root, None).map_err(|e| raw_error(&e))?;
     preview_opens(&out.stdout).unwrap_or_else(|| if out.ok { Ok(false) } else { Err(out.raw()) })
 }
 
@@ -538,7 +542,7 @@ pub fn delete_changelist(repo: &Repo, change: &str) -> Result<(), String> {
 
 /// `p4 <verb> -c <change> <fichier>` (`edit` ou `add`). Erreur : texte brut du serveur.
 pub fn open_file(repo: &Repo, verb: &str, change: &str, path: &str) -> Result<(), String> {
-    let out = run("p4", &["-Mj", "-ztag", verb, "-c", change, path], &repo.root, None)?;
+    let out = run("p4", &["-Mj", "-ztag", verb, "-c", change, path], &repo.root, None).map_err(|e| raw_error(&e))?;
     let (recs, messages) = split_records(&out.stdout);
     if let Some((_, data)) = messages.iter().find(|(sev, _)| *sev >= SEVERITY_ERROR) {
         return Err(data.clone());
@@ -701,7 +705,7 @@ mod tests {
     #[ignore]
     fn p4_live() {
         let dir = std::env::var("CM_P4_TEST_DIR").expect("CM_P4_TEST_DIR");
-        let repo = detect(Path::new(&dir)).expect("workspace p4");
+        let repo = detect(Path::new(&dir)).unwrap().expect("workspace p4");
         println!("{repo:?}");
         for cl in pending(&repo).unwrap() {
             let files = files(&repo, &cl.change, false).unwrap();
@@ -719,7 +723,7 @@ mod tests {
     fn p4_live_base_file() {
         let dir = std::env::var("CM_P4_TEST_DIR").expect("CM_P4_TEST_DIR");
         let rel = std::env::var("CM_P4_TEST_FILE").expect("CM_P4_TEST_FILE");
-        let repo = detect(Path::new(&dir)).expect("workspace p4");
+        let repo = detect(Path::new(&dir)).unwrap().expect("workspace p4");
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("conv");
         let p = base_file(&repo, &rel, &dest).unwrap();
@@ -748,7 +752,7 @@ mod live_cl {
     #[ignore]
     fn p4_live_changelist_of_files() {
         let dir = std::env::var("CM_P4_TEST_DIR").unwrap();
-        let repo = super::detect(std::path::Path::new(&dir)).unwrap();
+        let repo = super::detect(std::path::Path::new(&dir)).unwrap().unwrap();
         let t = std::env::var("CM_TRANSCRIPT").unwrap();
         println!("{:?}", crate::vcs::changelist::find(&repo, std::path::Path::new(&t)));
     }

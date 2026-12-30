@@ -1,6 +1,6 @@
 # Délai maximal pour les commandes git et p4
 
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 Spec : [../spec.md](../spec.md)

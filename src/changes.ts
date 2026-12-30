@@ -64,24 +64,51 @@ export function changesWindowTarget(): ChangesTarget | null {
 /** Dernière réponse connue par dossier, affichée en attendant la nouvelle. */
 const known = new Map<string, VcsKind>();
 
+/** Attente avant de redétecter un dossier après un échec. */
+const VCS_RETRY_MS = 15_000;
+
+/**
+ * Détecte le gestionnaire de versions de `cwd`. Échec (git ou p4 ne répond pas à temps) : la
+ * dernière vraie réponse, sinon rejetée ; un échec n'est jamais retenu.
+ */
+export async function detectVcsKind(cwd: string): Promise<VcsKind> {
+  try {
+    const { kind } = await api.vcsDetect(cwd);
+    known.set(cwd, kind);
+    return kind;
+  } catch (e) {
+    const last = known.get(cwd);
+    if (last) return last;
+    throw e;
+  }
+}
+
+/** Appelle `onKnown` dès que le gestionnaire de versions de `cwd` est connu ; réessaie jusque-là. Renvoie l'arrêt. */
+export function watchVcsKind(cwd: string, onKnown: () => void): () => void {
+  let live = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const attempt = () =>
+    void detectVcsKind(cwd).then(
+      () => live && onKnown(),
+      () => {
+        if (live) timer = setTimeout(attempt, VCS_RETRY_MS);
+      },
+    );
+  attempt();
+  return () => {
+    live = false;
+    clearTimeout(timer);
+  };
+}
+
 /** `undefined` : pas encore connu. */
 export function useVcsKind(cwd: string | null | undefined): VcsKind | undefined {
   const [, redraw] = useState(0);
   useEffect(() => {
     if (!cwd) return;
-    let live = true;
-    api
-      .vcsDetect(cwd)
-      .then((r) => r.kind, (): VcsKind => "none")
-      .then((kind) => {
-        // Redessiné même si la réponse est déjà connue : un autre composant, démonté depuis, a pu la
-        // recevoir après l'affichage de celui-ci.
-        known.set(cwd, kind);
-        if (live) redraw((n) => n + 1);
-      });
-    return () => {
-      live = false;
-    };
+    // Redessiné même si la réponse est déjà connue : un autre composant, démonté depuis, a pu la
+    // recevoir après l'affichage de celui-ci.
+    return watchVcsKind(cwd, () => redraw((n) => n + 1));
   }, [cwd]);
   return cwd ? known.get(cwd) : undefined;
 }

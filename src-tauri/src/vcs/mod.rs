@@ -119,10 +119,112 @@ impl Output {
     }
 }
 
-/// Lance `program args` dans `cwd`, sans fenêtre, avec `stdin` éventuel (voir
-/// [`crate::process::output`]). Sortie brute, en octets.
+/// Délai d'une lecture rapide (`p4 info`, `git status`).
+const QUICK: Duration = Duration::from_secs(30);
+/// Délai de ce qui peut durer normalement (gros diff, `p4 reconcile`).
+const SLOW: Duration = Duration::from_secs(10 * 60);
+
+/// Temps total laissé à une suite de commandes, et l'heure où il est épuisé.
+#[derive(Clone, Copy)]
+struct Budget {
+    total: Duration,
+    end: Instant,
+}
+
+thread_local!(static BUDGET: std::cell::Cell<Option<Budget>> = const { std::cell::Cell::new(None) });
+
+/// Borne toutes les commandes suivantes de ce fil : ensemble, elles s'arrêtent `total` après
+/// `start`. Pour un hook, que Claude Code arrête sans laisser le temps de rien ranger.
+pub fn set_budget(start: Instant, total: Duration) {
+    BUDGET.set(Some(Budget { total, end: start + total }));
+}
+
+/// Temps qui reste à ce fil (`None` : pas de budget).
+pub fn time_left() -> Option<Duration> {
+    BUDGET.get().map(|b| b.end.saturating_duration_since(Instant::now()))
+}
+
+/// Sous-commande de `git` ou `p4` : premier argument après les options globales.
+fn verb<'a>(args: &[&'a str]) -> &'a str {
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        match *a {
+            // Options globales suivies d'une valeur (`git -c a=b`, `p4 -x -`).
+            "-c" | "-x" => {
+                args.next();
+            }
+            a if a.starts_with('-') => {}
+            a => return a,
+        }
+    }
+    ""
+}
+
+/// Délai maximal d'une commande ; `None` : jamais coupée. C'est le cas du commit (et de l'ajout qui
+/// le prépare), du push et du submit : ils peuvent durer (hooks, gros envoi) et, coupés, leur
+/// résultat serait inconnu. De même pour un worktree, qui resterait à moitié créé ou supprimé.
+fn limit(program: &str, args: &[&str]) -> Option<Duration> {
+    // Liste de fichiers sur stdin : peut être longue.
+    let listed = args.first() == Some(&"-x") || args.windows(2).any(|w| w == ["-x", "-"]);
+    // `change -o` lit le formulaire ; `-i` et `-d` écrivent sur le serveur (triggers).
+    let reads_form = args.contains(&"-o");
+    match (program, verb(args)) {
+        ("p4", "change") if reads_form => Some(QUICK),
+        ("git", "add" | "commit" | "push" | "worktree") | ("p4", "submit") => None,
+        ("git", "rev-parse" | "symbolic-ref" | "config" | "merge-base" | "status" | "ls-files" | "check-ignore" | "check-attr") => Some(QUICK),
+        ("p4", "info" | "where" | "opened" | "changes" | "describe" | "fstat") if !listed => Some(QUICK),
+        _ => Some(SLOW),
+    }
+}
+
+/// Erreur d'une commande arrêtée au bout de `limit`. `detail` : même texte, pour les messages p4
+/// bruts (voir `p4::raw_error`).
+fn timed_out(program: &str, args: &[&str], limit: Duration) -> String {
+    let command = format!("{program} {}", verb(args));
+    let seconds = limit.as_secs();
+    ui_err("vcs.timedOut", json!({ "command": command, "seconds": seconds, "detail": format!("{command}: no response after {seconds} s") }))
+}
+
+/// Comme [`timed_out`], quand c'est le budget du fil ([`set_budget`]) qui est épuisé.
+fn out_of_budget(program: &str, args: &[&str], total: Duration) -> String {
+    let command = format!("{program} {}", verb(args));
+    let seconds = total.as_secs();
+    ui_err("vcs.timedOut", json!({ "command": command, "seconds": seconds, "detail": format!("{command}: stopped, the hook ran out of its {seconds} s") }))
+}
+
+fn is_timeout(err: &str) -> bool {
+    err.starts_with(r#"{"uiError":"vcs.timedOut""#)
+}
+
+/// Réponse d'une commande de détection : `None` si elle a échoué, mais un délai dépassé reste une
+/// erreur, car il ne dit rien du dossier.
+fn answered<T>(r: Result<T, String>) -> Result<Option<T>, String> {
+    match r {
+        Err(e) if is_timeout(&e) => Err(e),
+        r => Ok(r.ok()),
+    }
+}
+
+/// Lance `program args` dans `cwd`, sans fenêtre, avec `stdin` éventuel, au plus pendant [`limit`]
+/// (voir [`crate::process::output`]). Sortie brute, en octets.
 pub fn run_bytes(program: &str, args: &[&str], cwd: &Path, stdin: Option<&str>) -> Result<std::process::Output, String> {
-    crate::process::output(program, args, cwd, stdin).map_err(|e| ui_err("vcs.launchFailed", json!({ "program": program, "detail": e.to_string() })))
+    let mut limit = limit(program, args);
+    let mut budget = None;
+    if let (Some(b), Some(left), Some(max)) = (BUDGET.get(), time_left(), limit) {
+        if left.is_zero() {
+            return Err(out_of_budget(program, args, b.total));
+        }
+        if left < max {
+            (limit, budget) = (Some(left), Some(b.total));
+        }
+    }
+    crate::process::output(program, args, cwd, stdin, limit).map_err(|e| match limit {
+        Some(limit) if e.kind() == std::io::ErrorKind::TimedOut => match budget {
+            Some(total) => out_of_budget(program, args, total),
+            None => timed_out(program, args, limit),
+        },
+        _ => ui_err("vcs.launchFailed", json!({ "program": program, "detail": e.to_string() })),
+    })
 }
 
 /// [`run_bytes`], sortie en texte.
@@ -141,22 +243,24 @@ pub fn failed(out: &Output) -> String {
 }
 
 /// Détecte le gestionnaire de versions de `dir`. `forced` : choix de l'utilisateur dans les
-/// préférences du projet (`None` : détection automatique).
-pub fn detect(dir: &Path, forced: Option<Kind>) -> Repo {
-    match forced {
-        Some(Kind::None) => Repo::none(dir),
-        Some(Kind::Git) => git::detect(dir).unwrap_or_else(|| Repo::none(dir)),
-        Some(Kind::P4) => p4::detect(dir).unwrap_or_else(|| Repo::none(dir)),
+/// préférences du projet (`None` : détection automatique). Erreur : git ou p4 n'a pas répondu à
+/// temps, on ne sait pas.
+pub fn detect(dir: &Path, forced: Option<Kind>) -> Result<Repo, String> {
+    let found = match forced {
+        Some(Kind::None) => None,
+        Some(Kind::Git) => git::detect(dir),
+        Some(Kind::P4) => p4::detect(dir)?,
         // Un `.git` que git refuse (ex. égaré dans un workspace Perforce) ne masque pas p4.
-        None => git::detect(dir)
-            .filter(|r| git::usable(&r.root))
-            .or_else(|| p4::detect(dir))
-            .unwrap_or_else(|| Repo::none(dir)),
-    }
+        None => match git::detect(dir) {
+            Some(r) if git::usable(&r.root)? => Some(r),
+            _ => p4::detect(dir)?,
+        },
+    };
+    Ok(found.unwrap_or_else(|| Repo::none(dir)))
 }
 
 /// Durée de vie d'une détection « aucun gestionnaire » : elle peut venir d'un échec passager
-/// (`p4 info` sans réseau, serveur lent).
+/// (`p4 info` sans réseau). Un délai dépassé n'est pas gardé du tout.
 const NONE_TTL: Duration = Duration::from_secs(60);
 
 type CacheKey = (String, Option<Kind>);
@@ -170,16 +274,16 @@ pub struct VcsCache {
 }
 
 impl VcsCache {
-    pub fn get(&self, dir: &Path, forced: Option<Kind>) -> Repo {
+    pub fn get(&self, dir: &Path, forced: Option<Kind>) -> Result<Repo, String> {
         let key = (dir.to_string_lossy().to_lowercase(), forced);
         if let Some((r, at)) = self.repos.lock().unwrap().get(&key)
             && (r.kind != Kind::None || forced == Some(Kind::None) || at.elapsed() < NONE_TTL)
         {
-            return r.clone();
+            return Ok(r.clone());
         }
-        let repo = detect(dir, forced);
+        let repo = detect(dir, forced)?;
         self.repos.lock().unwrap().insert(key, (repo.clone(), Instant::now()));
-        repo
+        Ok(repo)
     }
 
     /// Oublie les détections (le choix de l'utilisateur a changé, ou « Redétecter »).
@@ -386,12 +490,13 @@ pub mod commands {
         project_pref(app, path, |p| Some(p.external_diff_tools.clone()).filter(|t| !t.is_empty())).unwrap_or_default()
     }
 
-    pub fn repo(app: &AppHandle, path: &str) -> Repo {
+    /// Erreur : voir [`detect`].
+    pub fn repo(app: &AppHandle, path: &str) -> Result<Repo, String> {
         app.state::<VcsCache>().get(Path::new(path), forced(app, path))
     }
 
     #[tauri::command(async)]
-    pub fn vcs_detect(app: AppHandle, path: String, refresh: bool) -> Repo {
+    pub fn vcs_detect(app: AppHandle, path: String, refresh: bool) -> Result<Repo, String> {
         if refresh {
             app.state::<VcsCache>().clear();
         }
@@ -401,7 +506,7 @@ pub mod commands {
     /// File du Chantier : commit sans push de tout le travail du dossier `path` (voir [`commit`]).
     #[tauri::command(async)]
     pub fn vcs_commit(app: AppHandle, path: String, message: String) -> Result<Option<String>, String> {
-        commit(&repo(&app, &path), &message)
+        commit(&repo(&app, &path)?, &message)
     }
 
     /// Travail du ticket de la conversation `author_id` (toute la changelist si elle n'a pas de
@@ -422,7 +527,7 @@ pub mod commands {
     /// du même ticket.
     #[tauri::command(async)]
     pub fn vcs_prepare_ticket(app: AppHandle, path: String, session_id: String, lot: String, lot_title: String, previous: Option<String>) -> Result<(), String> {
-        let r = repo(&app, &path);
+        let r = repo(&app, &path)?;
         ticket::prepare(&app.state::<crate::AppState>().paths.app_dir, &r, &session_id, &path, &lot, &lot_title, previous.as_deref(), crate::fsutil::now_ms())
     }
 
@@ -459,7 +564,7 @@ pub mod commands {
         } else {
             Scope::All
         };
-        let repo = repo(&app, &path);
+        let repo = repo(&app, &path)?;
         let mut list = files_view(&repo, change.as_deref(), &scope, ignore_ws.unwrap_or(false), &full.unwrap_or_default())?;
         let tools = diff_tools(&app, &path);
         for f in list.iter_mut() {
@@ -474,7 +579,7 @@ pub mod commands {
     /// conversation de l'auteur, dont le dossier temporaire reçoit la version de base.
     #[tauri::command(async)]
     pub fn vcs_open_external_diff(app: AppHandle, path: String, session_id: String, file: String) -> Result<(), String> {
-        let r = repo(&app, &path);
+        let r = repo(&app, &path)?;
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         // Review du ticket seul : comparé à son départ, comme le diff affiché.
         let before = crate::review::state::load(app_dir, &session_id)
@@ -485,7 +590,7 @@ pub mod commands {
 
     #[tauri::command(async)]
     pub fn vcs_pending_changelists(app: AppHandle, path: String) -> Result<Vec<Changelist>, String> {
-        let r = repo(&app, &path);
+        let r = repo(&app, &path)?;
         if r.kind != Kind::P4 {
             return Ok(Vec::new());
         }
@@ -494,7 +599,7 @@ pub mod commands {
 
     #[tauri::command(async)]
     pub fn vcs_out_of_changelist(app: AppHandle, path: String) -> Result<Vec<LooseFile>, String> {
-        let r = repo(&app, &path);
+        let r = repo(&app, &path)?;
         if r.kind != Kind::P4 {
             return Ok(Vec::new());
         }
@@ -503,7 +608,7 @@ pub mod commands {
 
     #[tauri::command(async)]
     pub fn vcs_add_to_changelist(app: AppHandle, path: String, change: String, files: Vec<String>) -> Result<(), String> {
-        let r = repo(&app, &path);
+        let r = repo(&app, &path)?;
         if r.kind != Kind::P4 {
             return Ok(());
         }
@@ -520,9 +625,65 @@ mod tests {
         // `.git` que git refuse : la détection automatique ne retient pas git.
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join(".git"), "gitdir: introuvable\n").unwrap();
-        assert_ne!(detect(tmp.path(), None).kind, Kind::Git);
+        assert_ne!(detect(tmp.path(), None).unwrap().kind, Kind::Git);
         // Forcé par l'utilisateur : son choix est respecté.
-        assert_eq!(detect(tmp.path(), Some(Kind::Git)).kind, Kind::Git);
+        assert_eq!(detect(tmp.path(), Some(Kind::Git)).unwrap().kind, Kind::Git);
+    }
+
+    #[test]
+    fn limit_depends_on_the_command() {
+        assert_eq!(limit("p4", &["-Mj", "-ztag", "info"]), Some(QUICK));
+        assert_eq!(limit("git", &["-c", "core.quotepath=false", "--no-optional-locks", "status", "-z"]), Some(QUICK));
+        assert_eq!(limit("git", &["-c", "core.quotepath=false", "diff", "HEAD"]), Some(SLOW));
+        assert_eq!(limit("p4", &["-Mj", "-ztag", "reconcile", "-n", "C:\\w\\..."]), Some(SLOW));
+        assert_eq!(limit("p4", &["-Mj", "-ztag", "-x", "-", "where"]), Some(SLOW));
+        for args in [&["-c", "core.quotepath=false", "commit", "-F", "-"][..], &["-c", "core.quotepath=false", "push"], &["add", "-A"], &["worktree", "add", "x"]] {
+            assert_eq!(limit("git", args), None, "{args:?}");
+        }
+        assert_eq!(limit("p4", &["submit", "-c", "42"]), None);
+        // Lire le formulaire d'une changelist est court ; l'écrire ou la supprimer ne l'est pas toujours.
+        assert_eq!(limit("p4", &["change", "-o"]), Some(QUICK));
+        assert_eq!(limit("p4", &["change", "-i"]), Some(SLOW));
+        assert_eq!(limit("p4", &["-Mj", "-ztag", "change", "-d", "42"]), Some(SLOW));
+    }
+
+    #[test]
+    fn budget_bounds_all_the_commands_of_the_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        set_budget(Instant::now(), Duration::from_secs(60));
+        assert!(run("git", &["--version", "status"], tmp.path(), None).is_ok());
+        // Commande en cours quand le budget s'épuise : arrêtée.
+        let (program, args): (&str, &[&str]) = if cfg!(windows) { ("ping", &["-n", "10", "127.0.0.1"]) } else { ("sleep", &["10"]) };
+        let start = Instant::now();
+        set_budget(start, Duration::from_secs(1));
+        let err = run(program, args, tmp.path(), None).unwrap_err();
+        assert!(is_timeout(&err) && err.contains("ran out of its 1 s"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        // Budget épuisé : la suivante n'est pas lancée.
+        assert!(is_timeout(&run("programme-introuvable-xyz", &["info"], tmp.path(), None).unwrap_err()));
+    }
+
+    #[test]
+    fn timeout_names_the_command_and_is_not_remembered_as_no_vcs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slow = std::rc::Rc::new(std::cell::Cell::new("info"));
+        let s = slow.clone();
+        p4::fake::serve(move |args, _| match args {
+            a if a.starts_with(s.get()) => p4::fake::TIMEOUT.into(),
+            "info" => json!({"clientName": "ws", "userName": "u"}).to_string(),
+            a if a.starts_with("where ") => json!({"depotFile": "//d/..."}).to_string(),
+            a => panic!("commande p4 inattendue : {a}"),
+        });
+        let cache = VcsCache::default();
+        for verb in ["info", "where"] {
+            slow.set(verb);
+            let err = cache.get(tmp.path(), None).unwrap_err();
+            let v: serde_json::Value = serde_json::from_str(&err).unwrap();
+            assert_eq!((v["uiError"].as_str(), v["params"]["command"].as_str(), v["params"]["seconds"].as_u64()), (Some("vcs.timedOut"), Some(format!("p4 {verb}").as_str()), Some(30)));
+        }
+        // Le serveur répond à nouveau : détecté tout de suite.
+        slow.set("rien");
+        assert_eq!(cache.get(tmp.path(), None).unwrap().kind, Kind::P4);
     }
 
     #[test]

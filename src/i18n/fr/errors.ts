@@ -95,6 +95,7 @@ export default {
   "error.review.ticketNoApprove": "Seul le travail du ticket est affiché : choisis toute la changelist pour la soumettre.",
   "error.review.queueNoApprove": "Review de la file du Chantier : rien n'est poussé ni soumis ici, c'est la file qui commit.",
   "error.vcs.launchFailed": "Lancement de « {program} » impossible : {detail}",
+  "error.vcs.timedOut": "« {command} » n'a pas répondu en {seconds} s : la commande a été arrêtée.",
   "error.vcs.commandFailed": "{detail}",
   "error.vcs.detachedHead": "HEAD détachée : placez-vous sur une branche avant de pousser.",
   "error.vcs.emptyMessage": "Le message de commit (ou la description de la changelist) est vide.",

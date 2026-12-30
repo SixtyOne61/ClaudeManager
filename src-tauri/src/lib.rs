@@ -979,7 +979,7 @@ fn chantier_convention_check(state: State<AppState>, project: String) -> Option<
 #[tauri::command(async)]
 fn chantier_convention_install(app: AppHandle, project: String) -> Result<chantier_convention::Installed, String> {
     let dir = Path::new(&project);
-    let repo = review::commands::p4_repo(&app, dir);
+    let repo = review::commands::p4_repo(&app, dir)?;
     let p4 = repo.as_ref().map(review::agents::RepoP4);
     chantier_convention::install(dir, p4.as_ref().map(|p| p as &dyn review::agents::P4))
 }

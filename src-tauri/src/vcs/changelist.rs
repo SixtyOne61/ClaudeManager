@@ -401,12 +401,14 @@ pub fn on_hook(input: &str, now: u64) {
 pub struct Lock(PathBuf);
 
 impl Lock {
-    /// Attend le verrou au plus 15 s ; au-delà, le hook continue sans (mieux vaut un doublon
+    /// Attend le verrou au plus 15 s, ou le temps qui reste au hook ; au-delà, le hook continue sans (mieux vaut un doublon
     /// de changelist qu'un fichier non ouvert).
     pub fn acquire(path: PathBuf) -> Option<Self> {
         let _ = std::fs::create_dir_all(path.parent()?);
         let start = std::time::Instant::now();
-        while start.elapsed() < std::time::Duration::from_secs(15) {
+        let max = std::time::Duration::from_secs(15);
+        let max = super::time_left().map_or(max, |left| left.min(max));
+        while start.elapsed() < max {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(_) => return Some(Self(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -447,11 +449,29 @@ fn change_for(
 }
 
 /// Cœur de [`on_hook`], avec la détection injectée (tests).
-pub(super) fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Repo) {
+pub(super) fn run(app_dir: &Path, session_id: &str, cwd: &str, transcript: Option<&str>, act: Action, now: u64, detect: impl Fn(&str) -> Result<Repo, String>) {
     let mut state = match load(app_dir, session_id) {
         Some(s) if s.cwd == cwd => s,
         previous => {
-            let repo = detect(cwd);
+            let repo = match detect(cwd) {
+                Ok(repo) => repo,
+                Err(e) => {
+                    // Pas de réponse à temps : l'erreur est signalée, mais rien n'est retenu du dossier
+                    // (`cwd` vide ou celui d'avant), la prochaine modification redétectera.
+                    let mut s = match previous {
+                        Some(p) if p.kind == Kind::P4 => p,
+                        // Hors p4, l'erreur ne serait jamais effacée au retour dans ce dossier : état
+                        // neuf, mais le ticket reste le même.
+                        p => {
+                            let (lot, base) = p.map_or((None, None), |p| (p.lot, p.base));
+                            ConvState { lot, base, ..ConvState::new("", &Repo::none(Path::new(""))) }
+                        }
+                    };
+                    s.last_error = Some(VcsError { message: p4::raw_error(&e), at: now });
+                    save(app_dir, session_id, &s);
+                    return;
+                }
+            };
             let mut s = ConvState::new(cwd, &repo);
             // L'agent a changé de dossier : son ticket reste le même.
             if let Some(p) = previous.filter(|p| p.lot.is_some()) {
@@ -541,7 +561,7 @@ mod tests {
         let calls = std::cell::Cell::new(0);
         let detect = |cwd: &str| {
             calls.set(calls.get() + 1);
-            Repo { kind: Kind::Git, root: cwd.into(), client: None, user: None }
+            Ok(Repo { kind: Kind::Git, root: cwd.into(), client: None, user: None })
         };
         run(tmp.path(), ID, "C:/w", None, Action::Edit("C:/w/a".into()), 1, detect);
         run(tmp.path(), ID, "C:/w", None, Action::Edit("C:/w/b".into()), 2, detect);
@@ -550,6 +570,35 @@ mod tests {
         assert_eq!(s.kind, Kind::Git);
         assert!(s.change.is_none());
         assert!(errors(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn detection_timeout_is_not_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let edit = |cwd: &str, at: u64, found: Result<Kind, String>| {
+            run(tmp.path(), ID, cwd, None, Action::Edit("C:/w/a".into()), at, |cwd| found.clone().map(|kind| Repo { kind, root: cwd.into(), client: None, user: None }));
+        };
+        edit("C:/w", 1, Err("p4 info: stopped".into()));
+        assert_eq!(errors(tmp.path()), vec![(ID.to_string(), VcsError { message: "p4 info: stopped".into(), at: 1 })]);
+        // Redétecté à la modification suivante, et l'erreur disparaît.
+        edit("C:/w", 2, Ok(Kind::Git));
+        assert_eq!(load(tmp.path(), ID).unwrap().kind, Kind::Git);
+        assert!(errors(tmp.path()).is_empty());
+        // Autre dossier d'une conversation p4 : sa changelist reste connue.
+        let p4 = Repo { kind: Kind::P4, root: "C:/w".into(), client: Some("ws".into()), user: None };
+        save(tmp.path(), ID, &ConvState { change: Some("42".into()), ..ConvState::new("C:/w", &p4) });
+        edit("C:/x", 3, Err("p4 info: stopped".into()));
+        let s = load(tmp.path(), ID).unwrap();
+        assert_eq!((s.cwd.as_str(), s.change.as_deref(), s.last_error.is_some()), ("C:/w", Some("42"), true));
+        // Ticket passé par un dossier hors p4 : son lot et sa photo de départ survivent à l'échec.
+        let lot = LotRef { key: "ws|c:/w|menu".into(), title: "Menu".into() };
+        save(tmp.path(), ID, &ConvState { lot: Some(lot.clone()), base: Some(ID.into()), ..ConvState::new("C:/x", &Repo::none(Path::new("C:/x"))) });
+        edit("C:/w", 4, Err("p4 info: stopped".into()));
+        let s = load(tmp.path(), ID).unwrap();
+        assert_eq!((s.lot.as_ref(), s.base.as_deref(), s.last_error.is_some()), (Some(&lot), Some(ID), true));
+        edit("C:/w", 5, Ok(Kind::Git));
+        let s = load(tmp.path(), ID).unwrap();
+        assert_eq!((s.lot, s.base.as_deref(), s.last_error), (Some(lot), Some(ID), None));
     }
 
     #[test]

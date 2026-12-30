@@ -168,13 +168,20 @@ function scheduleDrive(key: string) {
 }
 
 /** Gestionnaire de versions de chaque file en marche, détecté une fois (oublié à son arrêt). */
-const vcsKinds = new Map<string, Promise<VcsKind | null>>();
+const vcsKinds = new Map<string, Promise<VcsKind>>();
 
-function vcsKind(key: string, path: string): Promise<VcsKind | null> {
-  let kind = vcsKinds.get(key);
-  if (!kind) vcsKinds.set(key, (kind = api.vcsDetect(path).then((r) => r.kind, () => null)));
+/** Rejetée si la détection échoue (git ou p4 ne répond pas à temps) ; l'échec n'est pas retenu. */
+function detectVcs(key: string, path: string): Promise<VcsKind> {
+  const known = vcsKinds.get(key);
+  if (known) return known;
+  const kind = api.vcsDetect(path).then((r) => r.kind);
+  vcsKinds.set(key, kind);
+  kind.catch(() => vcsKinds.get(key) === kind && vcsKinds.delete(key));
   return kind;
 }
+
+/** null : détection en échec. */
+const vcsKind = (key: string, path: string): Promise<VcsKind | null> => detectVcs(key, path).catch(() => null);
 
 /** La file est-elle en git (option « un commit par ticket ») ? */
 const isGit = async (key: string, path: string) => (await vcsKind(key, path)) === "git";
@@ -241,7 +248,16 @@ async function ticketSucceeded(key: string, it: QueueItem) {
   const q = getQueue(key);
   const path = host?.projectPath(key);
   if (!q || !path || !host) return;
-  const vcs = await vcsKind(key, path);
+  let vcs: VcsKind;
+  try {
+    vcs = await detectVcs(key, path);
+  } catch (e) {
+    // Sans review ni commit, le gestionnaire de versions ne sert pas. Sinon, pause : ni l'un ni l'autre ne doit être sauté.
+    const wantsReview = !!q.options.review && reviewEnabled(host.config());
+    if (!wantsReview && !q.options.commit) return completeTicket(key, it);
+    const reason: QueueReason = { code: wantsReview ? "reviewFailed" : "commitFailed", ticket: it.number, error: errorMessage(e) };
+    return dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason });
+  }
   const review = activeReview(q.options, { reviewEnabled: reviewEnabled(host.config()), vcs });
   if (!review || !it.sessionId || !isTerminalRunning(it.sessionId)) return completeTicket(key, it);
   if (it.review) return completeTicket(key, { ...it, review: { ...it.review, outcome: it.review.outcome ?? "notApproved" } });
@@ -308,9 +324,11 @@ async function completeTicket(key: string, it: QueueItem) {
   const q = getQueue(key);
   const path = host?.projectPath(key);
   if (!q || !path) return;
-  if (q.options.commit && (await isGit(key, path))) {
+  if (q.options.commit) {
     try {
-      const commit = await api.vcsCommit(path, commitMessage(it));
+      // Détection en échec : pause, plutôt qu'un ticket marqué fait sans son commit.
+      const git = (await detectVcs(key, path)) === "git";
+      const commit = git ? await api.vcsCommit(path, commitMessage(it)) : undefined;
       dispatch(key, { type: "ticketDone", ticket: it.ticket, commit });
     } catch (e) {
       dispatch(key, { type: "ticketFailed", ticket: it.ticket, reason: { code: "commitFailed", ticket: it.number, error: errorMessage(e) } });

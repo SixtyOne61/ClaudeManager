@@ -25,9 +25,9 @@ pub fn detect(dir: &Path) -> Option<Repo> {
 }
 
 /// git accepte de travailler dans `root` (un `.git` présent ne suffit pas : propriétaire
-/// différent, `safe.directory`, worktree cassé, git absent).
-pub fn usable(root: &Path) -> bool {
-    check_repo(root).is_ok()
+/// différent, `safe.directory`, worktree cassé, git absent). Erreur : pas de réponse à temps.
+pub fn usable(root: &Path) -> Result<bool, String> {
+    Ok(super::answered(check_repo(root))?.is_some())
 }
 
 /// Git accepte-t-il ce dossier comme dépôt ? Sinon, son message d'erreur.

@@ -287,11 +287,11 @@ mod tests {
         }
         sh(&["submit", "-d", "init"], None);
 
-        let repo = p4::detect(root).expect("workspace");
+        let repo = p4::detect(root).unwrap().expect("workspace");
         let prep = |n: u32, lot: &str, previous: Option<&str>| prepare(app, &repo, &id(n), &cwd, lot, lot, previous, 1).unwrap();
         // Comme les hooks autour d'un outil Write.
         let write = |n: u32, name: &str, text: &str| {
-            let detect = |_: &str| repo.clone();
+            let detect = |_: &str| Ok(repo.clone());
             if Path::new(&local(name)).exists() {
                 run(app, &id(n), &cwd, None, Action::Edit(local(name)), 1, detect);
             }

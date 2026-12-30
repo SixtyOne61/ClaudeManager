@@ -7,7 +7,8 @@
 import { useEffect, useState } from "react";
 import { message } from "@tauri-apps/plugin-dialog";
 import { ArrowDown, ArrowUp, Ban, CircleCheck, CircleDot, Circle, CircleX, GitCommitHorizontal, Hourglass, ListOrdered, Pause, Play, Square, Trash2, Undo2, X } from "lucide-react";
-import { api, reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type VcsKind } from "../../api";
+import { errorMessage, reviewerAgentUsable, type Lot, type QueueOptions, type QueueReview, type ReviewerAgent, type VcsKind } from "../../api";
+import { detectVcsKind, useVcsKind } from "../../changes";
 import { t } from "../../i18n";
 import { confirmWarning } from "../../confirm";
 import { ActivityDot } from "../../components/Activity";
@@ -36,14 +37,9 @@ interface Props {
 const time = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEnabled, otherLiveConversations, onOpenFile, onOpenConversation }: Props) {
-  const [vcs, setVcs] = useState<VcsKind | null>(null);
-  useEffect(() => {
-    let alive = true;
-    if (path) api.vcsDetect(path).then((r) => alive && setVcs(r.kind), () => alive && setVcs("none"));
-    return () => {
-      alive = false;
-    };
-  }, [path]);
+  // null : pas encore connu.
+  const vcs = useVcsKind(path) ?? null;
+  const [starting, setStarting] = useState(false);
   const git = vcs === "git";
   const reviewCtx = { reviewEnabled, vcs };
 
@@ -59,8 +55,21 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
   const canStart = !active && (!userTurn || recheck) && (pending || !!current);
 
   const start = async () => {
+    // Détecté à nouveau : les contrôles qui suivent en dépendent, et la file fera sa propre détection.
+    let kind: VcsKind | null = null;
+    if (path && (queue.options.commit || queue.options.review)) {
+      setStarting(true);
+      try {
+        kind = await detectVcsKind(path);
+      } catch (e) {
+        await message(errorMessage(e), { title: t("chantier.queue.title"), kind: "warning" });
+        return;
+      } finally {
+        setStarting(false);
+      }
+    }
     // Reviewer spécialisé supprimé : la file ne démarre pas (jamais de repli sur le reviewer de base).
-    const review = activeReview(queue.options, reviewCtx);
+    const review = activeReview(queue.options, { reviewEnabled, vcs: kind });
     if (review?.agent) {
       const agents = await loadReviewerAgents(path).catch(() => null);
       const missing = agents ? missingReviewer(review, agents) : null;
@@ -70,7 +79,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
       }
     }
     const others = otherLiveConversations();
-    if (others > 0 && queue.options.commit && git) {
+    if (others > 0 && queue.options.commit && kind === "git") {
       const ok = await confirmWarning(t("chantier.queue.othersConfirm", { count: others }), t("chantier.queue.title"), t("chantier.queue.startAnyway"));
       if (!ok) return;
     }
@@ -113,7 +122,7 @@ export function QueuePanel({ projectKey, path, queue, lots, activities, reviewEn
             </button>
           )}
           {canStart && (
-            <button className="btn small primary" onClick={() => void start()} disabled={!path}>
+            <button className="btn small primary" onClick={() => void start()} disabled={!path || starting}>
               <Play size={12} /> {status.kind === "ready" ? t("chantier.queue.start") : t("chantier.queue.resume")}
             </button>
           )}

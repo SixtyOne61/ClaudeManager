@@ -723,9 +723,9 @@ pub mod commands {
         crate::conversation::locate(app.state::<crate::AppState>().scanner.root(), session_id, None)
     }
 
-    /// Le dépôt du dossier `path`, s'il est en Perforce.
-    fn p4_repo(app: &AppHandle, path: &str) -> Option<Repo> {
-        Some(vcs::commands::repo(app, path)).filter(|r| r.kind == vcs::Kind::P4)
+    /// Le dépôt du dossier `path`, s'il est en Perforce. Erreur : voir [`vcs::detect`].
+    fn p4_repo(app: &AppHandle, path: &str) -> Result<Option<Repo>, String> {
+        Ok(Some(vcs::commands::repo(app, path)?).filter(|r| r.kind == vcs::Kind::P4))
     }
 
     /// Voir [`files`] et [`p4_files`]. `path` : dossier de la conversation, pour les outils de diff
@@ -735,7 +735,7 @@ pub mod commands {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         let tools = vcs::commands::diff_tools(&app, &path);
         let transcript = transcript(&app, &session_id);
-        match p4_repo(&app, &path) {
+        match p4_repo(&app, &path)? {
             Some(repo) => p4_files(app_dir, &repo, &session_id, transcript.as_deref(), ignore_ws, &full, &tools),
             None => files(app_dir, &session_id, transcript.as_deref(), turn, ignore_ws, &full, &tools),
         }
@@ -746,7 +746,7 @@ pub mod commands {
     pub fn changes_reasons(app: AppHandle, session_id: String, path: String, turn: Option<u64>) -> Result<HashMap<String, Vec<Block>>, String> {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         let Some(transcript) = transcript(&app, &session_id) else { return Ok(HashMap::new()) };
-        match p4_repo(&app, &path) {
+        match p4_repo(&app, &path)? {
             Some(repo) => p4_reasons(app_dir, &repo, &session_id, &transcript),
             None => reasons(app_dir, &session_id, &transcript, turn),
         }
@@ -757,7 +757,7 @@ pub mod commands {
     pub fn changes_open_external_diff(app: AppHandle, session_id: String, path: String, turn: Option<u64>, file: String) -> Result<(), String> {
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         let tools = vcs::commands::diff_tools(&app, &path);
-        match p4_repo(&app, &path) {
+        match p4_repo(&app, &path)? {
             Some(repo) => p4_open_external(app_dir, &repo, &session_id, &file, &tools, Path::new(&path)),
             None => open_external(app_dir, &session_id, turn, &file, &tools, Path::new(&path)),
         }
@@ -766,7 +766,7 @@ pub mod commands {
     /// Encart « Hors changelist » : voir [`changelist::add_files`]. Sans effet hors Perforce.
     #[tauri::command(async)]
     pub fn changes_add_to_changelist(app: AppHandle, session_id: String, path: String, files: Vec<String>) -> Result<(), String> {
-        let Some(repo) = p4_repo(&app, &path) else { return Ok(()) };
+        let Some(repo) = p4_repo(&app, &path)? else { return Ok(()) };
         let app_dir = &app.state::<crate::AppState>().paths.app_dir;
         let transcript = transcript(&app, &session_id).map(|t| t.to_string_lossy().into_owned());
         changelist::add_files(app_dir, &session_id, &path, &repo, transcript.as_deref(), &files)
@@ -1444,7 +1444,7 @@ mod tests {
         let var = |k: &str| PathBuf::from(std::env::var(k).expect(k));
         let transcript = var("CM_TRANSCRIPT");
         let id = transcript.file_stem().unwrap().to_string_lossy().into_owned();
-        let repo = vcs::p4::detect(&var("CM_P4_TEST_DIR")).expect("workspace p4");
+        let repo = vcs::p4::detect(&var("CM_P4_TEST_DIR")).unwrap().expect("workspace p4");
         for ignore_ws in [false, true] {
             for c in p4_files(&var("CM_APP_DIR"), &repo, &id, Some(&transcript), ignore_ws, &[], &[]).unwrap().files {
                 let f = c.file;

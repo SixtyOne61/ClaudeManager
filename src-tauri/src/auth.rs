@@ -75,7 +75,7 @@ fn run_claude(args: &[&str]) -> Result<std::process::Output, String> {
     let argv = build_argv(&claude, &args);
     let rest: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
     let home = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
-    crate::process::output(&argv[0], &rest, &home, None).map_err(|e| ui_err("auth.failed", json!({ "detail": e.to_string() })))
+    crate::process::output(&argv[0], &rest, &home, None, None).map_err(|e| ui_err("auth.failed", json!({ "detail": e.to_string() })))
 }
 
 fn detail(out: &std::process::Output) -> String {

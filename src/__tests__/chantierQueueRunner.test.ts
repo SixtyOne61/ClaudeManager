@@ -234,6 +234,23 @@ describe("review avant le commit", () => {
     expect(review.startQueueReview).not.toHaveBeenCalled();
     expect(api.vcsCommit).toHaveBeenCalledWith("C:/p", "01 Ticket 1\n\nChantier : .scratch/lot/issues/01-t.md");
   });
+
+  it("détection en échec (délai dépassé) : le ticket n'est pas marqué fait sans commit, et l'échec n'est pas retenu", async () => {
+    let q: TicketQueue = reduce(addLot(newQueue(null), lot("ready-for-agent")), { type: "start" });
+    q = reduce(q, { type: "launched", ticket: P(1), sessionId: "s1" });
+    updateQueue(key, () => q);
+    api.vcsDetect.mockRejectedValue("p4 info: no response after 30 s");
+    await ticketTurnEnds();
+    expect(getQueue(key)!.items[0].state).not.toBe("done");
+    expect(getQueue(key)!.status).toMatchObject({ reason: { code: "commitFailed", error: "p4 info: no response after 30 s" } });
+    expect(launch).not.toHaveBeenCalled();
+
+    api.vcsDetect.mockResolvedValue({ kind: "git" });
+    startQueue(key);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(api.vcsCommit).toHaveBeenCalledTimes(1);
+    expect(getQueue(key)!.items[0]).toMatchObject({ state: "done", commit: "abc1234" });
+  });
 });
 
 describe("fin de tour sans done", () => {

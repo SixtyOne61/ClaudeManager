@@ -195,7 +195,7 @@ pub mod commands {
         if !std::path::Path::new(&path).is_dir() {
             return Err(crate::pty::folder_missing(&path));
         }
-        let repo = crate::vcs::commands::repo(&app, &path);
+        let repo = crate::vcs::commands::repo(&app, &path)?;
         if repo.kind != crate::vcs::Kind::Git {
             return Ok(None);
         }
@@ -222,7 +222,7 @@ pub mod commands {
         if !Path::new(&dir).is_dir() {
             return Err(crate::pty::folder_missing(&path));
         }
-        let repo = crate::vcs::commands::repo(&app, &path);
+        let repo = crate::vcs::commands::repo(&app, &path)?;
         if repo.kind != crate::vcs::Kind::Git {
             return Err(ui_err("scheduledTasks.notGit", json!({ "path": path })));
         }

@@ -77,6 +77,9 @@ const SETTINGS_FILE: &str = "hooks-settings.json";
 /// Délai maximal d'un hook, en secondes (il dure normalement quelques millisecondes, un peu plus
 /// au début et à la fin d'un tour, pour la photo).
 const HOOK_TIMEOUT_S: u32 = 10;
+/// Temps laissé aux commandes p4 d'un hook, depuis son lancement : de quoi les arrêter, libérer les
+/// verrous et enregistrer l'erreur avant [`HOOK_TIMEOUT_S`].
+const HOOK_P4_BUDGET: Duration = Duration::from_secs(7);
 
 /// État affiché d'une conversation.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,6 +584,7 @@ fn read_tail(path: &Path, max: u64) -> Option<String> {
 /// Sous-commande `hook` : lit l'entrée du hook et écrit l'état. Ne doit jamais bloquer
 /// ni faire échouer Claude Code : toute erreur est ignorée (l'appelant sort avec 0).
 pub fn run_hook() {
+    let start = Instant::now();
     let mut input = String::new();
     // Tout lire, même si seuls quelques champs servent : Claude Code écrit l'entrée en entier.
     if std::io::stdin().read_to_string(&mut input).is_err() {
@@ -594,6 +598,7 @@ pub fn run_hook() {
         }
     }
     // Changelist de conversation (p4) : ouvre le fichier que l'agent modifie.
+    crate::vcs::set_budget(start, HOOK_P4_BUDGET);
     crate::vcs::changelist::on_hook(&input, now_ms());
 }
 

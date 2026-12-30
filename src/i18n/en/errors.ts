@@ -95,6 +95,7 @@ export default {
   "error.review.ticketNoApprove": "Only the ticket's work is shown: pick the whole changelist to submit it.",
   "error.review.queueNoApprove": "Chantier queue review: nothing is pushed or submitted here, the queue commits the work.",
   "error.vcs.launchFailed": "Couldn't launch “{program}”: {detail}",
+  "error.vcs.timedOut": "“{command}” did not respond within {seconds} s: the command was stopped.",
   "error.vcs.commandFailed": "{detail}",
   "error.vcs.detachedHead": "Detached HEAD: switch to a branch before pushing.",
   "error.vcs.emptyMessage": "The commit message (or changelist description) is empty.",

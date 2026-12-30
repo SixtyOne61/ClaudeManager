@@ -7,7 +7,7 @@
 
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Config, type ExternalDiffTool, type ProjectInfo, type ReviewEffort, type VcsKind, type VcsRepo } from "../../api";
+import { api, errorMessage, type Config, type ExternalDiffTool, type ProjectInfo, type ReviewEffort, type VcsKind, type VcsRepo } from "../../api";
 import { NumberSetting } from "../../components/NumberSetting";
 import { t } from "../../i18n";
 import { confirmWarning } from "../../confirm";
@@ -297,12 +297,22 @@ function ProjectSection(props: { config: Config; projectKey: string; path: strin
 
   const forced = config.projects[projectKey]?.vcs ?? null;
   const [detected, setDetected] = useState<VcsRepo | null>(null);
+  const [detectError, setDetectError] = useState("");
   const [detecting, setDetecting] = useState(false);
   const detect = (refresh: boolean) => {
     setDetecting(true);
     api
       .vcsDetect(props.path, refresh)
-      .then(setDetected, () => setDetected(null))
+      .then(
+        (r) => {
+          setDetected(r);
+          setDetectError("");
+        },
+        (e) => {
+          setDetected(null);
+          setDetectError(errorMessage(e));
+        },
+      )
       .finally(() => setDetecting(false));
   };
   useEffect(() => detect(false), [props.path, forced]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -365,7 +375,7 @@ function ProjectSection(props: { config: Config; projectKey: string; path: strin
               ? detected.kind === "p4" && detected.client
                 ? t("review.settings.vcsDetectedP4", { client: detected.client })
                 : t("review.settings.vcsDetected", { kind: vcsLabel(detected.kind) })
-              : ""}
+              : detectError}
           {!detecting && (
             <button type="button" className="link-btn" onClick={() => detect(true)}>
               {t("review.settings.vcsRedetect")}

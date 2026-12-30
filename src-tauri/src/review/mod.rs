@@ -210,10 +210,11 @@ pub mod commands {
     /// Workspace p4 du dossier `path` (préférences du projet de ce dossier comprises), sinon
     /// `None` : en git ou sans gestion de versions, un fichier d'agent est seulement écrit.
     /// Dossier absent (`.claude/agents` à créer) : son premier parent existant.
-    pub(crate) fn p4_repo(app: &AppHandle, path: &std::path::Path) -> Option<vcs::Repo> {
-        let dir = std::iter::successors(Some(path), |d| d.parent()).find(|d| d.is_dir())?;
-        let repo = vcs::commands::repo(app, &dir.to_string_lossy());
-        (repo.kind == Kind::P4).then_some(repo)
+    /// Erreur : voir [`vcs::detect`].
+    pub(crate) fn p4_repo(app: &AppHandle, path: &std::path::Path) -> Result<Option<vcs::Repo>, String> {
+        let Some(dir) = std::iter::successors(Some(path), |d| d.parent()).find(|d| d.is_dir()) else { return Ok(None) };
+        let repo = vcs::commands::repo(app, &dir.to_string_lossy())?;
+        Ok((repo.kind == Kind::P4).then_some(repo))
     }
 
     /// Fichier d'agent ouvert dans l'éditeur des reviewers : champs et empreinte du contenu.
@@ -244,7 +245,7 @@ pub mod commands {
             (super::agents::Location::Project, Some(cwd)) => cwd.clone(),
             _ => plan.target.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
         };
-        let repo = p4_repo(&app, &vcs_dir);
+        let repo = p4_repo(&app, &vcs_dir)?;
         let p4 = repo.as_ref().map(super::agents::RepoP4);
         super::agents::apply_save(&plan, p4.as_ref().map(|p| p as &dyn super::agents::P4))
     }
@@ -254,7 +255,7 @@ pub mod commands {
     #[tauri::command(async)]
     pub fn delete_reviewer_agent(app: AppHandle, path: String, fingerprint: String) -> Result<super::agents::VcsReport, String> {
         let path = std::path::PathBuf::from(path);
-        let repo = path.parent().and_then(|dir| p4_repo(&app, dir));
+        let repo = path.parent().map(|dir| p4_repo(&app, dir)).transpose()?.flatten();
         let p4 = repo.as_ref().map(super::agents::RepoP4);
         super::agents::delete(&path, &claude_dir(&app), &fingerprint, p4.as_ref().map(|p| p as &dyn super::agents::P4))
     }
@@ -314,7 +315,7 @@ pub mod commands {
     /// `diff-<n>.diff` (`Review::snapshot`), celui qu'on envoie au reviewer. Renvoie le diff et
     /// le nombre de fichiers.
     fn write_diff(app: &AppHandle, r: &mut Review) -> Result<(String, usize), String> {
-        let repo = vcs::commands::repo(app, &r.cwd);
+        let repo = vcs::commands::repo(app, &r.cwd)?;
         let files = match r.ticket_only {
             Some(true) => vcs::files(&repo, r.change.as_deref(), &vcs::commands::ticket_scope(app, &r.author_id, &r.cwd)),
             _ if r.queue => vcs::files(&repo, r.change.as_deref(), &vcs::Scope::Uncommitted),
@@ -433,7 +434,7 @@ pub mod commands {
         if let Some(name) = &agent {
             usable_agent(&app, &cwd, name)?;
         }
-        let repo = vcs::commands::repo(&app, &cwd);
+        let repo = vcs::commands::repo(&app, &cwd)?;
         let change = (repo.kind == Kind::P4).then(|| target_changelist(&app, &author_id, &cwd, &repo));
         let queue = queue.unwrap_or(false);
         // Changelist partagée entre tickets : seul le travail de celui-ci est relu. Lancé dans une
@@ -672,8 +673,9 @@ pub mod commands {
     }
 
     /// Racine des chemins de la changelist cible (racine git, ou dossier du projet en p4).
+    /// Détection sans réponse à temps : le dossier du projet, plutôt que de perdre un verdict.
     fn root(app: &AppHandle, r: &Review) -> std::path::PathBuf {
-        vcs::commands::repo(app, &r.cwd).root
+        vcs::commands::repo(app, &r.cwd).map_or_else(|_| r.cwd.clone().into(), |repo| repo.root)
     }
 
     #[derive(Serialize)]
@@ -685,7 +687,7 @@ pub mod commands {
 
     /// Nouveau commentaire de l'utilisateur sur `file` (lignes du nouveau fichier, ou le fichier
     /// entier). Le message à taper chez l'auteur s'obtient avec `review_thread_prompt`.
-    #[tauri::command]
+    #[tauri::command(async)]
     pub fn review_add_comment(app: AppHandle, author_id: String, file: String, lines: Option<(u32, u32)>, text: String) -> Result<Commented, String> {
         let mut r = load(&app, &author_id)?;
         let id = threads::add_comment(&mut r, &file, lines, &text, now());
@@ -815,7 +817,7 @@ pub mod commands {
         if r.ticket_only == Some(true) {
             return Err(ui_err("review.ticketNoApprove", json!({})));
         }
-        let repo = vcs::commands::repo(&app, &r.cwd);
+        let repo = vcs::commands::repo(&app, &r.cwd)?;
         let output = vcs::approve(&repo, r.change.as_deref(), &message)?;
         // La changelist de conversation soumise est oubliée : la prochaine modification en crée une.
         let dir = app_dir(&app);
