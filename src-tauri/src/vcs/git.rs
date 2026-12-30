@@ -584,7 +584,9 @@ mod tests {
         fs::write(tmp.path().join(".git"), "gitdir: introuvable\n").unwrap();
         let err = files(tmp.path(), false).unwrap_err();
         assert!(!err.contains("--no-index"), "{err}");
-        assert!(err.contains("not a git repository") || err.contains("introuvable"), "{err}");
+        // Le texte dépend de la version de git (« gitfile does not point… » depuis les plus récentes).
+        let refused = ["not a git repository", "introuvable", "gitfile does not point to a valid repository"];
+        assert!(refused.iter().any(|m| err.contains(m)), "{err}");
     }
 
     #[test]
