@@ -295,10 +295,10 @@ fn scan_commands_dir(dir: &Path, source: Source, prefix: Option<&str>) -> Vec<Fo
             let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
             if p.is_dir() {
                 walk(&p, &format!("{rel}{name}:"), depth + 1, source, prefix, out);
-            } else if let Some(stem) = name.strip_suffix(".md") {
-                if let Some(e) = read_command_file(&p, &format!("{rel}{stem}"), source, prefix) {
-                    out.push(e);
-                }
+            } else if let Some(stem) = name.strip_suffix(".md")
+                && let Some(e) = read_command_file(&p, &format!("{rel}{stem}"), source, prefix)
+            {
+                out.push(e);
             }
         }
     }
@@ -419,12 +419,12 @@ fn scan_plugin(root: &Path, id: &str) -> Vec<Found> {
     let mut out = Vec::new();
     let mut ignored = Vec::new();
     // SKILL.md à la racine du plugin.
-    if root.join("SKILL.md").is_file() {
-        if let Ok(text) = std::fs::read_to_string(root.join("SKILL.md")) {
-            let fm = parse_frontmatter(&text);
-            let base = fm.name.clone().unwrap_or_else(|| ns.clone());
-            out.push(found_from(&fm, base, root.join("SKILL.md"), Source::Plugin, p, false));
-        }
+    if root.join("SKILL.md").is_file()
+        && let Ok(text) = std::fs::read_to_string(root.join("SKILL.md"))
+    {
+        let fm = parse_frontmatter(&text);
+        let base = fm.name.clone().unwrap_or_else(|| ns.clone());
+        out.push(found_from(&fm, base, root.join("SKILL.md"), Source::Plugin, p, false));
     }
     let mut skill_paths = vec![root.join("skills")];
     skill_paths.extend(manifest_paths(&manifest, "skills", root));

@@ -250,18 +250,18 @@ fn strip_tags(text: &str) -> String {
         if c == '<' {
             // Une balise commence par une lettre ou '/' et se termine par '>' assez vite.
             let next = text[i + 1..].chars().next();
-            if matches!(next, Some(n) if n.is_ascii_alphabetic() || n == '/') {
-                if let Some(end) = text[i..].find('>').filter(|&e| e < 200) {
-                    // Avance jusqu'après le '>'.
-                    while let Some(&(j, _)) = chars.peek() {
-                        if j > i + end {
-                            break;
-                        }
-                        chars.next();
+            if matches!(next, Some(n) if n.is_ascii_alphabetic() || n == '/')
+                && let Some(end) = text[i..].find('>').filter(|&e| e < 200)
+            {
+                // Avance jusqu'après le '>'.
+                while let Some(&(j, _)) = chars.peek() {
+                    if j > i + end {
+                        break;
                     }
-                    out.push(' ');
-                    continue;
+                    chars.next();
                 }
+                out.push(' ');
+                continue;
             }
         }
         out.push(c);

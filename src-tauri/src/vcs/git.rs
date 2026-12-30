@@ -221,7 +221,7 @@ pub fn flags(root: &Path, name: &str, paths: &[&str]) -> Result<HashMap<String, 
         _ => None,
     };
     // Chemin, attribut, valeur.
-    Ok(fields.chunks_exact(3).filter_map(|f| Some((f[0].to_string(), flag(f[2])?))).collect())
+    Ok(fields.as_chunks::<3>().0.iter().filter_map(|f| Some((f[0].to_string(), flag(f[2])?))).collect())
 }
 
 /// Fichiers qui diffèrent entre deux commits (`None` : dépôt encore sans commit).

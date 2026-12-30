@@ -1,8 +1,8 @@
 [package]
 name = "claude-manager"
 version = "0.22.5"
-description = "A Tauri App"
-authors = ["you"]
+description = "Application de bureau Windows et macOS pour travailler avec Claude Code"
+authors = ["SixtyOne61"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

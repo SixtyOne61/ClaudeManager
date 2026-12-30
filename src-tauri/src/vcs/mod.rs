@@ -340,10 +340,10 @@ pub fn files_view(repo: &Repo, change: Option<&str>, scope: &Scope, ignore_ws: b
         if filtered.is_some() {
             f.ws_only = diff::has_hunks(f.diff.as_deref().unwrap_or("")) && !diff::has_hunks(&view);
         }
-        if f.status == Status::Modified && full.contains(&f.path) {
-            if let Ok(bytes) = std::fs::read(repo.root.join(&f.path)) {
-                view = diff::expand_full(&f.path, &view, &String::from_utf8_lossy(&bytes));
-            }
+        if f.status == Status::Modified && full.contains(&f.path)
+            && let Ok(bytes) = std::fs::read(repo.root.join(&f.path))
+        {
+            view = diff::expand_full(&f.path, &view, &String::from_utf8_lossy(&bytes));
         }
         f.view = Some(view);
     }

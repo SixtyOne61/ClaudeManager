@@ -240,10 +240,10 @@ impl Verdict {
 pub fn parse_verdict(reply: &str) -> Option<Verdict> {
     let candidates = fenced_blocks(reply).into_iter().rev().chain(json_objects(reply).into_iter().rev());
     for c in candidates {
-        if let Ok(v) = serde_json::from_str::<Verdict>(c.trim()) {
-            if matches!(v.verdict.as_str(), "approved" | "changes_requested") {
-                return Some(v);
-            }
+        if let Ok(v) = serde_json::from_str::<Verdict>(c.trim())
+            && matches!(v.verdict.as_str(), "approved" | "changes_requested")
+        {
+            return Some(v);
         }
     }
     None
@@ -586,8 +586,7 @@ mod tests {
         // Sans instantané précédent : le diff complet.
         let full = followup_diff(None, &current);
         assert!(full.starts_with("Nouveau diff complet :") && full.contains("+++ b/same.rs"));
-        let mut r = Review::default();
-        r.iteration = 2;
+        let mut r = Review { iteration: 2, ..Default::default() };
         let f = reviewer_followup(&r, &["Vérification `x` : OK".into()], &d);
         assert!(f.find("Vérification").unwrap() < f.find("Changements depuis").unwrap());
         assert!(f.contains("(itération 2)"));

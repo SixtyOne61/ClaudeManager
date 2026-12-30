@@ -530,7 +530,7 @@ pub mod commands {
         /// Pas de bloc JSON lisible.
         Invalid,
         /// `open` : fils encore à traiter.
-        Verdict { approved: bool, open: usize, review: Review },
+        Verdict { approved: bool, open: usize, review: Box<Review> },
     }
 
     /// Fin d'un tour du reviewer : lit son verdict et l'applique aux fils.
@@ -548,7 +548,7 @@ pub mod commands {
         threads::fill_anchors(&mut r, |p| threads::file_lines(&base, p));
         let open = r.open_count();
         let review = save(&app, r)?;
-        Ok(ReviewerTurn::Verdict { approved: v.approved(), open, review })
+        Ok(ReviewerTurn::Verdict { approved: v.approved(), open, review: Box::new(review) })
     }
 
     #[tauri::command]
@@ -877,8 +877,7 @@ mod tests {
 
     #[test]
     fn reviewer_args_with_agent() {
-        let mut s = ReviewSettings::default();
-        s.model = Some("sonnet".into());
+        let s = ReviewSettings { model: Some("sonnet".into()), ..Default::default() };
         let r = state::Review { project_key: "p".into(), agent: Some("securite".into()), ..Default::default() };
         // L'agent déclare un modèle : pas de `--model`, qui le remplacerait.
         assert_eq!(reviewer_args(&s, &r, Some("haiku"), None), ["--agent", "securite", "--tools=Read,Grep,Glob", "--strict-mcp-config"]);

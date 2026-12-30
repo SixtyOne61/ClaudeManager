@@ -147,7 +147,7 @@ impl Scanner {
         group_worktrees(by_key)
             .into_iter()
             .map(|(key, (path, mut sessions))| {
-                sessions.sort_by(|a, b| sort_key(b).cmp(&sort_key(a)));
+                sessions.sort_by_key(|s| std::cmp::Reverse(sort_key(s)));
                 Self::make_project(key, path, sessions)
             })
             .collect()

@@ -53,10 +53,10 @@ pub fn read(main: &Path, tool_use_id: &str) -> Subagent {
         return from_lines(read_lines(&file), agent_type, finished);
     }
     let info = scan_main(main, tool_use_id);
-    if let Some(file) = info.agent_id.as_deref().filter(|id| valid_agent_id(id)).map(|id| dir.join(format!("agent-{id}.jsonl"))) {
-        if file.is_file() {
-            return from_lines(read_lines(&file), info.agent_type, info.answered);
-        }
+    if let Some(file) = info.agent_id.as_deref().filter(|id| valid_agent_id(id)).map(|id| dir.join(format!("agent-{id}.jsonl")))
+        && file.is_file()
+    {
+        return from_lines(read_lines(&file), info.agent_type, info.answered);
     }
     let lines = sidechain_thread(&info);
     if lines.is_empty() {
@@ -191,12 +191,12 @@ fn from_lines(lines: Vec<(u32, String)>, agent_type: Option<String>, finished: b
         result = Some(title);
     }
     let finished = finished || result.is_some();
-    if result.is_none() && finished {
-        if let Some(i) = entries.iter().rposition(|e| matches!(e, Entry::Assistant { .. })) {
-            if let Entry::Assistant { text, .. } = entries.remove(i) {
-                result = Some(text);
-            }
-        }
+    if result.is_none()
+        && finished
+        && let Some(i) = entries.iter().rposition(|e| matches!(e, Entry::Assistant { .. }))
+        && let Entry::Assistant { text, .. } = entries.remove(i)
+    {
+        result = Some(text);
     }
     let head_skipped = entries.len() > MAX_ENTRIES;
     if head_skipped {

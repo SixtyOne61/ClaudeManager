@@ -42,6 +42,7 @@ pub fn validate_project_key(key: &str) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(clippy::enum_variant_names)] // noms propres des programmes
 pub enum Terminal {
     WindowsTerminal,
     PowerShell,
@@ -338,12 +339,12 @@ pub fn archive(
         return Err(ui_err("actions.archiveExists", json!({})));
     }
     move_path(&files.file, &dest_file).map_err(|e| move_failed("actions.archiveFailed", e))?;
-    if let (Some(src), Some(dst)) = (&files.dir, &dest_dir) {
-        if let Err(e) = move_path(src, dst) {
-            // On remet le .jsonl en place pour ne pas laisser une conversation à moitié archivée.
-            let _ = move_path(&dest_file, &files.file);
-            return Err(move_failed("actions.archiveFailed", e));
-        }
+    if let (Some(src), Some(dst)) = (&files.dir, &dest_dir)
+        && let Err(e) = move_path(src, dst)
+    {
+        // On remet le .jsonl en place pour ne pas laisser une conversation à moitié archivée.
+        let _ = move_path(&dest_file, &files.file);
+        return Err(move_failed("actions.archiveFailed", e));
     }
     Ok(entry)
 }

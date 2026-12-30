@@ -373,11 +373,11 @@ fn set_result_offsets(entries: &mut [Entry], pos: u64) {
 /// ([`RESULT_PREVIEW_CHARS`]) ; le texte complet est demandé au dépliage.
 pub fn preview_tool_results(entries: &mut [Entry]) {
     for e in entries {
-        if let Entry::ToolResult { text, partial, .. } = e {
-            if let Some((i, _)) = text.char_indices().nth(RESULT_PREVIEW_CHARS) {
-                text.truncate(i);
-                *partial = true;
-            }
+        if let Entry::ToolResult { text, partial, .. } = e
+            && let Some((i, _)) = text.char_indices().nth(RESULT_PREVIEW_CHARS)
+        {
+            text.truncate(i);
+            *partial = true;
         }
     }
 }

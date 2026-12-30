@@ -238,10 +238,10 @@ fn search_sessions(state: State<AppState>, project_key: String, query: String) -
             let (hits, q) = (&hits, &q);
             s.spawn(move || {
                 for f in chunk {
-                    if search::file_matches(f, q) {
-                        if let Some(stem) = f.file_stem() {
-                            hits.lock().unwrap().push(stem.to_string_lossy().to_string());
-                        }
+                    if search::file_matches(f, q)
+                        && let Some(stem) = f.file_stem()
+                    {
+                        hits.lock().unwrap().push(stem.to_string_lossy().to_string());
                     }
                 }
             });
@@ -1273,11 +1273,11 @@ fn start_watcher(app: tauri::AppHandle, root: PathBuf) {
             let is_title = p.file_name().is_some_and(|n| n == "custom-title.json");
             // projet/session.jsonl (2), nouveau dossier projet (1), projet/session/custom-title.json (3)
             relevant |= (is_jsonl && depth == 2) || depth == 1 || (is_title && depth == 3);
-            if is_jsonl && depth == 2 {
-                if let Some(stem) = p.file_stem() {
-                    let _ = tx_conv.send((stem.to_string_lossy().to_string(), Some(p.clone())));
-                    let _ = tx_exch.send((stem.to_string_lossy().to_string(), p.clone()));
-                }
+            if is_jsonl && depth == 2
+                && let Some(stem) = p.file_stem()
+            {
+                let _ = tx_conv.send((stem.to_string_lossy().to_string(), Some(p.clone())));
+                let _ = tx_exch.send((stem.to_string_lossy().to_string(), p.clone()));
             }
             // projet/session/subagents/agent-….jsonl (4) : fil d'un sous-agent, relu par
             // l'interface s'il est déplié.
@@ -1382,21 +1382,6 @@ pub fn run_subcommand() -> Option<i32> {
         _ => return Some(trash_command::run(std::env::args_os().skip(2))),
     }
     Some(0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn restore_item_error_keeps_reason_and_params() {
-        let inner = ui_err("actions.archiveFileMissing", json!({ "path": "C:/a.jsonl" }));
-        let v: serde_json::Value = serde_json::from_str(&restore_item_error("Menu", &inner)).unwrap();
-        assert_eq!(v["uiError"], "archives.restoreItemFailed");
-        assert_eq!(v["params"], json!({ "title": "Menu", "reason": "actions.archiveFileMissing", "path": "C:/a.jsonl" }));
-        let v: serde_json::Value = serde_json::from_str(&restore_item_error("Menu", "brut")).unwrap();
-        assert_eq!(v["params"], json!({ "title": "Menu", "reason": "other", "detail": "brut" }));
-    }
 }
 
 /// Seconde ouverture de l'app (raccourci, menu Démarrer) : elle se termine (plugin
@@ -1668,4 +1653,19 @@ pub fn run() {
                 attachments::clear();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_item_error_keeps_reason_and_params() {
+        let inner = ui_err("actions.archiveFileMissing", json!({ "path": "C:/a.jsonl" }));
+        let v: serde_json::Value = serde_json::from_str(&restore_item_error("Menu", &inner)).unwrap();
+        assert_eq!(v["uiError"], "archives.restoreItemFailed");
+        assert_eq!(v["params"], json!({ "title": "Menu", "reason": "actions.archiveFileMissing", "path": "C:/a.jsonl" }));
+        let v: serde_json::Value = serde_json::from_str(&restore_item_error("Menu", "brut")).unwrap();
+        assert_eq!(v["params"], json!({ "title": "Menu", "reason": "other", "detail": "brut" }));
+    }
 }

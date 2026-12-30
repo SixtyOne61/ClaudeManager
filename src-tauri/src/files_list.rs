@@ -65,10 +65,10 @@ pub struct FileListCache(Mutex<HashMap<PathBuf, (Instant, Arc<FileList>)>>);
 
 impl FileListCache {
     pub fn get(&self, dir: &Path) -> Arc<FileList> {
-        if let Some((at, list)) = self.0.lock().unwrap().get(dir) {
-            if at.elapsed() < CACHE_TTL {
-                return list.clone();
-            }
+        if let Some((at, list)) = self.0.lock().unwrap().get(dir)
+            && at.elapsed() < CACHE_TTL
+        {
+            return list.clone();
         }
         // Parcours hors verrou : un autre dossier n'attend pas celui-ci.
         let list = Arc::new(walk(dir, MAX_FILES, MAX_DEPTH));

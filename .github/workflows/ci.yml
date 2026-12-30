@@ -2,7 +2,7 @@
 # appelle aussi (workflow_call) et ne publie rien s'ils échouent.
 #
 # Lecture seule, aucun secret. Sous Windows, la plateforme principale de l'app.
-# `clippy` n'est pas lancé ici.
+# Le moindre avertissement de `clippy` fait échouer la CI.
 #
 # Les tests Rust marqués `#[ignore]` lisent de vraies données ou demandent un serveur p4, un
 # éditeur Unreal… : ils se lancent à la main (voir le README).
@@ -57,11 +57,16 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
       # --locked : échoue si Cargo.lock n'est pas à jour, au lieu de le modifier.
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: src-tauri
+
       - run: cargo test --locked
         working-directory: src-tauri

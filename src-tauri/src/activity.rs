@@ -680,10 +680,10 @@ pub fn start_watcher(app: AppHandle, app_dir: &Path) {
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
         for p in &event.paths {
-            if p.extension().is_some_and(|x| x == "json") {
-                if let Some(stem) = p.file_stem() {
-                    let _ = tx.send(stem.to_string_lossy().to_string());
-                }
+            if p.extension().is_some_and(|x| x == "json")
+                && let Some(stem) = p.file_stem()
+            {
+                let _ = tx.send(stem.to_string_lossy().to_string());
             }
         }
     });

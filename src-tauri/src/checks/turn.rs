@@ -218,10 +218,10 @@ fn note_turn(app_dir: &Path, cfg: &Config, session_id: &str, root: &str, transcr
 fn changed_since(before: &Photo) -> Vec<PathBuf> {
     let Some(now) = look(&before.repo) else { return Vec::new() };
     let mut paths: BTreeSet<String> = before.files.keys().chain(now.files.keys()).cloned().collect();
-    if let (Some(a), Some(b)) = (&before.head, &now.head) {
-        if a != b {
-            paths.extend(vcs::git::paths_between(&before.repo, a, b).unwrap_or_default());
-        }
+    if let (Some(a), Some(b)) = (&before.head, &now.head)
+        && a != b
+    {
+        paths.extend(vcs::git::paths_between(&before.repo, a, b).unwrap_or_default());
     }
     let changed = |p: &String| before.files.get(p).is_none_or(|e| e.stamp != crate::sessions::file_stamp(&before.repo.join(p)));
     paths.into_iter().filter(changed).map(|p| before.repo.join(p)).collect()

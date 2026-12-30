@@ -25,10 +25,13 @@ struct Ran {
     cmd: Cmd,
 }
 
+/// Date, taille et commandes d'un fichier déjà lu.
+type CachedFile = (u64, u64, Arc<Vec<Ran>>);
+
 /// Commandes déjà lues, par fichier (date et taille), en mémoire seulement.
 #[derive(Default)]
 pub struct HistoryCache {
-    files: Mutex<HashMap<PathBuf, (u64, u64, Arc<Vec<Ran>>)>>,
+    files: Mutex<HashMap<PathBuf, CachedFile>>,
 }
 
 fn result_text(item: &Value) -> &str {

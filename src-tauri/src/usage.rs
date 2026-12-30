@@ -257,10 +257,10 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
             if r.at_ms < from_ms || r.at_ms >= to_ms {
                 continue;
             }
-            if let Some(id) = r.id.as_deref() {
-                if !seen.insert(id) {
-                    continue;
-                }
+            if let Some(id) = r.id.as_deref()
+                && !seen.insert(id)
+            {
+                continue;
             }
             // `at_ms >= day_starts[0]` : au moins un début de jour le précède.
             let day = &mut days[day_starts.partition_point(|&s| s <= r.at_ms) - 1];
@@ -314,10 +314,13 @@ fn build(files: &[(UsageFile, Arc<Vec<Reply>>)], known: &HashMap<String, Known>,
     }
 }
 
+/// Date, taille et réponses d'un fichier déjà lu.
+type CachedFile = (u64, u64, Arc<Vec<Reply>>);
+
 /// Réponses déjà lues, par fichier (en mémoire seulement).
 #[derive(Default)]
 pub struct UsageCache {
-    files: Mutex<HashMap<PathBuf, (u64, u64, Arc<Vec<Reply>>)>>,
+    files: Mutex<HashMap<PathBuf, CachedFile>>,
 }
 
 impl UsageCache {

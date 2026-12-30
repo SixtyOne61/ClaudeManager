@@ -1,6 +1,6 @@
 # Avertissements clippy et métadonnées Cargo
 
-Status: ready-for-agent
+Status: done
 Blocked by: 09
 
 Spec : [../spec.md](../spec.md)

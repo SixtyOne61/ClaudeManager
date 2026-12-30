@@ -59,10 +59,10 @@ impl BoardWatches {
         let mut map = self.0.lock().unwrap();
         let Some(w) = map.get_mut(project) else { return };
         w.count = w.count.saturating_sub(1);
-        if w.count == 0 {
-            if let Some(w) = map.remove(project) {
-                let _ = w.tx.send(Msg::Stop);
-            }
+        if w.count == 0
+            && let Some(w) = map.remove(project)
+        {
+            let _ = w.tx.send(Msg::Stop);
         }
     }
 

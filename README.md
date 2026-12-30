@@ -126,7 +126,7 @@ Tests du backend Rust :
 cd src-tauri; cargo test
 ```
 
-À chaque push et pull request, `.github/workflows/ci.yml` lance sous Windows `tsc`, `npm test`, `npm run i18n:check`, `npm run knip` et `cargo test`. Les tests Rust marqués `#[ignore]` lisent de vraies données ou demandent un outil installé (serveur Perforce, éditeur Unreal…) : ils ne se lancent qu'à la main, comme dans l'exemple suivant.
+À chaque push et pull request, `.github/workflows/ci.yml` lance sous Windows `tsc`, `npm test`, `npm run i18n:check`, `npm run knip`, `cargo clippy` (aucun avertissement accepté) et `cargo test`. Les tests Rust marqués `#[ignore]` lisent de vraies données ou demandent un outil installé (serveur Perforce, éditeur Unreal…) : ils ne se lancent qu'à la main, comme dans l'exemple suivant.
 
 Lire vos vraies sessions et afficher un résumé (temps de lecture, titres) :
 

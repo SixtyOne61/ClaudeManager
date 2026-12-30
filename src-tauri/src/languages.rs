@@ -71,7 +71,7 @@ pub fn list(dir: &Path) -> Vec<LanguageInfo> {
             Some(LanguageInfo { code, name })
         })
         .collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|l| l.name.to_lowercase());
     out
 }
 

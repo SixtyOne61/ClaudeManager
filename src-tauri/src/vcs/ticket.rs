@@ -94,6 +94,7 @@ pub fn set_lot_change(app_dir: &Path, lot: &LotRef, change: Option<&str>) {
 /// du lot n'est pas soumise, sa photo est reprise, pour que son travail reste relu.
 /// Photo impossible (p4 ne répond pas) : le ticket se lance quand même, l'erreur est signalée
 /// comme les autres erreurs p4, et sa review montrera toute la changelist.
+#[allow(clippy::too_many_arguments)] // valeurs sans lien entre elles, un seul appelant
 pub fn prepare(app_dir: &Path, repo: &Repo, session_id: &str, cwd: &str, lot_dir: &str, lot_title: &str, previous: Option<&str>, now: u64) -> Result<(), String> {
     if repo.kind != Kind::P4 {
         return Ok(());

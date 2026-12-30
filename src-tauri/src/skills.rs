@@ -308,10 +308,10 @@ fn first_json_object(text: &str) -> Option<serde_json::Value> {
                 b'}' => {
                     depth -= 1;
                     if depth == 0 {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[i..=j]) {
-                            if v.is_object() {
-                                return Some(v);
-                            }
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text[i..=j])
+                            && v.is_object()
+                        {
+                            return Some(v);
                         }
                         break;
                     }

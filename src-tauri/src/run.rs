@@ -31,6 +31,7 @@ const SCRIPT_TTL: Duration = Duration::from_secs(24 * 3600);
 
 /// Shell qui exécute un bloc, d'après sa langue Markdown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(clippy::enum_variant_names)] // noms propres des programmes
 pub enum Shell {
     PowerShell,
     Cmd,
@@ -332,6 +333,7 @@ pub mod commands {
     use tauri::{AppHandle, State};
 
     /// Exécute un bloc dans un terminal intégré, sous la clé `run-<run_id>`.
+    #[allow(clippy::too_many_arguments)] // commande Tauri : un paramètre par argument envoyé par l'interface
     #[tauri::command(async)]
     pub fn run_integrated(
         app: AppHandle,

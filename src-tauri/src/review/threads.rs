@@ -51,10 +51,10 @@ fn slice(lines: &[String], (a, b): (u32, u32)) -> Option<Vec<String>> {
 /// Garde le texte des lignes commentées des fils qui n'en ont pas encore.
 pub fn fill_anchors(review: &mut Review, read: impl Fn(&str) -> Option<Vec<String>>) {
     for t in review.threads.iter_mut().filter(|t| t.anchor.is_empty()) {
-        if let Some(range) = t.lines {
-            if let Some(text) = read(&t.file).and_then(|l| slice(&l, range)) {
-                t.anchor = text;
-            }
+        if let Some(range) = t.lines
+            && let Some(text) = read(&t.file).and_then(|l| slice(&l, range))
+        {
+            t.anchor = text;
         }
     }
 }

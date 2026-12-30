@@ -263,10 +263,10 @@ pub fn normalize_windows_dir(path: &str) -> String {
     // Lettre de lecteur en majuscule.
     if prefix.is_empty() {
         let mut chars = out.chars();
-        if let (Some(d), Some(':')) = (chars.next(), chars.next()) {
-            if d.is_ascii_alphabetic() {
-                out.replace_range(0..1, &d.to_ascii_uppercase().to_string());
-            }
+        if let (Some(d), Some(':')) = (chars.next(), chars.next())
+            && d.is_ascii_alphabetic()
+        {
+            out.replace_range(0..1, &d.to_ascii_uppercase().to_string());
         }
     }
     // Séparateur final retiré, sauf pour une racine de lecteur (`C:\`).
@@ -828,6 +828,7 @@ pub mod commands {
     use tauri::{AppHandle, State};
 
     /// Ouvre (ou retrouve) le terminal d'une conversation et y lance `claude --resume <id>`.
+    #[allow(clippy::too_many_arguments)] // commande Tauri : un paramètre par argument envoyé par l'interface
     #[tauri::command]
     pub fn pty_resume(
         app: AppHandle,
@@ -863,6 +864,7 @@ pub mod commands {
     /// conversation au premier lancement (`claude --name`), par exemple celui d'un ticket.
     /// `permission_mode`, `disallowed_tools` : droits d'une tâche planifiée, donnés aussi à la
     /// relance (voir [`rights_args`]) ; `add_dirs` : autres dossiers accessibles (voir [`add_dir_args`]).
+    #[allow(clippy::too_many_arguments)] // commande Tauri : un paramètre par argument envoyé par l'interface
     #[tauri::command]
     pub fn pty_new_session(
         app: AppHandle,
@@ -937,10 +939,10 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "main" {
         return;
     }
-    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        if window.state::<PtyManager>().any_running() {
-            api.prevent_close();
-            let _ = tauri::Emitter::emit(window, "pty-close-requested", ());
-        }
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event
+        && window.state::<PtyManager>().any_running()
+    {
+        api.prevent_close();
+        let _ = tauri::Emitter::emit(window, "pty-close-requested", ());
     }
 }

@@ -47,10 +47,10 @@ pub fn open_in(tool: &ExternalDiffTool, repo: &Repo, project_dir: &Path, dir: &P
 
 /// Ouvre le diff de deux fichiers du disque avec `tool` (voir [`open`]).
 pub fn open_files(tool: &ExternalDiffTool, project_dir: &Path, old: &Path, new: &Path) -> Result<(), String> {
-    if opens_unreal_editor(&tool.command) {
-        if let super::unreal::Outcome::Opened = super::unreal::open(old, new)? {
-            return Ok(());
-        }
+    if opens_unreal_editor(&tool.command)
+        && let super::unreal::Outcome::Opened = super::unreal::open(old, new)?
+    {
+        return Ok(());
     }
     launch(&expand(&tool.command), &[(DIFF_OLD_VAR, old), (DIFF_NEW_VAR, new)], project_dir, START_WAIT)
 }

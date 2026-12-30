@@ -34,10 +34,10 @@ fn tokens(text: &str, powershell: bool) -> Option<Vec<Tok>> {
     let mut heredocs: Vec<String> = Vec::new();
     let mut i = 0;
     fn flush(word: &mut Option<String>, skip: &mut bool, out: &mut Vec<Tok>) {
-        if let Some(w) = word.take() {
-            if !std::mem::take(skip) {
-                out.push(Tok::Word(w));
-            }
+        if let Some(w) = word.take()
+            && !std::mem::take(skip)
+        {
+            out.push(Tok::Word(w));
         }
     }
     while i < c.len() {

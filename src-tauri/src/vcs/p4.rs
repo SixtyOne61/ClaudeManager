@@ -338,10 +338,10 @@ fn split_diff(text: &str) -> HashMap<String, String> {
         } else {
             None
         };
-        if let Some(p) = pending.take().filter(|_| header.is_none()) {
-            if let Some(c) = &current {
-                out.get_mut(c).unwrap().push_str(p);
-            }
+        if let Some(p) = pending.take().filter(|_| header.is_none())
+            && let Some(c) = &current
+        {
+            out.get_mut(c).unwrap().push_str(p);
         }
         if header.is_none() && t.starts_with("--- //") {
             pending = Some(line);

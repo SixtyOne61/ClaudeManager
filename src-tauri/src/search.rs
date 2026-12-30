@@ -240,16 +240,16 @@ pub fn excerpt(text: &str, folded_query: &str) -> Option<Excerpt> {
     let before_full = &text[..start];
     let after_full = &text[end..];
     let mut before = tail_chars(before_full, EXCERPT_BEFORE);
-    if before.len() < before_full.len() {
-        if let Some(sp) = before.find(' ') {
-            before = &before[sp + 1..];
-        }
+    if before.len() < before_full.len()
+        && let Some(sp) = before.find(' ')
+    {
+        before = &before[sp + 1..];
     }
     let mut after = head_chars(after_full, EXCERPT_AFTER);
-    if after.len() < after_full.len() {
-        if let Some(sp) = after.rfind(' ') {
-            after = &after[..sp];
-        }
+    if after.len() < after_full.len()
+        && let Some(sp) = after.rfind(' ')
+    {
+        after = &after[..sp];
     }
     let ellipsis_before = if before.len() < before_full.len() { "…" } else { "" };
     let ellipsis_after = if after.len() < after_full.len() { "…" } else { "" };
@@ -360,7 +360,7 @@ pub fn search(targets: &[Target], query: &str) -> SearchResult {
         .enumerate()
         .map(|(i, t)| (std::fs::metadata(&t.file).map(|m| m.len()).unwrap_or(0), i))
         .collect();
-    order.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    order.sort_unstable_by_key(|o| std::cmp::Reverse(o.0));
 
     let found = crate::scanner::parallel_map(order.len(), |n| {
         if cancelled() {

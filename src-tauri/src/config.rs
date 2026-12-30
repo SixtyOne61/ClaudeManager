@@ -712,10 +712,10 @@ fn backup_unreadable(path: &Path) -> std::io::Result<PathBuf> {
 /// 6 → 7 : les réglages des skills (`skills`) passent dans `modules.skills`, activation comprise.
 pub fn migrate(mut cfg: Config) -> Config {
     let legacy = cfg.legacy_skills.take();
-    if cfg.version < 7 {
-        if let Some(s) = legacy {
-            cfg.modules.skills = s;
-        }
+    if cfg.version < 7
+        && let Some(s) = legacy
+    {
+        cfg.modules.skills = s;
     }
     if cfg.version < CONFIG_VERSION {
         cfg.version = CONFIG_VERSION;
